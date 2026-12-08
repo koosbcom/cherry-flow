@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -17,6 +18,7 @@ struct RootView: View {
                 }
             }
         }
+        .onAppear { model.openMain = { openWindow(id: "main") } }
         .foregroundStyle(.white)
         .background { Backdrop(screen: model.screen) }
         .overlay(alignment: .bottom) {

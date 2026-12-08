@@ -1,11 +1,11 @@
 import AppKit
 import CherryCore
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct MenuPanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let all = model.allDecisions, stuck = model.snapshot.stuck().count
@@ -28,7 +28,6 @@ struct MenuPanel: View {
         .foregroundStyle(.white)
         .padding(20)
         .frame(width: 380)
-        .task { model.start() }
     }
 
     private func next(_ d: Decision) -> some View {
@@ -54,13 +53,15 @@ struct MenuPanel: View {
 
     private func row(_ name: String, _ value: String) -> some View { HStack { Text(name); Spacer(); Text(value).fontWeight(.semibold).monospacedDigit() } }
 
-    private func show() { openWindow(id: "main"); NSApp.activate() }
+    private func show() { model.showWindow() }
 }
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var choosing = false
     @State private var connecting = false
+    @State private var atLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginNote: String?
 
     var body: some View {
         Form {
@@ -69,6 +70,17 @@ struct SettingsView: View {
                 Button("Choose folder") { choosing = true }
                 Text("Cherry Flow only reads from it.").font(.callout).foregroundStyle(.secondary)
             }
+            Section("Notifications") {
+                Text(model.notificationProblem ?? "Allowed").foregroundStyle(model.notificationProblem == nil ? Color.primary : Color.amber)
+                HStack {
+                    Button("Send a test") { model.testNotification() }
+                    Button("Open System Settings") { model.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
+                }
+                Text("New decisions, stuck agents, a dispatcher that stopped and a full disk. They only arrive while Cherry Flow runs.").font(.callout).foregroundStyle(.secondary)
+                Toggle("Open at login, in the menu bar only", isOn: Binding(get: { atLogin }, set: setLogin)).disabled(model.sample)
+                if let loginNote { Text(loginNote).font(.callout).foregroundStyle(Color.amber) }
+            }
+            .task { await model.checkNotifications(); readLogin() }
             Section("T3 Code") {
                 Text(model.t3.problem ?? "Connected, read-only").foregroundStyle(model.t3.problem == nil ? Color.primary : Color.amber)
                 Button(connecting ? "Connecting" : "Connect T3") { connecting = true; Task { await model.connectT3(); connecting = false } }.disabled(connecting)
@@ -78,5 +90,15 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 520)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in if case .success(let url) = result { model.folder = url.path } }
+    }
+    private func setLogin(_ on: Bool) {
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; readLogin() }
+        catch { readLogin(); loginNote = "macOS did not accept it: \(error.localizedDescription)" }
+    }
+
+    private func readLogin() {
+        let status = SMAppService.mainApp.status
+        atLogin = status == .enabled
+        loginNote = status == .requiresApproval ? "Allow Cherry Flow in System Settings, General, Login Items." : nil
     }
 }

@@ -9,7 +9,16 @@ public struct DispatcherFault: Equatable, Sendable {
     public init(at: Date, message: String, fatal: Bool) { self.at = at; self.message = message; self.fatal = fatal }
 }
 
-public func loadFaults(_ data: Data, since: Date) -> [DispatcherFault] { [] }
+/// Reads only the end of the log, where the recent ones are.
+public func loadFaults(_ data: Data, since: Date) -> [DispatcherFault] {
+    struct Line: Decodable { var t, card, error: String? }
+    let decoder = JSONDecoder(), marker = Data(#""error":"#.utf8)
+    return data.suffix(200_000).split(separator: UInt8(ascii: "\n")).compactMap { line in
+        guard line.range(of: marker) != nil, let e = try? decoder.decode(Line.self, from: line), e.card == nil, let text = e.error, let at = e.t.flatMap(isoDate), at >= since else { return nil }
+        for (start, fatal) in [("fatal: ", true), ("tick: ", false)] where text.hasPrefix(start) { return DispatcherFault(at: at, message: String(text.dropFirst(start.count)), fatal: fatal) }
+        return nil
+    }
+}
 
 /// Everything the watcher may look at, taken at one moment. Nil means it could not be read.
 public struct Observation: Sendable {
@@ -42,9 +51,131 @@ public struct Alert: Equatable, Identifiable, Sendable {
 }
 
 /// Decides what is worth a notification, and remembers it.
+///
+/// A question is known by its card and the moment the dispatcher started waiting, so the same one is never announced twice.
 public struct Watcher: Codable, Equatable, Sendable {
+    private static let patience: TimeInterval = 90 // for the text of a question
+    private static let silence: TimeInterval = 180, settling: TimeInterval = 300, window: TimeInterval = 600
+    private static let lowDisk: Int64 = 10_000_000_000, enoughDisk: Int64 = 15_000_000_000
+
+    private var known: [String: String]? // question to the notification that announced it, "" for none. Nil before the first look.
+    private var lists: [String: String]? // the same for access lists, which only Trello has
+    private var stuck: [String: String]? // card to the phase in which it was announced
+    private var waiting: [String: Date] = [:] // questions without their text, and since when
+    /// What is wrong right now, also after it was announced.
+    public private(set) var dispatcherProblem: String?
+    public private(set) var diskProblem: String?
     public init() {}
+
     /// New questions whose text is not here yet.
-    public var waitingForText: Bool { false }
-    public mutating func look(_ o: Observation) -> (show: [Alert], remove: [String]) { ([], []) }
+    public var waitingForText: Bool { !waiting.isEmpty }
+    /// When the newest of them was noticed. A read of the board that began later should have its text.
+    public var newestWaiting: Date? { waiting.values.max() }
+
+    public mutating func look(_ o: Observation) -> (show: [Alert], remove: [String]) {
+        var show: [Alert] = [], remove: [String] = []
+        lookAtQuestions(o, &show, &remove)
+        lookAtAccess(o, &show, &remove)
+        lookAtAgents(o, &show, &remove)
+        lookAtDispatcher(o, &show, &remove)
+        lookAtDisk(o, &show, &remove)
+        return (show, remove)
+    }
+
+    private mutating func lookAtQuestions(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+        guard let data = o.dispatcher else { return }
+        var open: [String: (card: String, since: Date)] = [:]
+        func add(_ card: String, _ since: Date) { open["\(card)@\(Int(since.timeIntervalSince1970 * 1000))"] = (card, since) }
+        for (id, s) in data.cards where s.phase == .asking || s.phase == .approval { if let at = s.phaseAt ?? s.askAt { add(id, at) } }
+        for (id, r) in data.readiness { add(id, r.askAt) }
+
+        guard let before = known else { known = open.mapValues { _ in "" }; return }
+        var now = before.filter { open[$0.key] != nil }
+        remove += closed(before, now)
+        waiting = waiting.filter { open[$0.key] != nil }
+
+        var ready: [(key: String, alert: Alert)] = []
+        for (key, q) in open.sorted(by: { ($0.value.since, $0.key) < ($1.value.since, $1.key) }) where now[key] == nil {
+            if o.answered.contains(q.card) { now[key] = ""; waiting[key] = nil; continue }
+            let since = waiting[key] ?? o.now
+            let found = o.board?.decisions.first { $0.card?.id == q.card }
+            // An older question on the same card must not stand in for this one.
+            let text = found.flatMap { d in d.ask.map { $0.at > q.since.addingTimeInterval(-60) } == true ? d.question : nil }
+            guard text != nil || o.now.timeIntervalSince(since) > Watcher.patience else { waiting[key] = since; continue }
+            waiting[key] = nil
+            ready.append((key, Alert(id: "decision-\(key)", kind: .decision, title: found?.card.map(name) ?? "A task needs you", body: text ?? "Open Cherry Flow to see what it needs.", card: q.card)))
+        }
+        if ready.count > 3 {
+            let all = Alert(id: "decisions-\(ready[0].key)", kind: .decision, title: "\(ready.count) new decisions", body: "Open Cherry Flow to answer them.")
+            show.append(all)
+            for r in ready { now[r.key] = all.id }
+        } else {
+            for r in ready { show.append(r.alert); now[r.key] = r.alert.id }
+        }
+        known = now
+    }
+
+    private mutating func lookAtAccess(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+        guard let board = o.board, let data = o.dispatcher else { return }
+        var open: [String: Decision] = [:]
+        for d in board.decisions where d.kind == .access { if let c = d.card, let ask = d.ask, data.cards[c.id] == nil, data.readiness[c.id] == nil { open["\(c.id)@\(Int(ask.at.timeIntervalSince1970 * 1000))"] = d } }
+        guard let before = lists else { lists = open.mapValues { _ in "" }; return }
+        var now = before.filter { open[$0.key] != nil }
+        remove += closed(before, now)
+        for (key, d) in open.sorted(by: { $0.key < $1.key }) where now[key] == nil {
+            let alert = Alert(id: "access-\(key)", kind: .decision, title: "Access is missing", body: d.question, card: d.card?.id)
+            show.append(alert); now[key] = alert.id
+        }
+        lists = now
+    }
+
+    private mutating func lookAtAgents(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+        guard let board = o.board, o.t3Settled else { return }
+        func phase(_ t: TaskItem) -> String { t.phase == nil ? t.stuck ?? "" : "\(Int((t.since?.timeIntervalSince1970 ?? 0) * 1000))" }
+        guard var now = stuck else { stuck = Dictionary(board.stuck().map { ($0.id, phase($0)) }, uniquingKeysWith: { a, _ in a }); return }
+        let tasks = Dictionary(board.tasks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (id, old) in now where tasks[id].map(phase) != old { now[id] = nil; remove.append("stuck-\(id)") }
+        if o.now.timeIntervalSince(o.awakeSince) >= Watcher.settling {
+            for t in board.stuck() where now[t.id] == nil {
+                now[t.id] = phase(t)
+                remove.removeAll { $0 == "stuck-\(t.id)" } // the new one takes its place
+                show.append(Alert(id: "stuck-\(t.id)", kind: .stuck, title: name(t), body: "Stuck: \(t.stuck ?? "")", card: t.id))
+            }
+        }
+        stuck = now
+    }
+
+    private mutating func lookAtDispatcher(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+        let recent = o.faults.filter { o.now.timeIntervalSince($0.at) < Watcher.window }
+        let crashes = recent.filter(\.fatal), rounds = recent.filter { !$0.fatal }
+        let quiet = o.stateSaved.map { o.now.timeIntervalSince($0) } ?? 0
+        var problem: String?
+        // A full disk causes other errors after it, so it is the one to name.
+        func reason(_ f: [DispatcherFault]) -> String { String((f.last { $0.message.contains("ENOSPC") } ?? f.max { $0.at < $1.at })?.message.prefix(140) ?? "") }
+        if crashes.count >= 3 { problem = "It crashed \(crashes.count) times in 10 minutes: \(reason(crashes))" }
+        else if rounds.count >= 10 { problem = "It keeps failing: \(reason(rounds))" }
+        else if quiet > Watcher.silence {
+            // Right after waking, everything looks old. That proves nothing, good or bad.
+            if o.now.timeIntervalSince(o.awakeSince) <= Watcher.silence { return }
+            problem = "It has not done anything for \(Int(quiet / 60)) minutes, so no task moves."
+        } else if o.stateSaved == nil { return }
+        if let problem, dispatcherProblem == nil { show.append(Alert(id: "dispatcher", kind: .dispatcher, title: "The dispatcher is not working", body: problem)) }
+        if problem == nil, dispatcherProblem != nil { remove.append("dispatcher") }
+        dispatcherProblem = problem
+    }
+
+    private mutating func lookAtDisk(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+        guard let free = o.freeBytes else { return }
+        if free >= Watcher.enoughDisk {
+            if diskProblem != nil { diskProblem = nil; remove.append("disk") }
+        } else if free < Watcher.lowDisk || diskProblem != nil {
+            let body = "\(free / 1_000_000_000) GB left. The dispatcher crashes when there is no space."
+            if diskProblem == nil { show.append(Alert(id: "disk", kind: .disk, title: "Your disk is almost full", body: body)) }
+            diskProblem = body
+        }
+    }
+
+    private func name(_ t: TaskItem) -> String { "\(t.project): \(t.title)" }
+    /// Notifications that announced something before and nothing that is still open.
+    private func closed(_ before: [String: String], _ now: [String: String]) -> [String] { Set(before.values).subtracting(now.values).subtracting([""]).sorted() }
 }

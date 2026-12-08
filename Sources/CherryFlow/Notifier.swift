@@ -1,0 +1,62 @@
+import AppKit
+import CherryCore
+import UserNotifications
+
+/// Shows what the watcher found as Mac notifications.
+@MainActor
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    /// Called when the user clicks one, with its kind and card.
+    var clicked: (CherryCore.Alert.Kind, String?) -> Void = { _, _ in }
+    /// Called when macOS refuses one.
+    var failed: (String) -> Void = { _ in }
+    private let center = UNUserNotificationCenter.current()
+
+    func start() {
+        center.delegate = self
+        Task { _ = try? await center.requestAuthorization(options: [.alert, .sound]) }
+    }
+
+    /// Nil when notifications are allowed.
+    func problem() async -> String? {
+        switch await center.notificationSettings().authorizationStatus {
+        case .denied: "macOS does not allow Cherry Flow to send notifications"
+        case .notDetermined: "macOS has not asked you yet"
+        default: nil
+        }
+    }
+
+    func show(_ alert: CherryCore.Alert) {
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        content.body = alert.body
+        content.sound = alert.sound ? .default : nil
+        content.userInfo = ["kind": alert.kind.rawValue, "card": alert.card ?? ""]
+        let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
+        Task {
+            do { try await center.add(request) } catch { failed("A notification could not be shown: \(error.localizedDescription)") }
+        }
+    }
+
+    func remove(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        let kind = notification.request.content.userInfo["kind"] as? String
+        DispatchQueue.main.async {
+            // Someone who is looking at Cherry Flow sees decisions and stuck tasks there.
+            let seen = NSApp.isActive && (kind == "decision" || kind == "stuck")
+            done(seen ? [.list] : [.banner, .list, .sound])
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let kind = (info["kind"] as? String).flatMap(CherryCore.Alert.Kind.init(rawValue:)) ?? .dispatcher, card = info["card"] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { self.clicked(kind, card?.isEmpty == false ? card : nil) }
+            done()
+        }
+    }
+}

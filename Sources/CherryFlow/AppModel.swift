@@ -1,6 +1,7 @@
 import AppKit
 import CherryCore
 import Observation
+import ServiceManagement
 
 enum Screen: String, CaseIterable, Identifiable {
     case overview = "Overview", decisions = "Decisions", board = "Board", backlog = "Backlog", discarded = "Discarded"
@@ -27,6 +28,8 @@ struct AnswerTrouble: Identifiable {
 /// The only thing it can change is Trello, by adding the user's answer as a comment (`post`).
 @MainActor @Observable
 final class AppModel {
+    static let shared = AppModel(sample: CommandLine.arguments.contains("--sample"))
+
     private(set) var snapshot = BoardSnapshot()
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
     private(set) var files = Source<DispatcherData>()
@@ -38,6 +41,8 @@ final class AppModel {
     private(set) var outbox = Outbox() { didSet { saveOutbox() } }
     private(set) var troubles: [AnswerTrouble] = []
     private var sent: [String: SentAnswer] = [:] // by card id
+    private(set) var warnings: [String] = [] // what the watcher says is wrong now
+    private(set) var notificationProblem: String?
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
@@ -51,7 +56,8 @@ final class AppModel {
     var folder: String {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
-            filesStamp = ""; access = nil; sent = [:]
+            filesStamp = ""; access = nil; sent = [:]; faults = []
+            watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
                 _ = outbox.undo(item.id)
                 giveBack(item, "This answer was not sent, because the dispatcher folder was changed.")
@@ -60,7 +66,9 @@ final class AppModel {
         }
     }
 
-    private let sample: Bool
+    let sample: Bool
+    /// Opens the main window. Only a view can do that, so the first one to appear puts it here.
+    @ObservationIgnored var openMain: () -> Void = {}
     // Bookkeeping. No screen shows these, so changing them must not redraw anything.
     @ObservationIgnored private var started = false
     @ObservationIgnored private var comments: [String: [TrelloComment]] = [:]
@@ -69,6 +77,15 @@ final class AppModel {
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
+    @ObservationIgnored private var trelloBegun = Date.distantPast
+    @ObservationIgnored private var watcher = Watcher()
+    @ObservationIgnored private var notifier: Notifier?
+    @ObservationIgnored private var faults: [DispatcherFault] = []
+    @ObservationIgnored private var awakeSince = Date()
+    @ObservationIgnored private var lastTick = Date()
+    @ObservationIgnored private var freeBytes: Int64?
+    @ObservationIgnored private var nextDisk = Date.distantPast
+    @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var nextT3 = Date.distantPast
     @ObservationIgnored private var t3Token: String?
     @ObservationIgnored private var filesStamp = ""
@@ -80,6 +97,7 @@ final class AppModel {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     private static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
     private let colorsFile = AppModel.support.appendingPathComponent("topic-colors.json")
+    private let watcherFile = AppModel.support.appendingPathComponent("notified.json")
     private let outboxFile = AppModel.support.appendingPathComponent("answers.json")
 
     init(sample: Bool) {
@@ -104,6 +122,7 @@ final class AppModel {
             for item in old.items { giveBack(item, afterQuitting(item)) }
         }
         saveOutbox()
+        startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameVisible() }
         }
@@ -119,11 +138,14 @@ final class AppModel {
 
     private func tick() async {
         now = Date()
+        if now.timeIntervalSince(lastTick) > 90 { awakeSince = now } // slept without telling us
         readFiles()
         followAnswers()
         if now >= nextTrello { await readTrello() }
         if now >= nextT3 { await readT3() }
         rebuild()
+        watch()
+        lastTick = Date()
     }
 
     /// Someone is looking again, so the slow schedule no longer fits. A back-off after 429 stays.
@@ -144,6 +166,7 @@ final class AppModel {
             var data = try readDispatcherState(folder)
             guard let e = try? Data(contentsOf: events) else { throw Problem(description: "The dispatcher folder could not be read") }
             data.events = loadEvents(e)
+            faults = loadFaults(e, since: now.addingTimeInterval(-3600))
             return data
         }
         let configNow = stamp.split(separator: "|").last.map(String.init)
@@ -167,6 +190,7 @@ final class AppModel {
     private func readTrello() async {
         var status = 0
         let from = folder, begun = Date()
+        trelloBegun = begun
         do {
             let found = try await trelloAccess(), reader = found.reader
             guard folder == from else { return } // changed while we waited: the next tick starts over
@@ -273,8 +297,68 @@ final class AppModel {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
             problem.map { p in good.map { "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))" } ?? "\(name): \(p)" }
         }
-        return [line("Dispatcher", files.problem, files.lastGood), line("Trello", trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [line("Dispatcher", files.problem, files.lastGood), line("Trello", trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
+
+    // MARK: Notifications
+
+    private func startWatching() {
+        // Without this macOS slows down an app without a window, and the checks come late.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching the dispatcher")
+        if let data = try? Data(contentsOf: watcherFile), let saved = try? JSONDecoder().decode(Watcher.self, from: data) { watcher = saved }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.awakeSince = Date() }
+        }
+        let n = Notifier()
+        n.clicked = { [weak self] kind, card in self?.show(kind, card) }
+        n.failed = { [weak self] in self?.notificationProblem = $0 }
+        n.start()
+        notifier = n
+        // Once. If the user switches it off later, it stays off.
+        if !UserDefaults.standard.bool(forKey: "loginItemSet") {
+            UserDefaults.standard.set(true, forKey: "loginItemSet")
+            try? SMAppService.mainApp.register()
+        }
+    }
+
+    private func watch() {
+        guard let notifier else { return }
+        let before = watcher, at = Date(), base = URL(fileURLWithPath: folder)
+        if at >= nextDisk {
+            nextDisk = at.addingTimeInterval(60)
+            freeBytes = (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+        }
+        let saved = try? FileManager.default.attributesOfItem(atPath: base.appendingPathComponent("state.json").path)[.modificationDate] as? Date
+        let found = watcher.look(Observation(
+            now: at, awakeSince: awakeSince, dispatcher: files.problem == nil ? files.value : nil, stateSaved: saved, faults: faults, freeBytes: freeBytes,
+            board: trello.value == nil ? nil : snapshot, t3Settled: t3.value != nil || t3.problem != nil, answered: Set(sent.keys).union(outbox.items.map(\.id))))
+        notifier.remove(found.remove)
+        for alert in found.show { notifier.show(alert) }
+        if let newest = watcher.newestWaiting, newest > trelloBegun { hurryTrello() } // its text is on the board by now
+        let wrong = [watcher.dispatcherProblem.map { "Dispatcher: \($0)" }, watcher.diskProblem.map { "Disk: \($0)" }].compactMap { $0 }
+        if wrong != warnings { warnings = wrong }
+        if watcher != before { try? JSONEncoder().encode(watcher).write(to: watcherFile, options: .atomic) }
+    }
+
+    private func show(_ kind: CherryCore.Alert.Kind, _ card: String?) {
+        project = nil
+        openTask = nil
+        switch kind {
+        case .decision: pickedDecision = card; screen = .decisions
+        case .stuck: topic = nil; openTask = card; screen = .board
+        case .dispatcher, .disk: screen = .overview
+        }
+        showWindow()
+    }
+
+    func showWindow() {
+        NSApp.setActivationPolicy(.regular) // after a start at login there is no Dock icon
+        openMain()
+        NSApp.activate()
+    }
+
+    func testNotification() { notifier?.show(CherryCore.Alert(id: "test", kind: .dispatcher, title: "Notifications work", body: "Cherry Flow will tell you when something needs you.")) }
+    func checkNotifications() async { if let notifier { notificationProblem = await notifier.problem() } }
 
     // MARK: Answering
 
