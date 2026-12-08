@@ -8,3 +8,7 @@ vault/
 docs/
 specs/
 .private-words
+
+# Secrets
+.env
+.env.*
