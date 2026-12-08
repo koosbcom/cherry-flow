@@ -112,6 +112,7 @@ private struct DecisionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if model.canAsk(decision) { HelperPanel(decision: decision) }
                 if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let review {
                     ReviewChooser(decision: decision, review: review) { text in picked = own + "review"; model.answer(text, typed: false, to: decision) }
@@ -174,7 +175,7 @@ private struct DecisionCard: View {
         }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Write your own answer", text: draft)
+                TextField("Write your own answer to the agents", text: draft)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 18).frame(height: 42)
                     .background(Color.black.opacity(0.42), in: .capsule)
@@ -190,6 +191,75 @@ private struct DecisionCard: View {
 
     private func notes(_ lines: [String]) -> some View {
         ForEach(lines, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+    }
+}
+
+/// Questions to a separate agent, to understand the decision first. Nothing here answers the dispatcher.
+private struct HelperPanel: View {
+    let decision: Decision
+    @Environment(AppModel.self) private var model
+    @State private var open = false
+
+    private let ready = ["Explain this in plain words", "What happens with each choice?", "What would you do, and why?"]
+    private var key: String { model.choiceKey(decision) }
+    private var talk: HelperTalk { model.talks[key] ?? HelperTalk() }
+    private var draft: Binding<String> { Binding(get: { model.talkDrafts[key] ?? "" }, set: { model.talkDrafts[key] = $0 }) }
+
+    var body: some View {
+        Group {
+            if open || !talk.turns.isEmpty || talk.problem != nil { chat } else {
+                Button("Ask about this") { open = true }.buttonStyle(.glass).controlSize(.large)
+            }
+        }
+        .task { await model.openTalk(decision) }
+    }
+
+    private var chat: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Ask about this").font(.system(size: 14, weight: .semibold))
+                Text("A separate helper reads the card and the code. Nothing you write here is posted or reaches the builder.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(talk.turns.enumerated()), id: \.offset) { _, t in turn(t) }
+            if talk.working {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("The helper is looking into it. This can take a minute or two.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+            }
+            if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass) } } }
+            field
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 18))
+    }
+
+    private func turn(_ t: HelperTalk.Turn) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t.question).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if let answer = t.answer { Text(styled(answer)).font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+        }
+    }
+
+    /// Bold and code, with the line breaks kept.
+    private func styled(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+
+    private var field: some View {
+        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        func ask() { if !text.isEmpty, !talk.working { model.askHelper(text, about: decision) } }
+        return HStack(spacing: 8) {
+            TextField(talk.turns.isEmpty ? "Or ask your own question" : "Ask something else", text: draft)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 18).frame(height: 38)
+                .background(Color.black.opacity(0.42), in: .capsule)
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
+                .onSubmit(ask)
+            Button("Ask", action: ask).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || talk.working)
+        }
     }
 }
 

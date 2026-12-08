@@ -26,7 +26,7 @@ public func dependencies(_ desc: String) -> [String] {
 }
 
 /// The card's `Repo:` line, which decides whether the dispatcher takes it.
-func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
+public func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
 
 /// Agents write Markdown. `[cart.md:18](/long/path)` becomes `cart.md:18`, and bold and code marks go.
 func plain(_ text: String) -> String {

@@ -125,33 +125,10 @@ public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: St
     return FailedReview(findings: findings, failures: max(1, failures.count), again: again, problem: problem)
 }
 
-public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequest {
-    var plain = CharacterSet.alphanumerics
-    plain.insert(charactersIn: "-_.~")
-    var r = t3ShellRequest(base: base, token: token)
-    r.url = URL(string: "\(base.absoluteString)/api/orchestration/threads/\(thread.addingPercentEncoding(withAllowedCharacters: plain) ?? "")")
-    return r
-}
-
 /// The findings of a finished review, or nil if the thread does not end with exactly one failed verdict.
-/// Reads messages and verdicts the way `t3ctl` and the dispatcher do.
+/// Reads verdicts the way the dispatcher does.
 public func decodeFailedVerdict(_ data: Data) -> String? {
-    struct Snapshot: Decodable {
-        struct P: Decodable { var turnItems: [Item] }
-        struct Item: Decodable { var role, kind, type, text: String? ; enum CodingKeys: CodingKey { case role, kind, type, text }
-            init(from decoder: Decoder) throws { // other items may use these names for something else
-                let c = try decoder.container(keyedBy: CodingKeys.self)
-                role = try? c.decode(String.self, forKey: .role); kind = try? c.decode(String.self, forKey: .kind); type = try? c.decode(String.self, forKey: .type); text = try? c.decode(String.self, forKey: .text)
-            }
-        }
-        var projection: P
-    }
-    guard let items = try? JSONDecoder().decode(Snapshot.self, from: data).projection.turnItems else { return nil }
-    let messages = items.compactMap { i -> (user: Bool, text: String)? in
-        guard let who = (i.role ?? i.kind ?? i.type)?.lowercased(), let text = i.text, !text.allSatisfy(\.isWhitespace), who.contains(/user|assistant|message/) else { return nil }
-        return (who.contains("user"), text)
-    }
-    guard let last = messages.last, !last.user else { return nil }
+    guard let last = T3Snapshot(data)?.messages.last, !last.user else { return nil }
     let verdicts = last.text.matches(of: /(?m)^\s*\**VERDICT:\**\s*(PASS|FAIL)\b/.ignoresCase())
     guard verdicts.count == 1, verdicts[0].output.1.uppercased() == "FAIL" else { return nil }
     return last.text[verdicts[0].range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)

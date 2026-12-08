@@ -53,6 +53,8 @@ final class AppModel {
     var pickedGroup: String? // shown instead of a decision: a group's reply, or `AppModel.noChecks`
     static let noChecks = "\u{0}no checks"
     var forward = true // which side the next decision comes from
+    private(set) var talks: [String: HelperTalk] = [:] // questions to the helper, by card and question, see `choiceKey`
+    var talkDrafts: [String: String] = [:]
     var drafts: [String: String] = [:] // typed answers by card id
     private(set) var reviews: [String: FailedReview] = [:] // by card id
     var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`
@@ -82,6 +84,9 @@ final class AppModel {
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
+    @ObservationIgnored private var helper: HelperSetup?
+    @ObservationIgnored private var helperThreads = HelperThreads()
+    @ObservationIgnored private var following: Set<String> = [] // conversations being read again and again
     @ObservationIgnored private var verdicts: [String: String] = [:] // complete reviews by T3 thread
     @ObservationIgnored private var verdictsTried: [String: Date] = [:]
     @ObservationIgnored private var trelloBegun = Date.distantPast
@@ -104,6 +109,7 @@ final class AppModel {
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
     private static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
     private let colorsFile = AppModel.support.appendingPathComponent("topic-colors.json")
+    private let helperFile = AppModel.support.appendingPathComponent("conversations.json")
     private let watcherFile = AppModel.support.appendingPathComponent("notified.json")
     private let outboxFile = AppModel.support.appendingPathComponent("answers.json")
 
@@ -129,6 +135,7 @@ final class AppModel {
             for item in old.items { giveBack(item, afterQuitting(item)) }
         }
         saveOutbox()
+        if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameVisible() }
@@ -152,6 +159,7 @@ final class AppModel {
         if now >= nextT3 { await readT3() }
         rebuild()
         if await readReviews() { rebuild() }
+        endTalks()
         watch()
         lastTick = Date()
     }
@@ -181,6 +189,7 @@ final class AppModel {
         if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
+        helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
         filesStamp = stamp
     }
 
@@ -330,6 +339,96 @@ final class AppModel {
         }
         return warnings + [line("Dispatcher", files.problem, files.lastGood), line("Trello", trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
+
+    // MARK: Asking the helper
+
+    private func repo(of decision: Decision) -> String? {
+        guard let card = decision.card else { return nil }
+        return card.repo ?? trelloCard(card.id).flatMap { repoLine($0.desc) }
+    }
+    private func trelloCard(_ id: String) -> TrelloCard? { trello.value?.lazy.flatMap(\.cards).first { $0.id == id } }
+
+    func canAsk(_ decision: Decision) -> Bool { decision.ask != nil && (sample || repo(of: decision).map { helper?.repos[$0] != nil } == true) }
+
+    /// Starts or continues the conversation about this decision. It never touches the card or the builder.
+    func askHelper(_ question: String, about decision: Decision) {
+        let key = choiceKey(decision), before = talks[key] ?? HelperTalk()
+        guard canAsk(decision), !before.working else { return }
+        talkDrafts[key] = nil
+        talks[key] = HelperTalk(turns: before.turns + [.init(question: question)], working: true)
+        Task {
+            if sample {
+                try? await Task.sleep(for: .seconds(1.5))
+                talks[key] = HelperTalk(turns: before.turns + [.init(question: question, answer: "This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here.")])
+                return
+            }
+            do {
+                guard let helper, let card = decision.card, let ask = decision.ask, let repo = repo(of: decision) else { throw Problem(description: "The dispatcher folder could not be read") }
+                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+                if let thread = helperThreads.thread(decision) {
+                    _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
+                } else {
+                    let context = HelperContext(title: card.title, link: card.shortLink, desc: trelloCard(card.id)?.desc ?? "", ask: ask.text, repo: repo, folder: helper.repos[repo]?.folder, pr: card.pr,
+                                                comments: comments[card.id] ?? [], review: files.value?.cards[card.id]?.verifier.flatMap { verdicts[$0] })
+                    let said = try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0) ?? [] }
+                    guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+                    helperThreads.set(decision, thread: thread)
+                    saveTalks()
+                }
+                await followTalk(decision, atLeast: before.turns.count + 1)
+            } catch {
+                // It may have started after all. Asking again is the user's choice.
+                talks[key] = HelperTalk(turns: before.turns, problem: "The question could not be sent: \(error)")
+                talkDrafts[key] = question
+            }
+        }
+    }
+
+    /// For a conversation from before a restart.
+    func openTalk(_ decision: Decision) async {
+        if !sample, talks[choiceKey(decision)] == nil, helperThreads.thread(decision) != nil { await followTalk(decision, atLeast: 1) }
+    }
+
+    /// Reads the thread every few seconds until the helper is done.
+    private func followTalk(_ decision: Decision, atLeast turns: Int) async {
+        let key = choiceKey(decision)
+        guard let thread = helperThreads.thread(decision), following.insert(thread).inserted else { return }
+        defer { following.remove(thread) }
+        var misses = 0
+        let begun = Date()
+        while helperThreads.thread(decision) == thread {
+            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            var problem = t3Token == nil ? "Connect T3 in Settings to see the answer" : "T3 is not running"
+            if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
+                let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
+                if let p = t3Problem(status: r.status) { problem = p }
+                else if let talk = await Task.detached(operation: { decodeTalk(data) }).value {
+                    // A question that was just sent may not be in the thread yet.
+                    let early = !talk.working && talk.turns.last?.answer == nil && Date().timeIntervalSince(begun) < 30 // the run may not be listed yet
+                    if talk.turns.count < turns { misses += 1; problem = "The question is not in the thread yet" }
+                    else if !early { misses = 0; talks[key] = talk; if !talk.working { return } }
+                    if misses < 10 { try? await Task.sleep(for: .seconds(3)); continue }
+                } else { problem = "This T3 version is not supported yet" }
+            }
+            misses += 1
+            if misses >= 10 { talks[key] = HelperTalk(turns: talks[key]?.turns ?? [], problem: "The answer could not be read. \(problem).") ; return }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Once a decision is gone, its thread is marked as done in T3.
+    private func endTalks() {
+        guard !sample, trello.value != nil, trello.problem == nil else { return }
+        let ended = helperThreads.ended(snapshot.decisions)
+        guard !ended.isEmpty else { return }
+        saveTalks()
+        let open = Set(snapshot.decisions.map(choiceKey))
+        talks = talks.filter { open.contains($0.key) }
+        guard let helper, let node = Node.find(dispatcher: folder) else { return }
+        Task { for thread in ended { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) } }
+    }
+
+    private func saveTalks() { try? JSONEncoder().encode(helperThreads).write(to: helperFile, options: .atomic) }
 
     // MARK: Notifications
 

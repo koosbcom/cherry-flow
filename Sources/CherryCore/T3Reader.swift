@@ -56,3 +56,36 @@ public func t3Problem(status: Int?) -> String? {
     case .some(let code): "T3 answered with error \(code)"
     }
 }
+
+public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequest {
+    var plain = CharacterSet.alphanumerics
+    plain.insert(charactersIn: "-_.~")
+    var r = t3ShellRequest(base: base, token: token)
+    r.url = URL(string: "\(base.absoluteString)/api/orchestration/threads/\(thread.addingPercentEncoding(withAllowedCharacters: plain) ?? "")")
+    return r
+}
+
+/// One thread: who said what, and how its runs ended. Finds messages the way `t3ctl` does.
+struct T3Snapshot {
+    var messages: [(user: Bool, text: String)]
+    var runs: [String]
+
+    init?(_ data: Data) {
+        struct File: Decodable { struct P: Decodable { var turnItems: [Item]; var runs: [Run]? }; var projection: P }
+        struct Run: Decodable { var status: String? }
+        struct Item: Decodable {
+            var role, kind, type, text: String?
+            enum CodingKeys: CodingKey { case role, kind, type, text }
+            init(from decoder: Decoder) throws { // other items may use these names for something else
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                role = try? c.decode(String.self, forKey: .role); kind = try? c.decode(String.self, forKey: .kind); type = try? c.decode(String.self, forKey: .type); text = try? c.decode(String.self, forKey: .text)
+            }
+        }
+        guard let p = try? JSONDecoder().decode(File.self, from: data).projection else { return nil }
+        runs = (p.runs ?? []).map { $0.status ?? "" }
+        messages = p.turnItems.compactMap { i in
+            guard let who = (i.role ?? i.kind ?? i.type)?.lowercased(), let text = i.text, !text.allSatisfy(\.isWhitespace), who.contains(/user|assistant|message/) else { return nil }
+            return (who.contains("user"), text)
+        }
+    }
+}
