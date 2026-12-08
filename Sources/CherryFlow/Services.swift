@@ -42,12 +42,19 @@ enum Web {
     private static let session = URLSession(configuration: .ephemeral)
 
     /// Status is nil when nothing answered.
-    static func get(_ request: URLRequest) async -> (status: Int?, data: Data) {
+    static func load(_ request: URLRequest) async -> (status: Int?, data: Data) {
         var request = request
         request.timeoutInterval = 20
         guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }
         return ((response as? HTTPURLResponse)?.statusCode, data)
     }
+}
+
+/// The part of the dispatcher's files that says what it is waiting for.
+func readDispatcherState(_ folder: String) throws -> DispatcherData {
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")) else { throw Problem(description: "The dispatcher folder could not be read") }
+    guard let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { throw Problem(description: "state.json could not be understood") }
+    return DispatcherData(cards: cards, readiness: readiness)
 }
 
 /// T3 Code on this Mac, read-only.

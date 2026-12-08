@@ -19,7 +19,9 @@ struct RootView: View {
         }
         .foregroundStyle(.white)
         .background { Backdrop(screen: model.screen) }
-        .overlay(alignment: .bottom) { notice }
+        .overlay(alignment: .bottom) {
+            VStack(spacing: 10) { AnswersOnTheirWay().frame(maxWidth: 620); notice }.padding(.bottom, 22)
+        }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.notice)
     }
@@ -42,7 +44,6 @@ struct RootView: View {
         if let text = model.notice {
             Text(text).padding(.horizontal, 22).padding(.vertical, 13)
                 .glassEffect(.regular, in: .capsule)
-                .padding(.bottom, 22)
                 .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -82,7 +83,7 @@ private struct Sidebar: View {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                Text("Read-only preview").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Answers are posted on Trello as you").font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 10)
         }

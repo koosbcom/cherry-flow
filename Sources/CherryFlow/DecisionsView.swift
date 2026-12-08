@@ -4,7 +4,6 @@ import SwiftUI
 struct DecisionsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var forward = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -33,6 +32,7 @@ struct DecisionsView: View {
 
     private var slide: AnyTransition {
         if still { return AnyTransition.opacity }
+        let forward = model.forward
         let enter = AnyTransition.offset(x: forward ? 56 : -56, y: 0).combined(with: .opacity)
         let leave = AnyTransition.offset(x: forward ? -72 : 72, y: 0).combined(with: .opacity)
         return AnyTransition.asymmetric(insertion: enter, removal: leave)
@@ -44,7 +44,7 @@ struct DecisionsView: View {
                 ForEach(Array(model.decisions.enumerated()), id: \.element.card?.id) { i, d in
                     let on = d.card?.id == current.card?.id
                     Button {
-                        forward = i > (model.decisions.firstIndex { $0.card?.id == current.card?.id } ?? 0)
+                        model.forward = i > (model.decisions.firstIndex { $0.card?.id == current.card?.id } ?? 0)
                         model.pickedDecision = d.card?.id
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
@@ -72,24 +72,36 @@ struct DecisionsView: View {
 private struct DecisionCard: View {
     let decision: Decision
     @Environment(AppModel.self) private var model
-    @State private var answer = ""
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var picked: String?
+
+    private var id: String { decision.card?.id ?? "" }
+    private var onItsWay: Bool { model.answered(id) }
+    private var window: AnswerWindow? { if case .yes(let w) = decision.answer { w } else { nil } }
+    private var draft: Binding<String> { Binding(get: { model.drafts[id] ?? "" }, set: { model.drafts[id] = $0 }) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                if let r = decision.recommended {
-                    Button { model.choose(r, for: decision) } label: { OptionLabel(option: r, heading: "Recommended", big: true) }
-                        .buttonStyle(CherryButton())
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(decision.recommended == nil ? "No recommendation was given" : "Or choose another way").font(.system(size: 14, weight: .semibold))
-                    ForEach(Array(decision.alternatives.enumerated()), id: \.offset) { _, o in
-                        Button { model.choose(o, for: decision) } label: { OptionLabel(option: o, heading: nil, big: false) }
-                            .buttonStyle(SoftButton(radius: 16, base: 0.1))
+                if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if let r = recommended {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { pick(r) } label: { OptionLabel(option: r, heading: "Recommended", big: true) }
+                            .buttonStyle(CherryButton())
+                            .modifier(Choice(decided: onItsWay, chosen: picked == r.label, still: still))
+                        if let window, case .copyAndOpen(let text) = r.action { notes(answerNotes(text, window, kind: decision.kind)) }
                     }
                 }
-                if decision.kind != .merge { ownAnswer }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(recommended != nil ? "Or choose another way" : window == nil ? "What you can do" : "No recommendation was given").font(.system(size: 14, weight: .semibold))
+                    ForEach(Array(decision.alternatives.filter(decision.offers).enumerated()), id: \.offset) { _, o in
+                        Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false) }
+                            .buttonStyle(SoftButton(radius: 16, base: 0.1))
+                            .modifier(Choice(decided: onItsWay, chosen: picked == o.label, still: still))
+                    }
+                }
+                if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
             }
             .padding(.horizontal, 34).padding(.vertical, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -116,20 +128,116 @@ private struct DecisionCard: View {
         }
     }
 
-    private var ownAnswer: some View {
-        HStack(spacing: 8) {
-            TextField("Write your own answer", text: $answer)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 18).frame(height: 42)
-                .background(Color.black.opacity(0.42), in: .capsule)
-                .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
-                .onSubmit(send)
-            Button("Copy and open card", action: send).buttonStyle(.glass).controlSize(.large).disabled(trimmed.isEmpty)
+    private let own = "\u{0}own"
+    private var recommended: DecisionOption? { decision.recommended.flatMap { decision.offers($0) ? $0 : nil } }
+    private func pick(_ option: DecisionOption) { picked = option.label; model.choose(option, for: decision) }
+
+    private func ownAnswer(_ window: AnswerWindow) -> some View {
+        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let problem = text.isEmpty ? nil : answerProblem(text, window)
+        func send() {
+            guard !text.isEmpty, problem == nil else { return }
+            picked = own
+            model.answer(text, typed: true, to: decision)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("Write your own answer", text: draft)
+                    .textFieldStyle(.plain)
+                    .padding(.horizontal, 18).frame(height: 42)
+                    .background(Color.black.opacity(0.42), in: .capsule)
+                    .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
+                    .onSubmit(send)
+                Button("Send", action: send).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || problem != nil)
+            }
+            if !text.isEmpty {
+                if let problem { notes([problem]) } else { notes([answerReach(window)].compactMap { $0 } + answerNotes(text, window, kind: decision.kind)) }
+            }
         }
     }
 
-    private var trimmed: String { answer.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func send() { if !trimmed.isEmpty, let c = decision.card { model.copyAndOpen(trimmed, card: c) } }
+    private func notes(_ lines: [String]) -> some View {
+        ForEach(lines, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+    }
+}
+
+/// Once something was chosen, it lights up and the rest dim.
+private struct Choice: ViewModifier {
+    let decided: Bool, chosen: Bool, still: Bool
+    func body(content: Content) -> some View {
+        content
+            .brightness(decided && chosen ? 0.12 : 0)
+            .opacity(decided && !chosen ? 0.35 : 1)
+            .disabled(decided)
+            .animation(still ? nil : .easeOut(duration: 0.2), value: decided)
+    }
+}
+
+/// Answers that can still be undone, and what went wrong with earlier ones. In the window and in the menu bar panel.
+struct AnswersOnTheirWay: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        if !model.troubles.isEmpty || !model.outbox.items.isEmpty {
+            VStack(spacing: 10) {
+                ForEach(model.troubles) { trouble($0) }
+                ForEach(model.outbox.items) { item($0) }
+            }
+            .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private func item(_ a: PendingAnswer) -> some View {
+        HStack(spacing: 12) {
+            if a.sending { ProgressView().controlSize(.small).frame(width: 22, height: 22) } else { Countdown(until: a.sendAt, still: still).accessibilityHidden(true) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.sending ? "Sending your answer" : "Answer: \(a.text)").fontWeight(.medium).lineLimit(1)
+                Text(a.title).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if !a.sending { Button("Undo") { model.undo(a.id) }.buttonStyle(.glass).controlSize(.large).accessibilityLabel("Undo the answer to \(a.title)") }
+        }
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 9)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 22))
+        .pane(22)
+    }
+
+    private func trouble(_ t: AnswerTrouble) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(t.title).fontWeight(.semibold).lineLimit(1)
+            Text(t.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                if let card = model.task(t.card) { Button("Open the card") { model.open(card.url) }.buttonStyle(.glass) }
+                Button("Dismiss") { model.dismiss(t) }.buttonStyle(.glass)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 22))
+        .pane(22)
+    }
+}
+
+/// A ring that drains, or the seconds left when motion is reduced.
+private struct Countdown: View {
+    let until: Date, still: Bool
+
+    var body: some View {
+        if still {
+            TimelineView(.periodic(from: .now, by: 0.5)) { t in Text("\(Int(left(t.date).rounded(.up)))").monospacedDigit().frame(width: 22, height: 22) }
+        } else {
+            TimelineView(.animation) { t in
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.2), lineWidth: 3)
+                    Circle().trim(from: 0, to: left(t.date) / Outbox.delay).stroke(Color.live, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .frame(width: 20, height: 20)
+            }
+        }
+    }
+
+    private func left(_ now: Date) -> Double { min(Outbox.delay, max(0, until.timeIntervalSince(now))) }
 }
 
 private struct OptionLabel: View {

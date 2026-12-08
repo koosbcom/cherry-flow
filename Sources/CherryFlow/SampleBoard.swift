@@ -13,21 +13,22 @@ enum SampleBoard {
         let plan: [(String, Int, Phase?)] = [("Backlog", 30, nil), ("To Do", 60, nil), ("Ready", 40, nil), ("Building", 5, .building), ("Verifying", 3, .verifying), ("Needs Sergio", 6, .asking), ("Done", 54, .done), ("Discarded", 2, nil)]
         var lists: [TrelloList] = [], states: [String: CardState] = [:], events: [PhaseEvent] = [], threads: [T3Thread] = [], comments: [String: [TrelloComment]] = [:], n = 0
         func ago(_ minutes: Int) -> Date { now.addingTimeInterval(-Double(minutes) * 60) }
-        for (name, count, phase) in plan {
+        for (name, count, planned) in plan {
             var cards: [TrelloCard] = []
             for i in 0..<count {
                 n += 1
                 let link = String(format: "SMPL%04d", n), id = "sample-\(n)", (project, topic) = topics[n % topics.count]
                 cards.append(TrelloCard(id: id, shortLink: link, name: "[\(project)] \(titles[n % titles.count])", desc: "Topic: \(topic)", lastActivity: ago(i * 90 + 10)))
-                guard let phase else { continue }
+                guard let planned else { continue }
+                let ask = asks[i % asks.count], phase = planned == .asking && ask.hasPrefix("approve") ? Phase.approval : planned
                 let pr = URL(string: "https://github.com/acme/\(project.lowercased())/pull/\(n)")
-                states[id] = CardState(shortLink: link, repo: "acme/\(project.lowercased())", phase: phase, phaseAt: ago(i * 7 + 4), doneAt: phase == .done ? ago(i * 90 + 10) : nil, builder: id, verifier: id, pr: pr)
+                states[id] = CardState(shortLink: link, repo: "acme/\(project.lowercased())", phase: phase, phaseAt: ago(i * 7 + 4), askAt: name == "Needs Sergio" ? ago(i * 47 + 19) : nil, doneAt: phase == .done ? ago(i * 90 + 10) : nil, builder: id, verifier: id, pr: pr)
                 threads.append(T3Thread(id: id, updatedAt: ago(phase == .building && i == 4 ? 44 : 1), active: true))
                 if phase == .done {
                     let end = i * 90 + 10
                     events += [PhaseEvent(at: ago(end + 150 + i * 3), card: link, to: .building), PhaseEvent(at: ago(end + 100), card: link, to: .approval), PhaseEvent(at: ago(end), card: link, to: .done)]
                 }
-                if phase == .asking { comments[id] = [TrelloComment(at: ago(i * 47 + 20), text: "Dispatcher | Sergio ask: \(asks[i % asks.count])")] }
+                if name == "Needs Sergio" { comments[id] = [TrelloComment(at: ago(i * 47 + 20), text: "Dispatcher | Sergio ask: \(ask)")] }
             }
             lists.append(TrelloList(name: name, cards: cards))
         }

@@ -7,7 +7,24 @@ enum Screen: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// Reads the three sources on a schedule and turns them into one snapshot. It has no way to change any of them.
+/// An answer that is on the card and that the dispatcher has not acted on yet, as far as we know.
+private struct SentAnswer {
+    var window: AnswerWindow
+    var title: String
+    var at: Date
+    var pickedAt: Date?
+}
+
+/// Something about an answer the user has to know. It stays until dismissed.
+struct AnswerTrouble: Identifiable {
+    let id = UUID()
+    var title: String
+    var message: String
+    var card: String // Trello id
+}
+
+/// Reads the three sources on a schedule and turns them into one snapshot.
+/// The only thing it can change is Trello, by adding the user's answer as a comment (`post`).
 @MainActor @Observable
 final class AppModel {
     private(set) var snapshot = BoardSnapshot()
@@ -18,15 +35,29 @@ final class AppModel {
     private(set) var now = Date()
     private(set) var loaded = false
     private(set) var notice: String?
+    private(set) var outbox = Outbox() { didSet { saveOutbox() } }
+    private(set) var troubles: [AnswerTrouble] = []
+    private var sent: [String: SentAnswer] = [:] // by card id
+    private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
     var project: String?
     var topic: String?
     var openTask: String?
     var pickedDecision: String?
+    var forward = true // which side the next decision comes from
+    var drafts: [String: String] = [:] // typed answers by card id
 
     var folder: String {
-        didSet { UserDefaults.standard.set(folder, forKey: "dispatcherFolder"); filesStamp = ""; trelloReader = nil; if !schedule.backingOff { nextTrello = .distantPast } }
+        didSet {
+            UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
+            filesStamp = ""; access = nil; sent = [:]
+            for item in outbox.items where !item.sending {
+                _ = outbox.undo(item.id)
+                giveBack(item, "This answer was not sent, because the dispatcher folder was changed.")
+            }
+            hurryTrello()
+        }
     }
 
     private let sample: Bool
@@ -34,7 +65,7 @@ final class AppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var comments: [String: [TrelloComment]] = [:]
     @ObservationIgnored private var commentsSeen: [String: Date] = [:]
-    @ObservationIgnored private var trelloReader: TrelloReader?
+    @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
@@ -47,7 +78,9 @@ final class AppModel {
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
-    private let colorsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow/topic-colors.json")
+    private static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
+    private let colorsFile = AppModel.support.appendingPathComponent("topic-colors.json")
+    private let outboxFile = AppModel.support.appendingPathComponent("answers.json")
 
     init(sample: Bool) {
         self.sample = sample
@@ -66,6 +99,11 @@ final class AppModel {
             rebuild()
             return
         }
+        // Answers that were on their way when the app quit. They are announced, never sent late.
+        if let data = try? Data(contentsOf: outboxFile), let old = try? JSONDecoder().decode(Outbox.self, from: data) {
+            for item in old.items { giveBack(item, afterQuitting(item)) }
+        }
+        saveOutbox()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameVisible() }
         }
@@ -82,6 +120,7 @@ final class AppModel {
     private func tick() async {
         now = Date()
         readFiles()
+        followAnswers()
         if now >= nextTrello { await readTrello() }
         if now >= nextT3 { await readT3() }
         rebuild()
@@ -102,42 +141,44 @@ final class AppModel {
         }.joined(separator: "|")
         if stamp == filesStamp, files.problem == nil { files.lastGood = now; return }
         files = refreshed(files, at: now) {
-            guard let s = try? Data(contentsOf: state), let e = try? Data(contentsOf: events) else { throw Problem(description: "The dispatcher folder could not be read") }
-            guard let cards = try? loadState(s) else { throw Problem(description: "state.json could not be understood") }
-            return DispatcherData(cards: cards, events: loadEvents(e))
+            var data = try readDispatcherState(folder)
+            guard let e = try? Data(contentsOf: events) else { throw Problem(description: "The dispatcher folder could not be read") }
+            data.events = loadEvents(e)
+            return data
         }
         let configNow = stamp.split(separator: "|").last.map(String.init)
-        if configNow != configStamp { configStamp = configNow; trelloReader = nil } // the board or the Keychain item may have changed
+        if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         filesStamp = stamp
     }
 
-    private func makeTrelloReader() async throws -> TrelloReader {
+    private func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
+        if let access { return access }
         struct Config: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
             throw Problem(description: "config.json could not be read")
         }
         let key = try await Keychain.read(service: c.keychain.service, account: "trello-key")
         let token = try await Keychain.read(service: c.keychain.service, account: "trello-token")
-        return TrelloReader(boardID: c.boardId, key: key, token: token)
+        return (TrelloReader(boardID: c.boardId, key: key, token: token), TrelloWriter(key: key, token: token))
     }
 
     private func readTrello() async {
         var status = 0
-        let from = folder
+        let from = folder, begun = Date()
         do {
-            let reader: TrelloReader
-            if let known = trelloReader { reader = known } else { reader = try await makeTrelloReader() }
+            let found = try await trelloAccess(), reader = found.reader
             guard folder == from else { return } // changed while we waited: the next tick starts over
-            trelloReader = reader
-            let board = await Web.get(reader.board())
+            access = found
+            let board = await Web.load(reader.board())
             guard folder == from else { return }
             status = board.status ?? 0
-            if status == 401 { trelloReader = nil } // read the key and token again next time
+            if status == 401 { access = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { "Trello answered with error \($0)" } ?? "Trello did not answer") }
             let lists = try decodeLists(board.data)
             trello = Source(value: lists, lastGood: now)
+            sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from else { return }
             if !unread.isEmpty { trello.problem = unread.count == 1 ? "1 question could not be read" : "\(unread.count) questions could not be read" }
@@ -155,7 +196,7 @@ final class AppModel {
         unread = Set(waiting.map(\.id))
         var worst = 200
         for card in waiting {
-            let r = await Web.get(reader.comments(card: card.id))
+            let r = await Web.load(reader.comments(card: card.id))
             if r.status == 429 { return 429 }
             if r.status == 200, let found = try? decodeComments(r.data) {
                 comments[card.id] = found; commentsSeen[card.id] = card.lastActivity; unread.remove(card.id)
@@ -170,7 +211,7 @@ final class AppModel {
         if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
         guard let token = t3Token else { t3.problem = "Connect T3 in Settings to see stuck tasks"; return }
         guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
-        let r = await Web.get(t3ShellRequest(base: base, token: token))
+        let r = await Web.load(t3ShellRequest(base: base, token: token))
         // Old activity would make every running task look stuck, so a failed read clears it.
         if r.status == 401 || r.status == 403 { t3Token = nil } // it may have been replaced in the Keychain
         if let problem = t3Problem(status: r.status) { t3 = Source(lastGood: t3.lastGood, problem: problem); return }
@@ -219,7 +260,11 @@ final class AppModel {
 
     func topicColor(_ project: String, _ topic: String) -> Int { colorIndex[project + "\n" + topic] ?? 0 }
     var cycle: CycleTime? { cycles[project ?? ""] }
-    var decisions: [Decision] { snapshot.decisions(project: project) }
+    /// What still needs an answer, in every project.
+    var allDecisions: [Decision] { snapshot.decisions.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) } }
+    var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
+    /// An answer for this card is on its way, or with the dispatcher.
+    func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
     func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }
 
@@ -231,23 +276,121 @@ final class AppModel {
         return [line("Dispatcher", files.problem, files.lastGood), line("Trello", trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
 
-    // MARK: Actions. They copy text and open pages, nothing else.
+    // MARK: Answering
 
     func choose(_ option: DecisionOption, for decision: Decision) {
         guard let card = decision.card else { return }
         switch option.action {
-        case .copyAndOpen(let text): copyAndOpen(text, card: card)
+        case .copyAndOpen(let text): answer(text, typed: false, to: decision)
         case .openPR(let url): open(url)
         case .openCard: open(card.url)
         }
     }
 
-    func copyAndOpen(_ text: String, card: TaskItem) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        open(card.url)
-        say("Answer copied. Paste it as a comment on the card.")
+    /// Starts the 5 seconds. Nothing leaves this Mac before they are over.
+    func answer(_ text: String, typed: Bool, to decision: Decision) {
+        guard let card = decision.card, let ask = decision.ask, case .yes(let window) = decision.answer, !answered(card.id) else { return }
+        if let problem = answerProblem(text, window) { say(problem); return }
+        guard outbox.add(card: card.id, title: card.title, text: text, typed: typed, ask: ask, now: Date()) else { return }
+        if typed { drafts[card.id] = nil }
+        settling.insert(card.id)
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            settle(card.id)
+            while let item = outbox.items.first(where: { $0.id == card.id }), !item.sending {
+                let left = item.sendAt.timeIntervalSinceNow
+                if left > 0 { try? await Task.sleep(for: .seconds(left)); continue }
+                if let due = outbox.begin(card.id, now: Date()) { await post(due) }
+            }
+        }
     }
+
+    /// Brings in the next decision, unless the user already moved on.
+    private func settle(_ id: String) {
+        guard settling.contains(id) else { return }
+        let before = decisions, current = currentDecision?.card?.id
+        settling.remove(id)
+        forward = true
+        if current == id, let i = before.firstIndex(where: { $0.card?.id == id }) { pickedDecision = i + 1 < before.count ? before[i + 1].card?.id : nil }
+    }
+
+    func undo(_ id: String) {
+        guard let item = outbox.undo(id) else { return }
+        settling.remove(id)
+        if item.typed { drafts[id] = item.text }
+        forward = false
+        pickedDecision = id
+    }
+
+    func dismiss(_ trouble: AnswerTrouble) { troubles.removeAll { $0.id == trouble.id } }
+
+    /// The one place that writes to Trello.
+    private func post(_ item: PendingAnswer) async {
+        if sample { // it has no Trello access, so there is nothing to send with
+            sent[item.id] = SentAnswer(window: AnswerWindow(askAt: now), title: item.title, at: now)
+            outbox.finish(item.id)
+            say("Sample board: nothing was sent")
+            return
+        }
+        let from = folder
+        let result = await send(item, from: from)
+        switch result {
+        case .sent(let window):
+            if folder == from {
+                sent[item.id] = SentAnswer(window: window, title: item.title, at: Date())
+                comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
+            }
+            say("Answer sent. The dispatcher reads it within a minute.")
+        case .notSent(let why): giveBack(item, "This answer was not sent. \(why)")
+        case .unsure(let why): giveBack(item, why)
+        }
+        outbox.finish(item.id)
+        if case .sent = result { return }
+        commentsSeen[item.id] = nil // read the question again
+        hurryTrello()
+    }
+
+    private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {
+        do {
+            let t = try await trelloAccess()
+            guard self.folder == folder else { return .notSent("The dispatcher folder was changed.") }
+            return await AnswerSender(reader: t.reader, writer: t.writer, dispatcher: { try? readDispatcherState(folder) }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
+        } catch { return .notSent("\(error).") }
+    }
+
+    /// Tells the user, and puts a typed text back in its box.
+    private func giveBack(_ item: PendingAnswer, _ message: String) {
+        if item.typed { drafts[item.id] = item.text }
+        troubles.append(AnswerTrouble(title: item.title, message: message, card: item.id))
+    }
+
+    /// Runs right after the dispatcher's files were read.
+    private func followAnswers() {
+        guard files.problem == nil, let data = files.value else { return }
+        for (id, s) in sent where s.pickedAt == nil {
+            var message: String?
+            switch outcome(card: id, sent: s.window, dispatcher: data) {
+            case .waiting: if now.timeIntervalSince(s.at) > 180 { message = "Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running." }
+            case .pickedUp: sent[id]?.pickedAt = Date(); hurryTrello(); say("The dispatcher got your answer.")
+            case .lost: message = "The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again."
+            case .stopped: message = "The dispatcher stopped this task before reading your answer."
+            }
+            if let message {
+                sent[id] = nil
+                troubles.append(AnswerTrouble(title: s.title, message: message, card: id))
+            }
+        }
+    }
+
+    private func hurryTrello() { if !schedule.backingOff { nextTrello = .distantPast } }
+
+    private func saveOutbox() {
+        guard !sample else { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(outbox).write(to: outboxFile, options: .atomic)
+    }
+
+    // MARK: Opening pages
 
     func open(_ url: URL) { if !sample { NSWorkspace.shared.open(url) } else { say("Sample board: this would open \(url.host ?? "a page")") } }
 

@@ -8,10 +8,11 @@ struct MenuPanel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let all = model.snapshot.decisions, stuck = model.snapshot.stuck().count
+        let all = model.allDecisions, stuck = model.snapshot.stuck().count
         VStack(alignment: .leading, spacing: 16) {
             Text(!model.loaded ? "The board has not been read" : all.isEmpty ? "Nothing needs you" : all.count == 1 ? "1 decision needs you" : "\(all.count) decisions need you").font(.system(size: 22, weight: .semibold))
             if let d = all.first { next(d) }
+            AnswersOnTheirWay()
             ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if model.loaded { VStack(spacing: 10) {
                 row("Running", "\(model.snapshot.running().count)")
@@ -37,7 +38,7 @@ struct MenuPanel: View {
                 if let c = d.card, let topic = c.topic { TopicTag(project: c.project, topic: topic) }
             }
             Text(d.question).font(.system(size: 16, weight: .semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            if let r = d.recommended {
+            if let r = d.recommended, d.offers(r) {
                 Button { model.choose(r, for: d) } label: {
                     VStack(alignment: .leading, spacing: 1) { Text("Recommended").font(.system(size: 12)); Text(r.label).font(.system(size: 15, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading) }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)

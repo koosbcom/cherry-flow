@@ -161,7 +161,9 @@ struct TaskDetail: View {
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago").font(.system(size: 13)).foregroundStyle(Color.soft) }
-                if task.list == .needsYou {
+                if model.answered(task.id) {
+                    Text("Your answer is on its way to the agents.").foregroundStyle(Color.soft)
+                } else if task.list == .needsYou {
                     Button { model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }

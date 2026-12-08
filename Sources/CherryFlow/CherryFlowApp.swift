@@ -23,7 +23,7 @@ struct CherryFlowApp: App {
                 .preferredColorScheme(.dark)
         } label: {
             Image(systemName: "circle.grid.2x1.fill")
-            Text(model.loaded ? "\(model.snapshot.decisions.count)" : "?")
+            Text(model.loaded ? "\(model.allDecisions.count)" : "?")
         }
         .menuBarExtraStyle(.window)
 
