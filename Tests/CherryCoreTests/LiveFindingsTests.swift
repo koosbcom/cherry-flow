@@ -9,6 +9,13 @@ import Testing
         #expect(d.reason == "Verifier failed it 3 times. Latest findings:\n1. specs/cart.md:18 AC1 total is wrong.")
     }
 
+    @Test("a ticket at the start of the title is the topic") func ticket() {
+        let lists = [TrelloList(name: "To Do", cards: [card("AAAA1111", "[Storefront] WEB-34: keep the cart"), card("BBBB2222", "[Storefront] WEB-34 E2 — totals"), card("CCCC3333", "[Storefront] D4 — setup"),
+                                                       card("DDDD4444", "[Storefront] Follow up on WEB-34"), card("EEEE5555", "[Storefront] WEB-34: search", labels: ["Search"]), card("FFFF6666", "[Storefront] WEB-34: cards", desc: "Topic: Payments")])]
+        let s = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(s.tasks.map(\.topic) == ["WEB-34", "WEB-34", nil, nil, "Search", "Payments"])
+    }
+
     @Test("old stage names are dropped from titles") func stages() {
         #expect(parseTitle("[Storefront] Audit packages · waiting review").title == "Audit packages")
         #expect(parseTitle("[Storefront] Cart · totals and tax").title == "Cart · totals and tax")

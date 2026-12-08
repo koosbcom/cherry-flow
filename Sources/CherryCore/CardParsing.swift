@@ -12,10 +12,11 @@ public func parseTitle(_ raw: String) -> (project: String, title: String) {
     return (project, title)
 }
 
-/// The card's `Topic:` line, else its first label that is not a status.
-public func topic(desc: String, labels: [String]) -> String? {
+/// The card's `Topic:` line, else its first label that is not a status, else the ticket its title starts with.
+public func topic(desc: String, labels: [String], title: String = "") -> String? {
     if let m = desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/) { return String(m.1) }
-    return labels.first { l in l.lowercased() != "aging" && !l.hasPrefix("blocked:") && !l.hasPrefix("type:") }
+    if let label = labels.first(where: { l in l.lowercased() != "aging" && !l.hasPrefix("blocked:") && !l.hasPrefix("type:") }) { return label }
+    return title.prefixMatch(of: /([A-Z][A-Z0-9]*-\d+)\b/).map { String($0.1) }
 }
 
 /// Short links on the `Depends on:` line, in the format the dispatcher understands: an id, then an 8-character word.

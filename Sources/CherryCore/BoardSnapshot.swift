@@ -75,7 +75,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             let active = state.map { isActive($0.phase) } ?? false
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
-                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: topic(desc: card.desc, labels: card.labels), list: list,
+                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: topic(desc: card.desc, labels: card.labels, title: title), list: list,
                 phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, repo: state?.repo, pr: state?.pr))
         }
