@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+.DS_Store
+*.app
+
+# Private: these name clients and real cards.
+vault/
+docs/
+specs/
+.private-words
