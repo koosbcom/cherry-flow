@@ -22,7 +22,7 @@ public struct TrelloList: Equatable, Sendable {
     public init(name: String, cards: [TrelloCard]) { self.name = name; self.cards = cards }
 }
 
-public struct TrelloComment: Equatable, Sendable {
+public struct TrelloComment: Codable, Equatable, Sendable {
     public var at: Date
     public var text: String
     public init(at: Date, text: String) { self.at = at; self.text = text }
@@ -39,6 +39,9 @@ public struct TrelloReader: Sendable {
     public func comments(card: String) -> URLRequest {
         get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "50", "fields": "data,date", "member": "false", "memberCreator": "false"])
     }
+
+    /// Where one card is now.
+    public func card(_ id: String) -> URLRequest { get("/1/", [:]) }
 
     private func get(_ path: String, _ query: [String: String]) -> URLRequest {
         var c = URLComponents()

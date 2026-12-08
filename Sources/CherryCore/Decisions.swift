@@ -22,6 +22,9 @@ public struct Decision: Equatable, Sendable {
     public var card: TaskItem?
     public var frees = 0
     public var askedAt: Date?
+    /// The comment this decision was made from, to check that it is still the open question.
+    public var ask: TrelloComment?
+    public var answer = Answerable.no("")
 
     public init(kind: DecisionKind, question: String = "", reason: String = "", recommended: DecisionOption? = nil, alternatives: [DecisionOption] = [], lowRisk: Bool = false, frees: Int = 0, askedAt: Date? = nil) {
         self.kind = kind; self.question = plain(question); self.reason = plain(reason); self.recommended = recommended; self.alternatives = alternatives; self.lowRisk = lowRisk; self.frees = frees; self.askedAt = askedAt

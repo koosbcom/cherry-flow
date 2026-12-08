@@ -26,10 +26,15 @@ public struct CardState: Equatable, Sendable {
     public var pr: URL?
     public var blocked: Int
     public var business: String?
+    /// Where the card goes once it is answered.
+    public var resumeTo: String?
+    /// A special review owns this card, and the dispatcher skips ordinary replies on it.
+    public var scopedReview: Bool
 
-    public init(shortLink: String, repo: String? = nil, phase: Phase, phaseAt: Date? = nil, startedAt: Date? = nil, askAt: Date? = nil, doneAt: Date? = nil, builder: String? = nil, verifier: String? = nil, decider: String? = nil, pr: URL? = nil, blocked: Int = 0, business: String? = nil) {
+    public init(shortLink: String, repo: String? = nil, phase: Phase, phaseAt: Date? = nil, startedAt: Date? = nil, askAt: Date? = nil, doneAt: Date? = nil, builder: String? = nil, verifier: String? = nil, decider: String? = nil, pr: URL? = nil, blocked: Int = 0, business: String? = nil, resumeTo: String? = nil, scopedReview: Bool = false) {
         self.shortLink = shortLink; self.repo = repo; self.phase = phase; self.phaseAt = phaseAt; self.startedAt = startedAt; self.askAt = askAt; self.doneAt = doneAt
         self.builder = builder; self.verifier = verifier; self.decider = decider; self.pr = pr; self.blocked = blocked; self.business = business
+        self.resumeTo = resumeTo; self.scopedReview = scopedReview
     }
 }
 
@@ -40,11 +45,20 @@ public struct PhaseEvent: Equatable, Sendable {
     public init(at: Date, card: String, to: Phase) { self.at = at; self.card = card; self.to = to }
 }
 
+/// Questions about a card that has not started, which the decider left to the user.
+public struct Readiness: Equatable, Sendable {
+    public var askAt: Date
+    public var questions: Int
+    public init(askAt: Date, questions: Int) { self.askAt = askAt; self.questions = questions }
+}
+
 public struct DispatcherData: Sendable {
     /// Keyed by Trello card id.
     public var cards: [String: CardState]
     public var events: [PhaseEvent]
-    public init(cards: [String: CardState] = [:], events: [PhaseEvent] = []) { self.cards = cards; self.events = events }
+    /// Keyed by Trello card id.
+    public var readiness: [String: Readiness]
+    public init(cards: [String: CardState] = [:], events: [PhaseEvent] = [], readiness: [String: Readiness] = [:]) { self.cards = cards; self.events = events; self.readiness = readiness }
 }
 
 /// A value that outlives a failed read.
@@ -74,6 +88,8 @@ public func loadState(_ data: Data) throws -> [String: CardState] {
                   builder: c.builder, verifier: c.verifier, decider: c.decision?.thread, pr: c.pr.flatMap { URL(string: $0) }, blocked: c.blocked ?? 0, business: c.business)
     }
 }
+
+public func loadReadiness(_ data: Data) throws -> [String: Readiness] { [:] }
 
 private struct EventLine: Decodable { var t, card, to: String? }
 
