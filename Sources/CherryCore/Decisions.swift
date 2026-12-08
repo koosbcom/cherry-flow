@@ -89,8 +89,9 @@ private func rest(_ s: Substring) -> String {
     return parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
 }
 
-/// The dispatcher cuts a decider's text here, and the end may hold the condition. It counts UTF-16 units, as JavaScript does.
-private let deciderLimit = 800
+/// The dispatcher cuts a decider's text at 800 UTF-16 units, and the end may hold the condition.
+/// The margin is for spaces and line breaks at the cut, which get trimmed on the way here.
+private let deciderLimit = 760
 
 /// `**Recommendation:** round per line` -> `round per line`, otherwise exactly as the agent wrote it, because it is pasted as the reply.
 ///
@@ -98,7 +99,7 @@ private let deciderLimit = 800
 /// Two different ones, a text that may have been cut, or any other doubt give none.
 private func marked(_ ask: String) -> String? {
     if ask.hasPrefix("the decider escalated") { return nil } // several questions, each with a shortened reason
-    var lines = ask.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var lines = ask.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
     let label = "Decider escalated:"
     if let decider = lines.firstIndex(where: { $0.hasPrefix(label) }) {
         lines.removeFirst(decider)
@@ -121,7 +122,10 @@ private func marked(_ ask: String) -> String? {
             else if text.hasSuffix(open) { text.removeLast(open.count) }
             else if open == "**", let end = text.range(of: open), text.range(of: open, range: end.upperBound..<text.endIndex) == nil { text.removeSubrange(end) }
         }
-        if opening.first == "(", text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count, let end = text.lastIndex(of: ")") { text.remove(at: end) }
+        if opening.first == "(" { // drop the bracket that closes the one before the label
+            var depth = 0
+            if let end = text.indices.first(where: { i in if text[i] == "(" { depth += 1 } else if text[i] == ")" { depth -= 1 }; return depth < 0 }) { text.remove(at: end) }
+        }
         text = text.trimmingCharacters(in: .whitespaces)
         if text.firstMatch(of: markedLine) != nil { return nil }
 
@@ -131,7 +135,7 @@ private func marked(_ ask: String) -> String? {
         while next < lines.count, !blank(next), lines[next].firstMatch(of: markedLine) == nil { paragraph.append(lines[next]); next += 1 }
         if text.isEmpty, paragraph.count == 1 { paragraph[0].replace(/^\s*[-*]\s+/, with: "") }
         let whole = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        if whole.isEmpty || unmarked(whole).contains(/^(?:-+$|(?:n\/a|none|no recommendation|tbd)(?:$|[\s.,;:]))/) { continue }
+        if whole.isEmpty || unmarked(whole).contains(/^(?:-+$|(?:n\/a|none|no recommendation|tbd|(?:not|never) recommended)(?:$|[\s.,;:]))/) { continue }
         found.insert(whole)
     }
     return found.count == 1 ? found.first : nil

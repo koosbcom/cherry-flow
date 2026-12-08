@@ -17,12 +17,28 @@ import Testing
     }
 
     @Test("text the dispatcher may have cut gives none") func cut() {
-        let start = "Recommendation: drop it ", short = start + String(repeating: "x", count: 799 - start.count), full = short + "x"
+        let start = "Recommendation: drop it ", short = start + String(repeating: "x", count: 750 - start.count), full = short + String(repeating: "x", count: 50)
         #expect(decider(short) == String(short.dropFirst("Recommendation: ".count)))
         #expect(decider(full) == nil)
         // The dispatcher counts like JavaScript, where an emoji is two.
         #expect(decider(start + String(repeating: "🍒", count: 388)) == nil)
         #expect(copied("the decider escalated 1 readiness question(s):\n- Which region? (why: spend. Recommendation: use the nearest)") == nil)
+    }
+
+    @Test("a cut that falls on blanks is noticed, as it arrives from Trello", arguments: [" ", "\n", "  \n  "])
+    func cutOnBlank(_ gap: String) {
+        let body = "Recommendation: drop it " + String(repeating: "x", count: 800 - 24 - gap.count) + gap // what the dispatcher keeps
+        let comment = "Dispatcher | Sergio ask: Builder asks: which?\nDecider escalated: \(body)"
+        for text in [comment, comment + "\nReply with a comment on this card; I pass it on and resume."] {
+            let ask = latestAsk([TrelloComment(at: noon, text: text)])?.text ?? ""
+            #expect(ask.contains("drop it") && copied(ask) == nil)
+        }
+    }
+
+    @Test("small traps") func traps() {
+        #expect(decider("Recommendation: use A\r\nonly after B") == "use A\nonly after B")
+        #expect(decider("(Recommendation: use A) since f(x) is slow") == "use A since f(x) is slow")
+        #expect(decider("Recommendation:\nNot recommended: drop it") == nil)
     }
 
     @Test("marks do not hide a none or a not", arguments: ["Recommendation: **none**", "Recommendation: _None_, your call", "B is **not**\nrecommended: drop it"])
