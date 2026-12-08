@@ -41,7 +41,7 @@ import Testing
     }
 
     @Test("long runs of blank lines are fast") func blankLines() {
-        let ask = "Builder asks: which?\nDecider escalated: x" + String(repeating: "\n", count: 16_000) + "Recommendation: use A"
+        let ask = "Builder asks: which?" + String(repeating: "\n", count: 16_000) + "Recommendation: use A"
         let took = ContinuousClock().measure { #expect(copied(ask) == "use A") }
         #expect(took < .seconds(1))
     }

@@ -89,19 +89,30 @@ private func rest(_ s: Substring) -> String {
     return parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
 }
 
+/// The dispatcher cuts a decider's text here, and the end may hold the condition. It counts UTF-16 units, as JavaScript does.
+private let deciderLimit = 800
+
 /// `**Recommendation:** round per line` -> `round per line`, otherwise exactly as the agent wrote it, because it is pasted as the reply.
 ///
-/// When a decider looked into it, only its recommendation counts. Two different ones, or a doubt, give none.
+/// It runs to the next blank line. When a decider looked into it, only its recommendation counts.
+/// Two different ones, a text that may have been cut, or any other doubt give none.
 private func marked(_ ask: String) -> String? {
-    var lines = ask.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.allSatisfy(\.isWhitespace) }
-    if let decider = lines.firstIndex(where: { $0.hasPrefix("Decider escalated:") }) { lines.removeFirst(decider) }
+    if ask.hasPrefix("the decider escalated") { return nil } // several questions, each with a shortened reason
+    var lines = ask.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    let label = "Decider escalated:"
+    if let decider = lines.firstIndex(where: { $0.hasPrefix(label) }) {
+        lines.removeFirst(decider)
+        if lines.joined(separator: "\n").dropFirst(label.count + 1).utf16.count >= deciderLimit { return nil }
+    }
+    func blank(_ i: Int) -> Bool { lines[i].allSatisfy(\.isWhitespace) }
     var found: Set<String> = []
-    for (i, line) in lines.enumerated() {
+    for i in lines.indices {
         // It must open a line, sentence or bracket. "Not recommended:" does not.
-        guard let m = line.firstMatch(of: markedLine) else { continue }
-        let before = line[..<m.range.lowerBound] + line[m.range].prefix { ".;:)(!?\u{2013}\u{2014}".contains($0) }
+        guard let m = lines[i].firstMatch(of: markedLine) else { continue }
+        let line = lines[i], opening = line[m.range].prefix { ".;:)(!?\u{2013}\u{2014}".contains($0) }
+        let before = line[..<m.range.lowerBound] + opening
         let context = before.allSatisfy(\.isWhitespace) && i > 0 ? lines[i - 1] : String(before)
-        if context.trimmingCharacters(in: .whitespaces).lowercased().contains(/(?:\bnot|\bnever|\bno longer|n['’]t)$/) { continue }
+        if unmarked(context).contains(/(?:\bnot|\bnever|\bno longer|n['’]t)$/) { continue }
 
         let open = String(m.1)
         var text = String(m.3)
@@ -110,17 +121,26 @@ private func marked(_ ask: String) -> String? {
             else if text.hasSuffix(open) { text.removeLast(open.count) }
             else if open == "**", let end = text.range(of: open), text.range(of: open, range: end.upperBound..<text.endIndex) == nil { text.removeSubrange(end) }
         }
-        if line[m.range].hasPrefix("("), text.hasSuffix(")"), text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count { text.removeLast() }
+        if opening.first == "(", text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count, let end = text.lastIndex(of: ")") { text.remove(at: end) }
         text = text.trimmingCharacters(in: .whitespaces)
-        if text.isEmpty, i + 1 < lines.count { text = lines[i + 1].replacing(/^\s*[-*]\s+/, with: "").trimmingCharacters(in: .whitespaces) }
         if text.firstMatch(of: markedLine) != nil { return nil }
-        if text.isEmpty || text.lowercased().contains(/^(?:n\/a|none|no recommendation|tbd|-+)(?:$|[\s.,;:])/) { continue }
-        found.insert(text)
+
+        var next = i + 1
+        if text.isEmpty { while next < lines.count, blank(next) { next += 1 } }
+        var paragraph = text.isEmpty ? [] : [text]
+        while next < lines.count, !blank(next), lines[next].firstMatch(of: markedLine) == nil { paragraph.append(lines[next]); next += 1 }
+        if text.isEmpty, paragraph.count == 1 { paragraph[0].replace(/^\s*[-*]\s+/, with: "") }
+        let whole = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if whole.isEmpty || unmarked(whole).contains(/^(?:-+$|(?:n\/a|none|no recommendation|tbd)(?:$|[\s.,;:]))/) { continue }
+        found.insert(whole)
     }
     return found.count == 1 ? found.first : nil
 }
 
-private var markedLine: Regex<(Substring, Substring, Substring, Substring)> { /(?:^|[.;:)(!?\u{2013}\u{2014}])[\s\-*#>]*?([*_]{0,2})(?:my )?recommend(?:ation|ed)?([*_]{0,2}):(.*)/.ignoresCase() }
+/// For comparing words, without Markdown marks.
+private func unmarked(_ s: String) -> String { String(s.filter { !"*_`".contains($0) }).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+private var markedLine: Regex<(Substring, Substring, Substring, Substring)> { /(?:^|[.;:)(!?\u{2013}\u{2014}])[\s\-*#>]*?([*_]{0,2})(?:my |I |we )?recommend(?:ation|ed)?([*_]{0,2}):(.*)/.ignoresCase() }
 
 /// What unblocks the most work first, then what has waited longest.
 public func orderDecisions(_ items: [Decision]) -> [Decision] {
