@@ -42,6 +42,7 @@ final class AppModel {
     @ObservationIgnored private var lastTrelloStatus = 200
     @ObservationIgnored private var t3Token: String?
     @ObservationIgnored private var filesStamp = ""
+    @ObservationIgnored private var repos: Set<String>?
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -94,7 +95,8 @@ final class AppModel {
     private func readFiles() {
         let base = URL(fileURLWithPath: folder)
         let state = base.appendingPathComponent("state.json"), events = base.appendingPathComponent("events.jsonl")
-        let stamp = [state, events].map { url in
+        let config = base.appendingPathComponent("config.json")
+        let stamp = [state, events, config].map { url in
             let a = try? FileManager.default.attributesOfItem(atPath: url.path)
             return "\(a?[.modificationDate] as? Date ?? .distantPast) \(a?[.size] as? Int ?? 0)"
         }.joined(separator: "|")
@@ -104,6 +106,8 @@ final class AppModel {
             guard let cards = try? loadState(s) else { throw Problem(description: "state.json could not be understood") }
             return DispatcherData(cards: cards, events: loadEvents(e))
         }
+        struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
+        repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         filesStamp = stamp
     }
 
@@ -151,7 +155,7 @@ final class AppModel {
     private func readT3() async {
         nextT3 = now.addingTimeInterval(30)
         guard let token = t3Token else { t3.problem = "Connect T3 in Settings to see stuck tasks"; return }
-        guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(problem: t3Problem(status: nil)); return }
+        guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
         let r = await Web.get(t3ShellRequest(base: base, token: token))
         // Old activity would make every running task look stuck, so a failed read clears it.
         if let problem = t3Problem(status: r.status) { t3 = Source(lastGood: t3.lastGood, problem: problem); return }
@@ -177,7 +181,7 @@ final class AppModel {
 
     private func rebuild() {
         let data = files.value ?? DispatcherData()
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, now: now)
+        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, repos: repos, now: now)
         var index: [String: Int] = [:]
         let before = colors
         for t in next.tasks { if let topic = t.topic { index[t.project + "\n" + topic] = colors.color(project: t.project, topic: topic) } }

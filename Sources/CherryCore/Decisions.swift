@@ -24,7 +24,7 @@ public struct Decision: Equatable, Sendable {
     public var askedAt: Date?
 
     public init(kind: DecisionKind, question: String = "", reason: String = "", recommended: DecisionOption? = nil, alternatives: [DecisionOption] = [], lowRisk: Bool = false, frees: Int = 0, askedAt: Date? = nil) {
-        self.kind = kind; self.question = question; self.reason = reason; self.recommended = recommended; self.alternatives = alternatives; self.lowRisk = lowRisk; self.frees = frees; self.askedAt = askedAt
+        self.kind = kind; self.question = plain(question); self.reason = plain(reason); self.recommended = recommended; self.alternatives = alternatives; self.lowRisk = lowRisk; self.frees = frees; self.askedAt = askedAt
     }
 }
 

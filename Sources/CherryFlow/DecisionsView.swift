@@ -80,7 +80,7 @@ private struct DecisionCard: View {
                 header
                 if let r = decision.recommended {
                     Button { model.choose(r, for: decision) } label: { OptionLabel(option: r, heading: "Recommended", big: true) }
-                        .buttonStyle(.glassProminent).buttonBorderShape(.roundedRectangle(radius: 20))
+                        .buttonStyle(CherryButton())
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     Text(decision.recommended == nil ? "No recommendation was given" : "Or choose another way").font(.system(size: 14, weight: .semibold))
@@ -141,7 +141,7 @@ private struct OptionLabel: View {
             Text(option.detail).font(.system(size: big ? 14 : 13)).multilineTextAlignment(.leading)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, big ? 10 : 18).padding(.vertical, 12)
+        .padding(.horizontal, big ? 22 : 18).padding(.vertical, big ? 16 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

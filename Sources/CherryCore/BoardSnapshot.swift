@@ -57,7 +57,8 @@ public struct BoardSnapshot: Sendable {
 private let silenceLimit: TimeInterval = 30 * 60
 private let doneDays = 7.0
 
-public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], now: Date) -> BoardSnapshot {
+/// `repos` are the ones the dispatcher serves, or nil when that is not known.
+public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], repos: Set<String>? = nil, now: Date) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
     let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
     // A finished dependency may be archived, so cards the dispatcher remembers count as known too.
@@ -72,9 +73,10 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
             let stuck = stuckReason(card, state, list: list, t3: t3, known: known, now: now)
             let active = state.map { isActive($0.phase) } ?? false
+            let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: topic(desc: card.desc, labels: card.labels), list: list,
-                phase: state?.phase, status: status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, repo: state?.repo, pr: state?.pr))
         }
     }

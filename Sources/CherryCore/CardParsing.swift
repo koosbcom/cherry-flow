@@ -8,7 +8,7 @@ public func parseTitle(_ raw: String) -> (project: String, title: String) {
         project = String(m.1).trimmingCharacters(in: .whitespaces)
         title.removeSubrange(m.range)
     }
-    if let m = title.firstMatch(of: /\s+·\s+(?:to do|backlog|ready|doing|validate|blocked|not in prod|done)(?:\s+\(priority \d+\))?$/.ignoresCase()) { title.removeSubrange(m.range) }
+    if let m = title.firstMatch(of: /\s+·\s+(?:to do|backlog|ready|doing|validate|blocked|waiting review|waiting on dependency|not in prod|done)(?:\s+\(priority \d+\))?$/.ignoresCase()) { title.removeSubrange(m.range) }
     return (project, title)
 }
 
@@ -22,6 +22,14 @@ public func topic(desc: String, labels: [String]) -> String? {
 public func dependencies(_ desc: String) -> [String] {
     guard let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
     return line.matches(of: /\b[A-Z]\d+[a-z]?\s+([A-Za-z0-9]{8})\b/).map { String($0.1) }
+}
+
+/// The card's `Repo:` line, which decides whether the dispatcher takes it.
+func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
+
+/// Agents write Markdown. `[cart.md:18](/long/path)` becomes `cart.md:18`, and bold and code marks go.
+func plain(_ text: String) -> String {
+    text.replacing(/\[([^\]\n]+)\]\([^)\n]+\)/) { String($0.1) }.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
 }
 
 /// Palette index per topic, stable between launches. Topics of one project differ until there are more than `count`.

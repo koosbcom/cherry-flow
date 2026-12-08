@@ -40,9 +40,9 @@ struct MenuPanel: View {
             if let r = d.recommended {
                 Button { model.choose(r, for: d) } label: {
                     VStack(alignment: .leading, spacing: 1) { Text("Recommended").font(.system(size: 12)); Text(r.label).font(.system(size: 15, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading) }
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.roundedRectangle(radius: 15))
+                .buttonStyle(CherryButton(radius: 15))
             }
             Button { model.pickedDecision = d.card?.id; model.project = nil; model.screen = .decisions; show() } label: { Text("See all options").padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading) }
                 .buttonStyle(SoftButton(radius: 15, base: 0.1))

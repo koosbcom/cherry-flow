@@ -61,6 +61,17 @@ extension View {
     }
 }
 
+/// The one red action on a screen. Stays red when the window is in the background.
+struct CherryButton: ButtonStyle {
+    var radius: CGFloat = 20
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label
+            .contentShape(.rect(cornerRadius: radius))
+            .glassEffect(.regular.tint(Color.cherry).interactive(), in: .rect(cornerRadius: radius))
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
 struct TopicTag: View {
     let project: String, topic: String
     @Environment(AppModel.self) private var model
