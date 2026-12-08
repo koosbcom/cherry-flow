@@ -5,7 +5,8 @@ public enum ListKind: String, CaseIterable, Sendable {
     case backlog = "Backlog", discarded = "Discarded"
     public static let columns: [ListKind] = [.toDo, .ready, .building, .verifying, .needsYou, .done]
 
-    init?(listName: String) {
+    /// From the name of a Trello list.
+    public init?(listName: String) {
         if listName == "Needs Sergio" { self = .needsYou } else { self.init(rawValue: listName) }
     }
 }

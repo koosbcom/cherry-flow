@@ -1,0 +1,198 @@
+import CherryCore
+import SwiftUI
+
+struct BoardView: View {
+    @Environment(AppModel.self) private var model
+
+    private struct TopicKey: Hashable { var project: String, name: String }
+    private var topics: [TopicKey] {
+        let shown = model.snapshot.tasks.filter { ListKind.columns.contains($0.list) && (model.project == nil || $0.project == model.project) }
+        return Set(shown.compactMap { t in t.topic.map { TopicKey(project: t.project, name: $0) } }).sorted { ($0.project, $0.name) < ($1.project, $1.name) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 20) {
+                Text("Board").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
+            }
+            .padding(.horizontal, 8)
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(model.snapshot.columns(project: model.project, topic: model.topic), id: \.kind) { ColumnView(column: $0) }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.leading, 10).padding(.trailing, 16).padding(.top, 26).padding(.bottom, 14)
+    }
+
+    private func chip(_ t: TopicKey) -> some View {
+        let on = model.topic == t.name
+        return Button { model.topic = on ? nil : t.name } label: {
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.topics[model.topicColor(t.project, t.name) % Color.topics.count]).frame(width: 10, height: 10)
+                Text(t.name).font(.system(size: 13))
+            }
+            .foregroundStyle(on ? Color.black : Color.white)
+            .padding(.horizontal, 11).frame(height: 30)
+        }
+        .buttonStyle(SoftButton(radius: 15, base: on ? 0.95 : 0.09))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct ColumnView: View {
+    let column: Column
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(column.kind == .done ? "Done, 7 days" : column.kind.rawValue).fontWeight(.semibold)
+                Spacer()
+                Text("\(column.tasks.count)").foregroundStyle(Color.soft)
+            }
+            .font(.system(size: 14)).padding(.horizontal, 7)
+            ScrollView {
+                LazyVStack(spacing: 7) { ForEach(column.tasks) { CardView(task: $0) } }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(.horizontal, 7).padding(.top, 12).padding(.bottom, 7)
+        .frame(minWidth: 150, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .pane(18, tint: column.kind == .needsYou ? Color.cherry.opacity(0.35) : nil)
+    }
+}
+
+private struct CardView: View {
+    let task: TaskItem
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Button { model.openTask = task.id } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 4) {
+                    Text(task.project).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Spacer(minLength: 2)
+                    if let topic = task.topic { TopicTag(project: task.project, topic: topic) }
+                }
+                Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    if task.running { LiveDot() }
+                    Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
+                    Spacer(minLength: 4)
+                    Text(age(task.since, model.now)).monospacedDigit()
+                }
+                .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SoftButton(radius: 13, base: 0.1))
+    }
+}
+
+struct TaskListView: View {
+    let kind: ListKind, hint: String
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let tasks = model.snapshot.tasks(in: kind, project: model.project)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(kind.rawValue).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(tasks.isEmpty ? "Nothing here." : hint).foregroundStyle(Color.soft)
+            }
+            if !tasks.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(tasks) { t in
+                            Button { model.openTask = t.id } label: {
+                                HStack(spacing: 12) {
+                                    Text(t.project).font(.system(size: 13, weight: .semibold)).frame(width: 90, alignment: .leading)
+                                    if let topic = t.topic { TopicTag(project: t.project, topic: topic) }
+                                    Text(t.title).lineLimit(1)
+                                    Spacer()
+                                    Text(age(t.since, model.now)).font(.system(size: 13)).foregroundStyle(Color.soft)
+                                }
+                                .padding(.horizontal, 14).frame(minHeight: 46)
+                            }
+                            .buttonStyle(SoftButton())
+                        }
+                    }
+                    .padding(8)
+                }
+                .pane()
+            }
+        }
+        .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
+    }
+}
+
+struct TaskDetail: View {
+    let task: TaskItem
+    @Environment(AppModel.self) private var model
+
+    private var reached: Int {
+        switch task.phase {
+        case .done: 5
+        case .approval: 4
+        case .ci, .verifying: 3
+        case .starting, .building, .deciding, .waiting: 2
+        default:
+            switch task.list {
+            case .done: 5
+            case .verifying: 3
+            case .building: 2
+            case .ready: 1
+            default: 0
+            }
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 10) {
+                    Text(task.project).font(.system(size: 13, weight: .semibold))
+                    if let topic = task.topic { TopicTag(project: task.project, topic: topic) }
+                    Spacer()
+                    Button("Close") { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if let repo = task.repo { Text(repo).foregroundStyle(Color.soft).textSelection(.enabled) }
+                }
+                if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if task.list == .needsYou {
+                    Button { model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
+                        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
+                }
+                progress
+                VStack(spacing: 8) {
+                    Button { model.open(task.url) } label: { Text("Open the card").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass)
+                    if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
+                }
+                .controlSize(.large)
+            }
+            .padding(24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .clipShape(.rect(cornerRadius: 20))
+        .frame(width: 410)
+        .frame(maxHeight: .infinity)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
+        .pane()
+    }
+
+    private var progress: some View {
+        let steps = ["Questions settled", "Ready to start", "Built", "Reviewed by a second model", "Merged"]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Progress").font(.system(size: 14, weight: .semibold))
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, name in
+                HStack(spacing: 10) {
+                    Circle().fill(i < reached ? Color.white : Color.clear).overlay { Circle().strokeBorder(i < reached ? Color.white : i == reached ? Color.live : Color.white.opacity(0.4), lineWidth: 2) }.frame(width: 10, height: 10)
+                    Text(name).foregroundStyle(i <= reached ? Color.white : Color.soft)
+                    Spacer()
+                    Text(i < reached ? "Done" : i == reached ? task.status : "").font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
