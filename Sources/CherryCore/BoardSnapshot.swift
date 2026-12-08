@@ -91,6 +91,8 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
         let stale = unread.contains(task.id), ask = stale ? nil : latestAsk(comments[task.id] ?? [])
         var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? "The latest question could not be read. Open the card." : "No question was recorded. Open the card.", alternatives: [.openCard])
         d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = freedBy[task.shortLink] ?? 0
+        d.ask = ask
+        d.answer = ask == nil ? .no("Without the question there is nothing to answer here.") : answerable(card: task.id, dispatcher: dispatcher, comments: comments[task.id] ?? [])
         return d
     })
     return snapshot

@@ -3,13 +3,13 @@ import Foundation
 public enum DecisionKind: Equatable, Sendable { case merge, retryStart, retryAgent, checkAgain, access, reviewFailed, question, other }
 
 public struct DecisionOption: Equatable, Sendable {
-    /// Step 1 can only copy text and open pages.
+    /// `copyAndOpen` is a reply with exactly this text. It got its name when the app could not send yet, and locked tests use it.
     public enum Action: Equatable, Sendable { case copyAndOpen(String), openPR(URL), openCard }
     public var label: String
     public var detail: String
     public var action: Action
 
-    static let openCard = DecisionOption(label: "Open the card", detail: "Read everything and answer there.", action: .openCard)
+    static let openCard = DecisionOption(label: "Open the card", detail: "Read everything on Trello.", action: .openCard)
 }
 
 public struct Decision: Equatable, Sendable {

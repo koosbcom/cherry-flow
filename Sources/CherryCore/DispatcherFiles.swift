@@ -72,24 +72,40 @@ public struct Source<T> {
 private struct StateFile: Decodable {
     struct Card: Decodable {
         struct Decision: Decodable { var thread: String? }
+        struct Resume: Decodable { var to: String? }
         var shortLink: String
         var repo, phase, builder, verifier, pr, business: String?
         var phaseAt, startedAt, askAt, doneAt: Double?
         var blocked: Int?
         var decision: Decision?
+        var resume: Resume?
     }
     var cards: [String: Card]
 }
 
 public func loadState(_ data: Data) throws -> [String: CardState] {
     func date(_ ms: Double?) -> Date? { ms.map { Date(timeIntervalSince1970: $0 / 1000) } }
-    return try JSONDecoder().decode(StateFile.self, from: data).cards.mapValues { c in
+    let cards = try JSONDecoder().decode(StateFile.self, from: data).cards
+    // One pull request has its own review rules. Cards that take part in it are marked by fields starting with "pi34", or only by sharing that pull request.
+    let raw = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["cards"] as? [String: [String: Any]] ?? [:]
+    let scoped = Set(raw.filter { $0.value.keys.contains { $0.hasPrefix("pi34") } }.keys), scopedPRs = Set(scoped.compactMap { cards[$0]?.pr })
+    var found = cards.mapValues { c in
         CardState(shortLink: c.shortLink, repo: c.repo, phase: Phase(c.phase ?? ""), phaseAt: date(c.phaseAt), startedAt: date(c.startedAt), askAt: date(c.askAt), doneAt: date(c.doneAt),
-                  builder: c.builder, verifier: c.verifier, decider: c.decision?.thread, pr: c.pr.flatMap { URL(string: $0) }, blocked: c.blocked ?? 0, business: c.business)
+                  builder: c.builder, verifier: c.verifier, decider: c.decision?.thread, pr: c.pr.flatMap { URL(string: $0) }, blocked: c.blocked ?? 0, business: c.business,
+                  resumeTo: c.resume?.to ?? "building", scopedReview: c.pr.map(scopedPRs.contains) ?? false)
     }
+    for id in scoped { found[id]?.scopedReview = true }
+    return found
 }
 
-public func loadReadiness(_ data: Data) throws -> [String: Readiness] { [:] }
+/// Only the questions that wait for the user.
+public func loadReadiness(_ data: Data) throws -> [String: Readiness] {
+    struct File: Decodable { struct G: Decodable { struct Q: Decodable {}; var phase: String?; var askAt: Double?; var escalated: [Q]? }; var groom: [String: G]? }
+    return (try JSONDecoder().decode(File.self, from: data).groom ?? [:]).compactMapValues { g in
+        guard g.phase == "escalated", let at = g.askAt else { return nil }
+        return Readiness(askAt: Date(timeIntervalSince1970: at / 1000), questions: max(1, g.escalated?.count ?? 1))
+    }
+}
 
 private struct EventLine: Decodable { var t, card, to: String? }
 

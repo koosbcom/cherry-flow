@@ -41,7 +41,7 @@ public struct TrelloReader: Sendable {
     }
 
     /// Where one card is now.
-    public func card(_ id: String) -> URLRequest { get("/1/", [:]) }
+    public func card(_ id: String) -> URLRequest { get("/1/cards/\(id)", ["fields": "closed", "list": "true"]) }
 
     private func get(_ path: String, _ query: [String: String]) -> URLRequest {
         var c = URLComponents()

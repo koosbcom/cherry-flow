@@ -1,5 +1,7 @@
 import Foundation
 
+// Every rule here mirrors how the dispatcher reads a comment, so that the app never sends what it would skip or misread.
+
 /// An open question, as the dispatcher has it.
 public struct AnswerWindow: Equatable, Sendable {
     /// Only comments after this count.
@@ -14,14 +16,98 @@ public struct AnswerWindow: Equatable, Sendable {
 /// Whether somebody will read a reply, or why not.
 public enum Answerable: Equatable, Sendable { case yes(AnswerWindow), no(String) }
 
-public func answerable(card id: String, dispatcher: DispatcherData, comments: [TrelloComment]) -> Answerable { .no("") }
+/// Used for what the screen offers and again right before sending, so the two cannot disagree.
+public func answerable(card id: String, dispatcher: DispatcherData, comments: [TrelloComment]) -> Answerable {
+    let window: AnswerWindow
+    if let r = dispatcher.readiness[id] {
+        window = AnswerWindow(askAt: r.askAt, questions: r.questions)
+    } else if let s = dispatcher.cards[id] {
+        if s.phase == .done { return .no("This task is finished, so nobody will read an answer.") }
+        if s.phase == .stopped { return .no("The dispatcher stopped working on this task, so nobody will read an answer.") }
+        if s.scopedReview { return .no("This task is under a special review. The dispatcher skips normal answers on it.") }
+        if s.phase == .approval { return .no("The dispatcher is waiting for the pull request, not for an answer.") }
+        guard s.phase == .asking, let askAt = s.askAt else { return .no("The dispatcher is not waiting for an answer right now.") }
+        window = AnswerWindow(askAt: askAt, phaseAt: s.phaseAt, resumeTo: s.resumeTo)
+    } else {
+        return .no("The dispatcher is not following this card, so nobody will read an answer.")
+    }
+    if comments.contains(where: { $0.at > window.askAt && !looksSigned($0.text) }) { return .no("You already answered this. The dispatcher has not picked it up yet.") }
+    return .yes(window)
+}
 
-public func looksSigned(_ text: String) -> Bool { false }
+/// What JavaScript's `\s` matches.
+private func isSpace(_ u: UInt16) -> Bool {
+    switch u { case 9...13, 32, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF: true; default: false }
+}
+private func trimmed(_ text: String) -> String {
+    let u = Array(text.utf16)
+    guard let first = u.firstIndex(where: { !isSpace($0) }), let last = u.lastIndex(where: { !isSpace($0) }) else { return "" }
+    return String(decoding: u[first...last], as: UTF16.self)
+}
+/// Characters left once every run of spaces and line breaks becomes one space.
+private func joinedLength(_ text: String) -> Int {
+    let words = Array(text.utf16).split(whereSeparator: isSpace)
+    return words.map(\.count).reduce(0, +) + max(0, words.count - 1)
+}
 
-public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? { nil }
+/// The dispatcher takes a comment that matches `/^\s*[^|\n]{2,40} \|/` for a bot's and ignores it.
+public func looksSigned(_ text: String) -> Bool {
+    let u = Array(text.utf16)
+    guard let bar = u.firstIndex(of: 124), bar > 0, u[bar - 1] == 32 else { return false }
+    let end = bar - 1
+    return (0...u.prefix(while: isSpace).count).contains { (2...40).contains(end - $0) && !u[$0..<end].contains(10) }
+}
 
-public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKind) -> [String] { [] }
+/// Why this text must not be sent, or nil.
+public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
+    let word = trimmed(text).lowercased()
+    if word.isEmpty { return "The answer is empty." }
+    if text.utf16.count > 16_384 { return "Trello takes at most 16,384 characters." }
+    if window.resumeTo == "starting", word != "retry" { return "Here the dispatcher only understands the word retry." }
+    if looksSigned(text) { return "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar." }
+    if word.hasPrefix("override:") { return "Leave out \"override:\". The agent would get this answer twice." }
+    return nil
+}
 
+/// What an answer does here when nobody passes its text to an agent.
+public func answerReach(_ window: AnswerWindow) -> String? {
+    switch window.resumeTo {
+    case "ci": "Any answer sends this back to the checks. The builder will not get your text."
+    case "waiting": "Any answer makes this keep waiting. The builder will not get your text."
+    case "starting": "Here the dispatcher only understands the word retry."
+    default: nil
+    }
+}
+
+extension Decision {
+    /// Whether to show this option. A reply nobody would read, or that would be misread, is not one.
+    public func offers(_ option: DecisionOption) -> Bool {
+        guard case .copyAndOpen(let text) = option.action else { return true }
+        guard case .yes(let window) = answer else { return false }
+        return answerProblem(text, window) == nil
+    }
+}
+
+/// What will be lost on the way, for a text that can still be sent.
+public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKind) -> [String] {
+    var notes: [String] = []
+    let length = joinedLength(text)
+    if window.questions > 0 {
+        if window.questions > 1 { notes.append("This answer is recorded for all \(window.questions) questions.") }
+        if length > 600 { notes.append("Only the first 600 characters are recorded. This has \(length).") }
+        return notes
+    }
+    if [.retryStart, .retryAgent, .checkAgain].contains(kind) { return [] }
+    let word = trimmed(text).lowercased()
+    if ["retry", "re-run"].contains(where: word.hasPrefix) || word.contains(/^go(?![a-z0-9_])/) {
+        notes.append("Agents that start later will not see this answer, because it begins with retry, re-run or go.")
+    } else if length > 700 {
+        notes.append("Agents that start later only see the first 700 characters. This has \(length).")
+    }
+    return notes
+}
+
+/// An answer the user chose and can still take back.
 public struct PendingAnswer: Codable, Equatable, Identifiable, Sendable {
     /// The Trello card id. A card has one answer on its way at most.
     public var id: String
@@ -34,18 +120,49 @@ public struct PendingAnswer: Codable, Equatable, Identifiable, Sendable {
     public init(id: String, title: String, text: String, typed: Bool, ask: TrelloComment, sendAt: Date) { self.id = id; self.title = title; self.text = text; self.typed = typed; self.ask = ask; self.sendAt = sendAt }
 }
 
+/// Answers on their way. The undo is a delay: nothing leaves this Mac before `begin` hands an answer over, and it does that once.
 public struct Outbox: Codable, Equatable, Sendable {
     public static let delay: TimeInterval = 5
     public private(set) var items: [PendingAnswer] = []
     public init() {}
-    public mutating func add(card: String, title: String, text: String, typed: Bool, ask: TrelloComment, now: Date) -> Bool { false }
-    public mutating func undo(_ id: String) -> PendingAnswer? { nil }
-    public mutating func begin(_ id: String, now: Date) -> PendingAnswer? { nil }
-    public mutating func finish(_ id: String) {}
+
+    /// False if this card already has an answer on its way.
+    public mutating func add(card: String, title: String, text: String, typed: Bool, ask: TrelloComment, now: Date) -> Bool {
+        guard !items.contains(where: { $0.id == card }) else { return false }
+        items.append(PendingAnswer(id: card, title: title, text: text, typed: typed, ask: ask, sendAt: now.addingTimeInterval(Outbox.delay)))
+        return true
+    }
+    /// The answer taken back, or nil when it is too late.
+    public mutating func undo(_ id: String) -> PendingAnswer? {
+        guard let i = items.firstIndex(where: { $0.id == id && !$0.sending }) else { return nil }
+        return items.remove(at: i)
+    }
+    /// The answer to send now, or nil when it was undone, is not due or is already being sent.
+    public mutating func begin(_ id: String, now: Date) -> PendingAnswer? {
+        guard let i = items.firstIndex(where: { $0.id == id && !$0.sending && now >= $0.sendAt }) else { return nil }
+        items[i].sending = true
+        return items[i]
+    }
+    public mutating func finish(_ id: String) { items.removeAll { $0.id == id } }
 }
 
-public func afterQuitting(_ answer: PendingAnswer) -> String { "" }
+/// What to say about an answer that was still on its way when the app quit.
+public func afterQuitting(_ answer: PendingAnswer) -> String {
+    answer.sending ? "Cherry Flow quit while sending this answer. It may have arrived, so look at the card first." : "This answer was not sent, because Cherry Flow quit before the 5 seconds were over."
+}
 
-public enum Outcome: Equatable, Sendable { case waiting, pickedUp, lost, stopped }
+/// What became of an answer that is on the card.
+public enum Outcome: Equatable, Sendable {
+    case waiting, pickedUp
+    /// The dispatcher marks an answer as read before passing it on. If that fails, it never reads it again.
+    case lost
+    case stopped
+}
 
-public func outcome(card id: String, sent window: AnswerWindow, dispatcher: DispatcherData) -> Outcome { .waiting }
+public func outcome(card id: String, sent window: AnswerWindow, dispatcher: DispatcherData) -> Outcome {
+    if window.questions > 0 { return dispatcher.readiness[id]?.askAt == window.askAt ? .waiting : .pickedUp }
+    guard let s = dispatcher.cards[id] else { return .pickedUp }
+    if s.phase == .stopped { return .stopped }
+    guard s.phase == .asking, s.phaseAt == window.phaseAt else { return .pickedUp }
+    return s.askAt == window.askAt ? .waiting : .lost
+}
