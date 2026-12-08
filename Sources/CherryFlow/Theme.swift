@@ -61,11 +61,23 @@ extension View {
     }
 }
 
+/// Custom button styles get no focus ring from the system, so keyboard users need this one.
+private struct FocusRing: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.isFocused) private var focused
+    func body(content: Content) -> some View { content.overlay { if focused { RoundedRectangle(cornerRadius: radius).strokeBorder(Color.white, lineWidth: 2) } } }
+}
+
+extension View {
+    func focusRing(_ radius: CGFloat) -> some View { modifier(FocusRing(radius: radius)) }
+}
+
 /// The one red action on a screen. Stays red when the window is in the background.
 struct CherryButton: ButtonStyle {
     var radius: CGFloat = 20
     func makeBody(configuration: ButtonStyleConfiguration) -> some View {
         configuration.label
+            .focusRing(radius)
             .contentShape(.rect(cornerRadius: radius))
             .glassEffect(.regular.tint(Color.cherry).interactive(), in: .rect(cornerRadius: radius))
             .opacity(configuration.isPressed ? 0.85 : 1)
@@ -112,6 +124,7 @@ struct SoftButton: ButtonStyle {
         var body: some View {
             configuration.label
                 .contentShape(.rect(cornerRadius: radius))
+                .focusRing(radius)
                 .background(Color.white.opacity(over ? base + 0.08 : base), in: .rect(cornerRadius: radius))
                 .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
                 .animation(still ? nil : .cherrySpring, value: configuration.isPressed)

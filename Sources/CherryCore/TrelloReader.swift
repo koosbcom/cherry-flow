@@ -78,7 +78,7 @@ public struct PollSchedule: Sendable {
     public init() {}
     public mutating func next(visible: Bool, lastStatus: Int) -> TimeInterval {
         let base: TimeInterval = visible ? 60 : 300
-        slowdown = lastStatus == 429 ? min(slowdown * 2, 16) : 1
+        if lastStatus == 429 { slowdown = min(slowdown * 2, 16) } else if (200..<300).contains(lastStatus) { slowdown = 1 }
         return min(base * slowdown, 900)
     }
 }

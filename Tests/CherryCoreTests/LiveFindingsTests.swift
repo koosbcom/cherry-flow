@@ -16,6 +16,13 @@ import Testing
         #expect(s.tasks.map(\.topic) == ["WEB-34", "WEB-34", nil, nil, "Search", "Payments"])
     }
 
+    @Test("shows when the working thread last did something") func activity() {
+        let state = CardState(shortLink: "AAAA1111", phase: .verifying, builder: "b", verifier: "v")
+        let t3 = T3Activity([T3Thread(id: "b", updatedAt: ago(50), active: false), T3Thread(id: "v", updatedAt: ago(2), active: true)])
+        func last(_ t3: T3Activity?) -> Date? { buildSnapshot(trello: [TrelloList(name: "Verifying", cards: [card("AAAA1111")])], dispatcher: DispatcherData(cards: ["id-AAAA1111": state]), t3: t3, now: noon).tasks[0].lastActivity }
+        #expect(last(t3) == ago(2) && last(nil) == nil)
+    }
+
     @Test("old stage names are dropped from titles") func stages() {
         #expect(parseTitle("[Storefront] Audit packages · waiting review").title == "Audit packages")
         #expect(parseTitle("[Storefront] Cart · totals and tax").title == "Cart · totals and tax")

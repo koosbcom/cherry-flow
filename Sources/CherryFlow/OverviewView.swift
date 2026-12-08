@@ -49,7 +49,7 @@ private struct Hero: View {
                 Button { model.screen = model.decisions.isEmpty ? .board : .decisions } label: {
                     Text(model.decisions.isEmpty ? "Open the board" : "Start deciding").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
+                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
             }
             .frame(maxWidth: 520, alignment: .leading)
             Spacer(minLength: 0)
@@ -202,7 +202,7 @@ private struct StuckPane: View {
                 }
                 .buttonStyle(SoftButton())
             }
-            if tasks.count > 4 { Button("See all on the board") { model.screen = .board }.buttonStyle(.link).padding(.horizontal, 10) }
+            if tasks.count > 4 { Button("See all on the board") { model.screen = .board }.buttonStyle(.plain).underline().foregroundStyle(Color.soft).padding(.horizontal, 10) }
         }
         .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)

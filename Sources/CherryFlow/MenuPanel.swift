@@ -10,13 +10,14 @@ struct MenuPanel: View {
     var body: some View {
         let all = model.snapshot.decisions, stuck = model.snapshot.stuck().count
         VStack(alignment: .leading, spacing: 16) {
-            Text(all.isEmpty ? "Nothing needs you" : all.count == 1 ? "1 decision needs you" : "\(all.count) decisions need you").font(.system(size: 22, weight: .semibold))
+            Text(!model.loaded ? "The board has not been read" : all.isEmpty ? "Nothing needs you" : all.count == 1 ? "1 decision needs you" : "\(all.count) decisions need you").font(.system(size: 22, weight: .semibold))
             if let d = all.first { next(d) }
-            VStack(spacing: 10) {
+            ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if model.loaded { VStack(spacing: 10) {
                 row("Running", "\(model.snapshot.running().count)")
                 row("Stuck", "\(stuck)").foregroundStyle(stuck > 0 ? Color.amber : Color.white)
                 row("Median time to complete", model.cycles[""].map { duration($0.median) } ?? "None yet")
-            }
+            } }
             HStack {
                 Button { show() } label: { Text("Open Cherry Flow").frame(maxWidth: .infinity).padding(.vertical, 3) }.buttonStyle(.glass)
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.glass)
@@ -26,7 +27,6 @@ struct MenuPanel: View {
         .foregroundStyle(.white)
         .padding(20)
         .frame(width: 380)
-        .tint(Color.cherry)
         .task { model.start() }
     }
 

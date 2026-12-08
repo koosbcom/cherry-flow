@@ -22,7 +22,6 @@ struct RootView: View {
         .overlay(alignment: .bottom) { notice }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.notice)
-        .tint(Color.cherry)
     }
 
     @ViewBuilder private var content: some View {

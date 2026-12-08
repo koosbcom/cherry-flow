@@ -26,7 +26,7 @@ final class AppModel {
     var pickedDecision: String?
 
     var folder: String {
-        didSet { UserDefaults.standard.set(folder, forKey: "dispatcherFolder"); filesStamp = ""; trelloReader = nil; nextTrello = .distantPast }
+        didSet { UserDefaults.standard.set(folder, forKey: "dispatcherFolder"); filesStamp = ""; trelloReader = nil; if lastTrelloStatus != 429 { nextTrello = .distantPast } }
     }
 
     private let sample: Bool
@@ -42,6 +42,8 @@ final class AppModel {
     @ObservationIgnored private var lastTrelloStatus = 200
     @ObservationIgnored private var t3Token: String?
     @ObservationIgnored private var filesStamp = ""
+    @ObservationIgnored private var configStamp: String?
+    @ObservationIgnored private var unread: Set<String> = []
     @ObservationIgnored private var repos: Set<String>?
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
@@ -69,7 +71,6 @@ final class AppModel {
             MainActor.assumeIsolated { self?.becameVisible() }
         }
         Task {
-            t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token")
             while !Task.isCancelled {
                 await tick()
                 try? await Task.sleep(for: .seconds(10))
@@ -106,6 +107,8 @@ final class AppModel {
             guard let cards = try? loadState(s) else { throw Problem(description: "state.json could not be understood") }
             return DispatcherData(cards: cards, events: loadEvents(e))
         }
+        let configNow = stamp.split(separator: "|").last.map(String.init)
+        if configNow != configStamp { configStamp = configNow; trelloReader = nil } // the board or the Keychain item may have changed
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         filesStamp = stamp
@@ -123,15 +126,21 @@ final class AppModel {
 
     private func readTrello() async {
         var status = 0
+        let from = folder
         do {
-            if trelloReader == nil { trelloReader = try await makeTrelloReader() }
-            guard let reader = trelloReader else { return }
+            let reader: TrelloReader
+            if let known = trelloReader { reader = known } else { reader = try await makeTrelloReader() }
+            guard folder == from else { return } // changed while we waited: the next tick starts over
+            trelloReader = reader
             let board = await Web.get(reader.board())
+            guard folder == from else { return }
             status = board.status ?? 0
+            if status == 401 { trelloReader = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { "Trello answered with error \($0)" } ?? "Trello did not answer") }
             let lists = try decodeLists(board.data)
             trello = Source(value: lists, lastGood: now)
             status = await readComments(of: lists, with: reader)
+            if !unread.isEmpty { trello.problem = unread.count == 1 ? "1 question could not be read" : "\(unread.count) questions could not be read" }
         } catch {
             trello = refreshed(trello, at: now) { throw error }
         }
@@ -142,22 +151,28 @@ final class AppModel {
 
     /// Only for cards that wait for the user, and only when something changed on them.
     private func readComments(of lists: [TrelloList], with reader: TrelloReader) async -> Int {
-        let waiting = lists.filter { ListKind(listName: $0.name) == .needsYou }.flatMap(\.cards)
-        for card in waiting where needsComments(card: card, fetched: commentsSeen) {
+        let waiting = lists.filter { ListKind(listName: $0.name) == .needsYou }.flatMap(\.cards).filter { needsComments(card: $0, fetched: commentsSeen) }
+        unread = Set(waiting.map(\.id))
+        var worst = 200
+        for card in waiting {
             let r = await Web.get(reader.comments(card: card.id))
             if r.status == 429 { return 429 }
-            if r.status == 200, let found = try? decodeComments(r.data) { comments[card.id] = found; commentsSeen[card.id] = card.lastActivity }
+            if r.status == 200, let found = try? decodeComments(r.data) {
+                comments[card.id] = found; commentsSeen[card.id] = card.lastActivity; unread.remove(card.id)
+            } else { worst = r.status == 200 ? worst : r.status ?? 0 }
             try? await Task.sleep(for: .milliseconds(150))
         }
-        return 200
+        return worst
     }
 
     private func readT3() async {
         nextT3 = now.addingTimeInterval(30)
+        if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
         guard let token = t3Token else { t3.problem = "Connect T3 in Settings to see stuck tasks"; return }
         guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
         let r = await Web.get(t3ShellRequest(base: base, token: token))
         // Old activity would make every running task look stuck, so a failed read clears it.
+        if r.status == 401 || r.status == 403 { t3Token = nil } // it may have been replaced in the Keychain
         if let problem = t3Problem(status: r.status) { t3 = Source(lastGood: t3.lastGood, problem: problem); return }
         do { t3 = Source(value: try decodeShell(r.data), lastGood: now) }
         catch T3SelfTest.missing(let field) { t3 = Source(lastGood: t3.lastGood, problem: "This T3 version is not supported yet (no \(field))") }
@@ -181,9 +196,10 @@ final class AppModel {
 
     private func rebuild() {
         let data = files.value ?? DispatcherData()
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, repos: repos, now: now)
+        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, now: now)
         var index: [String: Int] = [:]
         let before = colors
+        for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
         for t in next.tasks { if let topic = t.topic { index[t.project + "\n" + topic] = colors.color(project: t.project, topic: topic) } }
         if colors != before, !sample { saveColors() }
         var times: [String: CycleTime] = [:]
@@ -193,6 +209,7 @@ final class AppModel {
         cycles = times
         snapshot = next
         loaded = trello.value != nil
+        if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
     }
 
     private func saveColors() {

@@ -24,6 +24,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var running: Bool
     public var stuck: String?
     public var since: Date?
+    /// When the thread working on it last did something, if T3 can say.
+    public var lastActivity: Date?
     public var repo: String?
     public var pr: URL?
 }
@@ -57,8 +59,9 @@ public struct BoardSnapshot: Sendable {
 private let silenceLimit: TimeInterval = 30 * 60
 private let doneDays = 7.0
 
+/// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
-public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], repos: Set<String>? = nil, now: Date) -> BoardSnapshot {
+public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, now: Date) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
     let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
     // A finished dependency may be archived, so cards the dispatcher remembers count as known too.
@@ -77,12 +80,16 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: topic(desc: card.desc, labels: card.labels, title: title), list: list,
                 phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
-                stuck: stuck, since: state?.phaseAt ?? card.lastActivity, repo: state?.repo, pr: state?.pr))
+                stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr))
         }
     }
+    // Finished cards may be archived. The dispatcher still knows which business they belonged to.
+    let byName = Dictionary(Set(snapshot.projectOf.values).map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+    for s in dispatcher.cards.values where snapshot.projectOf[s.shortLink] == nil { snapshot.projectOf[s.shortLink] = s.business.flatMap { byName[$0.lowercased()] } }
+
     snapshot.decisions = orderDecisions(snapshot.tasks(in: .needsYou).map { task in
-        let ask = latestAsk(comments[task.id] ?? [])
-        var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: "No question was recorded. Open the card.", alternatives: [.openCard])
+        let stale = unread.contains(task.id), ask = stale ? nil : latestAsk(comments[task.id] ?? [])
+        var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? "The latest question could not be read. Open the card." : "No question was recorded. Open the card.", alternatives: [.openCard])
         d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = freedBy[task.shortLink] ?? 0
         return d
     })
@@ -91,19 +98,24 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
 
 private func isActive(_ phase: Phase) -> Bool { [.starting, .building, .ci, .verifying, .deciding].contains(phase) }
 
-/// Why agents cannot get on with a card, or nil. Waiting for the user is never stuck, and neither is unknown activity.
-public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
-    if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return "Depends on a card that was not found" }
-    guard let state else { return nil }
-    if state.phase == .building, state.blocked >= 2 { return "Blocked \(state.blocked) times" }
-    let thread: String? = switch state.phase {
+/// The thread that should be busy now. CI runs on GitHub, so it has none.
+private func currentThread(_ state: CardState) -> String? {
+    switch state.phase {
     case .building: state.builder
     case .verifying: state.verifier
     case .deciding: state.decider
     default: nil
     }
-    guard let thread, let last = t3?.threads[thread]?.updatedAt else { return nil }
-    let silent = now.timeIntervalSince(last)
+}
+
+/// Why agents cannot get on with a card, or nil. Waiting for the user is never stuck, and neither is unknown activity.
+public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
+    if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return "Depends on a card that was not found" }
+    guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
+    if state.phase == .building, state.blocked >= 2 { return "Blocked \(state.blocked) times" }
+    guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
+    // A card that just resumed has an old thread. Its silence starts when the phase did.
+    let silent = now.timeIntervalSince(max(last, state.phaseAt ?? .distantPast))
     return silent > silenceLimit ? "No activity for \(Int(silent / 60)) min" : nil
 }
 

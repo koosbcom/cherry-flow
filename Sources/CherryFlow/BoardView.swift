@@ -134,6 +134,7 @@ struct TaskDetail: View {
         case .approval: 4
         case .ci, .verifying: 3
         case .starting, .building, .deciding, .waiting: 2
+        case .asking: task.pr == nil ? 2 : 3
         default:
             switch task.list {
             case .done: 5
@@ -159,9 +160,10 @@ struct TaskDetail: View {
                     if let repo = task.repo { Text(repo).foregroundStyle(Color.soft).textSelection(.enabled) }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago").font(.system(size: 13)).foregroundStyle(Color.soft) }
                 if task.list == .needsYou {
                     Button { model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
-                        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large)
+                        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
                 progress
                 VStack(spacing: 8) {

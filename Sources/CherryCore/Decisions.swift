@@ -91,8 +91,8 @@ private func rest(_ s: Substring) -> String {
 
 /// `Recommendation: round per line.` -> `round per line.`
 private func marked(_ ask: String) -> String? {
-    guard let m = ask.firstMatch(of: /\b(?:my )?recommend(?:ation|ed)?:\s*(\S[^\n]*)/.ignoresCase()) else { return nil }
-    return String(m.1.prefix(300)).trimmingCharacters(in: .whitespaces)
+    // At the start of a sentence, so that "Not recommended:" is not one. Never shortened: the end may hold the condition.
+    plain(ask).firstMatch(of: /(?:^|[.;:)!?\n])[\s-]*(?:my )?recommend(?:ation|ed)?:\s*(\S[^\n]*)/.ignoresCase()).map { String($0.1).trimmingCharacters(in: .whitespaces) }
 }
 
 /// What unblocks the most work first, then what has waited longest.

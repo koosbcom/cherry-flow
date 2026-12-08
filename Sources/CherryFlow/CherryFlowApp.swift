@@ -15,6 +15,14 @@ struct CherryFlowApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
+        .commands {
+            CommandMenu("Go") {
+                ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
+                    Button(screen.rawValue) { model.screen = screen; model.openTask = nil }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                }
+            }
+        }
 
         MenuBarExtra {
             MenuPanel()
@@ -22,7 +30,7 @@ struct CherryFlowApp: App {
                 .preferredColorScheme(.dark)
         } label: {
             Image(systemName: "circle.grid.2x1.fill")
-            Text("\(model.snapshot.decisions.count)")
+            Text(model.loaded ? "\(model.snapshot.decisions.count)" : "?")
         }
         .menuBarExtraStyle(.window)
 
