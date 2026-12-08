@@ -90,24 +90,37 @@ private func rest(_ s: Substring) -> String {
 }
 
 /// `**Recommendation:** round per line` -> `round per line`, otherwise exactly as the agent wrote it, because it is pasted as the reply.
-/// Never shortened either: the end may hold the condition.
+///
+/// When a decider looked into it, only its recommendation counts. Two different ones, or a doubt, give none.
 private func marked(_ ask: String) -> String? {
-    // It must open a sentence, line or bracket. "Not recommended:" does not.
-    let pattern = /(?:^|[.;:)(!?\n\u{2013}\u{2014}])[\s\-*#>]*?([*_]{0,2})(?:my )?recommend(?:ation|ed)?([*_]{0,2}):([^\n]*)/.ignoresCase()
-    for m in ask.matches(of: pattern) {
-        let before = ask[..<m.range.lowerBound] + ask[m.range].prefix(1)
-        if before.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains(/(?:\bnot|\bnever|n['’]t)$/) { continue }
+    var lines = ask.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.allSatisfy(\.isWhitespace) }
+    if let decider = lines.firstIndex(where: { $0.hasPrefix("Decider escalated:") }) { lines.removeFirst(decider) }
+    var found: Set<String> = []
+    for (i, line) in lines.enumerated() {
+        // It must open a line, sentence or bracket. "Not recommended:" does not.
+        guard let m = line.firstMatch(of: markedLine) else { continue }
+        let before = line[..<m.range.lowerBound] + line[m.range].prefix { ".;:)(!?\u{2013}\u{2014}".contains($0) }
+        let context = before.allSatisfy(\.isWhitespace) && i > 0 ? lines[i - 1] : String(before)
+        if context.trimmingCharacters(in: .whitespaces).lowercased().contains(/(?:\bnot|\bnever|\bno longer|n['’]t)$/) { continue }
+
         let open = String(m.1)
         var text = String(m.3)
-        if !open.isEmpty, m.2.isEmpty {
-            if text.hasPrefix(open) { text.removeFirst(open.count) } else if text.hasSuffix(open) { text.removeLast(open.count) }
+        if !open.isEmpty, m.2.isEmpty { // bold that began before the word ends somewhere in the reply
+            if text.hasPrefix(open) { text.removeFirst(open.count) }
+            else if text.hasSuffix(open) { text.removeLast(open.count) }
+            else if open == "**", let end = text.range(of: open), text.range(of: open, range: end.upperBound..<text.endIndex) == nil { text.removeSubrange(end) }
         }
-        if ask[m.range].hasPrefix("("), text.hasSuffix(")"), text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count { text.removeLast() }
+        if line[m.range].hasPrefix("("), text.hasSuffix(")"), text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count { text.removeLast() }
         text = text.trimmingCharacters(in: .whitespaces)
-        if !text.isEmpty { return text }
+        if text.isEmpty, i + 1 < lines.count { text = lines[i + 1].replacing(/^\s*[-*]\s+/, with: "").trimmingCharacters(in: .whitespaces) }
+        if text.firstMatch(of: markedLine) != nil { return nil }
+        if text.isEmpty || text.lowercased().contains(/^(?:n\/a|none|no recommendation|tbd|-+)(?:$|[\s.,;:])/) { continue }
+        found.insert(text)
     }
-    return nil
+    return found.count == 1 ? found.first : nil
 }
+
+private var markedLine: Regex<(Substring, Substring, Substring, Substring)> { /(?:^|[.;:)(!?\u{2013}\u{2014}])[\s\-*#>]*?([*_]{0,2})(?:my )?recommend(?:ation|ed)?([*_]{0,2}):(.*)/.ignoresCase() }
 
 /// What unblocks the most work first, then what has waited longest.
 public func orderDecisions(_ items: [Decision]) -> [Decision] {
