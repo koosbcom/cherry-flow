@@ -30,18 +30,21 @@ final class AppModel {
     }
 
     private let sample: Bool
-    private var started = false
-    private var comments: [String: [TrelloComment]] = [:]
-    private var commentsSeen: [String: Date] = [:]
-    private var trelloReader: TrelloReader?
-    private var schedule = PollSchedule()
-    private var lastTrello = Date.distantPast, nextTrello = Date.distantPast, nextT3 = Date.distantPast
-    private var lastTrelloStatus = 200
-    private var t3Token: String?
-    private var filesStamp = ""
-    private var colors = TopicColors()
+    // Bookkeeping. No screen shows these, so changing them must not redraw anything.
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var comments: [String: [TrelloComment]] = [:]
+    @ObservationIgnored private var commentsSeen: [String: Date] = [:]
+    @ObservationIgnored private var trelloReader: TrelloReader?
+    @ObservationIgnored private var schedule = PollSchedule()
+    @ObservationIgnored private var lastTrello = Date.distantPast
+    @ObservationIgnored private var nextTrello = Date.distantPast
+    @ObservationIgnored private var nextT3 = Date.distantPast
+    @ObservationIgnored private var lastTrelloStatus = 200
+    @ObservationIgnored private var t3Token: String?
+    @ObservationIgnored private var filesStamp = ""
+    @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
-    private var noticeTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
     private let colorsFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow/topic-colors.json")
 
     init(sample: Bool) {

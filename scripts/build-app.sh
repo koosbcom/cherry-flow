@@ -2,7 +2,14 @@
 # Builds "Cherry Flow.app" into ~/Applications. Use --open to start it, --sample for the invented board.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release --product CherryFlow
+LOG=.build/last-build.log
+mkdir -p .build
+echo "Building. The first time takes a few minutes."
+if ! swift build -c release --product CherryFlow > "$LOG" 2>&1; then
+  grep -E '^/.*error:' "$LOG" | sort -u | head -20 || true
+  echo "Build failed. Full log: $LOG"
+  exit 1
+fi
 # Assembled in a temporary folder, because signing fails in folders that iCloud syncs.
 WORK="$(mktemp -d)"
 APP="$WORK/Cherry Flow.app"
