@@ -108,7 +108,7 @@ private func marked(_ ask: String) -> String? {
     var found: Set<String> = []
     for i in lines.indices {
         // It must open a line, sentence or bracket. "Not recommended:" does not.
-        guard let m = lines[i].firstMatch(of: markedLine) else { continue }
+        guard !blank(i), let m = lines[i].firstMatch(of: markedLine) else { continue }
         let line = lines[i], opening = line[m.range].prefix { ".;:)(!?\u{2013}\u{2014}".contains($0) }
         let before = line[..<m.range.lowerBound] + opening
         let context = before.allSatisfy(\.isWhitespace) && i > 0 ? lines[i - 1] : String(before)
