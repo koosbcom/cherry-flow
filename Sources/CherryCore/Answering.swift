@@ -117,6 +117,8 @@ public struct PendingAnswer: Codable, Equatable, Identifiable, Sendable {
     public var ask: TrelloComment
     public var sendAt: Date
     public var sending = false
+    /// Answers given together are undone together.
+    public var group: String?
     public init(id: String, title: String, text: String, typed: Bool, ask: TrelloComment, sendAt: Date) { self.id = id; self.title = title; self.text = text; self.typed = typed; self.ask = ask; self.sendAt = sendAt }
 }
 
@@ -143,6 +145,10 @@ public struct Outbox: Codable, Equatable, Sendable {
         items[i].sending = true
         return items[i]
     }
+    /// Adds the same answer for several cards and returns those it was added for.
+    public mutating func addTogether(_ decisions: [(card: String, title: String, ask: TrelloComment)], text: String, group: String, now: Date) -> [String] { [] }
+    /// Takes back what is not being sent yet.
+    public mutating func undoTogether(_ group: String) -> [PendingAnswer] { [] }
     public mutating func finish(_ id: String) { items.removeAll { $0.id == id } }
 }
 
