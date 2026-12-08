@@ -26,7 +26,7 @@ final class AppModel {
     var pickedDecision: String?
 
     var folder: String {
-        didSet { UserDefaults.standard.set(folder, forKey: "dispatcherFolder"); filesStamp = ""; trelloReader = nil; if lastTrelloStatus != 429 { nextTrello = .distantPast } }
+        didSet { UserDefaults.standard.set(folder, forKey: "dispatcherFolder"); filesStamp = ""; trelloReader = nil; if !schedule.backingOff { nextTrello = .distantPast } }
     }
 
     private let sample: Bool
@@ -39,7 +39,6 @@ final class AppModel {
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
     @ObservationIgnored private var nextT3 = Date.distantPast
-    @ObservationIgnored private var lastTrelloStatus = 200
     @ObservationIgnored private var t3Token: String?
     @ObservationIgnored private var filesStamp = ""
     @ObservationIgnored private var configStamp: String?
@@ -90,7 +89,7 @@ final class AppModel {
 
     /// Someone is looking again, so the slow schedule no longer fits. A back-off after 429 stays.
     private func becameVisible() {
-        if lastTrelloStatus != 429 { nextTrello = min(nextTrello, lastTrello.addingTimeInterval(60)) }
+        if !schedule.backingOff { nextTrello = min(nextTrello, lastTrello.addingTimeInterval(60)) }
     }
 
     private func readFiles() {
@@ -140,12 +139,13 @@ final class AppModel {
             let lists = try decodeLists(board.data)
             trello = Source(value: lists, lastGood: now)
             status = await readComments(of: lists, with: reader)
+            guard folder == from else { return }
             if !unread.isEmpty { trello.problem = unread.count == 1 ? "1 question could not be read" : "\(unread.count) questions could not be read" }
         } catch {
+            guard folder == from else { return }
             trello = refreshed(trello, at: now) { throw error }
         }
         lastTrello = Date()
-        lastTrelloStatus = status
         nextTrello = lastTrello.addingTimeInterval(schedule.next(visible: windowVisible, lastStatus: status))
     }
 

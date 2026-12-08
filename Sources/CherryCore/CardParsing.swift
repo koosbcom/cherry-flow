@@ -47,10 +47,10 @@ public struct TopicColors: Codable, Equatable, Sendable {
         return i % Self.count
     }
 
-    /// Frees the colors of topics that left the board, but only once a project has used them all,
+    /// Frees the colors of topics that left the board, but only when there would not be enough,
     /// so a topic that comes back usually keeps its color.
     public mutating func release(project: String, live: Set<String>) {
-        guard var slots = assigned[project], slots.count >= Self.count else { return }
+        guard var slots = assigned[project], slots.count + live.subtracting(slots).count > Self.count else { return }
         slots = slots.map { live.contains($0) ? $0 : "" }
         for i in slots.indices.dropFirst(Self.count) where !slots[i].isEmpty { // shares a color: give it a free one
             guard let free = slots.prefix(Self.count).firstIndex(of: "") else { break }

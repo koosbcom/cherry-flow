@@ -75,6 +75,8 @@ public func decodeComments(_ data: Data) throws -> [TrelloComment] {
 /// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.
 public struct PollSchedule: Sendable {
     private var slowdown: TimeInterval = 1
+    /// Trello asked us to slow down, and nothing has worked since.
+    public var backingOff: Bool { slowdown > 1 }
     public init() {}
     public mutating func next(visible: Bool, lastStatus: Int) -> TimeInterval {
         let base: TimeInterval = visible ? 60 : 300

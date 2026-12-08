@@ -53,7 +53,7 @@ public func classify(ask: String, pr: URL?) -> Decision {
     func reply(_ label: String, _ detail: String, _ text: String) -> DecisionOption { DecisionOption(label: label, detail: detail, action: .copyAndOpen(text)) }
 
     if ask.contains(/(?m)^Decider escalated:/) || starts("the decider escalated", "Builder asks:", "Verifier asks:") {
-        return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply($0, "Recommended by the agent that looked into it.", $0) }, alternatives: others)
+        return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply(plain($0), "Recommended by the agent that looked into it.", $0) }, alternatives: others)
     }
     if starts("approve to ship") {
         let open = pr.map { DecisionOption(label: "Review and merge on GitHub", detail: "The card moves to Done by itself when you merge.", action: .openPR($0)) }
@@ -89,10 +89,24 @@ private func rest(_ s: Substring) -> String {
     return parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
 }
 
-/// `Recommendation: round per line.` -> `round per line.`
+/// `**Recommendation:** round per line` -> `round per line`, otherwise exactly as the agent wrote it, because it is pasted as the reply.
+/// Never shortened either: the end may hold the condition.
 private func marked(_ ask: String) -> String? {
-    // At the start of a sentence, so that "Not recommended:" is not one. Never shortened: the end may hold the condition.
-    plain(ask).firstMatch(of: /(?:^|[.;:)!?\n])[\s-]*(?:my )?recommend(?:ation|ed)?:\s*(\S[^\n]*)/.ignoresCase()).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+    // It must open a sentence, line or bracket. "Not recommended:" does not.
+    let pattern = /(?:^|[.;:)(!?\n\u{2013}\u{2014}])[\s\-*#>]*?([*_]{0,2})(?:my )?recommend(?:ation|ed)?([*_]{0,2}):([^\n]*)/.ignoresCase()
+    for m in ask.matches(of: pattern) {
+        let before = ask[..<m.range.lowerBound] + ask[m.range].prefix(1)
+        if before.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().contains(/(?:\bnot|\bnever|n['’]t)$/) { continue }
+        let open = String(m.1)
+        var text = String(m.3)
+        if !open.isEmpty, m.2.isEmpty {
+            if text.hasPrefix(open) { text.removeFirst(open.count) } else if text.hasSuffix(open) { text.removeLast(open.count) }
+        }
+        if ask[m.range].hasPrefix("("), text.hasSuffix(")"), text.filter({ $0 == ")" }).count > text.filter({ $0 == "(" }).count { text.removeLast() }
+        text = text.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty { return text }
+    }
+    return nil
 }
 
 /// What unblocks the most work first, then what has waited longest.
