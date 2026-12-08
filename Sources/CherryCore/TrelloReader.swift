@@ -32,13 +32,58 @@ public struct TrelloComment: Equatable, Sendable {
 public struct TrelloReader: Sendable {
     let boardID, key, token: String
     public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token }
-    public func board() -> URLRequest { URLRequest(url: URL(string: "about:blank")!) }
-    public func comments(card: String) -> URLRequest { URLRequest(url: URL(string: "about:blank")!) }
+
+    public func board() -> URLRequest {
+        get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name"])
+    }
+    public func comments(card: String) -> URLRequest {
+        get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "50", "fields": "data,date", "member": "false", "memberCreator": "false"])
+    }
+
+    private func get(_ path: String, _ query: [String: String]) -> URLRequest {
+        var c = URLComponents()
+        c.scheme = "https"; c.host = "api.trello.com"; c.path = path
+        c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        var r = URLRequest(url: c.url!)
+        r.httpMethod = "GET"
+        r.setValue("OAuth oauth_consumer_key=\"\(key)\", oauth_token=\"\(token)\"", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        return r
+    }
 }
 
+public struct BadDate: Error { public var text: String }
+
+private func date(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
+
+public func decodeLists(_ data: Data) throws -> [TrelloList] {
+    struct L: Decodable { var name: String; var cards: [C]? }
+    struct C: Decodable { var id, shortLink, name: String; var desc: String?; var labels: [Tag]?; var dateLastActivity: String }
+    struct Tag: Decodable { var name: String? }
+    return try JSONDecoder().decode([L].self, from: data).map { l in
+        TrelloList(name: l.name, cards: try (l.cards ?? []).map { c in
+            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try date(c.dateLastActivity))
+        })
+    }
+}
+
+public func decodeComments(_ data: Data) throws -> [TrelloComment] {
+    struct A: Decodable { struct D: Decodable { var text: String? }; var date: String; var data: D }
+    return try JSONDecoder().decode([A].self, from: data).compactMap { a in try a.data.text.map { TrelloComment(at: try date(a.date), text: $0) } }
+}
+
+/// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.
 public struct PollSchedule: Sendable {
+    private var slowdown: TimeInterval = 1
     public init() {}
-    public mutating func next(visible: Bool, lastStatus: Int) -> TimeInterval { 0 }
+    public mutating func next(visible: Bool, lastStatus: Int) -> TimeInterval {
+        let base: TimeInterval = visible ? 60 : 300
+        slowdown = lastStatus == 429 ? min(slowdown * 2, 16) : 1
+        return min(base * slowdown, 900)
+    }
 }
 
-public func needsComments(card: TrelloCard, fetched: [String: Date]) -> Bool { false }
+public func needsComments(card: TrelloCard, fetched: [String: Date]) -> Bool {
+    guard let seen = fetched[card.id] else { return true }
+    return card.lastActivity > seen
+}
