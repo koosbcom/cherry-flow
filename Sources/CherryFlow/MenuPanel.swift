@@ -44,7 +44,7 @@ struct MenuPanel: View {
                 }
                 .buttonStyle(CherryButton(radius: 15))
             }
-            Button { model.pickedDecision = d.card?.id; model.project = nil; model.screen = .decisions; show() } label: { Text("See all options").padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading) }
+            Button { model.pickedGroup = nil; model.pickedDecision = d.card?.id; model.project = nil; model.screen = .decisions; show() } label: { Text("See all options").padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading) }
                 .buttonStyle(SoftButton(radius: 15, base: 0.1))
         }
         .padding(14)

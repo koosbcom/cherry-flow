@@ -22,6 +22,8 @@ public struct TrelloWriter: Sendable {
     }
 }
 
+public let trelloBusy = "Trello is asking for fewer requests. Try again in a few minutes."
+
 public enum SendResult: Equatable, Sendable { case sent(AnswerWindow), notSent(String), unsure(String) }
 
 /// Sends one answer. It reads everything again first, posts at most once, and never tries again by itself.
@@ -40,10 +42,13 @@ public struct AnswerSender: Sendable {
     public func send(_ answer: PendingAnswer) async -> SendResult {
         struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var list: L }
         let card = await web(reader.card(answer.id))
+        if card.status == 429 { return .notSent(trelloBusy) }
         guard card.status == 200, let place = try? JSONDecoder().decode(Place.self, from: card.data) else { return .notSent("Trello did not show the card\(code(card.status)).") }
         if place.closed { return .notSent("The card was archived.") }
         if [.done, .discarded].contains(ListKind(listName: place.list.name)) { return .notSent("The card was moved to \(place.list.name).") }
-        guard let before = await comments(answer.id) else { return .notSent("Trello did not show the comments on the card.") }
+        let read = await web(reader.comments(card: answer.id))
+        if read.status == 429 { return .notSent(trelloBusy) }
+        guard let before = found(read) else { return .notSent("Trello did not show the comments on the card.") }
         guard let data = await dispatcher() else { return .notSent("The dispatcher's files could not be read.") }
 
         let window: AnswerWindow
@@ -57,7 +62,7 @@ public struct AnswerSender: Sendable {
         let status = await web(writer.comment(card: answer.id, text: answer.text)).status
         switch status {
         case 200?: return .sent(window)
-        case 429?: return .notSent("Trello is asking for fewer requests. Try again in a few minutes.")
+        case 429?: return .notSent(trelloBusy)
         case let s? where (400..<500).contains(s): return .notSent("Trello refused the comment\(code(s)).")
         default: break
         }
@@ -65,17 +70,14 @@ public struct AnswerSender: Sendable {
         var known = false
         for wait in [2.0, 5, 10] {
             await pause(wait)
-            guard let after = await comments(answer.id) else { known = false; continue }
+            guard let after = found(await web(reader.comments(card: answer.id))) else { known = false; continue }
             known = true
             if after.contains(where: { $0.at > window.askAt && words($0.text) == words(answer.text) }) { return .sent(window) }
         }
         return known ? .notSent("Trello did not confirm it\(code(status)), and the answer is not on the card.") : .unsure("Trello did not confirm it\(code(status)). It may have arrived, so look at the card first.")
     }
 
-    private func comments(_ card: String) async -> [TrelloComment]? {
-        let r = await web(reader.comments(card: card))
-        return r.status == 200 ? try? decodeComments(r.data) : nil
-    }
+    private func found(_ r: (status: Int?, data: Data)) -> [TrelloComment]? { r.status == 200 ? try? decodeComments(r.data) : nil }
     private func code(_ status: Int?) -> String { status.map { " (error \($0))" } ?? "" }
     private func words(_ s: String) -> [Substring] { s.split(whereSeparator: \.isWhitespace) }
 }

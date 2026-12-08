@@ -9,8 +9,10 @@ enum SampleBoard {
         let asks = ["Builder asks: should tax be rounded per line or per invoice?\nDecider escalated: both are in use. Recommendation: Round per line.",
                     "approve to ship. Verifier PASS on 1a2b3c4; all checks: pass. Level B.",
                     "Stopped after 3 blocks. Builder is blocked (agent-error): error",
+                    "Verifier run failed: the model did not answer. Reply anything to re-run verification.",
+                    "No green required CI on https://github.com/acme/mobile/pull/7 after 60 min (state: none).",
                     "Verifier failed it 3 times, after a decider round. Latest findings:\n1. `src/sync/queue.swift:88` **AC3.** Two edits made at the same second lose one of them. -> Keep both, in the order they were made.\n2. `src/sync/queue.swift:120` **AC3.** An edit made while the queue is being sent is sent twice. -> Mark it before sending.\n3. `src/sync/clock.swift:14` **AC5.** The order depends on the clock of the phone. -> Use the order of the queue."]
-        let plan: [(String, Int, Phase?)] = [("Backlog", 30, nil), ("To Do", 60, nil), ("Ready", 40, nil), ("Building", 5, .building), ("Verifying", 3, .verifying), ("Needs Sergio", 6, .asking), ("Done", 54, .done), ("Discarded", 2, nil)]
+        let plan: [(String, Int, Phase?)] = [("Backlog", 30, nil), ("To Do", 60, nil), ("Ready", 40, nil), ("Building", 5, .building), ("Verifying", 3, .verifying), ("Needs Sergio", 10, .asking), ("Done", 50, .done), ("Discarded", 2, nil)]
         var lists: [TrelloList] = [], states: [String: CardState] = [:], events: [PhaseEvent] = [], threads: [T3Thread] = [], comments: [String: [TrelloComment]] = [:], n = 0
         func ago(_ minutes: Int) -> Date { now.addingTimeInterval(-Double(minutes) * 60) }
         for (name, count, planned) in plan {

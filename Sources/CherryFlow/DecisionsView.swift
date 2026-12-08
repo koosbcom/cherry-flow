@@ -13,12 +13,20 @@ struct DecisionsView: View {
                 Text("Those that unblock the most work come first").font(.system(size: 13)).foregroundStyle(Color.soft)
             }
             if let current = model.currentDecision {
+                let together = model.decisionGroups, unchecked = withoutChecks(model.decisions)
+                let group = together.first { $0.id == model.pickedGroup }, apart = model.pickedGroup == AppModel.noChecks && !unchecked.isEmpty
                 HStack(alignment: .top, spacing: 22) {
-                    queue(current)
+                    queue(group == nil && !apart ? current : nil, together, unchecked)
                     ZStack(alignment: .top) {
-                        DecisionCard(decision: current)
-                            .id(current.card?.id)
-                            .transition(slide)
+                        if let group {
+                            GroupCard(group: group).id(group.id).transition(slide)
+                        } else if apart {
+                            NoChecksCard(decisions: unchecked).transition(slide)
+                        } else {
+                            DecisionCard(decision: current)
+                                .id(current.card?.id)
+                                .transition(slide)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
@@ -28,6 +36,7 @@ struct DecisionsView: View {
         }
         .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
         .animation(still ? nil : .cherrySpring, value: model.currentDecision?.card?.id)
+        .animation(still ? nil : .cherrySpring, value: model.pickedGroup)
     }
 
     private var slide: AnyTransition {
@@ -38,13 +47,30 @@ struct DecisionsView: View {
         return AnyTransition.asymmetric(insertion: enter, removal: leave)
     }
 
-    private func queue(_ current: Decision) -> some View {
+    private func shared(_ title: String, _ detail: String, _ id: String) -> some View {
+        let on = model.pickedGroup == id
+        return Button { model.forward = false; model.pickedGroup = id } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).fontWeight(.semibold)
+                Text(detail).font(.system(size: 12)).foregroundStyle(Color.soft)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SoftButton(radius: 14, base: on ? 0.15 : 0.06))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func queue(_ current: Decision?, _ together: [DecisionGroup], _ unchecked: [Decision]) -> some View {
         ScrollView {
             LazyVStack(spacing: 4) {
+                ForEach(together) { g in shared("\(g.label): \(g.decisions.count) tasks", "Answer them together", g.id) }
+                if !unchecked.isEmpty { shared(unchecked.count == 1 ? "1 task waits for checks that do not exist" : "\(unchecked.count) tasks wait for checks that do not exist", "Answering does not help", AppModel.noChecks) }
                 ForEach(Array(model.decisions.enumerated()), id: \.element.card?.id) { i, d in
-                    let on = d.card?.id == current.card?.id
+                    let on = current != nil && d.card?.id == current?.card?.id
                     Button {
-                        model.forward = i > (model.decisions.firstIndex { $0.card?.id == current.card?.id } ?? 0)
+                        model.forward = i > (model.decisions.firstIndex { $0.card?.id == current?.card?.id } ?? 0)
+                        model.pickedGroup = nil
                         model.pickedDecision = d.card?.id
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
@@ -167,6 +193,91 @@ private struct DecisionCard: View {
     }
 }
 
+/// Several cards that need the same harmless answer. Every one is shown before anything is sent.
+private struct GroupCard: View {
+    let group: DecisionGroup
+    @Environment(AppModel.self) private var model
+    @State private var out: Set<String> = []
+
+    private var chosen: Set<String> { Set(group.decisions.compactMap { $0.card?.id }).subtracting(out) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("\(group.label): \(group.decisions.count) tasks").font(.system(size: 28, weight: .semibold)).tracking(-0.4)
+                Text("The dispatcher asks all of these for the same thing. Each gets the reply \u{201C}\(group.reply)\u{201D}").font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                ForEach(group.decisions, id: \.card?.id) { row($0) }
+                Button { model.answerTogether(group, only: chosen) } label: {
+                    Text("\(group.label) on \(chosen.count) \(chosen.count == 1 ? "task" : "tasks")")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(CherryButton())
+                .disabled(chosen.isEmpty)
+                .opacity(chosen.isEmpty ? 0.4 : 1)
+            }
+            .padding(.horizontal, 34).padding(.vertical, 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .clipShape(.rect(cornerRadius: 24))
+        .pane(24)
+    }
+
+    private func row(_ d: Decision) -> some View {
+        let id = d.card?.id ?? ""
+        return Toggle(isOn: Binding(get: { !out.contains(id) }, set: { on in if on { out.remove(id) } else { out.insert(id) } })) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(d.card?.project ?? "").fontWeight(.semibold)
+                    Text(d.card?.title ?? "").lineLimit(1)
+                    Spacer()
+                    Text("waiting \(age(d.askedAt, model.now))").font(.system(size: 12)).foregroundStyle(Color.soft)
+                }
+                Text(d.reason).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            .padding(.leading, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.checkbox)
+        .padding(14)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 14))
+    }
+}
+
+/// Answering these only makes them ask again, so this explains the two ways out instead.
+private struct NoChecksCard: View {
+    let decisions: [Decision]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("These wait for checks that do not exist").font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true)
+                Text("The dispatcher waits for a required check on the pull request, and found none. \u{201C}Check again\u{201D} makes it wait another hour and ask again.").font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("Two ways out").font(.system(size: 14, weight: .semibold))
+                Text("1. Make a check required on GitHub, for the branch the pull request goes to.\n2. Let the review start without one: set \u{201C}requireCi\u{201D}: false for the repo in the dispatcher\u{2019}s config.json. It applies to every task in that repo.").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text("After that, choose Check again on each task.").font(.system(size: 14))
+                ForEach(decisions, id: \.card?.id) { d in
+                    Button { model.forward = true; model.pickedGroup = nil; model.pickedDecision = d.card?.id } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(d.card?.title ?? "").fontWeight(.semibold).lineLimit(1)
+                            Text(d.card?.repo ?? "").font(.system(size: 13)).foregroundStyle(Color.soft)
+                        }
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(SoftButton(radius: 14, base: 0.06))
+                }
+            }
+            .padding(.horizontal, 34).padding(.vertical, 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .clipShape(.rect(cornerRadius: 24))
+        .pane(24)
+    }
+}
+
 /// Which findings of a failed review to fix, and what happens to the others.
 private struct ReviewChooser: View {
     let decision: Decision, review: FailedReview
@@ -261,10 +372,29 @@ struct AnswersOnTheirWay: View {
         if !model.troubles.isEmpty || !model.outbox.items.isEmpty {
             VStack(spacing: 10) {
                 ForEach(model.troubles) { trouble($0) }
-                ForEach(model.outbox.items) { item($0) }
+                ForEach(model.outbox.items.filter { $0.group == nil }) { item($0) }
+                ForEach(groupIDs, id: \.self) { together($0) }
             }
             .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+
+    private var groupIDs: [String] { Set(model.outbox.items.compactMap(\.group)).sorted() }
+
+    private func together(_ id: String) -> some View {
+        let all = model.outbox.items.filter { $0.group == id }, started = model.outboxStarted(id), open = all.filter { !$0.sending }.count
+        return HStack(spacing: 12) {
+            if started { ProgressView().controlSize(.small).frame(width: 22, height: 22) } else { Countdown(until: all.first?.sendAt ?? .now, still: still).accessibilityHidden(true) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(started ? "Sending, \(all.count) left" : "Answer to \(all.count) \(all.count == 1 ? "task" : "tasks"): \(all.first?.text ?? "")").fontWeight(.medium).lineLimit(1)
+                Text(all.map(\.title).joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if open > 0 { Button(started ? "Stop" : "Undo") { model.undoTogether(id) }.buttonStyle(.glass).controlSize(.large).accessibilityLabel(started ? "Stop the answers that were not sent yet" : "Undo all \(all.count) answers") }
+        }
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 9)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 22))
+        .pane(22)
     }
 
     private func item(_ a: PendingAnswer) -> some View {

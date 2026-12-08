@@ -50,6 +50,8 @@ final class AppModel {
     var topic: String?
     var openTask: String?
     var pickedDecision: String?
+    var pickedGroup: String? // shown instead of a decision: a group's reply, or `AppModel.noChecks`
+    static let noChecks = "\u{0}no checks"
     var forward = true // which side the next decision comes from
     var drafts: [String: String] = [:] // typed answers by card id
     private(set) var reviews: [String: FailedReview] = [:] // by card id
@@ -315,6 +317,7 @@ final class AppModel {
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] { snapshot.decisions.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) } }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
+    var decisionGroups: [DecisionGroup] { groups(decisions) }
     /// An answer for this card is on its way, or with the dispatcher.
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
@@ -372,7 +375,7 @@ final class AppModel {
         project = nil
         openTask = nil
         switch kind {
-        case .decision: pickedDecision = card; screen = .decisions
+        case .decision: pickedGroup = nil; pickedDecision = card; screen = .decisions
         case .stuck: topic = nil; openTask = card; screen = .board
         case .dispatcher, .disk: screen = .overview
         }
@@ -434,18 +437,50 @@ final class AppModel {
         settling.remove(id)
         if item.typed { drafts[id] = item.text }
         forward = false
+        pickedGroup = nil
         pickedDecision = id
+    }
+
+    /// The same answer for several cards. One 5 seconds, one undo, then one card after the other.
+    func answerTogether(_ group: DecisionGroup, only cards: Set<String>) {
+        let chosen = group.decisions.filter { d in d.card.map { cards.contains($0.id) && !answered($0.id) } ?? false }
+        let id = UUID().uuidString
+        let added = outbox.addTogether(chosen.compactMap { d in d.card.flatMap { c in d.ask.map { (card: c.id, title: c.title, ask: $0) } } }, text: group.reply, group: id, now: Date())
+        guard !added.isEmpty else { return }
+        forward = true
+        pickedGroup = nil
+        Task {
+            while let next = outbox.items.first(where: { $0.group == id })?.sendAt.timeIntervalSinceNow, next > 0 { try? await Task.sleep(for: .seconds(next)) }
+            let result = await sendTogether(added, pause: { try? await Task.sleep(for: .seconds(1.5)) }, send: { card in
+                guard let due = self.outbox.begin(card, now: Date()) else { return nil }
+                return await self.post(due)
+            })
+            for item in outbox.undoTogether(id) { giveBack(item, "This answer was not sent. \(trelloBusy)") }
+            if !result.sent.isEmpty, !sample { say(result.sent.count == added.count ? "Sent to all \(added.count) tasks." : "Sent to \(result.sent.count) of \(added.count) tasks.") }
+        }
+    }
+
+    /// Between two cards none is being sent, so the time decides.
+    func outboxStarted(_ group: String) -> Bool { outbox.items.contains { $0.group == group && ($0.sending || $0.sendAt <= Date()) } }
+
+    /// Takes back every answer of a group that is not being sent yet.
+    func undoTogether(_ group: String) {
+        let back = outbox.undoTogether(group)
+        guard let first = back.first else { return }
+        forward = false
+        pickedGroup = decisionGroups.contains { $0.id == first.text } ? first.text : nil
     }
 
     func dismiss(_ trouble: AnswerTrouble) { troubles.removeAll { $0.id == trouble.id } }
 
     /// The one place that writes to Trello.
-    private func post(_ item: PendingAnswer) async {
+    @discardableResult
+    private func post(_ item: PendingAnswer) async -> SendResult {
         if sample { // it has no Trello access, so there is nothing to send with
             sent[item.id] = SentAnswer(window: AnswerWindow(askAt: now), title: item.title, at: now)
             outbox.finish(item.id)
             say("Sample board: nothing was sent")
-            return
+            return .notSent("")
         }
         let from = folder
         let result = await send(item, from: from)
@@ -460,9 +495,10 @@ final class AppModel {
         case .unsure(let why): giveBack(item, why)
         }
         outbox.finish(item.id)
-        if case .sent = result { return }
+        if case .sent = result { return result }
         commentsSeen[item.id] = nil // read the question again
-        hurryTrello()
+        if result != .notSent(trelloBusy) { hurryTrello() }
+        return result
     }
 
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {

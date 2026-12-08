@@ -164,7 +164,7 @@ struct TaskDetail: View {
                 if model.answered(task.id) {
                     Text("Your answer is on its way to the agents.").foregroundStyle(Color.soft)
                 } else if task.list == .needsYou {
-                    Button { model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
+                    Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
                 progress

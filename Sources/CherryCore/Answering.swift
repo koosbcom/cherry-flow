@@ -146,9 +146,19 @@ public struct Outbox: Codable, Equatable, Sendable {
         return items[i]
     }
     /// Adds the same answer for several cards and returns those it was added for.
-    public mutating func addTogether(_ decisions: [(card: String, title: String, ask: TrelloComment)], text: String, group: String, now: Date) -> [String] { [] }
+    public mutating func addTogether(_ decisions: [(card: String, title: String, ask: TrelloComment)], text: String, group: String, now: Date) -> [String] {
+        decisions.filter { d in
+            guard add(card: d.card, title: d.title, text: text, typed: false, ask: d.ask, now: now) else { return false }
+            items[items.count - 1].group = group
+            return true
+        }.map(\.card)
+    }
     /// Takes back what is not being sent yet.
-    public mutating func undoTogether(_ group: String) -> [PendingAnswer] { [] }
+    public mutating func undoTogether(_ group: String) -> [PendingAnswer] {
+        let back = items.filter { $0.group == group && !$0.sending }
+        items.removeAll { $0.group == group && !$0.sending }
+        return back
+    }
     public mutating func finish(_ id: String) { items.removeAll { $0.id == id } }
 }
 
