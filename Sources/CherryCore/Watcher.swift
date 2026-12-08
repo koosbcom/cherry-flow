@@ -21,7 +21,7 @@ public func loadFaults(_ data: Data, since: Date) -> [DispatcherFault] {
 }
 
 /// Everything the watcher may look at, taken at one moment. Nil means it could not be read.
-public struct Observation: Sendable {
+public struct Sighting: Sendable {
     public var now: Date
     /// When this Mac last woke or the app started. Old times mean nothing right after that.
     public var awakeSince: Date
@@ -38,6 +38,9 @@ public struct Observation: Sendable {
         self.now = now; self.awakeSince = awakeSince; self.dispatcher = dispatcher; self.stateSaved = stateSaved; self.faults = faults; self.freeBytes = freeBytes; self.board = board; self.t3Settled = t3Settled; self.answered = answered
     }
 }
+
+/// For the locked tests, which use the first name. It must stay internal: a public `Observation` hides Apple's module of that name from the app.
+typealias Observation = Sighting
 
 public struct Alert: Equatable, Identifiable, Sendable {
     public enum Kind: String, Sendable { case decision, stuck, dispatcher, disk }
@@ -72,7 +75,7 @@ public struct Watcher: Codable, Equatable, Sendable {
     /// When the newest of them was noticed. A read of the board that began later should have its text.
     public var newestWaiting: Date? { waiting.values.max() }
 
-    public mutating func look(_ o: Observation) -> (show: [Alert], remove: [String]) {
+    public mutating func look(_ o: Sighting) -> (show: [Alert], remove: [String]) {
         var show: [Alert] = [], remove: [String] = []
         lookAtQuestions(o, &show, &remove)
         lookAtAccess(o, &show, &remove)
@@ -82,7 +85,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         return (show, remove)
     }
 
-    private mutating func lookAtQuestions(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+    private mutating func lookAtQuestions(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         guard let data = o.dispatcher else { return }
         var open: [String: (card: String, since: Date)] = [:]
         func add(_ card: String, _ since: Date) { open["\(card)@\(Int(since.timeIntervalSince1970 * 1000))"] = (card, since) }
@@ -115,7 +118,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         known = now
     }
 
-    private mutating func lookAtAccess(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+    private mutating func lookAtAccess(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         guard let board = o.board, let data = o.dispatcher else { return }
         var open: [String: Decision] = [:]
         for d in board.decisions where d.kind == .access { if let c = d.card, let ask = d.ask, data.cards[c.id] == nil, data.readiness[c.id] == nil { open["\(c.id)@\(Int(ask.at.timeIntervalSince1970 * 1000))"] = d } }
@@ -129,7 +132,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         lists = now
     }
 
-    private mutating func lookAtAgents(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+    private mutating func lookAtAgents(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         guard let board = o.board, o.t3Settled else { return }
         func phase(_ t: TaskItem) -> String { t.phase == nil ? t.stuck ?? "" : "\(Int((t.since?.timeIntervalSince1970 ?? 0) * 1000))" }
         guard var now = stuck else { stuck = Dictionary(board.stuck().map { ($0.id, phase($0)) }, uniquingKeysWith: { a, _ in a }); return }
@@ -145,7 +148,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         stuck = now
     }
 
-    private mutating func lookAtDispatcher(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+    private mutating func lookAtDispatcher(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         let recent = o.faults.filter { o.now.timeIntervalSince($0.at) < Watcher.window }
         let crashes = recent.filter(\.fatal), rounds = recent.filter { !$0.fatal }
         let quiet = o.stateSaved.map { o.now.timeIntervalSince($0) } ?? 0
@@ -164,7 +167,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         dispatcherProblem = problem
     }
 
-    private mutating func lookAtDisk(_ o: Observation, _ show: inout [Alert], _ remove: inout [String]) {
+    private mutating func lookAtDisk(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         guard let free = o.freeBytes else { return }
         if free >= Watcher.enoughDisk {
             if diskProblem != nil { diskProblem = nil; remove.append("disk") }
