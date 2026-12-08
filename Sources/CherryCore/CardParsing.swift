@@ -1,14 +1,37 @@
 import Foundation
 
-public func parseTitle(_ raw: String) -> (project: String, title: String) { ("", "") }
-public func topic(desc: String, labels: [String]) -> String? { nil }
-/// Short links on the `Depends on:` line, in the format the dispatcher understands.
-public func dependencies(_ desc: String) -> [String] { [] }
+/// `[Storefront] Keep the cart · to do (priority 3)` -> `Storefront`, `Keep the cart`.
+/// The stage after the dot is left over from an older process and repeats what the column says.
+public func parseTitle(_ raw: String) -> (project: String, title: String) {
+    var title = raw.trimmingCharacters(in: .whitespacesAndNewlines), project = "Other"
+    if let m = title.firstMatch(of: /^\[([^\]]+)\]\s*/) {
+        project = String(m.1).trimmingCharacters(in: .whitespaces)
+        title.removeSubrange(m.range)
+    }
+    if let m = title.firstMatch(of: /\s+·\s+(?:to do|backlog|ready|doing|validate|blocked|not in prod|done)(?:\s+\(priority \d+\))?$/.ignoresCase()) { title.removeSubrange(m.range) }
+    return (project, title)
+}
 
-/// Palette index per topic, stable between launches.
+/// The card's `Topic:` line, else its first label that is not a status.
+public func topic(desc: String, labels: [String]) -> String? {
+    if let m = desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/) { return String(m.1) }
+    return labels.first { l in l.lowercased() != "aging" && !l.hasPrefix("blocked:") && !l.hasPrefix("type:") }
+}
+
+/// Short links on the `Depends on:` line, in the format the dispatcher understands: an id, then an 8-character word.
+public func dependencies(_ desc: String) -> [String] {
+    guard let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
+    return line.matches(of: /\b[A-Z]\d+[a-z]?\s+([A-Za-z0-9]{8})\b/).map { String($0.1) }
+}
+
+/// Palette index per topic, stable between launches. Topics of one project differ until there are more than `count`.
 public struct TopicColors: Codable, Equatable, Sendable {
     public static let count = 7
-    var assigned: [String: [String]] = [:]
+    private var assigned: [String: [String]] = [:]
     public init() {}
-    public mutating func color(project: String, topic: String) -> Int { 0 }
+    public mutating func color(project: String, topic: String) -> Int {
+        if let i = assigned[project]?.firstIndex(of: topic) { return i % Self.count }
+        assigned[project, default: []].append(topic)
+        return (assigned[project]!.count - 1) % Self.count
+    }
 }

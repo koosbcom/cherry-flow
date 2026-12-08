@@ -8,6 +8,8 @@ public struct DecisionOption: Equatable, Sendable {
     public var label: String
     public var detail: String
     public var action: Action
+
+    static let openCard = DecisionOption(label: "Open the card", detail: "Read everything and answer there.", action: .openCard)
 }
 
 public struct Decision: Equatable, Sendable {
