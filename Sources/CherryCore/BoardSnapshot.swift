@@ -61,7 +61,7 @@ private let doneDays = 7.0
 
 /// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
-public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, now: Date) -> BoardSnapshot {
+public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], now: Date) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
     let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
     // A finished dependency may be archived, so cards the dispatcher remembers count as known too.
