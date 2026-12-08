@@ -8,6 +8,7 @@ let package = Package(
     products: [.library(name: "CherryCore", targets: ["CherryCore"])],
     targets: [
         .target(name: "CherryCore"),
+        .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
         .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
     ]
 )

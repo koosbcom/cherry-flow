@@ -28,7 +28,78 @@ public struct Decision: Equatable, Sendable {
     }
 }
 
+private let askPrefix = "Dispatcher | Sergio ask:"
+private let closingLine = "Reply with a comment on this card; I pass it on and resume."
+
 /// The newest ask on a card, without the dispatcher's signature and closing line.
-public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? { nil }
-public func classify(ask: String, pr: URL?) -> Decision { Decision(kind: .other) }
-public func orderDecisions(_ items: [Decision]) -> [Decision] { items }
+public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
+    guard let c = comments.filter({ $0.text.hasPrefix(askPrefix) }).max(by: { $0.at < $1.at }) else { return nil }
+    let text = c.text.dropFirst(askPrefix.count).split(separator: "\n", omittingEmptySubsequences: false).filter { $0 != closingLine }.joined(separator: "\n")
+    return TrelloComment(at: c.at, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+/// Turns the dispatcher's free text into a question with options.
+///
+/// The kind comes only from how the dispatcher itself starts the ask. What follows can quote an agent,
+/// and a quote must never make a decision look low-risk. Each option says only what the dispatcher really does with that reply.
+public func classify(ask: String, pr: URL?) -> Decision {
+    // Set by the dispatcher in front of a block when it gives up.
+    var start = ask[...]
+    if let m = start.prefixMatch(of: /Stopped after \d+ blocks\.\s+/) { start = start[m.range.upperBound...] }
+    let block = start.prefixMatch(of: /Builder is blocked \(([a-z-]+)\):\s*/).map { String($0.1) }
+    func starts(_ prefixes: String...) -> Bool { prefixes.contains { start.hasPrefix($0) } }
+    let openPR = pr.map { DecisionOption(label: "Look at the pull request", detail: "Opens it on GitHub.", action: .openPR($0)) }
+    let others = [openPR, .openCard].compactMap { $0 }
+    func reply(_ label: String, _ detail: String, _ text: String) -> DecisionOption { DecisionOption(label: label, detail: detail, action: .copyAndOpen(text)) }
+
+    if ask.contains(/(?m)^Decider escalated:/) || starts("the decider escalated", "Builder asks:", "Verifier asks:") {
+        return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply($0, "Recommended by the agent that looked into it.", $0) }, alternatives: others)
+    }
+    if starts("approve to ship") {
+        let open = pr.map { DecisionOption(label: "Review and merge on GitHub", detail: "The card moves to Done by itself when you merge.", action: .openPR($0)) }
+        return Decision(kind: .merge, question: "This is ready to merge", reason: String(start.dropFirst("approve to ship.".count)).trimmingCharacters(in: .whitespacesAndNewlines), recommended: open, alternatives: [.openCard])
+    }
+    if starts("Could not start the builder", "The dispatcher stopped while starting") {
+        return Decision(kind: .retryStart, question: "The builder did not start. Try again?", reason: String(start), recommended: reply("Start it again", "First check T3 for a leftover thread of this card.", "retry"), alternatives: [.openCard], lowRisk: true)
+    }
+    if starts("Verifier run failed", "Verifier gave ", "Dispatcher error ", "No progress in ") || ["agent-error", "no-result", "env"].contains(block) {
+        return Decision(kind: .retryAgent, question: block == nil ? "A step failed. Try again?" : "The builder failed. Try again?", reason: String(start), recommended: reply("Try again", "Resumes from where it stopped.", "Retry from where you stopped."), alternatives: others, lowRisk: true)
+    }
+    if starts("Still waiting after ") {
+        return Decision(kind: .checkAgain, question: "Keep waiting for the other pull request?", reason: String(start), recommended: reply("Keep waiting", "It resumes by itself when the other one is done.", "go on waiting"), alternatives: others, lowRisk: true)
+    }
+    if starts("No green required CI") || block == "ci-flaky" {
+        return Decision(kind: .checkAgain, question: "The checks did not turn green. Look again?", reason: String(start), recommended: reply("Check again", "Goes back to the checks. If the repo has none, it will ask again.", "Retry the checks."), alternatives: others, lowRisk: true)
+    }
+    if starts("these cards wait in To Do for access") {
+        return Decision(kind: .access, question: "Some tasks need access this Mac does not have", reason: String(start), recommended: DecisionOption(label: "Open the list", detail: "Add what is missing. The dispatcher checks by itself.", action: .openCard), alternatives: [.openCard])
+    }
+    if block == "access" {
+        return Decision(kind: .access, question: "The builder needs access", reason: String(start), recommended: reply("I added it, check again", "The builder continues.", "The access is there now. Check again and continue."), alternatives: others)
+    }
+    if starts("Verifier failed it") {
+        return Decision(kind: .reviewFailed, question: "It keeps failing review. What should change?", reason: String(start), alternatives: others)
+    }
+    return Decision(kind: block == nil ? .other : .question, question: firstLine(start), reason: rest(start), alternatives: others)
+}
+
+private func firstLine(_ s: Substring) -> String { s.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "" }
+private func rest(_ s: Substring) -> String {
+    let parts = s.split(separator: "\n", maxSplits: 1)
+    return parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+}
+
+/// `Recommendation: round per line.` -> `round per line.`
+private func marked(_ ask: String) -> String? {
+    guard let m = ask.firstMatch(of: /\b(?:my )?recommend(?:ation|ed)?:\s*(\S[^\n]*)/.ignoresCase()) else { return nil }
+    return String(m.1.prefix(300)).trimmingCharacters(in: .whitespaces)
+}
+
+/// What unblocks the most work first, then what has waited longest.
+public func orderDecisions(_ items: [Decision]) -> [Decision] {
+    items.enumerated().sorted { a, b in
+        if a.element.frees != b.element.frees { return a.element.frees > b.element.frees }
+        let x = a.element.askedAt ?? .distantFuture, y = b.element.askedAt ?? .distantFuture
+        return x == y ? a.offset < b.offset : x < y
+    }.map(\.element)
+}
