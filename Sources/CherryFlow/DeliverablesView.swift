@@ -1,0 +1,388 @@
+import CherryCore
+import SwiftUI
+
+struct DeliverablesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var form: Deliverable?
+
+    var body: some View {
+        let all = model.deliverables
+        let current = all.first { $0.id == model.pickedDeliverable } ?? all.first
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Deliverables").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("New deliverable") { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") }
+                    .buttonStyle(.glass).controlSize(.large).disabled(!model.canEditDeliverables)
+            }
+            if let current {
+                HStack(alignment: .top, spacing: 22) {
+                    ScrollView { LazyVStack(spacing: 4) { ForEach(all) { row($0, on: $0.id == current.id) } } }.frame(width: 290)
+                    DeliverableDetail(deliverable: current) { form = current }.id(current.id)
+                }
+            } else {
+                VStack(spacing: 10) {
+                    Text("No deliverables yet").font(.system(size: 28, weight: .semibold))
+                    Text("A deliverable is a finished feature you can open and use. Describe it now, and Cherry Flow shows it to you when all its tasks are done.")
+                        .foregroundStyle(Color.soft).multilineTextAlignment(.center).frame(maxWidth: 460)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
+        .sheet(item: $form) { DeliverableForm(original: $0).environment(model).preferredColorScheme(.dark) }
+    }
+
+    private func row(_ d: Deliverable, on: Bool) -> some View {
+        Button { model.pickedDeliverable = d.id } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(d.name).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 8) { Text(d.project).font(.system(size: 12)).foregroundStyle(Color.soft); TopicTag(project: d.project, topic: d.feature) }
+                StatusLine(deliverable: d)
+            }
+            .padding(.horizontal, 13).padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SoftButton(radius: 14, base: on ? 0.15 : 0))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The status in words, with a bar for the cards that are done.
+private struct StatusLine: View {
+    let deliverable: Deliverable
+    var body: some View {
+        let p = deliverable.progress, status = deliverable.status
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Spacer(minLength: 6)
+                Text(p.all == 0 ? "no cards" : "\(p.done) of \(p.all) done\(p.needYou > 0 ? ", \(p.needYou) need you" : "")").foregroundStyle(Color.soft)
+            }
+            .font(.system(size: 12))
+            Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
+                .overlay(alignment: .leading) { GeometryReader { g in Capsule().fill(Color.live).frame(width: p.all == 0 ? 0 : g.size.width * CGFloat(p.done) / CGFloat(p.all)) } }
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct DeliverableDetail: View {
+    let deliverable: Deliverable
+    let edit: () -> Void
+    @Environment(AppModel.self) private var model
+    @State private var removing = false
+
+    private var d: Deliverable { deliverable }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 10) {
+                    Text(d.project).font(.system(size: 13, weight: .semibold))
+                    TopicTag(project: d.project, topic: d.feature)
+                    Spacer()
+                    Button("Edit", action: edit).buttonStyle(.glass).disabled(!model.canEditDeliverables)
+                    Button("Delete") { removing = true }.buttonStyle(.glass)
+                }
+                Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                StatusLine(deliverable: d).frame(maxWidth: 420)
+                ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
+                HowToTry(deliverable: d)
+                if d.status == .ready { Verdict(deliverable: d) }
+                if d.status == .accepted {
+                    HStack(spacing: 12) {
+                        Text("You accepted it\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")").foregroundStyle(Color.soft)
+                        Button("Reopen") { model.reopen(d.id) }.buttonStyle(.glass)
+                    }
+                }
+                cards
+            }
+            .padding(.horizontal, 34).padding(.vertical, 30)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .clipShape(.rect(cornerRadius: 24))
+        .pane(24)
+        .confirmationDialog("Delete \(d.name)?", isPresented: $removing) {
+            Button("Delete", role: .destructive) { model.removeDeliverable(d.id) }
+        } message: { Text("Its text and your answers are gone. The cards stay as they are.") }
+    }
+
+    private var cards: some View {
+        let order: [CardStage] = [.needsYou, .moving, .resting, .done, .dropped]
+        let sorted = d.cards.sorted { a, b in (order.firstIndex(of: a.value.stage) ?? 0, a.value.title) < (order.firstIndex(of: b.value.stage) ?? 0, b.value.title) }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Cards").font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
+            ForEach(sorted, id: \.key) { id, c in
+                Button { if model.task(id) != nil { model.openTask = id } else { model.open(URL(string: "https://trello.com/c/\(c.shortLink)")!) } } label: {
+                    HStack(spacing: 10) {
+                        Text(c.title).lineLimit(1).foregroundStyle(c.stage == .dropped ? Color.soft : Color.white)
+                        if id == d.rollout { Text("Rollout").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.white.opacity(0.16), in: .capsule) }
+                        Spacer(minLength: 8)
+                        Text(name(c)).font(.system(size: 13)).foregroundStyle(c.stage == .needsYou ? Color.amber : Color.soft)
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: 36)
+                }
+                .buttonStyle(SoftButton(radius: 10, base: 0.04))
+            }
+        }
+    }
+
+    private func name(_ c: SeenCard) -> String {
+        switch c.stage {
+        case .done: "Done"
+        case .dropped: "Does not count"
+        case .needsYou: "Needs you"
+        case .moving: c.started ? "Being worked on" : "Can start"
+        case .resting: c.started ? "Not moving" : "Not started"
+        }
+    }
+}
+
+/// The link and the steps. What a helper wrote says so until it is confirmed.
+private struct HowToTry: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let d = deliverable, suggested = !d.suggested.isDisjoint(with: ["link", "steps"])
+        if d.url != nil || !d.steps.isEmpty || d.status == .ready {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("How to try it").font(.system(size: 14, weight: .semibold))
+                if !d.steps.isEmpty { Text(d.steps).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                if let url = d.url { Text(url.absoluteString).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).lineLimit(2) }
+                if suggested {
+                    HStack(spacing: 10) {
+                        Text("Suggested by a helper. Check the address before you open it.").font(.system(size: 13)).foregroundStyle(Color.amber)
+                        Button("It is right") { model.confirmSuggestions(d.id) }.buttonStyle(.glass)
+                    }
+                }
+                if d.status == .ready {
+                    if model.starting.contains(d.id) || d.job?.kind == .finish { Waiting(text: "A helper is looking for the link and the steps") }
+                    else if d.url == nil || d.steps.isEmpty { Button("Ask a helper for what is missing") { model.askToFinish(d.id) }.buttonStyle(.glass) }
+                }
+                if d.complaint == nil, let problem = model.jobProblems[d.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+    }
+}
+
+private struct Waiting: View {
+    let text: String
+    var body: some View { HStack(spacing: 10) { ProgressView().controlSize(.small); Text(text).font(.system(size: 13)).foregroundStyle(Color.soft) } }
+}
+
+/// What the user found wrong, and the card that fixes it.
+private struct ComplaintView: View {
+    let deliverable: Deliverable, complaint: Deliverable.Complaint
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What you found").font(.system(size: 14, weight: .semibold))
+            Text(complaint.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if let fix = complaint.fix {
+                Text("Fix card").font(.system(size: 14, weight: .semibold)).padding(.top, 4)
+                ScrollView { Text(fix).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 220)
+                HStack(spacing: 10) {
+                    Button("Copy the card") { model.copy(fix) }.buttonStyle(.glass).controlSize(.large)
+                    Text("Create it on Trello with the feature \(deliverable.feature). It joins by itself.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+            } else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .fix {
+                Waiting(text: "A helper is looking for the cause and writes the fix card")
+            } else {
+                if let problem = model.jobProblems[deliverable.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                Button("Ask a helper to write the fix card") { model.askForFix(deliverable.id) }.buttonStyle(.glass)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// Open it, then say whether it is good.
+private struct Verdict: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+    @State private var writing = false
+    @State private var text = ""
+
+    private var problem: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if let url = deliverable.url {
+                    Button { model.open(url) } label: { Text("Open it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5) }
+                        .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry)
+                }
+                Button("It's good") { model.accept(deliverable.id) }.buttonStyle(.glass)
+                Button("Something's wrong") { writing = true }.buttonStyle(.glass)
+            }
+            .controlSize(.large)
+            if writing {
+                HStack(spacing: 8) {
+                    TextField("What did you see, and what did you expect?", text: $text, axis: .vertical)
+                        .textFieldStyle(.plain).lineLimit(1...5)
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 18))
+                        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.34)) }
+                    Button("Write the fix card") { model.complain(deliverable.id, problem) }.buttonStyle(.glass).controlSize(.large).disabled(problem.isEmpty)
+                }
+                Text("Nothing is posted on Trello. A helper writes the card, and you paste it there.").font(.system(size: 13)).foregroundStyle(Color.soft)
+            }
+        }
+    }
+}
+
+/// At the top of Overview until the user answered.
+struct ReadyToTry: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Text("Ready to try").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+                Text(deliverable.project).font(.system(size: 13, weight: .semibold))
+                TopicTag(project: deliverable.project, topic: deliverable.feature)
+                Spacer()
+                Button("See everything") { model.pickedDeliverable = deliverable.id; model.screen = .deliverables }.buttonStyle(.glass)
+            }
+            Text(deliverable.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+            if !deliverable.promise.isEmpty { Text(deliverable.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
+            HowToTry(deliverable: deliverable)
+            Verdict(deliverable: deliverable)
+        }
+        .padding(26)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pane(24, tint: Color.cherry.opacity(0.22))
+    }
+}
+
+private struct DeliverableForm: View {
+    let original: Deliverable
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var d: Deliverable
+    @State private var suggesting = false
+    @State private var problem: String?
+
+    init(original: Deliverable) { self.original = original; _d = State(initialValue: original) }
+
+    private var isNew: Bool { !model.book.deliverables.contains { $0.id == original.id } }
+    private var cards: [FeatureCard] { model.boardCards.of(project: d.project, feature: d.feature) }
+    private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Form {
+                Section(isNew ? "New deliverable" : "Edit deliverable") {
+                    Picker("Project", selection: $d.project) {
+                        if !model.snapshot.projects.contains(d.project) { Text(d.project.isEmpty ? "Choose" : d.project).tag(d.project) }
+                        ForEach(model.snapshot.projects, id: \.self) { Text($0).tag($0) }
+                    }
+                    HStack {
+                        TextField("Feature", text: $d.feature, prompt: Text("PI-33"))
+                        Menu("Choose") { ForEach(model.boardCards.features(project: d.project), id: \.self) { f in Button(f) { d.feature = f } } }.fixedSize()
+                    }
+                    HStack {
+                        Text(trimmed(d.feature).isEmpty ? "All cards with this feature belong to it." : cards.count == 1 ? "1 card has this feature." : "\(cards.count) cards have this feature.").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        if suggesting { ProgressView().controlSize(.small) }
+                        Button(suggesting ? "Reading the cards" : "Suggest the text") { suggest() }.disabled(suggesting || cards.isEmpty)
+                    }
+                }
+                Section("What you get") {
+                    TextField("Name", text: field(\.name, "name"), prompt: Text("Pay with a gift card"))
+                    TextField("What you will be able to do", text: field(\.promise, "promise"), axis: .vertical).lineLimit(1...3)
+                }
+                Section("How to try it, if you know it already") {
+                    TextField("Link", text: field(\.link, "link"), prompt: Text("https://"))
+                    TextField("Steps", text: field(\.steps, "steps"), axis: .vertical).lineLimit(2...8)
+                    Text("What is missing is completed by a helper when all cards are done.").font(.callout).foregroundStyle(.secondary)
+                }
+                Section("Production rollout") {
+                    Picker("Rollout card", selection: Binding(get: { d.rollout }, set: { d.rollout = $0; d.suggested.remove("rollout") })) {
+                        Text("Not chosen yet").tag(String?.none)
+                        ForEach(cards) { Text($0.seen.title).lineLimit(1).tag(String?.some($0.id)) }
+                        if let r = d.rollout, !cards.contains(where: { $0.id == r }) { Text(d.cards[r]?.title ?? "A card without this feature").tag(String?.some(r)) }
+                    }
+                    Text("The card that brings the feature to production. Without it, the deliverable can never be ready.").font(.callout).foregroundStyle(.secondary)
+                }
+                if !d.suggested.isEmpty { Text("Suggested by a helper: \(d.suggested.sorted().joined(separator: ", ")). Read it before you save.").foregroundStyle(Color.amber) }
+                if let problem { Text(problem).foregroundStyle(Color.amber) }
+            }
+            .formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(trimmed(d.name).isEmpty || trimmed(d.feature).isEmpty || d.project.isEmpty || suggesting)
+            }
+            .controlSize(.large)
+            .padding(16)
+        }
+        .frame(width: 620, height: 680)
+    }
+
+    /// What the user types is no longer a suggestion.
+    private func field(_ path: WritableKeyPath<Deliverable, String>, _ name: String) -> Binding<String> {
+        Binding(get: { d[keyPath: path] }, set: { if $0 != d[keyPath: path] { d[keyPath: path] = $0; d.suggested.remove(name) } })
+    }
+
+    private func suggest() {
+        let project = d.project, feature = d.feature
+        suggesting = true
+        problem = nil
+        Task {
+            do {
+                let found = try await model.suggestDeliverable(project: project, feature: feature)
+                if d.project == project, d.feature == feature { d.complete(found) }
+            } catch { problem = "\(error)" }
+            suggesting = false
+        }
+    }
+
+    private func save() {
+        d.name = trimmed(d.name); d.feature = trimmed(d.feature); d.promise = trimmed(d.promise); d.link = trimmed(d.link); d.steps = trimmed(d.steps)
+        if !d.link.isEmpty, d.url == nil { problem = "The link has to be a full address that starts with https://"; return }
+        // He read the name, the promise and the rollout here. The link and the steps are confirmed when he tries it.
+        d.suggested.formIntersection(["link", "steps"])
+        if model.save(d) { dismiss() } else { problem = model.canEditDeliverables ? "\(d.feature) already has a deliverable." : "The board can't be read right now. Try again in a minute." }
+    }
+}
+
+/// Changes the feature of a card in Cherry Flow only.
+struct FeatureMenu: View {
+    let task: TaskItem
+    @Environment(AppModel.self) private var model
+    @State private var asking = false
+    @State private var other = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("Feature").font(.system(size: 14, weight: .semibold))
+                Menu(task.topic ?? "None") {
+                    ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
+                    Divider()
+                    Button("Another one") { other = ""; asking = true }
+                    Button("None") { model.setFeature("", of: task.id) }
+                    if model.hasOwnFeature(task.id) { Button("Use the one from Trello") { model.setFeature(nil, of: task.id) } }
+                }
+                .fixedSize()
+                .disabled(!model.canEditDeliverables)
+            }
+            if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.").font(.system(size: 13)).foregroundStyle(Color.soft) }
+        }
+        .alert("Feature of this card", isPresented: $asking) {
+            TextField("PI-33", text: $other)
+            Button("Save") { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}

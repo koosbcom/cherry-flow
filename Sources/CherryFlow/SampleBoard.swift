@@ -34,6 +34,41 @@ enum SampleBoard {
             }
             lists.append(TrelloList(name: name, cards: cards))
         }
+        // Small features, one for each status a deliverable can have.
+        for (feature, project, cards) in small {
+            for (i, (title, list)) in cards.enumerated() {
+                let link = "S\(feature.prefix(3).uppercased())\(i)000".prefix(8), id = "sample-\(feature)-\(i)"
+                guard let at = lists.firstIndex(where: { $0.name == list }) else { continue }
+                lists[at].cards.append(TrelloCard(id: id, shortLink: String(link), name: "[\(project)] \(title)", desc: "Topic: \(feature)\nRepo: acme/\(project.lowercased())", lastActivity: ago(300 + i)))
+                if list == "Needs Sergio" {
+                    states[id] = CardState(shortLink: String(link), repo: "acme/\(project.lowercased())", phase: .approval, phaseAt: ago(90), askAt: ago(90), pr: URL(string: "https://github.com/acme/\(project.lowercased())/pull/9\(i)"))
+                    comments[id] = [TrelloComment(at: ago(91), text: "Dispatcher | Sergio ask: approve to ship. Verifier PASS on 4d5e6f7; all checks: pass. Level B.")]
+                }
+            }
+        }
         return (lists, DispatcherData(cards: states, events: events), T3Activity(threads), comments)
+    }
+
+    private static let small: [(String, String, [(String, String)])] = [
+        ("Gift cards", "Storefront", [("Buy a gift card", "Done"), ("Pay with a gift card", "Done"), ("Gift cards in production", "Done")]),
+        ("Refunds", "Billing", [("Refund part of an order", "Done"), ("Refunds in production", "Backlog")]),
+        ("Dark mode", "Mobile", [("Dark colors", "Done"), ("Dark mode in production", "Done")]),
+        ("Wish list", "Storefront", [("Save a product for later", "Needs Sergio"), ("Wish list in production", "Backlog")]),
+        ("Subscriptions", "Billing", [("Pay every month", "Backlog"), ("Subscriptions in production", "Backlog")]),
+    ]
+
+    static func book(lists: [TrelloList], dispatcher: DispatcherData, now: Date) -> DeliverableBook {
+        let board = featureCards(lists, dispatcher: dispatcher)
+        let promises = ["Gift cards": "Buy a gift card and pay an order with it", "Refunds": "Give back part of an order without a new invoice", "Dark mode": "Use the app at night without a bright screen",
+                        "Wish list": "Save products and find them again on another device", "Subscriptions": "Get a product every month and stop it with one tap", "Checkout": "Pay without typing your address again"]
+        var book = DeliverableBook()
+        for (feature, project) in small.map({ ($0.0, $0.1) }) + [("Checkout", "Storefront")] {
+            let cards = board.of(project: project, feature: feature)
+            let d = Deliverable(id: feature, project: project, feature: feature, name: feature, promise: promises[feature] ?? "", steps: feature == "Gift cards" ? "1. Open the shop and choose a gift card of 10.\n2. Pay with the test card. You get a code by e-mail.\n3. Use the code in a new order. The total goes down by 10." : "",
+                                link: feature == "Gift cards" ? "https://example.com/gift-cards" : "", rollout: (cards.first { $0.seen.title.hasSuffix("in production") } ?? cards.last)?.id)
+            _ = book.save(d, board: board, dispatcher: dispatcher)
+        }
+        book.accept("Dark mode", now: now.addingTimeInterval(-86_400))
+        return book
     }
 }

@@ -29,6 +29,7 @@ struct Backdrop: View {
         case .overview: (.zero, .zero)
         case .decisions: (CGSize(width: -210, height: 70), CGSize(width: -60, height: -40))
         case .board: (CGSize(width: -40, height: -190), CGSize(width: 330, height: -50))
+        case .deliverables: (CGSize(width: -300, height: -60), CGSize(width: 200, height: -120))
         case .backlog: (CGSize(width: -420, height: 190), CGSize(width: 120, height: 60))
         case .discarded: (CGSize(width: 60, height: 220), CGSize(width: 40, height: 90))
         }

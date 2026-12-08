@@ -30,7 +30,8 @@ public struct TrelloComment: Codable, Equatable, Sendable {
 
 /// Builds read requests. It has no way to write.
 public struct TrelloReader: Sendable {
-    let boardID, key, token: String
+    public let boardID: String
+    let key, token: String
     public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token }
 
     public func board() -> URLRequest {

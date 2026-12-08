@@ -4,7 +4,7 @@ import Observation
 import ServiceManagement
 
 enum Screen: String, CaseIterable, Identifiable {
-    case overview = "Overview", decisions = "Decisions", board = "Board", backlog = "Backlog", discarded = "Discarded"
+    case overview = "Overview", decisions = "Decisions", board = "Board", deliverables = "Deliverables", backlog = "Backlog", discarded = "Discarded"
     var id: String { rawValue }
 }
 
@@ -50,6 +50,11 @@ final class AppModel {
     var topic: String?
     var openTask: String?
     var pickedDecision: String?
+    var pickedDeliverable: String?
+    private(set) var book = DeliverableBook()
+    private(set) var boardCards: [FeatureCard] = []
+    private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
+    private(set) var starting: Set<String> = [] // deliverables whose helper is being started
     var pickedGroup: String? // shown instead of a decision: a group's reply, or `AppModel.noChecks`
     static let noChecks = "\u{0}no checks"
     var forward = true // which side the next decision comes from
@@ -84,6 +89,11 @@ final class AppModel {
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
+    @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
+    @ObservationIgnored private var triedBoard: String?
+    @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private var bookSaveFailed = false
+    @ObservationIgnored private var followedJobs: Set<String> = []
     @ObservationIgnored private var helper: HelperSetup?
     @ObservationIgnored private var helperThreads = HelperThreads()
     @ObservationIgnored private var following: Set<String> = [] // conversations being read again and again
@@ -127,7 +137,9 @@ final class AppModel {
             let s = SampleBoard.make(now: now)
             files = Source(value: s.dispatcher, lastGood: now); trello = Source(value: s.lists, lastGood: now); t3 = Source(value: s.t3, lastGood: now)
             comments = s.comments
+            book = SampleBoard.book(lists: s.lists, dispatcher: s.dispatcher, now: now)
             rebuild()
+            boardCards = featureCards(s.lists, dispatcher: s.dispatcher, features: book.features)
             return
         }
         // Answers that were on their way when the app quit. They are announced, never sent late.
@@ -160,6 +172,7 @@ final class AppModel {
         rebuild()
         if await readReviews() { rebuild() }
         endTalks()
+        followDeliverables()
         watch()
         lastTick = Date()
     }
@@ -190,6 +203,8 @@ final class AppModel {
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
+        struct Board: Decodable { var boardId: String }
+        if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard { triedBoard = id; openBook(id) }
         filesStamp = stamp
     }
 
@@ -219,6 +234,7 @@ final class AppModel {
             guard status == 200 else { throw Problem(description: board.status.map { "Trello answered with error \($0)" } ?? "Trello did not answer") }
             let lists = try decodeLists(board.data)
             trello = Source(value: lists, lastGood: now)
+            trelloBoard = reader.boardID
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from else { return }
@@ -295,7 +311,7 @@ final class AppModel {
 
     private func rebuild() {
         let data = files.value ?? DispatcherData()
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, now: now)
+        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, now: now)
         var index: [String: Int] = [:]
         let before = colors
         for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
@@ -430,6 +446,235 @@ final class AppModel {
 
     private func saveTalks() { try? JSONEncoder().encode(helperThreads).write(to: helperFile, options: .atomic) }
 
+    // MARK: Deliverables
+
+    private func bookFile(_ board: String) -> URL { AppModel.support.appendingPathComponent("deliverables-\(board.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }).json") }
+
+    /// Each board has its own file. One that can't be understood is put aside, because it holds what the user wrote.
+    private func openBook(_ board: String) {
+        book = DeliverableBook(); bookBoard = nil; boardCards = []; jobProblems = [:]; followedJobs = []
+        let file = bookFile(board), files = FileManager.default
+        if files.fileExists(atPath: file.path) {
+            do {
+                let data = try Data(contentsOf: file)
+                if let saved = try? JSONDecoder().decode(DeliverableBook.self, from: data) { book = saved } else {
+                    let aside = file.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+                    try files.moveItem(at: file, to: aside)
+                    troubles.append(AnswerTrouble(title: "Deliverables", message: "The saved deliverables could not be understood. The file was kept as \(aside.lastPathComponent).", card: ""))
+                }
+            } catch {
+                troubles.append(AnswerTrouble(title: "Deliverables", message: "The saved deliverables could not be opened, so changes to them are not kept: \(error.localizedDescription)", card: ""))
+                return
+            }
+        }
+        bookBoard = board
+    }
+
+    /// Changes to the book go through here, so that none is forgotten on disk.
+    private func edit(_ change: (inout DeliverableBook) -> Void) {
+        var next = book
+        change(&next)
+        guard next != book else { return }
+        book = next
+        guard !sample, let board = bookBoard else { return }
+        do {
+            try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+            try JSONEncoder().encode(next).write(to: bookFile(board), options: .atomic)
+            bookSaveFailed = false
+        } catch {
+            if !bookSaveFailed { troubles.append(AnswerTrouble(title: "Deliverables", message: "Your changes could not be saved: \(error.localizedDescription)", card: "")) }
+            bookSaveFailed = true
+        }
+    }
+
+    /// The board, the dispatcher's files and the saved deliverables are all read, and belong together.
+    var canEditDeliverables: Bool { trello.value != nil && files.value != nil && (sample || (files.problem == nil && bookBoard != nil && trelloBoard == bookBoard)) }
+
+    /// The board as deliverables see it, or nil if it can't be trusted right now.
+    private var trustedBoard: [FeatureCard]? {
+        guard canEditDeliverables, let lists = trello.value, let data = files.value else { return nil }
+        return featureCards(lists, dispatcher: data, repos: repos, features: book.features)
+    }
+
+    private func followDeliverables() {
+        guard let cards = trustedBoard, let data = files.value else { return }
+        if cards != boardCards { boardCards = cards }
+        var ready: [Deliverable] = []
+        edit { ready = $0.look(cards, dispatcher: data) }
+        for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
+        for d in book.deliverables {
+            if let job = d.job { follow(job, of: d.id) }
+            else if d.status == .ready, !d.finishTried, d.url == nil || d.steps.isEmpty { askToFinish(d.id) }
+        }
+    }
+
+    var deliverables: [Deliverable] {
+        let order: [DeliverableStatus] = [.ready, .waitingForYou, .rollingOut, .inProgress, .planned, .accepted]
+        return book.deliverables.filter { project == nil || $0.project == project }.enumerated()
+            .sorted { (order.firstIndex(of: $0.element.status) ?? 0, $0.offset) < (order.firstIndex(of: $1.element.status) ?? 0, $1.offset) }.map(\.element)
+    }
+    var readyDeliverables: [Deliverable] { deliverables.filter { $0.status == .ready } }
+
+    /// False if the feature already has another one, or the board can't be read.
+    func save(_ d: Deliverable) -> Bool {
+        guard let cards = trustedBoard, let data = files.value else { return false }
+        var d = d, saved = false
+        if let now = book.deliverables.first(where: { $0.id == d.id }) { // the form only changes these; the rest may have moved on meanwhile
+            var kept = now
+            kept.project = d.project; kept.feature = d.feature; kept.name = d.name; kept.promise = d.promise; kept.steps = d.steps; kept.link = d.link; kept.rollout = d.rollout; kept.suggested = d.suggested
+            d = kept
+        }
+        edit { saved = $0.save(d, board: cards, dispatcher: data) }
+        if saved { pickedDeliverable = d.id }
+        return saved
+    }
+    func removeDeliverable(_ id: String) { edit { $0.remove(id) }; notifier?.remove(["deliverable-\(id)"]) }
+    func accept(_ id: String) { edit { $0.accept(id, now: Date()) }; notifier?.remove(["deliverable-\(id)"]) }
+    func reopen(_ id: String) { edit { $0.reopen(id) }; followDeliverables() }
+    func confirmSuggestions(_ id: String) { edit { $0.change(id) { $0.suggested = [] } } }
+    func complain(_ id: String, _ text: String) {
+        edit { $0.complain(id, text) }
+        notifier?.remove(["deliverable-\(id)"])
+        askForFix(id)
+    }
+
+    /// Nil goes back to what Trello says. Trello itself is not changed.
+    func setFeature(_ feature: String?, of card: String) {
+        guard sample || bookBoard != nil else { say("The board has not been read yet"); return }
+        edit { $0.setFeature(feature, card: card) }
+        rebuild()
+        followDeliverables()
+    }
+    func hasOwnFeature(_ card: String) -> Bool { book.features[card] != nil }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        say("Copied")
+    }
+
+    // MARK: Helpers for deliverables
+
+    private func helperCards(_ project: String, _ feature: String) -> [HelperCard] {
+        let wanted = Set(boardCards.of(project: project, feature: feature).map(\.id))
+        return (trello.value ?? []).flatMap { l in l.cards.filter { wanted.contains($0.id) }.map { HelperCard(id: $0.id, shortLink: $0.shortLink, title: $0.name, list: l.name, desc: $0.desc) } }
+    }
+
+    /// The text for a new one, from the feature's cards.
+    func suggestDeliverable(project: String, feature: String) async throws -> DeliverableSuggestion {
+        let cards = helperCards(project, feature)
+        guard !cards.isEmpty else { throw Problem(description: "No card has this feature yet") }
+        if sample { try? await Task.sleep(for: .seconds(1.5)); return DeliverableSuggestion(name: feature, promise: "This is the sample board, so no agent was started.", steps: "1. On your own board a helper writes the steps.", link: "https://example.com", rollout: cards.first?.id) }
+        let thread = try await startHelper(draftPrompt(project: project, feature: feature, cards: cards), cards: cards, title: feature)
+        defer { settleHelper(thread) }
+        let found = parseSuggestion(try await answer(in: thread), cards: cards)
+        guard found != DeliverableSuggestion() else { throw Problem(description: "The helper found nothing to suggest") }
+        return found
+    }
+
+    /// Completes the link and the steps of one that is ready.
+    func askToFinish(_ id: String) {
+        edit { $0.change(id) { $0.finishTried = true } } // before it starts, so that a failure does not start another
+        guard let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        let cards = helperCards(d.project, d.feature)
+        startJob(.finish, d, cards) {
+            var said: [TrelloComment] = []
+            if let card = d.rollout, let reader = try? await self.trelloAccess().reader {
+                let r = await Web.load(reader.comments(card: card))
+                if r.status == 200 { said = (try? decodeComments(r.data)) ?? [] }
+            }
+            return finishPrompt(d, cards: cards, comments: said)
+        }
+    }
+
+    /// Writes the card that fixes what the user reported.
+    func askForFix(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }), let problem = d.complaint?.text else { return }
+        let cards = helperCards(d.project, d.feature)
+        startJob(.fix, d, cards) { fixPrompt(d, problem: problem, cards: cards) }
+    }
+
+    private func startJob(_ kind: Deliverable.Job.Kind, _ d: Deliverable, _ cards: [HelperCard], _ prompt: @escaping () async -> String) {
+        guard !starting.contains(d.id), d.job == nil else { return }
+        starting.insert(d.id)
+        jobProblems[d.id] = nil
+        Task {
+            defer { starting.remove(d.id) }
+            if sample {
+                try? await Task.sleep(for: .seconds(1.5))
+                finishJob(kind, of: d.id, kind == .fix ? "CARD:\n[\(d.project)] \(d.feature) Fix it\n\nThis is the sample board, so no agent was started." : "LINK: https://example.com\nSTEPS:\n1. Open it")
+                return
+            }
+            do {
+                let thread = try await startHelper(await prompt(), cards: cards, title: d.feature)
+                edit { $0.change(d.id) { $0.job = .init(kind: kind, thread: thread) } }
+                follow(.init(kind: kind, thread: thread), of: d.id)
+            } catch { jobProblems[d.id] = "The helper could not be started: \(error)" }
+        }
+    }
+
+    /// Also picks up a helper that was at work when the app quit.
+    private func follow(_ job: Deliverable.Job, of id: String) {
+        guard !sample, followedJobs.insert(job.thread).inserted else { return }
+        let board = bookBoard
+        Task {
+            do {
+                let text = try await answer(in: job.thread)
+                if board == bookBoard { finishJob(job.kind, of: id, text) }
+            } catch { if board == bookBoard { edit { $0.change(id) { $0.job = nil } }; jobProblems[id] = "\(error)" } }
+            settleHelper(job.thread)
+        }
+    }
+
+    private func finishJob(_ kind: Deliverable.Job.Kind, of id: String, _ text: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        let found = parseSuggestion(text, cards: []), fix = parseFixCard(text)
+        edit { $0.change(id) { d in
+            d.job = nil
+            switch kind {
+            case .finish: d.complete(found)
+            case .fix: d.complaint?.fix = fix
+            }
+        } }
+        if kind == .fix ? fix == nil && d.complaint != nil : found == DeliverableSuggestion() { jobProblems[id] = kind == .fix ? "The helper did not write a card." : "The helper found no link and no steps." }
+    }
+
+    private func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
+        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
+        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        let said = try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0) ?? [] }
+        guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+        return thread
+    }
+
+    /// Waits for the helper. Gives up after half an hour, or when T3 can't be read for five minutes.
+    private func answer(in thread: String) async throws -> String {
+        let begun = Date()
+        var lastRead = Date()
+        while Date().timeIntervalSince(begun) < 1800 {
+            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
+                let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
+                if r.status == 200, let talk = await Task.detached(operation: { decodeTalk(data) }).value {
+                    lastRead = Date()
+                    if !talk.working {
+                        if let answer = talk.turns.last?.answer { return answer }
+                        if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? "The helper gave no answer.") } // the run may not be listed at first
+                    }
+                }
+            }
+            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: "The helper's answer could not be read in T3.") }
+            try? await Task.sleep(for: .seconds(4))
+        }
+        throw Problem(description: "The helper took longer than half an hour. Look at it in T3.")
+    }
+
+    private func settleHelper(_ thread: String) {
+        guard let helper, let node = Node.find(dispatcher: folder) else { return }
+        Task { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
+    }
+
     // MARK: Notifications
 
     private func startWatching() {
@@ -476,6 +721,7 @@ final class AppModel {
         switch kind {
         case .decision: pickedGroup = nil; pickedDecision = card; screen = .decisions
         case .stuck: topic = nil; openTask = card; screen = .board
+        case .deliverable: pickedDeliverable = card; screen = .deliverables
         case .dispatcher, .disk: screen = .overview
         }
         showWindow()

@@ -26,7 +26,7 @@ public struct HelperContext: Sendable {
 }
 
 private let marker = "=== The question ==="
-private let readOnly = "You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout."
+let readOnly = "You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout."
 
 public func helperPrompt(_ c: HelperContext, question: String) -> String {
     let comments = c.comments.sorted { $0.at < $1.at }.suffix(12).map { "- \($0.text.prefix(1500))" }.joined(separator: "\n")

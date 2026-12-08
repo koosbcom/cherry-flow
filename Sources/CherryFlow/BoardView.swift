@@ -167,6 +167,7 @@ struct TaskDetail: View {
                     Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
+                FeatureMenu(task: task)
                 progress
                 VStack(spacing: 8) {
                     Button { model.open(task.url) } label: { Text("Open the card").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass)

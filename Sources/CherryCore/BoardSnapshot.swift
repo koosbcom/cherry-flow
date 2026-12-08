@@ -60,6 +60,7 @@ private let silenceLimit: TimeInterval = 30 * 60
 private let doneDays = 7.0
 
 /// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
+/// `features` were set by hand, by card id.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
 public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], now: Date) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
@@ -78,7 +79,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             let active = state.map { isActive($0.phase) } ?? false
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
-                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: topic(desc: card.desc, labels: card.labels, title: title), list: list,
+                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
                 phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr))
         }

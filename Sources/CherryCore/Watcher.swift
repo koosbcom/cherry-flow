@@ -43,7 +43,7 @@ public struct Sighting: Sendable {
 typealias Observation = Sighting
 
 public struct Alert: Equatable, Identifiable, Sendable {
-    public enum Kind: String, Sendable { case decision, stuck, dispatcher, disk }
+    public enum Kind: String, Sendable { case decision, stuck, dispatcher, disk, deliverable }
     public var id: String
     public var kind: Kind
     public var title: String

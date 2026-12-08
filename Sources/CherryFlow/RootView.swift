@@ -36,6 +36,7 @@ struct RootView: View {
             case .overview: OverviewView()
             case .decisions: DecisionsView()
             case .board: BoardView()
+            case .deliverables: DeliverablesView()
             case .backlog: TaskListView(kind: .backlog, hint: "Ideas and work that waits on someone else. Nothing here starts by itself.")
             case .discarded: TaskListView(kind: .discarded, hint: "Dropped tasks. You can still open them.")
             }
@@ -104,13 +105,14 @@ private struct Sidebar: View {
         case .overview: nil
         case .decisions: model.decisions.count
         case .board: model.snapshot.columns(project: model.project).map(\.tasks.count).reduce(0, +)
+        case .deliverables: model.deliverables.count
         case .backlog: model.snapshot.tasks(in: .backlog, project: model.project).count
         case .discarded: model.snapshot.tasks(in: .discarded, project: model.project).count
         }
     }
 
     private func screenRow(_ s: Screen) -> some View {
-        let n = count(s), alert = s == .decisions && (n ?? 0) > 0
+        let n = count(s), alert = (s == .decisions && (n ?? 0) > 0) || (s == .deliverables && !model.readyDeliverables.isEmpty)
         return Button { model.screen = s; model.openTask = nil } label: {
             HStack {
                 Text(s.rawValue).fontWeight(.medium)
