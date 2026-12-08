@@ -9,7 +9,7 @@ enum SampleBoard {
         let asks = ["Builder asks: should tax be rounded per line or per invoice?\nDecider escalated: both are in use. Recommendation: Round per line.",
                     "approve to ship. Verifier PASS on 1a2b3c4; all checks: pass. Level B.",
                     "Stopped after 3 blocks. Builder is blocked (agent-error): error",
-                    "Verifier failed it 3 times, after a decider round. Latest findings:\n1. Two edits made at the same second lose one of them."]
+                    "Verifier failed it 3 times, after a decider round. Latest findings:\n1. `src/sync/queue.swift:88` **AC3.** Two edits made at the same second lose one of them. -> Keep both, in the order they were made.\n2. `src/sync/queue.swift:120` **AC3.** An edit made while the queue is being sent is sent twice. -> Mark it before sending.\n3. `src/sync/clock.swift:14` **AC5.** The order depends on the clock of the phone. -> Use the order of the queue."]
         let plan: [(String, Int, Phase?)] = [("Backlog", 30, nil), ("To Do", 60, nil), ("Ready", 40, nil), ("Building", 5, .building), ("Verifying", 3, .verifying), ("Needs Sergio", 6, .asking), ("Done", 54, .done), ("Discarded", 2, nil)]
         var lists: [TrelloList] = [], states: [String: CardState] = [:], events: [PhaseEvent] = [], threads: [T3Thread] = [], comments: [String: [TrelloComment]] = [:], n = 0
         func ago(_ minutes: Int) -> Date { now.addingTimeInterval(-Double(minutes) * 60) }
@@ -28,7 +28,7 @@ enum SampleBoard {
                     let end = i * 90 + 10
                     events += [PhaseEvent(at: ago(end + 150 + i * 3), card: link, to: .building), PhaseEvent(at: ago(end + 100), card: link, to: .approval), PhaseEvent(at: ago(end), card: link, to: .done)]
                 }
-                if name == "Needs Sergio" { comments[id] = [TrelloComment(at: ago(i * 47 + 20), text: "Dispatcher | Sergio ask: \(ask)")] }
+                if name == "Needs Sergio" { comments[id] = (ask.hasPrefix("Verifier failed") ? [1, 2].map { TrelloComment(at: ago(i * 47 + 20 + $0 * 60), text: "Dispatcher | Verifier: FAIL (send-back \(3 - $0)/2). Findings sent to builder:\n1. `src/sync/queue.swift:40` **AC3.** Edits are sent in the wrong order.") } : []) + [TrelloComment(at: ago(i * 47 + 20), text: "Dispatcher | Sergio ask: \(ask)")] }
             }
             lists.append(TrelloList(name: name, cards: cards))
         }

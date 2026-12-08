@@ -37,7 +37,7 @@ public struct TrelloReader: Sendable {
         get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name"])
     }
     public func comments(card: String) -> URLRequest {
-        get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "50", "fields": "data,date", "member": "false", "memberCreator": "false"])
+        get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "200", "fields": "data,date", "member": "false", "memberCreator": "false"])
     }
 
     /// Where one card is now.

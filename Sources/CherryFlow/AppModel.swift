@@ -52,11 +52,14 @@ final class AppModel {
     var pickedDecision: String?
     var forward = true // which side the next decision comes from
     var drafts: [String: String] = [:] // typed answers by card id
+    private(set) var reviews: [String: FailedReview] = [:] // by card id
+    var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`
+    var rest: [String: FailedReview.Rest] = [:]
 
     var folder: String {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
-            filesStamp = ""; access = nil; sent = [:]; faults = []
+            filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
                 _ = outbox.undo(item.id)
@@ -77,6 +80,8 @@ final class AppModel {
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
+    @ObservationIgnored private var verdicts: [String: String] = [:] // complete reviews by T3 thread
+    @ObservationIgnored private var verdictsTried: [String: Date] = [:]
     @ObservationIgnored private var trelloBegun = Date.distantPast
     @ObservationIgnored private var watcher = Watcher()
     @ObservationIgnored private var notifier: Notifier?
@@ -144,6 +149,7 @@ final class AppModel {
         if now >= nextTrello { await readTrello() }
         if now >= nextT3 { await readT3() }
         rebuild()
+        if await readReviews() { rebuild() }
         watch()
         lastTick = Date()
     }
@@ -244,6 +250,23 @@ final class AppModel {
         catch { t3 = Source(lastGood: t3.lastGood, problem: "This T3 version is not supported yet") }
     }
 
+    /// The card shows only the start of a review. The rest is in the reviewer's thread. True if something new was found.
+    private func readReviews() async -> Bool {
+        guard t3.value != nil, let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return false }
+        let wanted = Set(snapshot.decisions.filter { $0.kind == .reviewFailed }.compactMap { $0.card.flatMap { files.value?.cards[$0.id]?.verifier } })
+        verdicts = verdicts.filter { wanted.contains($0.key) }
+        verdictsTried = verdictsTried.filter { wanted.contains($0.key) }
+        var found = false
+        for thread in wanted where verdicts[thread] == nil && now.timeIntervalSince(verdictsTried[thread] ?? .distantPast) > 120 {
+            verdictsTried[thread] = now
+            let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread))
+            guard r.status == 200 else { continue }
+            let data = r.data // a whole thread can be large, so it is not read on the main thread
+            if let text = await Task.detached(operation: { decodeFailedVerdict(data) }).value { verdicts[thread] = text; found = true }
+        }
+        return found
+    }
+
     func connectT3() async {
         do {
             let token = try await T3.issueToken()
@@ -270,6 +293,11 @@ final class AppModel {
         var times: [String: CycleTime] = [:]
         times[""] = cycleTime(data.events, only: nil, now: now)
         for p in next.projects { times[p] = cycleTime(data.events, only: next.links(project: p), now: now) }
+        var failed: [String: FailedReview] = [:]
+        for d in next.decisions where d.kind == .reviewFailed {
+            if let id = d.card?.id, let ask = d.ask { failed[id] = failedReview(ask: ask, comments: comments[id] ?? [], full: data.cards[id]?.verifier.flatMap { verdicts[$0] }) }
+        }
+        if failed != reviews { reviews = failed }
         colorIndex = index
         cycles = times
         snapshot = next
@@ -370,6 +398,9 @@ final class AppModel {
         case .openCard: open(card.url)
         }
     }
+
+    /// A card that fails again has other findings, so its earlier ticks mean nothing.
+    func choiceKey(_ decision: Decision) -> String { "\(decision.card?.id ?? "")@\(decision.ask?.at.timeIntervalSince1970 ?? 0)" }
 
     /// Starts the 5 seconds. Nothing leaves this Mac before they are over.
     func answer(_ text: String, typed: Bool, to decision: Decision) {

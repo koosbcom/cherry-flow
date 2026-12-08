@@ -77,6 +77,8 @@ private struct DecisionCard: View {
 
     private var id: String { decision.card?.id ?? "" }
     private var onItsWay: Bool { model.answered(id) }
+    /// The choice of findings, when there is one to make.
+    private var review: FailedReview? { window == nil ? nil : model.reviews[id].flatMap { $0.problem == nil ? $0 : nil } }
     private var window: AnswerWindow? { if case .yes(let w) = decision.answer { w } else { nil } }
     private var draft: Binding<String> { Binding(get: { model.drafts[id] ?? "" }, set: { model.drafts[id] = $0 }) }
 
@@ -85,6 +87,10 @@ private struct DecisionCard: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if let review {
+                    ReviewChooser(decision: decision, review: review) { text in picked = own + "review"; model.answer(text, typed: false, to: decision) }
+                        .modifier(Choice(decided: onItsWay, chosen: picked == own + "review", still: still))
+                } else if window != nil, let problem = model.reviews[id]?.problem { notes([problem]) }
                 if let r = recommended {
                     VStack(alignment: .leading, spacing: 8) {
                         Button { pick(r) } label: { OptionLabel(option: r, heading: "Recommended", big: true) }
@@ -94,7 +100,7 @@ private struct DecisionCard: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(recommended != nil ? "Or choose another way" : window == nil ? "What you can do" : "No recommendation was given").font(.system(size: 14, weight: .semibold))
+                    Text(recommended != nil || review != nil ? "Or choose another way" : window == nil ? "What you can do" : "No recommendation was given").font(.system(size: 14, weight: .semibold))
                     ForEach(Array(decision.alternatives.filter(decision.offers).enumerated()), id: \.offset) { _, o in
                         Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false) }
                             .buttonStyle(SoftButton(radius: 16, base: 0.1))
@@ -121,7 +127,7 @@ private struct DecisionCard: View {
                 }
             }
             Text(decision.question).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if !decision.reason.isEmpty {
+            if !decision.reason.isEmpty, review == nil {
                 Text(decision.reason).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: 680, alignment: .leading)
             }
             if decision.frees > 0 { Text(decision.frees == 1 ? "1 task waits for this" : "\(decision.frees) tasks wait for this").font(.system(size: 13, weight: .medium)) }
@@ -158,6 +164,79 @@ private struct DecisionCard: View {
 
     private func notes(_ lines: [String]) -> some View {
         ForEach(lines, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+    }
+}
+
+/// Which findings of a failed review to fix, and what happens to the others.
+private struct ReviewChooser: View {
+    let decision: Decision, review: FailedReview
+    let send: (String) -> Void
+    @Environment(AppModel.self) private var model
+    @State private var showText = false
+
+    private var key: String { model.choiceKey(decision) }
+    private var left: Set<Int> { model.leftOut[key] ?? [] }
+    private var fixing: Set<Int> { Set(review.findings.map(\.number)).subtracting(left) }
+    private var rest: Binding<FailedReview.Rest> { Binding(get: { model.rest[key] ?? .leaveOut }, set: { model.rest[key] = $0 }) }
+
+    private func ticked(_ n: Int) -> Binding<Bool> {
+        Binding(get: { !left.contains(n) }, set: { on in
+            var now = left
+            if on { now.remove(n) } else { now.insert(n) }
+            model.leftOut[key] = now
+        })
+    }
+
+    var body: some View {
+        let reply = review.reply(fixing: fixing, rest: rest.wrappedValue)
+        VStack(alignment: .leading, spacing: 16) {
+            Text("It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. The builder gets one round. If that fails too, it comes straight back to you.")
+                .font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            Text("Tick what the builder should fix").font(.system(size: 14, weight: .semibold))
+            ForEach(review.findings) { row($0) }
+            if !left.isEmpty, reply != nil { others }
+            if let reply {
+                DisclosureGroup("What the builder gets", isExpanded: $showText) {
+                    Text(reply).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                }
+                ForEach(review.notes(fixing: fixing, rest: rest.wrappedValue), id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber) }
+                Button { send(reply) } label: {
+                    Text(left.isEmpty ? "Fix all of them" : fixing.count == 1 ? "Fix the ticked one" : "Fix the \(fixing.count) ticked ones")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(CherryButton())
+            } else {
+                Text("Tick at least one, or write your own answer below.").font(.system(size: 13)).foregroundStyle(Color.amber)
+            }
+        }
+    }
+
+    private func row(_ f: Finding) -> some View {
+        Toggle(isOn: ticked(f.number)) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(f.number). \(f.shown)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                if let again = review.again[f.number] { Text(again).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber) }
+            }
+            .padding(.leading, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.checkbox)
+        .padding(14)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 14))
+    }
+
+    private var others: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("The others", selection: rest) {
+                Text("Leave them out").tag(FailedReview.Rest.leaveOut)
+                Text("Describe as a new task").tag(FailedReview.Rest.newTask)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 480)
+            Text(rest.wrappedValue == .newTask ? "The builder describes them in a comment on the card. The new task is yours to create." : "The next review is told not to fail because of them.")
+                .font(.system(size: 13)).foregroundStyle(Color.soft)
+        }
     }
 }
 
