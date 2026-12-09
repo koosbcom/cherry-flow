@@ -253,6 +253,8 @@ public final class Store {
         return made?["id"] as? String ?? ""
     }
 
+    public func createFeature(_ cards: [NewFeatureCard], by: Author) throws -> [String: String] { throw StoreError.notAllowed("not yet") }
+
     /// Only a retry or a wait, and only with the dispatcher's own recommended words.
     @discardableResult public func answer(_ idOrAlias: String, agent: String, dispatcher: DispatcherData) throws -> String {
         let c = try need(idOrAlias), comments = try allComments(c)
