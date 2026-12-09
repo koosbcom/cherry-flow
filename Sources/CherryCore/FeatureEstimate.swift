@@ -40,8 +40,19 @@ public struct Calibration: Codable, Equatable, Sendable {
     public var recorded: Set<String> = []
     public init(ratios: [String: [Double]] = [:]) { self.ratios = ratios }
 
-    /// Not written yet.
-    @discardableResult public mutating func record(deliverable: String, repo: String, estimated: TimeInterval, actual: TimeInterval) -> Bool { false }
+    /// As synthesized, except that files written before `recorded` existed load with none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ratios = try c.decode([String: [Double]].self, forKey: .ratios)
+        recorded = try c.decodeIfPresent(Set<String>.self, forKey: .recorded) ?? []
+    }
+
+    /// Records an accepted deliverable's miss once: false, and nothing changes, when that deliverable was recorded before.
+    @discardableResult public mutating func record(deliverable: String, repo: String, estimated: TimeInterval, actual: TimeInterval) -> Bool {
+        guard estimated > 0, actual >= 0, recorded.insert(deliverable).inserted else { return false }
+        record(repo: repo, estimated: estimated, actual: actual)
+        return true
+    }
 
     public mutating func record(repo: String, estimated: TimeInterval, actual: TimeInterval) {
         guard estimated > 0, actual >= 0 else { return }
