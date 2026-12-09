@@ -66,7 +66,6 @@ final class AppModel {
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
-    var newTaskOpen = false
     private(set) var taskDraft = TaskDraftState()
 
     var folder: String {

@@ -8,6 +8,7 @@ struct OverviewView: View {
         GeometryReader { space in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    HStack { Spacer(); NewFeatureButtons().controlSize(.large) }
                     ForEach(model.readyDeliverables) { ReadyToTry(deliverable: $0) }
                     Hero().frame(maxHeight: .infinity)
                     HStack(alignment: .top, spacing: 14) {
