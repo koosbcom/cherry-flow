@@ -1,0 +1,226 @@
+import Foundation
+
+// New feature (step 4): the shared shapes. An interview settles the deliverable, a planner writes the cards,
+// a refuter checks them, and the app creates everything at once. Spec: specs/step-4-new-feature.md.
+
+/// Where an interview stands. The phase track shows these in order.
+public enum FeaturePhase: String, Codable, CaseIterable, Sendable {
+    case deliverable, research, cards, check, review, created
+}
+
+/// How big the helper judges the feature, which sets the question budget.
+public enum FeatureSize: String, Codable, CaseIterable, Sendable {
+    case small, medium, large
+    /// About how many deliverable questions to aim for (decision 26). Past it the helper must propose the lock.
+    public var questionBudget: Int { switch self { case .small: 4; case .medium: 7; case .large: 10 } }
+}
+
+/// The lines of the deliverable panel. A question names the line its answer fills.
+public enum DeliverableField: String, Codable, CaseIterable, Sendable {
+    case name, promise, scenarios, runsIn, outOfScope, steps, link
+}
+
+/// Production, or a test environment named by the user (decision 5).
+public enum RunsIn: Codable, Equatable, Sendable {
+    case production
+    case test(String)
+}
+
+/// "I open X, do Y, I see Z". `id` is S1, S2…; cards cite these ids.
+public struct AcceptanceScenario: Codable, Equatable, Sendable {
+    public var id: String
+    public var text: String
+    public init(id: String, text: String) { self.id = id; self.text = text }
+}
+
+/// The deliverable as the interview builds it. Turned into a `Deliverable` when the feature is created.
+public struct DeliverableDraft: Codable, Equatable, Sendable {
+    /// The feature name, written as every card's `Topic:` line.
+    public var feature: String
+    public var name: String
+    public var promise: String
+    public var scenarios: [AcceptanceScenario]
+    public var runsIn: RunsIn?
+    public var outOfScope: [String]
+    public var steps: String
+    public var link: String
+    /// Lines filled with a default after "That's enough", shown as defaults until he edits them.
+    public var defaulted: Set<DeliverableField>
+    public init(feature: String = "", name: String = "", promise: String = "", scenarios: [AcceptanceScenario] = [], runsIn: RunsIn? = nil,
+                outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = []) {
+        self.feature = feature; self.name = name; self.promise = promise; self.scenarios = scenarios; self.runsIn = runsIn
+        self.outOfScope = outOfScope; self.steps = steps; self.link = link; self.defaulted = defaulted
+    }
+}
+
+/// One interview question, shaped like a decision: recommendation first, 1 to 3 alternatives, a free answer.
+public struct FeatureQuestion: Codable, Equatable, Identifiable, Sendable {
+    public struct Option: Codable, Equatable, Sendable {
+        public var label: String
+        public var detail: String
+        public init(label: String, detail: String = "") { self.label = label; self.detail = detail }
+    }
+    public var id: String
+    public var text: String
+    /// One line on why it asks.
+    public var why: String
+    /// What the helper checked in the code before asking, if anything.
+    public var checked: String?
+    public var field: DeliverableField?
+    public var recommended: Option
+    public var alternatives: [Option]
+    public var multiSelect: Bool
+    public init(id: String, text: String, why: String, checked: String? = nil, field: DeliverableField? = nil,
+                recommended: Option, alternatives: [Option], multiSelect: Bool = false) {
+        self.id = id; self.text = text; self.why = why; self.checked = checked; self.field = field
+        self.recommended = recommended; self.alternatives = alternatives; self.multiSelect = multiSelect
+    }
+}
+
+public struct FeatureAnswer: Codable, Equatable, Sendable {
+    public var question: String
+    /// Labels picked. Empty when he only typed.
+    public var chosen: [String]
+    public var typed: String?
+    /// Logged so the app can tell how often the recommendation is taken (decision 27).
+    public var tookRecommendation: Bool
+    public var at: Date
+    public init(question: String, chosen: [String], typed: String? = nil, tookRecommendation: Bool, at: Date) {
+        self.question = question; self.chosen = chosen; self.typed = typed; self.tookRecommendation = tookRecommendation; self.at = at
+    }
+}
+
+/// One planned card. `ref` is D1, D2…; inside `desc`, `{{D1}}` stands for that card's id until it exists.
+public struct CardDraft: Codable, Equatable, Identifiable, Sendable {
+    public var ref: String
+    public var title: String
+    public var repo: String
+    /// The full card contract, with `Topic:`, `Repo:` and `Depends on:` lines.
+    public var desc: String
+    /// Refs of planned cards (D…) or ids of existing cards (CF-…) it waits for.
+    public var dependsOn: [String]
+    /// Scenario ids it serves.
+    public var scenarios: [String]
+    public var isEndToEnd: Bool
+    public var isRollout: Bool
+    public var size: FeatureSize
+    /// Ids of finished cards the planner judged most like this one, best first.
+    public var lookAlikes: [String]
+    public var id: String { ref }
+    public init(ref: String, title: String, repo: String, desc: String, dependsOn: [String] = [], scenarios: [String] = [],
+                isEndToEnd: Bool = false, isRollout: Bool = false, size: FeatureSize = .medium, lookAlikes: [String] = []) {
+        self.ref = ref; self.title = title; self.repo = repo; self.desc = desc; self.dependsOn = dependsOn; self.scenarios = scenarios
+        self.isEndToEnd = isEndToEnd; self.isRollout = isRollout; self.size = size; self.lookAlikes = lookAlikes
+    }
+}
+
+public struct ResearchNote: Codable, Equatable, Sendable {
+    public var text: String
+    public var source: String?
+    public init(text: String, source: String? = nil) { self.text = text; self.source = source }
+}
+
+public struct FeaturePlan: Codable, Equatable, Sendable {
+    public var cards: [CardDraft]
+    public var research: [ResearchNote]
+    /// What the refuter's rounds changed, for the "what the check changed" note.
+    public var checkChanges: [String]
+    public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = []) {
+        self.cards = cards; self.research = research; self.checkChanges = checkChanges
+    }
+}
+
+public struct RefuterVerdict: Codable, Equatable, Sendable {
+    public struct Finding: Codable, Equatable, Sendable {
+        public var card: String?
+        public var problem: String
+        public init(card: String? = nil, problem: String) { self.card = card; self.problem = problem }
+    }
+    public var passed: Bool
+    public var findings: [Finding]
+    public init(passed: Bool, findings: [Finding]) { self.passed = passed; self.findings = findings }
+}
+
+/// What a helper may send back: one JSON object between the reply markers (see FeaturePrompts).
+public enum FeatureReply: Equatable, Sendable {
+    /// The first reply: the proposed feature name and size.
+    case started(feature: String, size: FeatureSize)
+    case question(FeatureQuestion)
+    /// Nothing material is open: he locks it or adds one more thing.
+    case proposeLock(DeliverableDraft)
+    case research([ResearchNote])
+    case plan(FeaturePlan)
+    case verdict(RefuterVerdict)
+}
+
+/// p50 and p85 in seconds.
+public struct Range85: Codable, Equatable, Sendable {
+    public var p50: TimeInterval
+    public var p85: TimeInterval
+    public init(p50: TimeInterval, p85: TimeInterval) { self.p50 = p50; self.p85 = p85 }
+}
+
+public struct FeatureEstimate: Codable, Equatable, Sendable {
+    public var total: Range85
+    /// The p50 split into agent time and waiting for the user.
+    public var agents: TimeInterval
+    public var you: TimeInterval
+    public var perCard: [String: Range85]
+    /// Refs on the most common critical path, in order.
+    public var criticalPath: [String]
+    /// Past cards the draws came from.
+    public var sample: Int
+    public var lowConfidence: Bool
+    public init(total: Range85, agents: TimeInterval, you: TimeInterval, perCard: [String: Range85], criticalPath: [String], sample: Int, lowConfidence: Bool) {
+        self.total = total; self.agents = agents; self.you = you; self.perCard = perCard; self.criticalPath = criticalPath; self.sample = sample; self.lowConfidence = lowConfidence
+    }
+}
+
+/// Which helper thread does what.
+public enum FeatureRole: String, Codable, CaseIterable, Sendable { case interviewer, researcher, planner, refuter }
+
+/// An interview in progress, saved after every answer (decision 19).
+public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var project: String
+    public var description: String
+    /// Links and file paths he pasted or dropped.
+    public var attachments: [String]
+    public var size: FeatureSize?
+    public var phase: FeaturePhase
+    public var threads: [FeatureRole: String]
+    public var deliverable: DeliverableDraft
+    public var asked: [FeatureQuestion]
+    public var answers: [FeatureAnswer]
+    /// The question on screen, if any.
+    public var open: FeatureQuestion?
+    public var locked: Bool
+    public var plan: FeaturePlan?
+    public var estimate: FeatureEstimate?
+    /// Goes up on every change he makes. A helper reply written against an older revision is not applied.
+    public var revision: Int
+    public var createdAt: Date
+    public var touchedAt: Date
+    public var archivedAt: Date?
+    public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date) {
+        self.id = id; self.project = project; self.description = description; self.attachments = attachments
+        self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
+        self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil
+    }
+}
+
+/// A finished or running card as history for estimates and interview material.
+public struct PastCard: Codable, Equatable, Sendable {
+    public var id: String
+    public var project: String
+    public var repo: String
+    public var type: String
+    public var title: String
+    /// Builder start to done, split as `cycleTime` splits it. For a card not done yet: its age so far.
+    public var agents: TimeInterval
+    public var you: TimeInterval
+    public var done: Bool
+    public init(id: String, project: String, repo: String, type: String, title: String, agents: TimeInterval, you: TimeInterval, done: Bool) {
+        self.id = id; self.project = project; self.repo = repo; self.type = type; self.title = title; self.agents = agents; self.you = you; self.done = done
+    }
+}
