@@ -19,7 +19,7 @@ struct PlanReviewView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             PinnedDeliverable(draft: draft, lock: lock)
-            if let plan = draft.plan, draft.phase == .review || draft.phase == .created {
+            if let plan = draft.plan, draft.phase == .review || draft.phase == .created, !model.featureEstimating(draft.id) {
                 review(plan)
             } else {
                 planning

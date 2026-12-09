@@ -1139,9 +1139,12 @@ final class AppModel {
     /// Throws a draft away for good, after he confirmed it.
     /// Research → cards → check → estimate, for the waiting screen.
     func planChecklist(_ d: FeatureDraft) -> [PlanStepRow] {
-        let working = featureWork[d.id] != nil && d.phase != .review && d.phase != .created
+        let working = featureWork[d.id] != nil && featureWork[d.id] != "Creating the cards" // the estimate runs once the check passed, in review
         return CherryCore.planChecklist(phase: d.phase, current: featureStep[d.id], working: working, failed: featureProblems[d.id] != nil, round: featureRound[d.id] ?? 0)
     }
+
+    /// The estimate is being made: the check passed, so the draft is in review already, but the checklist stays until it is done.
+    func featureEstimating(_ id: String) -> Bool { featureWork[id] != nil && featureStep[id] == .estimate }
 
     /// Stops waiting for the helper. The draft stays as it was before the step; Try again starts the step again.
     /// The helper's thread in T3 is not stopped. Creating the cards can't be cancelled: it is one call that either happens or not.
@@ -1379,6 +1382,7 @@ final class AppModel {
         guard let d = featureDraft(id), let plan = d.plan else { return }
         let history = pastHistory(d.project), calibration = calibration, seed = seed(id)
         let estimate = await Task.detached { estimateFeature(plan, history: history, calibration: calibration, seed: seed) }.value
+        if sample { try await Task.sleep(for: .seconds(1.5)) } // so the sample's checklist shows this step too
         try Task.checkCancellation()
         changeFeature(id) { $0.estimate = estimate; $0.phase = .review }
         planReady(id)
