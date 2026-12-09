@@ -198,7 +198,7 @@ import Testing
         let history = [past("OTHER", project: "Backoffice", repo: "acme/web", agents: 9), past("MINE", repo: "acme/web", agents: 1)]
         let e = estimate([planned("D1", repo: "acme/new", type: "ci")], history)
         #expect(hours(e?.total.p85) == 1 && e?.sample == 1)
-        #expect(estimate([planned("D1", repo: "acme/new")], [past("OTHER", project: "Backoffice", agents: 9)]) == nil)
+        #expect(estimate([planned("D1", repo: "acme/new")], [past("OTHER", project: "Backoffice", repo: "acme/web", agents: 9)]) == nil)
     }
 
     @Test("R70.e a chain's p85 is not the sum of its cards' p85") func chainNotSummed() {
