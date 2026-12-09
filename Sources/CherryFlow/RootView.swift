@@ -35,12 +35,14 @@ struct RootView: View {
     /// New Feature… on the trailing edge of every screen, with the drafts beside it when there are some (UI2 §1).
     /// Its values are read in `body`, so the toolbar follows them. No background of our own: the toolbar is glass already.
     @ToolbarContentBuilder private func featureToolbar(can: Bool, drafts: Int) -> some ToolbarContent {
+        // On macOS `.primaryAction` sits at the leading edge; a flexible spacer first pushes these to the trailing edge.
         if can {
+            ToolbarSpacer(.flexible)
             if drafts > 0 {
-                ToolbarItem(placement: .primaryAction) { FeatureDraftsMenu() }
-                ToolbarSpacer(.fixed, placement: .primaryAction)
+                ToolbarItem { FeatureDraftsMenu() }
+                ToolbarSpacer(.fixed)
             }
-            ToolbarItem(placement: .primaryAction) { NewFeatureButton() }
+            ToolbarItem { NewFeatureButton() }
         }
     }
 
