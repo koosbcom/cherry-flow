@@ -1394,6 +1394,18 @@ final class AppModel {
         notifier?.show(CherryCore.Alert(id: "plan-\(id)", kind: .plan, title: title, body: body, card: id))
     }
 
+    /// "Back to the deliverable" in the review: the lock card again, with every answer and the panel's lines to reopen.
+    /// The plan and its estimate go, since they were made from the deliverable as it was; locking again plans afresh.
+    func backToDeliverable(_ id: String) {
+        guard featureWork[id] == nil, let d = featureDraft(id), d.locked, d.phase != .created else { return }
+        var unlocked = false
+        changeFeature(id) { unlocked = $0.unlock(now: Date()) }
+        guard unlocked, let next = featureDraft(id) else { return }
+        settle(.planner, of: id)
+        featureStep[id] = nil; featureRound[id] = nil; featureFocus[id] = nil; featureProblems[id] = nil
+        lockProposals[id] = next.deliverable
+    }
+
     /// His own text for one card. The checks in code run on it as he types, in the review.
     func editFeatureCard(_ id: String, ref: String, desc: String) {
         guard featureWork[id] == nil, featureDraft(id)?.phase == .review else { return } // never once created

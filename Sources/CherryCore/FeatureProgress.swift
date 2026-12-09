@@ -53,6 +53,16 @@ public func estimateSentence(_ e: FeatureEstimate) -> String {
 
 
 extension FeatureDraft {
-    /// "Back to the deliverable" in the review.
-    @discardableResult public mutating func unlock(now: Date) -> Bool { false }
+    /// "Back to the deliverable" in the review: the draft is open again with every answer, and the plan and its estimate are dropped,
+    /// since they were made from the old deliverable. The bumped revision stops any reply on the way. Refused before the lock and once created.
+    @discardableResult public mutating func unlock(now: Date) -> Bool {
+        guard locked, phase != .created else { return false }
+        locked = false
+        phase = .deliverable
+        plan = nil
+        estimate = nil
+        revision += 1
+        touchedAt = now
+        return true
+    }
 }
