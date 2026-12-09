@@ -1,0 +1,223 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+private let day: TimeInterval = 24 * 3600
+
+private func question(_ id: String, _ field: DeliverableField?, multi: Bool = false) -> FeatureQuestion {
+    FeatureQuestion(id: id, text: "What about \(id)?", why: "It shapes the deliverable", field: field,
+                    recommended: .init(label: "Recommended \(id)"), alternatives: [.init(label: "Other \(id)")], multiSelect: multi)
+}
+
+/// A draft with the interviewer's first question on screen.
+private func asking(_ q: FeatureQuestion, at: Date = noon) -> FeatureDraft {
+    var d = FeatureDraft(id: "f1", project: "Storefront", description: "Upload photos in the background", at: ago(60))
+    _ = d.apply(.question(q), revision: d.revision, now: at)
+    return d
+}
+
+private func temporaryFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+@Suite struct FeatureDraftsTests {
+    @Test("R73.a save, remove, active newest touched first, archived") func book() {
+        var drafts = FeatureDrafts()
+        let old = FeatureDraft(id: "a", project: "Storefront", description: "Old", at: ago(300))
+        let new = FeatureDraft(id: "b", project: "Storefront", description: "New", at: ago(10))
+        var gone = FeatureDraft(id: "c", project: "Billing", description: "Shelved", at: ago(200)); gone.archivedAt = ago(5)
+        drafts.save(old); drafts.save(new); drafts.save(gone)
+        #expect(drafts.active.map(\.id) == ["b", "a"])
+        #expect(drafts.archived.map(\.id) == ["c"])
+        var changed = old; changed.description = "Old, edited"; changed.touchedAt = noon
+        drafts.save(changed)
+        #expect(drafts.active.map(\.id) == ["a", "b"] && drafts.active.first?.description == "Old, edited")
+        drafts.remove("a")
+        #expect(drafts.active.map(\.id) == ["b"] && drafts.draft("a") == nil && drafts.draft("b") == new)
+    }
+
+    @Test("R73.a drafts go to feature-drafts-<board>.json and come back the same") func roundTrip() throws {
+        let folder = try temporaryFolder()
+        let file = featureDraftsFile(folder: folder, board: "Cherry/Flow board!")
+        #expect(file.lastPathComponent == "feature-drafts-CherryFlowboard.json")
+        var draft = asking(question("q1", .promise))
+        draft.threads[.interviewer] = "thread-1"
+        _ = draft.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        var drafts = FeatureDrafts(); drafts.save(draft)
+        try saveFeatureDrafts(drafts, to: file)
+        let back = try loadFeatureDrafts(from: file, now: noon)
+        #expect(back.drafts == drafts && back.keptAside == nil)
+        let none = try loadFeatureDrafts(from: folder.appendingPathComponent("feature-drafts-missing.json"), now: noon)
+        #expect(none.drafts == FeatureDrafts() && none.keptAside == nil)
+    }
+
+    @Test("R73.a a file that can't be read is kept aside, never overwritten") func unreadable() throws {
+        let folder = try temporaryFolder()
+        let file = featureDraftsFile(folder: folder, board: "B1")
+        let broken = Data("{ not json, but what he wrote".utf8)
+        try broken.write(to: file)
+        let loaded = try loadFeatureDrafts(from: file, now: noon)
+        #expect(loaded.drafts == FeatureDrafts())
+        let aside = try #require(loaded.keptAside)
+        #expect(aside.lastPathComponent == "feature-drafts-B1.unreadable-\(Int(noon.timeIntervalSince1970)).json")
+        let kept = try Data(contentsOf: aside)
+        #expect(kept == broken)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        // Saving afterwards writes a fresh file and leaves the kept one alone.
+        var drafts = FeatureDrafts(); drafts.save(FeatureDraft(id: "n", project: "Storefront", description: "New", at: noon))
+        try saveFeatureDrafts(drafts, to: file)
+        let keptStill = try Data(contentsOf: aside), reloaded = try loadFeatureDrafts(from: file, now: noon).drafts
+        #expect(keptStill == broken && reloaded == drafts)
+        // A second unreadable file the same second does not replace the first one kept.
+        try broken.write(to: file)
+        let again = try #require(try loadFeatureDrafts(from: file, now: noon).keptAside)
+        let first = try Data(contentsOf: aside), second = try Data(contentsOf: again)
+        #expect(again != aside && first == broken && second == broken)
+    }
+
+    @Test("R73.b drafts untouched 14 days are archived, never deleted, and can be restored") func archive() {
+        var drafts = FeatureDrafts()
+        drafts.save(FeatureDraft(id: "stale", project: "Storefront", description: "Old", at: noon.addingTimeInterval(-14 * day)))
+        drafts.save(FeatureDraft(id: "fresh", project: "Storefront", description: "Recent", at: noon.addingTimeInterval(-13 * day)))
+        var shelved = FeatureDraft(id: "shelved", project: "Storefront", description: "Already", at: noon.addingTimeInterval(-40 * day)); shelved.archivedAt = ago(1)
+        drafts.save(shelved)
+        let archived = drafts.archiveStale(now: noon)
+        #expect(archived == ["stale"])
+        #expect(drafts.draft("stale")?.archivedAt == noon)
+        #expect(drafts.draft("shelved")?.archivedAt == ago(1))
+        #expect(drafts.active.map(\.id) == ["fresh"] && Set(drafts.archived.map(\.id)) == ["stale", "shelved"])
+        let later = drafts.archiveStale(now: noon.addingTimeInterval(400 * day))
+        #expect(later == ["fresh"])
+        #expect(Set(drafts.archived.map(\.id)) == ["stale", "shelved", "fresh"]) // nothing deleted
+        let restored = drafts.restore(id: "stale", now: noon)
+        #expect(restored)
+        #expect(drafts.draft("stale")?.archivedAt == nil && drafts.draft("stale")?.touchedAt == noon)
+        #expect(drafts.active.map(\.id) == ["stale"])
+        let next = drafts.archiveStale(now: noon.addingTimeInterval(day)), nobody = drafts.restore(id: "nobody", now: noon)
+        #expect(next.isEmpty) // restoring touched it
+        #expect(!nobody)
+    }
+
+    @Test("R73.c a reply written against an older revision changes nothing") func staleReply() {
+        var d = asking(question("q1", .promise))
+        let sent = d.revision
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        let before = d
+        let stale = d.apply(.question(question("q2", .steps)), revision: sent, now: noon.addingTimeInterval(60))
+        #expect(!stale)
+        #expect(d == before)
+        let current = d.apply(.question(question("q2", .steps)), revision: d.revision, now: noon.addingTimeInterval(60))
+        #expect(current)
+        #expect(d.open?.id == "q2" && d.revision == before.revision + 1 && d.touchedAt == noon.addingTimeInterval(60))
+    }
+
+    @Test("R73.c replies move the draft: started, question, proposeLock, research, plan, verdict") func replies() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        let started = d.apply(.started(feature: "Background upload", size: .medium), revision: 0, now: ago(50))
+        #expect(started)
+        #expect(d.deliverable.feature == "Background upload" && d.size == .medium && d.revision == 1 && d.touchedAt == ago(50))
+        _ = d.apply(.question(question("q1", .promise)), revision: 1, now: ago(40))
+        #expect(d.open?.id == "q1" && d.asked.map(\.id) == ["q1"])
+        let proposal = DeliverableDraft(feature: "Background upload", name: "Upload", promise: "Photos upload while I browse")
+        _ = d.apply(.proposeLock(proposal), revision: d.revision, now: ago(30))
+        #expect(d.deliverable.promise == "Photos upload while I browse" && d.open == nil && !d.locked)
+        d.lock(now: ago(25))
+        _ = d.apply(.research([ResearchNote(text: "Use background sessions", source: "Apple, 2026")]), revision: d.revision, now: ago(20))
+        #expect(d.plan?.research.count == 1 && d.phase == .cards)
+        let plan = FeaturePlan(cards: [CardDraft(ref: "D1", title: "[Storefront] Upload", repo: "acme/storefront", desc: "")])
+        _ = d.apply(.plan(plan), revision: d.revision, now: ago(15))
+        #expect(d.plan?.cards.map(\.ref) == ["D1"] && d.plan?.research.count == 1 && d.phase == .check)
+        _ = d.apply(.verdict(RefuterVerdict(passed: true, findings: [])), revision: d.revision, now: ago(10))
+        #expect(d.phase == .review)
+    }
+
+    @Test("R73.c an answer fills the line its question names and is logged") func answer() {
+        var d = asking(question("q1", .promise))
+        let r = d.revision
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "  Photos upload while I browse ", tookRecommendation: false, at: noon), now: noon)
+        #expect(d.deliverable.promise == "Photos upload while I browse" && d.open == nil && d.answers.count == 1 && d.revision == r + 1 && d.touchedAt == noon)
+
+        _ = d.apply(.question(question("q2", .runsIn)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q2", chosen: ["Production"], tookRecommendation: true, at: noon), now: noon)
+        #expect(d.deliverable.runsIn == .production)
+        _ = d.apply(.question(question("q3", .runsIn)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q3", chosen: [], typed: "staging", tookRecommendation: false, at: noon), now: noon)
+        #expect(d.deliverable.runsIn == .test("staging"))
+
+        _ = d.apply(.question(question("q4", .scenarios, multi: true)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q4", chosen: ["I open X, do Y, I see Z", "I open A, do B, I see C"], tookRecommendation: true, at: noon), now: noon)
+        #expect(d.deliverable.scenarios == [AcceptanceScenario(id: "S1", text: "I open X, do Y, I see Z"), AcceptanceScenario(id: "S2", text: "I open A, do B, I see C")])
+
+        _ = d.apply(.question(question("q5", .outOfScope, multi: true)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q5", chosen: ["Video"], typed: "Android\nOffline", tookRecommendation: false, at: noon), now: noon)
+        #expect(d.deliverable.outOfScope == ["Video", "Android", "Offline"] && d.answers.count == 5)
+    }
+
+    @Test("R73.c reopen clears the line, closes the question and marks it for the interviewer") func reopen() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        _ = d.apply(.question(question("q2", .steps)), revision: d.revision, now: noon)
+        #expect(d.deliverable.promise == "Recommended q1" && d.reopened.isEmpty)
+        let r = d.revision
+        let reopened = d.reopen(field: .promise, now: noon.addingTimeInterval(5))
+        #expect(reopened == .promise)
+        #expect(d.deliverable.promise.isEmpty && d.open == nil && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(5))
+        #expect(d.reopened == [.promise])
+        // A question written before the reopen is now stale.
+        let stale = d.apply(.question(question("q3", .link)), revision: r, now: noon)
+        #expect(!stale)
+        _ = d.apply(.question(question("q4", .promise)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q4", chosen: [], typed: "Uploads keep going", tookRecommendation: false, at: noon), now: noon)
+        #expect(d.deliverable.promise == "Uploads keep going" && d.reopened.isEmpty)
+        // Nothing to reopen on a line that was never filled.
+        let never = d.reopen(field: .link, now: noon)
+        #expect(never == nil)
+    }
+
+    @Test("R73.c lock seals the deliverable and starts research") func lock() {
+        var d = asking(question("q1", .promise))
+        let r = d.revision
+        d.lock(now: noon)
+        #expect(d.locked && d.open == nil && d.phase == .research && d.revision == r + 1 && d.touchedAt == noon)
+    }
+
+    @Test("R73.c that's enough marks unanswered lines as defaults") func enough() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        _ = d.apply(.question(question("q2", .steps)), revision: d.revision, now: noon)
+        let r = d.revision
+        d.enough(now: noon.addingTimeInterval(9))
+        #expect(d.deliverable.defaulted == [.name, .scenarios, .runsIn, .outOfScope, .steps, .link])
+        #expect(d.deliverable.runsIn == .production) // the default place
+        #expect(d.open == nil && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(9))
+        // Answering a defaulted line later makes it his own.
+        _ = d.apply(.question(question("q3", .link)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q3", chosen: [], typed: "https://example.com", tookRecommendation: false, at: noon), now: noon)
+        #expect(!d.deliverable.defaulted.contains(.link) && d.deliverable.link == "https://example.com")
+    }
+
+    @Test("R73.c rename refuses a name already used in the project, case-insensitively") func rename() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        _ = d.apply(.started(feature: "Background upload", size: .small), revision: 0, now: ago(50))
+        let r = d.revision
+        let taken = d.rename(feature: " background UPLOAD ", existing: ["Background Upload", "Checkout"], now: noon)
+        let topic = d.rename(feature: "checkout", existing: ["Background Upload", "Checkout"], now: noon)
+        let blank = d.rename(feature: "   ", existing: [], now: noon)
+        #expect(!taken && !topic && !blank)
+        #expect(d.deliverable.feature == "Background upload" && d.revision == r)
+        let renamed = d.rename(feature: " Photo upload ", existing: ["Background Upload", "Checkout"], now: noon)
+        #expect(renamed)
+        #expect(d.deliverable.feature == "Photo upload" && d.revision == r + 1 && d.touchedAt == noon)
+    }
+
+    @Test("R73.d recommendation rate is the share of answers that took the recommendation") func rate() {
+        #expect(recommendationRate([]) == nil)
+        #expect(recommendationRate([FeatureDraft(project: "Storefront", description: "", at: noon)]) == nil)
+        var a = FeatureDraft(project: "Storefront", description: "", at: noon), b = a
+        a.answers = [true, true, false].map { FeatureAnswer(question: "q", chosen: [], tookRecommendation: $0, at: noon) }
+        b.answers = [FeatureAnswer(question: "q", chosen: [], tookRecommendation: true, at: noon)]
+        #expect(recommendationRate([a, b]) == 0.75)
+    }
+}
