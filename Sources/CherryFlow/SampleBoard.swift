@@ -114,6 +114,11 @@ enum SampleFeature {
         }
     }
 
+    /// The files a sample helper "could not open": Pages, Numbers and Keynote files, which its tools can't read either.
+    static func couldNotRead(_ files: [FeatureFile]) -> [String] {
+        files.filter { ["pages", "numbers", "key"].contains(($0.name as NSString).pathExtension.lowercased()) }.map(\.path)
+    }
+
     private static func deliverable(_ draft: FeatureDraft) -> DeliverableDraft {
         DeliverableDraft(feature: draft.deliverable.feature.isEmpty ? feature : draft.deliverable.feature, name: "Saved carts", promise: "Pick up the cart on any device",
                          scenarios: [AcceptanceScenario(id: "S1", text: "I add a product on my phone, open the shop on my laptop, I see it in the cart"),
@@ -124,9 +129,13 @@ enum SampleFeature {
 
     private static func plan(_ draft: FeatureDraft, repo: String, fixed: Bool) -> FeaturePlan {
         let p = draft.project, topic = draft.deliverable.feature.isEmpty ? feature : draft.deliverable.feature
+        // Attached documents are named and summarised, never given by path: the builders can't open the copies.
+        let readable = draft.files.filter { f in !couldNotRead([f]).contains(f.path) }
+        let context = readable.isEmpty ? "" : "## Context\n" + readable.map { "- From \($0.name) (attached): the parts about saved carts, in short." }.joined(separator: "\n") + "\n\n"
         func card(_ n: Int, _ title: String, deps: [Int], scenarios: [String], e2e: Bool = false, rollout: Bool = false, size: FeatureSize = .medium, acs: [String]) -> CardDraft {
             let depends = deps.isEmpty ? "none" : deps.map { "D\($0) {{D\($0)}}" }.joined(separator: ", ")
-            let desc = "Topic: \(topic)\nRepo: \(repo)\nType: feature\nDepends on: \(depends)\n\n## Goal\n\(title).\n\n## Acceptance criteria\n" + acs.map { "- \($0)" }.joined(separator: "\n")
+            let desc = "Topic: \(topic)\nRepo: \(repo)\nType: feature\nDepends on: \(depends)\n\n## Goal\n\(title).\n\n" + context
+                + "## Acceptance criteria\n" + acs.map { "- \($0)" }.joined(separator: "\n")
             return CardDraft(ref: "D\(n)", title: "[\(p)] \(title)", repo: repo, desc: desc, dependsOn: deps.map { "D\($0)" }, scenarios: scenarios, isEndToEnd: e2e, isRollout: rollout, size: size, lookAlikes: ["SMPL0140", "SMPL0147"])
         }
         // The draft's own scenario ids. Every one is served by a card before the end-to-end card; the first plan leaves the last one off

@@ -1094,6 +1094,10 @@ final class AppModel {
     @ObservationIgnored private var featureSaveFailed = false
     @ObservationIgnored private var calibration = Calibration()
     @ObservationIgnored private var sampleReopened: [String: DeliverableField] = [:]
+    /// Files a helper said it could not open, by draft: ids of the files, for the amber line with Try again.
+    private(set) var featureUnread: [String: [String]] = [:]
+    /// Why a file was not attached, by draft id (the start screen's id too). Cleared by the next attach.
+    private(set) var featureFileProblems: [String: String] = [:]
 
     /// New features are created through CherryAgent, so only on Cherry Flow.
     var canPlanFeatures: Bool { onCherry }
@@ -1166,6 +1170,7 @@ final class AppModel {
         guard featureWork[id] == nil, let d = featureDraft(id) else { return }
         for t in d.threads.values { settleHelper(t) }
         editFeatureDrafts { $0.remove(id) }
+        deleteFeatureFiles(id) // thrown away: its copies go with it
         if featureShown == id { featureShown = nil }
     }
 
@@ -1214,14 +1219,16 @@ final class AppModel {
     // The interview
 
     /// Picks the project and describes the feature. The interviewer answers with a name and a size, then the first question.
-    func startFeature(project: String, description: String, attachments: [String]) {
+    /// `id` is the one the start screen made, so the files it copied are already in this draft's folder.
+    func startFeature(id: String = UUID().uuidString, project: String, description: String, attachments: [String], files: [FeatureFile] = []) {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canPlanFeatures, !text.isEmpty, !project.isEmpty else { return }
-        let d = FeatureDraft(project: project, description: text, attachments: attachments, at: Date())
+        var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date())
+        d.files = files
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project))
-        interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds))
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files)
+        interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
     /// What the interviewer may send after the first reply: a question or a lock proposal.
@@ -1242,7 +1249,8 @@ final class AppModel {
         }
         lockProposals[id] = nil
         featureProblems[id] = nil
-        interview(id, prompt: interviewerTurn(answer: a, draft: next), expecting: turnKinds)
+        let new = next.unsent(for: .interviewer)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next), expecting: turnKinds, files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -1253,7 +1261,8 @@ final class AppModel {
         guard cleared != nil, let next = featureDraft(id) else { return }
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
-        interview(id, prompt: interviewerTurn(reopen: field, draft: next), expecting: turnKinds)
+        let new = next.unsent(for: .interviewer)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next), expecting: turnKinds, files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -1264,15 +1273,18 @@ final class AppModel {
         changeFeature(id) { taken = $0.more(text, now: Date()) }
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
-        interview(id, prompt: interviewerTurn(more: more, draft: next), expecting: turnKinds)
+        let new = next.unsent(for: .interviewer)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next), expecting: turnKinds, files: new)
     }
 
-    /// One turn with the interviewer. After `started` it asks for the first question straight away.
-    private func interview(_ id: String, prompt: String, expecting: Set<String>) {
+    /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
+    /// with any file he attached meanwhile.
+    private func interview(_ id: String, prompt: String, expecting: Set<String>, files: [FeatureFile] = []) {
         work(id, "The interviewer is reading the code") {
-            let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting)
+            let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(draft: d), expecting: self.turnKinds)
+            let new = d.unsent(for: .interviewer)
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d), expecting: self.turnKinds, files: new)
             self.take(first, for: id)
         }
     }
@@ -1312,7 +1324,7 @@ final class AppModel {
             guard let d = self.featureDraft(id) else { return }
             self.step(id, .research, round: 0)
             let repos = self.featureRepos(d.project)
-            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos), expecting: FeatureReplyKind.research, fresh: true)
+            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos, files: d.files), expecting: FeatureReplyKind.research, fresh: true, files: d.files)
             self.settle(.researcher, of: id)
             guard self.take(research, for: id) else { return }
             try await self.writeCards(id)
@@ -1325,8 +1337,8 @@ final class AppModel {
         let notes = d.plan?.research ?? []
         featureWork[id] = "Writing the cards"
         step(id, .cards, round: 0)
-        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project))
-        guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true), for: id) else { return }
+        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files)
+        guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true, files: d.files), for: id) else { return }
         if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
         try await check(id)
     }
@@ -1338,12 +1350,17 @@ final class AppModel {
         work(id, "The planner is changing the plan") {
             self.step(id, .cards, round: 0)
             self.changeFeature(id) { $0.phase = .cards }
-            var prompt = plannerRevision(request: text, plan: d.plan) // his edited text goes along, to be kept
-            if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything
-                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project)) + "\n\n" + prompt
+            var new = d.unsent(for: .planner) // files he attached since the planner last heard: they go with this request
+            var prompt: String
+            if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything, every file included
+                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project), files: d.files)
+                    + "\n\n" + plannerRevision(request: text, plan: d.plan)
+                new = d.files
+            } else {
+                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new) // his edited text goes along, to be kept
             }
             let research = d.plan?.research ?? []
-            guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan), for: id) else { return }
+            guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, files: new), for: id) else { return }
             self.changeFeature(id) { if $0.plan?.research.isEmpty == true { $0.plan?.research = research }; $0.plan?.checkChanges = [] }
             try await self.check(id)
         }
@@ -1356,7 +1373,7 @@ final class AppModel {
             guard let d = featureDraft(id), let plan = d.plan else { return }
             featureWork[id] = round == 0 ? "Checking the plan" : "Checking the fixed plan"
             step(id, .check, round: round + 1)
-            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable), expecting: FeatureReplyKind.verdict, fresh: true)
+            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
             var found = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
@@ -1482,6 +1499,7 @@ final class AppModel {
         guard !(featureOpen && featureShown == id) else { return }
         for t in d.threads.values { settleHelper(t) }
         editFeatureDrafts { $0.remove(id) }
+        deleteFeatureFiles(id) // the deliverable is saved, so its copies are not needed any more; archived drafts keep theirs
         if featureShown == id { featureShown = nil }
     }
 
@@ -1490,6 +1508,95 @@ final class AppModel {
         featureOpen = false
         if let id = featureShown { saveCreatedFeature(id) }
         screen = .deliverables
+    }
+
+    // Attached files (decided 2026-12-09): copied into Cherry Flow's folder, given to the helpers by absolute path. Links stay links.
+
+    /// Where one draft's copies live, beside the drafts file.
+    private func featureFolder(_ draft: String) -> URL { featureFileFolder(base: AppModel.support, draft: draft) }
+
+    /// Copies a file into the draft's folder (on the sample board the file itself is used, uncopied). Nil, with the reason in
+    /// `featureFileProblems`, for a folder, a file over 25 MB, one attached already or one that can't be copied.
+    func prepareFeatureFile(_ url: URL, draft: String, have: [FeatureFile]) -> FeatureFile? {
+        let files = FileManager.default, name = url.lastPathComponent
+        func refuse(_ why: String) -> FeatureFile? { featureFileProblems[draft] = why; return nil }
+        guard let info = try? files.attributesOfItem(atPath: url.path) else { return refuse("\(name) could not be read.") }
+        if (info[.type] as? FileAttributeType) == .typeDirectory { return refuse("\(name) is a folder. Attach the files in it instead.") }
+        let bytes = (info[.size] as? NSNumber)?.int64Value ?? 0
+        guard bytes <= featureFileLimit else { return refuse("\(name) is \(fileSize(bytes)). Files can be up to \(fileSize(featureFileLimit)); attach a smaller copy or the part that matters.") }
+        guard !have.contains(where: { $0.name == name && $0.bytes == bytes }) else { return refuse("\(name) is attached already.") }
+        featureFileProblems[draft] = nil
+        if sample { return FeatureFile(name: name, path: url.path, bytes: bytes, addedAt: Date()) }
+        let folder = featureFolder(draft)
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            let taken = Set((try? files.contentsOfDirectory(atPath: folder.path)) ?? [])
+            let copy = folder.appendingPathComponent(copyName(name, existing: taken))
+            try files.copyItem(at: url, to: copy)
+            return FeatureFile(name: name, path: copy.path, bytes: bytes, addedAt: Date())
+        } catch {
+            return refuse("\(name) could not be copied: \(error.localizedDescription)")
+        }
+    }
+
+    /// Files and links dropped or picked in the interview or the review. A file goes to the helper working at that moment: the
+    /// interviewer's next turn, or the planner's next request. Links (http, https) stay links.
+    func attachToFeature(_ id: String, urls: [URL]) {
+        guard let d = featureDraft(id), d.phase != .created else { return }
+        let links = urls.filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }.map(\.absoluteString).filter { !d.attachments.contains($0) }
+        if !links.isEmpty { changeKeepingTurn(id) { $0.attachments += links; $0.touchedAt = Date() } }
+        for url in urls where url.isFileURL {
+            guard let have = featureDraft(id)?.files, let file = prepareFeatureFile(url, draft: id, have: have) else { continue }
+            var taken = false
+            changeKeepingTurn(id) { taken = $0.attach(file, now: Date()) }
+            if !taken { discardCopy(file) }
+        }
+    }
+
+    /// The ✕ on a file's chip: no later prompt names it, and its copy is deleted.
+    func detachFeatureFile(_ id: String, file: String) {
+        guard let f = featureDraft(id)?.files.first(where: { $0.id == file }) else { return }
+        var gone = false
+        changeKeepingTurn(id) { gone = $0.detach(id: file, now: Date()) }
+        guard gone else { return }
+        featureUnread[id]?.removeAll { $0 == file }
+        discardCopy(f)
+    }
+
+    /// Deletes a copy Cherry Flow made: never a file outside its own folder, so never one on the sample board.
+    func discardCopy(_ f: FeatureFile) {
+        let root = AppModel.support.appendingPathComponent("feature-files").path + "/"
+        guard !sample, f.path.hasPrefix(root) else { return }
+        try? FileManager.default.removeItem(atPath: f.path)
+    }
+
+    /// Deletes a draft's folder of copies.
+    func deleteFeatureFiles(_ draft: String) {
+        guard !sample else { return }
+        try? FileManager.default.removeItem(at: featureFolder(draft))
+        featureUnread[draft] = nil
+        featureFileProblems[draft] = nil
+    }
+
+    /// The helper who gets files now: the interviewer until the lock, the planner after.
+    func fileReader(_ d: FeatureDraft) -> FeatureRole { d.phase == .deliverable && !d.locked ? .interviewer : .planner }
+
+    /// Try again on "The helper couldn't open": those files go with the next turn of the helper working now.
+    func resendUnreadFiles(_ id: String) {
+        guard let d = featureDraft(id), let ids = featureUnread[id], !ids.isEmpty else { return }
+        changeKeepingTurn(id) { $0.markUnsent(ids, for: self.fileReader(d), now: Date()) }
+        featureUnread[id] = nil
+    }
+
+    /// Files attached in the review that the planner has not seen: "Ask the planner to use it" sends them with a default request.
+    func filesWaitingForPlanner(_ d: FeatureDraft) -> [FeatureFile] { d.locked ? d.unsent(for: .planner) : [] }
+    func askPlannerToUseFiles(_ id: String) { askForPlanChange(id, "Use the documents he just attached where they matter.") }
+
+    /// A change to the files does not touch what a helper is answering, so a reply on its way still applies.
+    private func changeKeepingTurn(_ id: String, _ edit: (inout FeatureDraft) -> Void) {
+        let before = featureDraft(id)?.revision
+        changeFeature(id, edit)
+        if let before, askedAt[id] == before, let after = featureDraft(id)?.revision { askedAt[id] = after }
     }
 
     // Talking to the helpers
@@ -1513,10 +1620,12 @@ final class AppModel {
         switch d.phase {
         case .deliverable:
             if d.deliverable.feature.isEmpty && d.asked.isEmpty {
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project)), expecting: FeatureReplyKind.interview.subtracting(turnKinds))
+                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files),
+                          expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
-                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, draft: d) } ?? interviewerTurn(answer: d.answers.last, draft: d)
-                interview(id, prompt: turn, expecting: turnKinds)
+                let new = d.unsent(for: .interviewer)
+                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d)
+                interview(id, prompt: turn, expecting: turnKinds, files: new)
             }
         case .research: planFeature(id)
         case .cards, .check:
@@ -1529,14 +1638,18 @@ final class AppModel {
 
     /// Sends one prompt to a role's thread, starting the thread when there is none (or `fresh`), and reads its reply.
     /// A reply that can't be read gets one retry with what was wrong with it.
-    private func ask(_ role: FeatureRole, for id: String, prompt: String, expecting: Set<String>, fresh: Bool = false) async throws -> FeatureReply {
+    /// `files` are the attached files the prompt names: once the helper has answered they are marked as given to it, and any it says it
+    /// could not open are shown with Try again.
+    private func ask(_ role: FeatureRole, for id: String, prompt: String, expecting: Set<String>, fresh: Bool = false, files: [FeatureFile] = []) async throws -> FeatureReply {
         guard let draft = featureDraft(id) else { throw Problem(description: "The draft is gone") }
         askedAt[id] = draft.revision
         if sample {
             try? await Task.sleep(for: .seconds(role == .interviewer ? 1.2 : 2.5))
             try Task.checkCancellation()
             let reopened = sampleReopened.removeValue(forKey: id)
-            return SampleFeature.reply(role, draft: draft, expecting: expecting, reopened: reopened, repo: featureRepos(draft.project).first ?? "acme/app")
+            let reply = SampleFeature.reply(role, draft: draft, expecting: expecting, reopened: reopened, repo: featureRepos(draft.project).first ?? "acme/app")
+            received(files, by: role, for: id, couldNotRead: SampleFeature.couldNotRead(files))
+            return reply
         }
         guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
         guard let repo = featureRepos(draft.project).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "The dispatcher has no T3 project for the repos of \(draft.project)") }
@@ -1559,16 +1672,28 @@ final class AppModel {
         let answer = try await featureAnswer(in: thread, turn: turn)
         try Task.checkCancellation()
         switch parseFeatureReply(answer, expecting: expecting) {
-        case .success(let reply): return reply
+        case .success(let reply):
+            received(files, by: role, for: id, couldNotRead: parseCouldNotRead(answer))
+            return reply
         case .failure(let problem):
             _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
             let second = try await featureAnswer(in: thread, turn: turn + 1)
             try Task.checkCancellation()
             switch parseFeatureReply(second, expecting: expecting) {
-            case .success(let reply): return reply
+            case .success(let reply):
+                received(files, by: role, for: id, couldNotRead: parseCouldNotRead(second) + parseCouldNotRead(answer))
+                return reply
             case .failure(let again): throw Problem(description: "The \(role.rawValue) answered twice in a way Cherry Flow could not read: \(again.message)")
             }
         }
+    }
+
+    /// The helper answered a prompt that named `files`: they are its now. Those it could not open are kept for the amber line.
+    private func received(_ files: [FeatureFile], by role: FeatureRole, for id: String, couldNotRead: [String]) {
+        guard !files.isEmpty, let d = featureDraft(id) else { return }
+        changeKeepingTurn(id) { $0.markSent(files.map(\.id), to: role, now: Date()) }
+        let unread = d.files(named: couldNotRead).map(\.id).filter { f in files.contains { $0.id == f } }
+        if !unread.isEmpty { featureUnread[id] = Array(Set(featureUnread[id] ?? []).union(unread)).sorted() }
     }
 
     private func readTalk(_ thread: String) async -> HelperTalk? {
