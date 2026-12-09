@@ -41,16 +41,12 @@ public func retryPrompt(_ problem: ReplyProblem) -> String {
 }
 
 private func readReply(_ text: String, expecting: Set<String>) throws -> FeatureReply {
-    guard let start = text.range(of: replyStart, options: .backwards) else {
-        throw ReplyProblem("there is no `\(replyStart)` line. End the reply with one JSON object between a line `\(replyStart)` and a line `\(replyEnd)`.")
-    }
-    let rest = text[start.upperBound...]
-    var body = (rest.range(of: replyEnd).map { rest[..<$0.lowerBound] } ?? rest).trimmingCharacters(in: .whitespacesAndNewlines)
+    var body = try replyBody(text)
     if body.hasPrefix("```") { body = body.drop { $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines) }
     if body.hasSuffix("```") { body = String(body.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines) }
     let value: Any
     do { value = try JSONSerialization.jsonObject(with: Data(body.utf8)) } catch {
-        throw ReplyProblem("the text between the markers is not valid JSON. Check quotes, commas and brackets, and escape line breaks inside strings as \\n.")
+        throw ReplyProblem("the text between the markers is not valid JSON\(jsonPlace(body)). Check quotes, commas and brackets, and escape line breaks inside strings as \\n.")
     }
     guard let dict = value as? [String: Any] else { throw ReplyProblem("the reply must be one JSON object, in braces, not a list or a single value.") }
     let o = Obj(dict: dict, path: "")
@@ -68,6 +64,89 @@ private func readReply(_ text: String, expecting: Set<String>) throws -> Feature
     }
 }
 
+/// The text between the last `=== REPLY ===` line that has an `=== END ===` line after it, and that line.
+/// Markers count only as whole lines, so one quoted inside a JSON string or mentioned in prose is not taken for one.
+private func replyBody(_ text: String) throws -> String {
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+    let starts = lines.indices.filter { lines[$0] == replyStart }
+    guard !starts.isEmpty else {
+        throw ReplyProblem("there is no `\(replyStart)` line. End the reply with one JSON object between a line `\(replyStart)` and a line `\(replyEnd)`.")
+    }
+    for start in starts.reversed() {
+        if let end = lines[(start + 1)...].firstIndex(of: replyEnd) {
+            return text.split(separator: "\n", omittingEmptySubsequences: false)[(start + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+    throw ReplyProblem("there is a `\(replyStart)` line but no `\(replyEnd)` line after it. Close the JSON object with a line `\(replyEnd)`.")
+}
+
+/// Where the JSON first goes wrong, as " near line 2, column 9: `tru}`", or "" when that cannot be found.
+/// JSONSerialization on Linux often reports only "unexpected end of file", so the text is scanned here.
+private func jsonPlace(_ body: String) -> String {
+    let bytes = Array(body.utf8)
+    guard let offset = firstJSONError(bytes) else { return "" }
+    let before = bytes[..<offset]
+    let line = before.filter { $0 == UInt8(ascii: "\n") }.count + 1
+    let column = offset - (before.lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? 0) + 1
+    let near = String(decoding: bytes[offset...].prefix(20), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+    return " near line \(line), column \(column)" + (near.isEmpty ? " (the end of the text or of the line)" : ": `\(near)`")
+}
+
+/// The byte offset of the first thing that is not valid JSON, or nil when the text is one valid value.
+private func firstJSONError(_ b: [UInt8]) -> Int? {
+    var i = 0
+    struct Bad: Error { var at: Int }
+    func skip() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
+    func expect(_ c: UInt8) throws { skip(); guard i < b.count, b[i] == c else { throw Bad(at: i) }; i += 1 }
+    func string() throws {
+        try expect(UInt8(ascii: "\""))
+        while i < b.count {
+            switch b[i] {
+            case UInt8(ascii: "\""): i += 1; return
+            case UInt8(ascii: "\\"): i += 2
+            case ..<0x20: throw Bad(at: i) // a raw line break or tab inside a string
+            default: i += 1
+            }
+        }
+        throw Bad(at: i)
+    }
+    func value() throws {
+        skip()
+        guard i < b.count else { throw Bad(at: i) }
+        let start = i
+        switch b[i] {
+        case UInt8(ascii: "{"):
+            i += 1; skip()
+            if i < b.count, b[i] == UInt8(ascii: "}") { i += 1; return }
+            while true {
+                try string(); try expect(UInt8(ascii: ":")); try value(); skip()
+                guard i < b.count else { throw Bad(at: i) }
+                if b[i] == UInt8(ascii: "}") { i += 1; return }
+                guard b[i] == UInt8(ascii: ",") else { throw Bad(at: i) }
+                i += 1
+            }
+        case UInt8(ascii: "["):
+            i += 1; skip()
+            if i < b.count, b[i] == UInt8(ascii: "]") { i += 1; return }
+            while true {
+                try value(); skip()
+                guard i < b.count else { throw Bad(at: i) }
+                if b[i] == UInt8(ascii: "]") { i += 1; return }
+                guard b[i] == UInt8(ascii: ",") else { throw Bad(at: i) }
+                i += 1
+            }
+        case UInt8(ascii: "\""): try string()
+        case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"):
+            i += 1
+            while i < b.count, "0123456789.eE+-".utf8.contains(b[i]) { i += 1 }
+        default:
+            for word in ["true", "false", "null"] where b[start...].starts(with: word.utf8) { i += word.utf8.count; return }
+            throw Bad(at: start)
+        }
+    }
+    do { try value(); skip(); return i < b.count ? i : nil } catch let bad as Bad { return bad.at } catch { return nil }
+}
+
 private func question(_ o: Obj) throws -> FeatureQuestion {
     func option(_ o: Obj) throws -> FeatureQuestion.Option { .init(label: try o.text("label", max: 120), detail: try o.optionalText("detail", max: 400) ?? "") }
     return FeatureQuestion(id: try o.text("id", max: 20), text: try o.text("text", max: 600), why: try o.text("why", max: 300),
@@ -79,7 +158,7 @@ private func question(_ o: Obj) throws -> FeatureQuestion {
 private func lockedDeliverable(_ o: Obj) throws -> DeliverableDraft {
     let place = try o.text("runsIn", max: 120)
     let runsIn: RunsIn
-    if place.lowercased() == "production" { runsIn = .production }
+    if ["production", "prod"].contains(place.lowercased()) { runsIn = .production }
     else if place.lowercased().hasPrefix("test:"), case let env = place.dropFirst(5).trimmingCharacters(in: .whitespaces), !env.isEmpty { runsIn = .test(env) }
     else { throw ReplyProblem("`\(o.key("runsIn"))` must be \"production\" or \"test: <environment name>\"; it is \"\(place)\".") }
     var ids = Set<String>()
@@ -90,7 +169,13 @@ private func lockedDeliverable(_ o: Obj) throws -> DeliverableDraft {
     }
     return DeliverableDraft(feature: try o.text("feature", max: 60), name: try o.text("name", max: 120), promise: try o.text("promise", max: 600),
                             scenarios: scenarios, runsIn: runsIn, outOfScope: try o.strings("outOfScope", count: 0...10, max: 300),
-                            steps: try o.optionalText("steps", max: 2_000) ?? "", link: try o.optionalText("link", max: 500) ?? "")
+                            steps: try o.optionalText("steps", max: 2_000) ?? "", link: try o.optionalText("link", max: 500) ?? "",
+                            defaulted: Set(try o.strings("defaulted", count: 0...DeliverableField.allCases.count, max: 20).enumerated().map { i, s in
+                                guard let f = DeliverableField(rawValue: s) else {
+                                    throw ReplyProblem("`\(o.key("defaulted"))[\(i)]` must be one of \(DeliverableField.allCases.map(\.rawValue).joined(separator: ", ")); it is \"\(s)\".")
+                                }
+                                return f
+                            }))
 }
 
 private func note(_ o: Obj) throws -> ResearchNote { ResearchNote(text: try o.text("text", max: 800), source: try o.optionalText("source", max: 500)) }
@@ -101,7 +186,8 @@ private func plan(_ o: Obj) throws -> FeaturePlan {
         let ref = try c.text("ref", max: 10, pattern: /D\d+/, like: "D1, D2…")
         guard refs.insert(ref).inserted else { throw ReplyProblem("`\(c.key("ref"))` \(ref) is used twice; give each card its own ref.") }
         let desc = try c.text("desc", max: .max)
-        let length = desc.replacing(/\{\{D\d+\}\}/, with: "CF-99999").utf16.count
+        // Counted as the plan checks count it: each placeholder as the longest id it could become.
+        let length = desc.replacing(/\{\{D\d+\}\}/, with: "CF-9999999").utf16.count
         guard length <= 8_000 else { throw ReplyProblem("`\(c.key("desc"))` of \(ref) is \(length) characters; a card holds at most 8,000. Split it into two cards or tighten it.") }
         return CardDraft(ref: ref, title: try c.text("title", max: 200), repo: try c.text("repo", max: 200), desc: desc,
                          dependsOn: try c.strings("dependsOn", count: 0...30, max: 20, pattern: /D\d+|CF-\d+/, like: "D1 for a planned card or CF-201 for an existing one"),
@@ -143,7 +229,10 @@ private struct Obj {
     }
     func bool(_ k: String, default d: Bool?) throws -> Bool {
         guard let raw = present(k) else { if let d { return d }; throw missing(k) }
-        guard let b = raw as? Bool else { throw ReplyProblem("`\(key(k))` must be true or false.") }
+        // JSONSerialization turns 1 and 0 into numbers that also cast to Bool, so check the kind of value it made.
+        guard type(of: raw) == type(of: NSNumber(value: true)) || type(of: raw) == Bool.self, let b = raw as? Bool else {
+            throw ReplyProblem("`\(key(k))` must be true or false, without quotes.")
+        }
         return b
     }
     func choice<E: RawRepresentable & CaseIterable>(_ k: String, _: E.Type) throws -> E where E.RawValue == String {
@@ -224,10 +313,11 @@ private let shapes: [String: String] = [
         "runsIn": "production" or "test: <environment name>",
         "outOfScope": ["<one thing it will not do>"],
         "steps": "<how to try it>",
-        "link": "<where to try it>"
+        "link": "<where to try it>",
+        "defaulted": ["<each line you filled with a default>"]
       }
     }
-    `scenarios` holds 2 to 5 entries, with ids S1, S2…
+    `scenarios` holds 2 to 5 entries, with ids S1, S2…; `defaulted` names lines from \(DeliverableField.allCases.map(\.rawValue).joined(separator: ", ")).
     """,
     "research": """
     {
@@ -283,7 +373,9 @@ private func replyReminder(_ kinds: String) -> String { "Reply with \(kinds) as 
 func fenced(_ name: String, _ text: String) -> String {
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let safe = body.isEmpty ? "(none)" : body.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-        let t = line.drop { $0 == " " || $0 == "\t" }
+        // Spaces of any kind, zero-width and format characters (a BOM among them) do not hide a marker.
+        let hidden = line.unicodeScalars.prefix { $0.properties.isWhitespace || [.spaceSeparator, .format].contains($0.properties.generalCategory) }
+        let t = String(line.unicodeScalars.dropFirst(hidden.count))
         return t.hasPrefix("===") ? "= = =" + t.dropFirst(3) : String(line)
     }.joined(separator: "\n")
     return "=== \(name) ===\n\(safe)\n=== End of \(name.lowercased()) ==="
@@ -325,15 +417,16 @@ public func interviewerPrompt(project: String, description: String, attachments:
     Sergio wants a new feature in the project \(project). Interview him to settle the deliverable: what he will be able to do when it is done, and how he will check it. A planner writes the cards later from what you settle, so you do not plan the work.
 
     How the interview goes
-    - Your first reply is `started`: a short name for the feature and its size. The name becomes every card's `Topic:` line; he can rename it when he locks. Judge the size from his description: small, medium or large. Cherry Flow then asks you for the first question.
+    - Your first reply is `started`: a short name for the feature and its size. The name becomes every card's `Topic:` line; he can rename it when he locks. Judge the size from his description: small, medium or large. Cherry Flow then asks you for the first question, and each turn tells you the id to give the next one.
     - Ask one question per reply, and nothing else. He answers on a screen that shows one question at a time, so a second question in the same reply is lost.
     - Put your recommendation first, with 1 to 3 alternatives, each a short label he can pick with one key. Set `multiSelect` when the choices combine.
     - Say in one line why you ask, in `why`.
     - Before you ask, look at the code read-only: the repos, their specs and their history. Say what you checked in `checked`. Never ask what the code answers; use what you found as your recommendation instead. His questions are few, and each one spent on something the code settles is one less for what only he knows.
     - Ask only about the deliverable, the lines of the panel he sees: the promise (what he will be able to do), 2 to 5 acceptance scenarios written "I open X, do Y, I see Z", where it runs (production or a test environment he names), what is out of scope, the steps to try it, and the link where he tries it. Name the line each question fills in `field`. Leave the tech stack and the task breakdown to the planner: they follow from the code.
+    - For where it runs, label the options exactly "production" or the bare name of the environment, such as "staging", with no prefix: Cherry Flow fills the line from the label he picks.
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one. Past the budget, propose the lock; he can still keep going.
-    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default; he sees them and can change them. He then locks it or adds one more thing.
+    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
     - Write in plain English and keep it short.
 
     Rules
@@ -357,21 +450,22 @@ public func interviewerPrompt(project: String, description: String, attachments:
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
 public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, draft: FeatureDraft) -> String {
     let asked = draft.asked.count, budget = (draft.size ?? .medium).questionBudget
+    let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
-    if let reopen {
-        parts.append("He reopened the \(reopen.rawValue) line of the panel, so it is cleared. Ask again only what that line affects, starting with the line itself, and keep the rest as it is.")
-    }
     if let answer {
         let text = draft.asked.first { $0.id == answer.question }?.text ?? answer.question
         let given = (answer.chosen + [answer.typed].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: "\n")
         parts.append("He answered your question \"\(text)\"\(answer.tookRecommendation ? ", taking your recommendation" : ""):\n\(fenced("His answer", given))")
     }
-    if answer == nil && reopen == nil && asked == 0 {
-        parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature.")
+    if let reopen {
+        // He asked to change a line, so it comes before any budget: the lock can be proposed again once it is settled.
+        parts.append("He reopened the \(reopen.rawValue) line of the panel, so it is cleared. Ask about the \(reopen.rawValue) line first, then only what it affects, and keep the rest as it is. \(next)")
+    } else if answer == nil && asked == 0 {
+        parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature. \(next)")
     } else if asked >= budget {
-        parts.append("So far you have asked \(asked) of about \(budget) questions, so you have reached the budget: reply with `proposeLock` now, unless his last answer raised something material.")
+        parts.append("So far you have asked \(asked) of about \(budget) questions, so you have reached the budget: reply with `proposeLock` now, unless his last answer raised something material. If you do ask, \(next.prefix(1).lowercased() + next.dropFirst())")
     } else {
-        parts.append("So far you have asked \(asked) of about \(budget) questions. Ask the next one, or propose the lock if nothing material is open.")
+        parts.append("So far you have asked \(asked) of about \(budget) questions. Ask the next one, or propose the lock if nothing material is open. \(next)")
     }
     parts.append(fenced("The deliverable panel now", deliverableText(draft.deliverable)))
     parts.append(turnNote)
@@ -411,6 +505,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String]) -> 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard]) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
+    let name = project.isEmpty ? history.first?.project ?? "<project>" : project
     let notes = research.map { "- \($0.text) (\($0.source ?? "no source"))" }.joined(separator: "\n")
     let past = history.prefix(300).map { c in
         "\(c.id) · \(c.repo) · \(c.type) · \(c.done ? "done" : "not done") · \(hours(c.agents)) agents, \(hours(c.you)) waiting · \(c.title)"
@@ -422,16 +517,17 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     Each card is built by one coding agent in one run, on an isolated branch of one repo, and becomes one pull request. A card starts only after the cards it depends on are merged. So:
     - One card, one repo, one pull request, at most 8,000 characters. Pick the repo from this list: \(repos.isEmpty ? "(none)" : repos.joined(separator: ", ")).
     - Tests ship with the code they test, in the same card. A card whose tests live in a later card would merge untested, and a card of tests alone would fail until other branches merge.
-    - Exactly one end-to-end card turns every scenario into end-to-end tests. It depends on every other card except the rollout, since it can only pass once they are all merged.
+    - Every scenario is served by at least one card other than the end-to-end card: some card builds what the scenario needs, and lists the scenario in its `scenarios`.
+    - Exactly one end-to-end card turns every scenario into end-to-end tests, and its `scenarios` lists every scenario id. It depends directly on every other card except the rollout, even the ones it reaches through others: each one is in its `dependsOn` and on its `Depends on:` line. Cherry Flow checks this edge by edge, because the end-to-end card can only pass once every one of them is merged.
     - Exactly one rollout card comes last: it ships the feature to \(target), depends on the end-to-end card and through it on everything else, and nothing depends on it.
-    - Make a card depend only on what it needs merged first. Cards that do not need each other run side by side, which is how the feature finishes sooner.
+    - Apart from the end-to-end card, make a card depend only on what it needs merged first. Cards that do not need each other run side by side, which is how the feature finishes sooner.
 
     Every card
-    - Follows the card contract below, in English, with the title "[<project>] <short outcome>".
+    - Follows the card contract below, in English, with a title that starts with "[\(name)] " and then says what the card does.
     - Starts with the line `Topic: \(feature)`, so the board groups it with the feature.
-    - Has a `Depends on:` line naming the same cards as `dependsOn`: write `D<n> {{D<n>}}` for a planned card, for example `Depends on: D1 {{D1}}, D3 {{D3}}`, and `D<n> CF-<n>` for an existing card from the list below, using a D number no planned card has. Write `Depends on: none` when it waits for nothing. Cherry Flow replaces each {{D<n>}} with the real id when it creates the cards.
+    - Has a `Depends on:` line naming the same cards as `dependsOn`: write `D<n> {{D<n>}}` for a planned card, for example `Depends on: D1 {{D1}}, D3 {{D3}}`, and `D<n> CF-<n>` for an existing card from the list below, using a D number no planned card has. Write `Depends on: none` when it waits for nothing. Cherry Flow replaces each {{D<n>}} with the real id when it creates the cards, in dependency order, so write {{D<n>}} only for a card it waits for, directly or through others; any other card has no id yet when this one is created.
     - Lists the scenarios it serves in `scenarios`, a size (small, medium or large), and up to 5 look-alike past card ids from the history below in `lookAlikes`, most similar first. The estimate draws on how long those cards took, so choose by the kind of work, the repo and the size rather than by topic. Leave it empty when nothing is similar.
-    - Has acceptance criteria an agent can check: each one is a test, log, PR state or diff. Never a sign-off, an approval or a manual check by Sergio or anyone else; nobody is there to give it, so the card would wait forever.
+    - Has acceptance criteria an agent can check: each one is a test, log, PR state or diff. Nobody is there to give a sign-off or an approval, so a criterion that needs a person makes the card wait forever. So the lines under `## Acceptance criteria` describe checks, never people: they do not name Sergio or anyone else, do not say that someone reviews, approves, confirms or checks something, and do not say "reviewed by", sign-off, manual QA or verify manually. Write a PR state as "PR merged" or "required checks green". Cherry Flow refuses a plan with such a line.
     - Turns a question the code cannot settle into an open question with your default: `- [NEEDS CLARIFICATION: <question> — default: <answer> — owner: Sergio]`. Always give the default, so the agent can go on without him.
     - Uses the research notes where they apply, cited in its Context. Return the notes you relied on in `research`.
 
@@ -466,7 +562,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
 
     \(fenced("Past cards, for look-alikes", past))
 
-    \(replyFormat(["plan"]))
+    \(replyFormat(["plan"]).replacingOccurrences(of: "[<project>]", with: "[\(name)]"))
     """
 }
 
@@ -513,12 +609,12 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft) -> S
     Check the plan below before Sergio sees it. A planner wrote these cards to build the feature "\(deliverable.feature)". Coding agents build each card on its own, in one run on an isolated branch, one pull request per card, and a card starts only once the cards it depends on are merged. Your job is to find what would make the plan fail, not to improve it.
 
     Go through this checklist:
-    1. Scenario coverage: every scenario of the deliverable is served by some card's acceptance criteria, and tested by the end-to-end card.
-    2. The end-to-end card: there is exactly one; it turns every scenario into end-to-end tests and depends on every other card except the rollout.
+    1. Scenario coverage: every scenario of the deliverable is served by at least one card other than the end-to-end card, through its acceptance criteria and its scenario list, and the end-to-end card lists every scenario id and tests it.
+    2. The end-to-end card: there is exactly one; it turns every scenario into end-to-end tests and depends directly on every other card except the rollout, each named in its depends-on list and its `Depends on:` line, even the ones it reaches through others.
     3. Rollout last: there is exactly one rollout card, shipping to \(place(deliverable.runsIn)); it depends on every other card, directly or through others, and nothing depends on it.
     4. Cycles: no card waits on itself, directly or through others. Name the cycle.
     5. One pull request per card: each card works in one repo and its scope fits one pull request.
-    6. Acceptance criteria that need Sergio: none asks for a sign-off, an approval, a manual check or a named reviewer. Each is a test, log, PR state or diff.
+    6. Acceptance criteria that need a person: none names Sergio or anyone else, asks for a sign-off, an approval, a review by someone, manual QA or a manual check. Each is a test, log, PR state (such as "PR merged" or "required checks green") or diff.
     7. Size: no card is too big for one agent run.
     8. Tests with their code: no card's code is tested only in a later card, and no card holds only tests for other cards' code, the end-to-end card excepted.
 
@@ -541,12 +637,16 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft) -> S
 
 /// Material for the interview: the project's past deliverables (promise and what he found wrong) and open questions he
 /// answered on its cards. Newest first, at most 6,000 characters. `deliverables` come oldest first, as their file keeps them;
-/// `answers` holds his answer by card id.
+/// `answers` holds his answer by card id. The project is the class of similar cards: answers from cards in one of `repos`
+/// (the repos the feature may touch) come first, then the rest of the project, each newest first.
 public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], answers: [String: String], project: String, repos: Set<String> = []) -> String {
     let past = deliverables.filter { $0.project == project }.reversed().map { d in
         "- Deliverable \"\(d.name)\" (feature \(d.feature)): \(d.promise)" + (d.complaint.map { "\n  Something's wrong: \($0.text)" } ?? "")
     }
-    let answered = cards.filter { parseTitle($0.name).project == project }.sorted { $0.lastActivity > $1.lastActivity }.compactMap { c -> String? in
+    let answered = cards.filter { parseTitle($0.name).project == project }.sorted { a, b in
+        let (inA, inB) = (repoLine(a.desc).map(repos.contains) ?? false, repoLine(b.desc).map(repos.contains) ?? false)
+        return inA != inB ? inA : a.lastActivity > b.lastActivity
+    }.compactMap { c -> String? in
         guard let answer = answers[c.id]?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else { return nil }
         let questions = c.desc.matches(of: /\[NEEDS CLARIFICATION:\s*(.+?)\]/).map { m in
             String(m.1).replacing(/\s*—\s*owner:.*$/, with: "")
