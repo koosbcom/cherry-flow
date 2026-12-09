@@ -14,8 +14,10 @@ private let noon = Date(timeIntervalSince1970: 1_796_731_200)
 private func tid(_ minutesAgo: Double, _ tail: String) -> String { String(format: "%08x", Int(noon.timeIntervalSince1970 - minutesAgo * 60)) + tail }
 private func isoNoon(_ minutesAgo: Double) -> String { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f.string(from: noon.addingTimeInterval(-minutesAgo * 60)) }
 
+private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Date { t += 1; return t } }
 private func filled() throws -> Store {
-    let s = try Store(path: ":memory:", now: { noon })
+    let clock = Clock()
+    let s = try Store(path: ":memory:", now: clock.tick)
     let board = """
     {"id":"board1","lists":[{"id":"l-todo","name":"To Do","pos":1},{"id":"l-need","name":"Needs Sergio","pos":2},{"id":"l-back","name":"Backlog","pos":0}],
      "cards":[{"id":"\(tid(60, "aaaaaaaaaaaaaaaa"))","shortLink":"Aaaa1111","name":"[Storefront] One","desc":"Repo: acme/storefront","idList":"l-todo","pos":1},
@@ -25,6 +27,8 @@ private func filled() throws -> Store {
     _ = try s.importBoard(Data(board.utf8), actions: Data(actions.utf8))
     return s
 }
+/// The moment after the import, so only later writes count.
+private func afterImport(_ s: Store) throws -> Date { try s.changes(since: .distantPast).last?.at ?? noon }
 private func router(_ s: Store) -> Router {
     Router(store: s, dispatcher: { DispatcherData(cards: ["CF-2": CardState(shortLink: "Bbbb2222", repo: "acme/storefront", phase: .asking, phaseAt: noon.addingTimeInterval(-600), askAt: noon.addingTimeInterval(-600))]) })
 }
@@ -60,15 +64,15 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
     }
 
     @Test("A2 a write without an author is refused and changes nothing") func author() throws {
-        let s = try filled(), r = router(s)
+        let s = try filled(), r = router(s), cut = try afterImport(s)
         for bad in [nil, "agent:Shop Planner", "someone"] as [String?] {
             #expect(r.handle(req("PUT", "/1/cards/CF-1", query: ["idList": "l-need"], author: bad)).status == 400)
             #expect(r.handle(req("POST", "/1/cards/CF-1/actions/comments", query: ["text": "override: ship it"], author: bad)).status == 400)
             #expect(r.handle(req("POST", "/1/cards", query: ["idList": "l-need", "name": "x"], author: bad)).status == 400)
         }
-        #expect(try s.changes(since: noon.addingTimeInterval(-1)).isEmpty)
+        #expect(try s.changes(since: cut).isEmpty)
         let r2 = r.handle(req("POST", "/1/cards/CF-1/actions/comments", query: ["text": "fine"], author: "user"))
-        let last = try s.changes(since: noon.addingTimeInterval(-1)).last
+        let last = try s.changes(since: cut).last
         #expect(r2.status == 200 && last?.author == "user")
     }
 
@@ -92,9 +96,10 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
     }
 
     @Test("A4 change report and health") func report() throws {
-        let s = try filled(), r = router(s)
+        let s = try filled(), r = router(s), cut = try afterImport(s)
         _ = r.handle(req("POST", "/1/cards/CF-1/actions/comments", query: ["text": "one"], author: "user"))
-        let changes = array(r.handle(req("GET", "/changes", query: ["since": isoNoon(1)])))
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let changes = array(r.handle(req("GET", "/changes", query: ["since": f.string(from: cut)])))
         #expect(changes?.count == 1 && changes?.first?["author"] as? String == "user" && changes?.first?["card"] as? String == "CF-1")
         #expect(r.handle(req("GET", "/changes")).status == 400)
         #expect(object(r.handle(req("GET", "/health")))?["ok"] as? Bool == true)
@@ -108,7 +113,7 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
         let server = try AgentServer(socket: path, router: router(try filled()))
         #expect((try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
         #expect((try FileManager.default.attributesOfItem(atPath: dir.path)[.posixPermissions] as? NSNumber)?.intValue == 0o700)
-        let thread = Thread { for _ in 0..<3 { server.serveOne() } }
+        let thread = Thread { for _ in 0..<4 { server.serveOne() } } // the second agent's check takes one
         thread.start()
         let health = try rawRequest(path, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n")
         #expect(health.hasPrefix("HTTP/1.1 200") && health.contains(#""ok":true"#))

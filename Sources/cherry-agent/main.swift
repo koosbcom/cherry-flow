@@ -1,0 +1,71 @@
+// CherryAgent: owns the cards database and serves it on a Unix socket. See specs/step-3b-agent.md.
+import CherryCore
+import CherryStore
+import Foundation
+
+/// Unbuffered, so each line reaches the launchd log at once.
+func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
+let home = FileManager.default.homeDirectoryForCurrentUser
+let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
+let command = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "help"
+let args = Array(CommandLine.arguments.dropFirst(2))
+
+@MainActor func option(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+func fail(_ message: String) -> Never { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlite").path
+@MainActor func open() -> Store {
+    try? FileManager.default.createDirectory(atPath: (dbPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    do { return try Store(path: dbPath) } catch { fail("Could not open \(dbPath): \(error)") }
+}
+
+switch command {
+case "serve":
+    let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
+    let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
+    let store = open()
+    let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
+    func backUp() { do { if let file = try store.backup(into: backups, now: Date()) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") } }
+    let router = Router(store: store) {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
+              let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
+        return DispatcherData(cards: cards, readiness: readiness)
+    }
+    let server: AgentServer
+    do { server = try AgentServer(socket: socket, router: router) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    say("CherryAgent on \(socket), database \(dbPath)")
+    backUp()
+    var lastBackup = Date()
+    while true {
+        server.serveOne(waitingAtMost: 60_000)
+        if Date().timeIntervalSince(lastBackup) > 3_600 { backUp(); lastBackup = Date() }
+    }
+case "import":
+    guard let board = option("--board"), let actions = option("--actions") else { fail("usage: cherry-agent import --board FILE --actions FILE [--db PATH]") }
+    do {
+        let counts = try open().importBoard(Data(contentsOf: URL(fileURLWithPath: board)), actions: Data(contentsOf: URL(fileURLWithPath: actions)))
+        for (list, n) in counts.sorted(by: { $0.key < $1.key }) { say("\(list)\t\(n)") }
+        say("total\t\(counts.values.reduce(0, +))")
+    } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+case "rewrite-state":
+    guard let file = args.first else { fail("usage: cherry-agent rewrite-state STATE_JSON [--db PATH]   (writes STATE_JSON.cherry next to it)") }
+    do {
+        let (data, unknown) = try rewriteState(Data(contentsOf: URL(fileURLWithPath: file)), store: open())
+        try data.write(to: URL(fileURLWithPath: file + ".cherry"), options: .atomic)
+        say("wrote \(file).cherry")
+        for key in unknown { say("no card for \(key), kept as it was") }
+    } catch { fail("\(error)") }
+case "changes":
+    guard let since = option("--since").flatMap(isoDate) else { fail("usage: cherry-agent changes --since 2026-12-10T21:00:00Z [--db PATH]") }
+    do { for c in try open().changes(since: since) { say("\(c.at)\t\(c.card)\t\(c.kind)\t\(c.author)\t\(c.detail.replacingOccurrences(of: "\n", with: " ⏎ "))") } }
+    catch { fail("\(error)") }
+default:
+    say("""
+    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER]
+    cherry-agent import --board FILE --actions FILE [--db PATH]
+    cherry-agent rewrite-state STATE_JSON [--db PATH]
+    cherry-agent changes --since ISO_DATE [--db PATH]
+    """)
+}

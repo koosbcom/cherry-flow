@@ -51,7 +51,7 @@ public struct Change: Equatable, Sendable {
 
 /// The cards, in SQLite. One process owns it (CherryAgent). Reads answer with the JSON the dispatcher already reads from Trello.
 public final class Store {
-    private let db: DB
+    let db: DB
     private let now: () -> Date
 
     public init(path: String, now: @escaping () -> Date = Date.init) throws {
@@ -116,6 +116,28 @@ public final class Store {
         let r = try db.query("SELECT c.name, c.closed, c.list, l.name FROM cards c JOIN lists l ON l.id = c.list WHERE c.seq = ?", [.int(c.seq)])[0]
         let object: [String: Any] = ["id": c.cf, "name": r[0].text ?? "", "closed": r[1].int == 1, "shortLink": c.short, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// What an agent may read about one card: where it is and the dispatcher's latest question.
+    public func status(_ idOrAlias: String) throws -> Data {
+        let c = try need(idOrAlias)
+        let r = try db.query("SELECT c.name, c.closed, l.name FROM cards c JOIN lists l ON l.id = c.list WHERE c.seq = ?", [.int(c.seq)])[0]
+        var object: [String: Any] = ["id": c.cf, "shortLink": c.short, "name": r[0].text ?? "", "closed": r[1].int == 1, "list": r[2].text ?? ""]
+        if let ask = latestAsk(try allComments(c)) { object["ask"] = ask.text; object["askedAt"] = iso(ask.at) }
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// A copy for the day, next to nothing else that day. Keeps the newest ones. Nil when today's exists.
+    @discardableResult public func backup(into folder: URL, now: Date, keep: Int = 14) throws -> URL? {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .current; f.dateFormat = "yyyy-MM-dd"
+        let file = folder.appendingPathComponent("cherry-flow-\(f.string(from: now)).sqlite")
+        if FileManager.default.fileExists(atPath: file.path) { return nil }
+        try db.exec("VACUUM INTO '\(file.path.replacingOccurrences(of: "'", with: "''"))'")
+        let old = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("cherry-flow-") && $0.hasSuffix(".sqlite") }.sorted().dropLast(keep)
+        for name in old { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+        return file
     }
 
     /// The newest 50, newest first, as Trello's comment actions.

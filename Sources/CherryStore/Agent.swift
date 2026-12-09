@@ -15,23 +15,208 @@ public struct HTTPRequest: Sendable {
     public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
         self.method = method; self.path = path; self.query = query; self.headers = headers; self.body = body
     }
+
+    /// From the bytes a client sent. Nil until the head and the whole body are there.
+    static func parse(_ data: Data) -> HTTPRequest? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let head = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        let line = head.first?.split(separator: " ") ?? []
+        guard line.count >= 2 else { return nil }
+        var headers: [String: String] = [:]
+        for h in head.dropFirst() { if let i = h.firstIndex(of: ":") { headers[h[..<i].lowercased()] = h[h.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
+        let length = Int(headers["content-length"] ?? "0") ?? 0
+        let body = data[end.upperBound...]
+        guard body.count >= length else { return nil }
+        let target = String(line[1]), parts = target.split(separator: "?", maxSplits: 1)
+        return HTTPRequest(method: String(line[0]), path: String(parts.first ?? ""), query: parts.count > 1 ? formDecode(String(parts[1])) : [:], headers: headers, body: Data(body.prefix(length)))
+    }
 }
 
 public struct HTTPResponse: Equatable, Sendable {
     public var status: Int, body: Data
+    func encoded() -> Data {
+        let reason = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error"][status] ?? "Error"
+        return Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
+    }
 }
 
+func formDecode(_ s: String) -> [String: String] {
+    var out: [String: String] = [:]
+    for pair in s.split(separator: "&") {
+        let kv = pair.split(separator: "=", maxSplits: 1).map { String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String($0) }
+        if let k = kv.first, !k.isEmpty { out[k] = kv.count > 1 ? kv[1] : "" }
+    }
+    return out
+}
+
+private struct BadRequest: Error { var message: String }
+
+/// Turns requests into store calls. Writes through Trello's paths need an author; agents have their own routes.
 public final class Router: @unchecked Sendable {
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?) {}
-    public func handle(_ r: HTTPRequest) -> HTTPResponse { HTTPResponse(status: 500, body: Data()) }
+    let store: Store
+    let dispatcher: () -> DispatcherData?
+
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?) { self.store = store; self.dispatcher = dispatcher }
+
+    public func handle(_ r: HTTPRequest) -> HTTPResponse {
+        do { return try route(r) }
+        catch let e as StoreError {
+            let status = switch e { case .noCard, .noList: 404; case .notAllowed: 403; case .notEmpty: 409; case .sqlite: 500 }
+            return fail(status, e.message)
+        }
+        catch let e as BadRequest { return fail(400, e.message) }
+        catch { return fail(400, "The request could not be understood.") }
+    }
+
+    private func route(_ r: HTTPRequest) throws -> HTTPResponse {
+        let p = r.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        let form = (r.headers["content-type"] ?? "").contains("x-www-form-urlencoded") ? formDecode(String(decoding: r.body, as: UTF8.self)) : [:]
+        func field(_ k: String) -> String? { r.query[k] ?? form[k] }
+        func author() throws -> Author {
+            switch r.headers["x-cherry-author"] {
+            case "dispatcher": return .dispatcher
+            case "user": return .user
+            default: throw BadRequest(message: "A write needs the header X-Cherry-Author: dispatcher or user.")
+            }
+        }
+        // "*" takes one path segment.
+        func route(_ method: String, _ pattern: String) -> [String]? {
+            let parts = pattern.split(separator: "/").map(String.init)
+            guard r.method == method, parts.count == p.count else { return nil }
+            var taken: [String] = []
+            for (want, got) in zip(parts, p) { if want == "*" { taken.append(got) } else if want != got { return nil } }
+            return taken
+        }
+        if route("GET", "health") != nil { return try ok(["ok": true]) }
+        if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists()) }
+        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id)) }
+        if let id = route("PUT", "1/cards/*")?.first {
+            let a = try author(), list = field("idList"), desc = form["desc"] ?? r.query["desc"]
+            guard list != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList or desc.") }
+            if let list { try store.move(id, toList: list, by: a) }
+            if let desc { try store.setDesc(id, desc, by: a) }
+            return HTTPResponse(status: 200, body: try store.card(id))
+        }
+        if let id = route("POST", "1/cards/*/actions/comments")?.first {
+            let a = try author()
+            guard let text = field("text"), !text.isEmpty else { throw BadRequest(message: "A comment needs text.") }
+            try store.comment(id, text, by: a)
+            let newest = (try JSONSerialization.jsonObject(with: store.comments(id)) as? [Any])?.first ?? [String: Any]()
+            return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: newest, options: [.sortedKeys]))
+        }
+        if let id = route("GET", "1/cards/*/actions")?.first { return HTTPResponse(status: 200, body: try store.comments(id)) }
+        if route("POST", "1/cards") != nil {
+            let a = try author()
+            guard let list = field("idList"), let name = field("name"), !name.isEmpty else { throw BadRequest(message: "A new card needs idList and name.") }
+            return HTTPResponse(status: 200, body: try store.createCard(list: list, name: name, desc: form["desc"] ?? r.query["desc"] ?? "", by: a))
+        }
+        if let id = route("POST", "1/cards/*/labels")?.first {
+            let a = try author()
+            guard let name = field("name"), !name.isEmpty else { throw BadRequest(message: "A label needs a name.") }
+            try store.label(id, name, color: field("color") ?? "red", by: a)
+            return try ok([:])
+        }
+        if route("POST", "agent/tasks") != nil {
+            struct Task: Decodable { var list: String; var title: String; var desc: String?; var agent: String }
+            let t = try decode(Task.self, r.body)
+            guard let kind = ListKind(listName: t.list) else { throw BadRequest(message: "There is no list called \(t.list).") }
+            return try ok(["id": try store.createTask(kind, title: t.title, desc: t.desc ?? "", agent: try named(t.agent))])
+        }
+        if route("POST", "agent/answer") != nil {
+            struct Answer: Decodable { var card: String; var agent: String }
+            let a = try decode(Answer.self, r.body)
+            guard let data = dispatcher() else { throw StoreError.sqlite("the dispatcher's state.json could not be read") }
+            let card = try store.resolve(a.card)?.cf ?? a.card
+            return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
+        }
+        if let id = route("GET", "agent/cards/*")?.first { return HTTPResponse(status: 200, body: try store.status(id)) }
+        if route("GET", "changes") != nil {
+            guard let since = r.query["since"].flatMap(isoDate) else { throw BadRequest(message: "Send since as an ISO 8601 date.") }
+            let rows: [[String: Any]] = try store.changes(since: since).map { ["at": $0.at.timeIntervalSince1970, "card": $0.card, "kind": $0.kind, "author": $0.author, "detail": $0.detail] }
+            return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys]))
+        }
+        return fail(404, "There is no \(r.method) \(r.path).")
+    }
+
+    private func named(_ agent: String) throws -> String {
+        let name = agent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, !name.contains("|"), !name.contains("\n") else { throw BadRequest(message: "Say which agent is asking, in up to 60 characters.") }
+        return name
+    }
+    private func decode<T: Decodable>(_ t: T.Type, _ body: Data) throws -> T {
+        do { return try JSONDecoder().decode(t, from: body) } catch { throw BadRequest(message: "The body is not the JSON this route takes.") }
+    }
+    private func ok(_ object: [String: Any]) throws -> HTTPResponse { HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) }
+    private func fail(_ status: Int, _ message: String) -> HTTPResponse {
+        HTTPResponse(status: status, body: (try? JSONSerialization.data(withJSONObject: ["error": message], options: [.sortedKeys])) ?? Data())
+    }
 }
 
+/// HTTP on a Unix socket that only this user can open. One request at a time.
 public final class AgentServer: @unchecked Sendable {
-    public init(socket: String, router: Router) throws {}
-    public func serveOne() {}
-    public func close() {}
-}
+    private let fd: Int32
+    private let path: String
+    private let router: Router
 
-extension Store {
-    public func backup(into folder: URL, now: Date, keep: Int = 14) throws -> URL? { nil }
+    public init(socket path: String, router: Router) throws {
+        self.path = path; self.router = router
+        signal(SIGPIPE, SIG_IGN)
+        let dir = (path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        chmod(dir, 0o700)
+        guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else { throw StoreError.notAllowed("The socket path is too long: \(path)") }
+        if FileManager.default.fileExists(atPath: path) {
+            if AgentServer.answers(path) { throw StoreError.notAllowed("Another CherryAgent is already running on \(path).") }
+            unlink(path) // left over from a crash
+        }
+        fd = socket(AF_UNIX, streamType, 0)
+        guard fd >= 0 else { throw StoreError.sqlite("could not make a socket") }
+        var addr = AgentServer.address(path)
+        let old = umask(0o177)
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        umask(old)
+        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 16) == 0 else { _ = sysClose(fd); throw StoreError.sqlite("could not listen on \(path)") }
+    }
+
+    /// Handles the next request. With a wait, returns false when none came in time.
+    @discardableResult public func serveOne(waitingAtMost milliseconds: Int32 = -1) -> Bool {
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, milliseconds) > 0 else { return false }
+        let client = accept(fd, nil, nil)
+        guard client >= 0 else { return false }
+        defer { _ = sysClose(client) }
+        var limit = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        var data = Data(), chunk = [UInt8](repeating: 0, count: 65_536), request: HTTPRequest?
+        while request == nil, data.count < 32 << 20 {
+            let n = recv(client, &chunk, chunk.count, 0)
+            if n <= 0 { break }
+            data.append(contentsOf: chunk[0..<n])
+            request = HTTPRequest.parse(data)
+        }
+        guard let request else { return true } // gave up, or someone only checked that we are here
+        let reply = router.handle(request).encoded()
+        reply.withUnsafeBytes { buf in
+            var sent = 0
+            while sent < buf.count { let n = send(client, buf.baseAddress! + sent, buf.count - sent, 0); if n <= 0 { break }; sent += n }
+        }
+        return true
+    }
+
+    public func close() { _ = sysClose(fd); unlink(path) }
+
+    static func address(_ path: String) -> sockaddr_un {
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &addr.sun_path) { buf in for (i, b) in path.utf8.prefix(buf.count - 1).enumerated() { buf[i] = b } }
+        return addr
+    }
+
+    static func answers(_ path: String) -> Bool {
+        let s = socket(AF_UNIX, streamType, 0)
+        guard s >= 0 else { return false }
+        defer { _ = sysClose(s) }
+        var addr = address(path)
+        return withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } } == 0
+    }
 }

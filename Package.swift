@@ -7,6 +7,7 @@ var targets: [Target] = [
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
     .target(name: "CherryStore", dependencies: ["CherryCore", .target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
     .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
+    .executableTarget(name: "cherry-agent", dependencies: ["CherryCore", "CherryStore"]),
     .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
     .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"]),
 ]
