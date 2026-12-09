@@ -1088,7 +1088,6 @@ final class AppModel {
     @ObservationIgnored private var featureBoard: String?
     @ObservationIgnored private var featureSaveFailed = false
     @ObservationIgnored private var calibration = Calibration()
-    @ObservationIgnored private var createdIDs: [String: [String: String]] = [:] // ref → CF id, by draft, until the deliverable is saved
     @ObservationIgnored private var sampleReopened: [String: DeliverableField] = [:]
 
     /// New features are created through CherryAgent, so only on Cherry Flow.
@@ -1114,8 +1113,22 @@ final class AppModel {
         showWindow()
     }
 
-    /// Esc. The draft stays as it is, with its threads.
-    func closeFeatureFlow() { featureOpen = false }
+    /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.
+    func closeFeatureFlow() {
+        featureOpen = false
+        if let id = featureShown, featureDraft(id)?.phase == .created { saveCreatedFeature(id) }
+    }
+
+    /// No helper is working on it and it waits on one: shown with "Try again", for a failed helper or after a restart.
+    func featureStalled(_ d: FeatureDraft) -> Bool {
+        guard featureWork[d.id] == nil else { return false }
+        switch d.phase {
+        case .deliverable: return !d.locked && d.open == nil && lockProposals[d.id] == nil
+        case .research, .cards, .check: return true
+        case .review: return d.estimate == nil && !pastHistory(d.project).isEmpty
+        case .created: return featureProblems[d.id] != nil
+        }
+    }
 
     /// Throws a draft away for good, after he confirmed it.
     func removeFeatureDraft(_ id: String) {
@@ -1127,7 +1140,7 @@ final class AppModel {
 
     // Saving drafts. Each board has its own file; one that can't be read is kept aside by `loadFeatureDrafts`.
 
-    private func featureFile(_ board: String) -> URL { AppModel.support.appendingPathComponent("feature-drafts-\(board.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }).json") }
+    private func featureFile(_ board: String) -> URL { featureDraftsFile(folder: AppModel.support, board: board) }
 
     private func openFeatureDrafts(_ board: String) {
         featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]
@@ -1177,8 +1190,11 @@ final class AppModel {
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
         let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project))
-        interview(d.id, prompt: prompt, expecting: ["started"])
+        interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds))
     }
+
+    /// What the interviewer may send after the first reply: a question or a lock proposal.
+    private let turnKinds = FeatureReplyKind.interview.subtracting(["started"])
 
     /// His answer to the question on screen: the labels he picked, or his own words.
     func answerFeature(_ id: String, chosen: [String], typed: String?) {
@@ -1189,9 +1205,13 @@ final class AppModel {
         let a = FeatureAnswer(question: q.id, chosen: chosen, typed: own, tookRecommendation: own == nil && chosen == [q.recommended.label], at: Date())
         var taken = false
         changeFeature(id) { taken = $0.answer(a, now: Date()) }
-        guard taken, let next = featureDraft(id) else { return } // refused: the question stays on screen
+        guard taken, let next = featureDraft(id) else { // refused: the question stays on screen
+            featureProblems[id] = "That answer could not be taken. The question may have been answered already; reopen its line in the panel to change it."
+            return
+        }
         lockProposals[id] = nil
-        interview(id, prompt: interviewerTurn(answer: a, draft: next), expecting: ["question", "proposeLock"])
+        featureProblems[id] = nil
+        interview(id, prompt: interviewerTurn(answer: a, draft: next), expecting: turnKinds)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -1202,16 +1222,18 @@ final class AppModel {
         guard cleared != nil, let next = featureDraft(id) else { return }
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
-        interview(id, prompt: interviewerTurn(reopen: field, draft: next), expecting: ["question", "proposeLock"])
+        interview(id, prompt: interviewerTurn(reopen: field, draft: next), expecting: turnKinds)
     }
 
-    /// On the lock card: something he still wants settled before the lock.
+    /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
+    /// may change lines he answered before (`FeatureDraft.more`).
     func oneMoreThing(_ id: String, _ text: String) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        var taken = false
+        changeFeature(id) { taken = $0.more(text, now: Date()) }
+        guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
-        let a = FeatureAnswer(question: d.open?.id ?? "lock", chosen: [], typed: text, tookRecommendation: false, at: Date())
-        interview(id, prompt: interviewerTurn(answer: a, draft: d), expecting: ["question", "proposeLock"])
+        interview(id, prompt: interviewerTurn(more: more, draft: next), expecting: turnKinds)
     }
 
     /// One turn with the interviewer. After `started` it asks for the first question straight away.
@@ -1219,7 +1241,7 @@ final class AppModel {
         work(id, "The interviewer is reading the code") {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(draft: d), expecting: ["question", "proposeLock"])
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(draft: d), expecting: self.turnKinds)
             self.take(first, for: id)
         }
     }
@@ -1258,18 +1280,22 @@ final class AppModel {
         work(id, "Researching current practice") {
             guard let d = self.featureDraft(id) else { return }
             let repos = self.featureRepos(d.project)
-            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos), expecting: ["research"], fresh: true)
+            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos), expecting: FeatureReplyKind.research, fresh: true)
             self.settle(.researcher, of: id)
-            guard self.take(research, for: id), let now = self.featureDraft(id) else { return }
-            var notes: [ResearchNote] = []
-            if case .research(let n) = research { notes = n }
-            self.featureWork[id] = "Writing the cards"
-            let prompt = plannerPrompt(project: d.project, deliverable: now.deliverable, research: notes, repos: repos, existing: self.openCards(d.project), history: self.pastHistory(d.project))
-            let plan = try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"], fresh: true)
-            guard self.take(plan, for: id) else { return }
-            if notes.count > 0, self.featureDraft(id)?.plan?.research.isEmpty == true { self.changeFeature(id) { $0.plan?.research = notes } }
-            try await self.check(id)
+            guard self.take(research, for: id) else { return }
+            try await self.writeCards(id)
         }
+    }
+
+    /// The planner's first plan from the locked deliverable and the research so far, then the check.
+    private func writeCards(_ id: String) async throws {
+        guard let d = featureDraft(id) else { return }
+        let notes = d.plan?.research ?? []
+        featureWork[id] = "Writing the cards"
+        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project))
+        guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true), for: id) else { return }
+        if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
+        try await check(id)
     }
 
     /// Words in the review go to the planner; then the check and the estimate run again (decision 16).
@@ -1278,38 +1304,44 @@ final class AppModel {
         guard !text.isEmpty, let d = featureDraft(id), d.phase == .review, featureWork[id] == nil else { return }
         work(id, "The planner is changing the plan") {
             self.changeFeature(id) { $0.phase = .cards }
-            var prompt = plannerRevision(request: text)
+            var prompt = plannerRevision(request: text, plan: d.plan) // his edited text goes along, to be kept
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything
                 prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project)) + "\n\n" + prompt
             }
             let research = d.plan?.research ?? []
-            guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"]), for: id) else { return }
+            guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan), for: id) else { return }
             self.changeFeature(id) { if $0.plan?.research.isEmpty == true { $0.plan?.research = research }; $0.plan?.checkChanges = [] }
             try await self.check(id)
         }
     }
 
-    /// A fresh refuter checks the plan, with the checks in code beside it. The planner fixes what they find, at most twice. Then the estimate.
+    /// A fresh refuter checks the plan, with the blocking checks in code beside it. The planner fixes what they find, at most twice.
+    /// Warnings stay in the review. What the refuter still finds after the last round stays on the plan as objections. Then the estimate.
     private func check(_ id: String) async throws {
         for round in 0...2 {
             guard let d = featureDraft(id), let plan = d.plan else { return }
             featureWork[id] = round == 0 ? "Checking the plan" : "Checking the fixed plan"
-            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable), expecting: ["verdict"], fresh: true)
+            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable), expecting: FeatureReplyKind.verdict, fresh: true)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
-            var found = planProblems(checked).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
+            var found = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
             if case .verdict(let v) = reply { found = v.findings + found }
             if found.isEmpty || round == 2 { break }
             featureWork[id] = "Fixing what the check found"
             changeFeature(id) { $0.phase = .cards }
             let before = plan.checkChanges
-            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: ["plan"]), for: id) else { return }
+            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: FeatureReplyKind.plan), for: id) else { return }
             changeFeature(id) { d in
                 if d.plan?.research.isEmpty == true { d.plan?.research = plan.research }
                 let said = d.plan?.checkChanges ?? []
                 d.plan?.checkChanges = before + (said.isEmpty ? found.map { f in f.card.map { "\($0): \(f.problem)" } ?? f.problem } : said)
             }
         }
+        try await estimate(id)
+    }
+
+    /// A's estimate from past cards; the review comes next.
+    private func estimate(_ id: String) async throws {
         featureWork[id] = "Estimating from past cards"
         guard let d = featureDraft(id), let plan = d.plan else { return }
         let history = pastHistory(d.project), calibration = calibration, seed = seed(id)
@@ -1319,7 +1351,7 @@ final class AppModel {
 
     /// His own text for one card. The checks in code run on it as he types, in the review.
     func editFeatureCard(_ id: String, ref: String, desc: String) {
-        guard featureWork[id] == nil else { return }
+        guard featureWork[id] == nil, featureDraft(id)?.phase == .review else { return } // never once created
         changeFeature(id) { d in
             guard let i = d.plan?.cards.firstIndex(where: { $0.ref == ref }) else { return }
             d.plan?.cards[i].desc = desc
@@ -1363,8 +1395,7 @@ final class AppModel {
                 return false
             }
         }
-        createdIDs[id] = created
-        changeFeature(id) { $0.phase = .created }
+        changeFeature(id) { $0.markCreated(created, now: Date()) } // the ids are saved with the draft, so a restart still finds the rollout
         say("Created \(created.count) cards in To Do")
         hurryTrello()
         saveCreatedFeature(id)
@@ -1372,26 +1403,31 @@ final class AppModel {
     }
 
     /// The deliverable of a created feature. Its draft stays until it is saved, and this is tried again on every look at the board.
+    /// While the flow shows it, the draft is put away only after the cards flew out (`showCreatedFeature`) or the flow closed.
     private func saveCreatedFeature(_ id: String) {
         guard let d = featureDraft(id), d.phase == .created else { return }
-        let rolloutCard = d.plan?.cards.first(where: \.isRollout)
-        let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { $0.seen.title == rolloutCard?.title }?.id
-        let rollout = rolloutCard.flatMap { createdIDs[id]?[$0.ref] } ?? onBoard
-        let deliverable = Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
-        guard save(deliverable) else {
-            featureProblems[id] = "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again."
-            return
+        let saved = book.deliverables.contains { $0.project == d.project && $0.feature == d.deliverable.feature }
+        if !saved {
+            let rolloutCard = d.plan?.cards.first(where: \.isRollout)
+            let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
+            let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
+            let deliverable = Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
+            guard save(deliverable) else {
+                featureProblems[id] = "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again."
+                return
+            }
         }
-        createdIDs[id] = nil
         featureProblems[id] = nil
+        guard !(featureOpen && featureShown == id) else { return }
         for t in d.threads.values { settleHelper(t) }
         editFeatureDrafts { $0.remove(id) }
         if featureShown == id { featureShown = nil }
     }
 
-    /// After the cards flew to To Do: the deliverable, now Planned.
+    /// After the cards flew to To Do: the deliverable, now Planned. The draft is put away once its deliverable is saved.
     func showCreatedFeature() {
         featureOpen = false
+        if let id = featureShown { saveCreatedFeature(id) }
         screen = .deliverables
     }
 
@@ -1414,13 +1450,16 @@ final class AppModel {
         switch d.phase {
         case .deliverable:
             if d.deliverable.feature.isEmpty && d.asked.isEmpty {
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project)), expecting: ["started"])
+                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project)), expecting: FeatureReplyKind.interview.subtracting(turnKinds))
             } else if d.open == nil {
-                interview(id, prompt: interviewerTurn(answer: d.answers.last, draft: d), expecting: ["question", "proposeLock"])
+                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, draft: d) } ?? interviewerTurn(answer: d.answers.last, draft: d)
+                interview(id, prompt: turn, expecting: turnKinds)
             }
         case .research: planFeature(id)
-        case .cards, .check: if d.plan == nil { planFeature(id) } else { work(id, "Checking the plan") { try await self.check(id) } }
-        case .review: break
+        case .cards, .check:
+            if d.plan?.cards.isEmpty ?? true { work(id, "Writing the cards") { try await self.writeCards(id) } } // no plan yet: the planner's first prompt
+            else { work(id, "Checking the plan") { try await self.check(id) } }
+        case .review: if d.estimate == nil { work(id, "Estimating from past cards") { try await self.estimate(id) } }
         case .created: saveCreatedFeature(id)
         }
     }
@@ -1440,7 +1479,8 @@ final class AppModel {
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
-            turn = (await readTalk(t)?.turns.count ?? 0) + 1
+            guard let talk = await readTalk(t) else { throw Problem(description: "The \(role.rawValue)'s thread could not be read in T3, so its answer could not be told apart from the last one.") }
+            turn = talk.turns.count + 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
             thread = t
         } else {
@@ -1522,12 +1562,16 @@ final class AppModel {
     private func recordCalibration(_ id: String) {
         guard let d = book.deliverables.first(where: { $0.id == id }), d.status == .accepted, let data = files.value else { return }
         guard let s = d.calibrationSample(dispatcher: data) else { return }
-        calibration.record(repo: s.repo, estimated: s.estimated, actual: s.actual)
-        guard !sample else { return }
+        guard calibration.record(deliverable: d.id, repo: s.repo, estimated: s.estimated, actual: s.actual), !sample else { return } // once per deliverable
         try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
         try? JSONEncoder().encode(calibration).write(to: calibrationFile, options: .atomic)
     }
 
-    /// "estimated 6–9 h, now 7 h" for a deliverable planned here.
-    func estimateLine(_ d: Deliverable) -> String? { d.estimate == nil ? nil : d.estimateLine(now: now, events: files.value?.events ?? []) }
+    /// "estimated 6–9 h, now 7 h, between p50 and p85" for a deliverable planned here; only the estimate before anything started.
+    func estimateLine(_ d: Deliverable) -> String? {
+        guard let e = d.estimate else { return nil }
+        let events = files.value?.events ?? []
+        if let took = d.elapsed(now: d.acceptedAt ?? now, events: events) { return landed(actual: took.total, estimate: e) }
+        return d.estimateLine(now: now, events: events)
+    }
 }
