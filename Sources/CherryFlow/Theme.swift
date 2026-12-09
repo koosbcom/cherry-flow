@@ -15,33 +15,61 @@ extension Color {
     ]
 }
 
+/// The app's few springs. Reduce Motion turns each into a short crossfade, never into nothing.
+enum Motion {
+    static let snap  = Animation.spring(duration: 0.28, bounce: 0)      // hover, press, dim, pills, symbols
+    static let move  = Animation.spring(duration: 0.42, bounce: 0.18)   // cards, questions, rows
+    static let morph = Animation.spring(duration: 0.55, bounce: 0.12)   // glass morphs, open and close
+    static let land  = Animation.spring(duration: 0.5,  bounce: 0.28)   // a chip landing, cards into To Do
+    static let drift = Animation.smooth(duration: 1.1)                  // the backdrop
+    /// `x`, or a 0.2 s crossfade when he asked for reduced motion.
+    static func a(_ x: Animation, _ still: Bool) -> Animation { still ? .easeInOut(duration: 0.2) : x }
+}
+
 extension Animation {
-    static let cherrySpring = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    static let cherrySpring = Motion.move
+}
+
+/// Where the two spheres sit: per screen, or under the New feature flow.
+enum BackdropPlace: Hashable {
+    case screen(Screen)
+    /// The interview (and the start): the big sphere behind the deliverable on the right, the small one low left behind the question.
+    /// The review: both low and spread, under the waves.
+    case feature(review: Bool)
 }
 
 /// Two dim red spheres on black, so the glass has something to bend. They drift when the screen changes.
+/// No spheres with Reduce Transparency (solid panels have nothing to bend); no drift with Reduce Motion.
 struct Backdrop: View {
-    let screen: Screen
+    let place: BackdropPlace
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     private var places: (CGSize, CGSize) {
-        switch screen {
-        case .overview: (.zero, .zero)
-        case .decisions: (CGSize(width: -210, height: 70), CGSize(width: -60, height: -40))
-        case .board: (CGSize(width: -40, height: -190), CGSize(width: 330, height: -50))
-        case .deliverables: (CGSize(width: -300, height: -60), CGSize(width: 200, height: -120))
-        case .backlog: (CGSize(width: -420, height: 190), CGSize(width: 120, height: 60))
-        case .discarded: (CGSize(width: 60, height: 220), CGSize(width: 40, height: 90))
+        switch place {
+        case .screen(.overview): (.zero, .zero)
+        case .screen(.decisions): (CGSize(width: -210, height: 70), CGSize(width: -60, height: -40))
+        case .screen(.board): (CGSize(width: -40, height: -190), CGSize(width: 330, height: -50))
+        case .screen(.deliverables): (CGSize(width: -300, height: -60), CGSize(width: 200, height: -120))
+        case .screen(.backlog): (CGSize(width: -420, height: 190), CGSize(width: 120, height: 60))
+        case .screen(.discarded): (CGSize(width: 60, height: 220), CGSize(width: 40, height: 90))
+        case .feature(review: false): (CGSize(width: -70, height: -10), CGSize(width: 150, height: -120))
+        case .feature(review: true): (CGSize(width: -420, height: 470), CGSize(width: 260, height: 30))
         }
     }
+
+    /// Dimmer under the flow, where there is more text on the glass.
+    private var strength: Double { if case .feature = place { 0.45 } else { 0.55 } }
 
     var body: some View {
         ZStack {
             Color.black
-            sphere(640).offset(places.0).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).offset(x: 90, y: 120)
-            sphere(440).offset(places.1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).offset(x: 90, y: 190)
+            if !solid {
+                sphere(640).offset(places.0).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).offset(x: 90, y: 120)
+                sphere(440).offset(places.1).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).offset(x: 90, y: 190)
+            }
         }
-        .animation(still ? nil : .easeOut(duration: 1.1), value: screen)
+        .animation(still ? nil : Motion.drift, value: place)
         .ignoresSafeArea()
         .accessibilityHidden(true)
     }
@@ -51,15 +79,58 @@ struct Backdrop: View {
         return Circle()
             .fill(RadialGradient(colors: stops, center: UnitPoint(x: 0.36, y: 0.30), startRadius: 0, endRadius: size * 0.72))
             .frame(width: size, height: size)
-            .opacity(0.55)
+            .opacity(strength)
+    }
+}
+
+/// Every glass surface goes through here. Reduce Transparency gets a solid near-black panel instead, Increase Contrast a stronger
+/// hairline. `id` and `ns` let two surfaces morph into each other inside one GlassEffectContainer.
+private struct Surface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let id: String?
+    let ns: Namespace.ID?
+    let morph: Bool
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let border = Color.white.opacity(contrast == .increased ? 0.5 : 0.12)
+        Group {
+            if solid {
+                content.background {
+                    ZStack {
+                        shape.fill(Color.panel)
+                        if let tint { shape.fill(tint) }
+                    }
+                }
+            } else if let id, let ns {
+                if morph {
+                    content.glassEffect(.regular.tint(tint), in: shape).glassEffectID(id, in: ns).glassEffectTransition(.matchedGeometry)
+                } else {
+                    content.glassEffect(.regular.tint(tint), in: shape).glassEffectID(id, in: ns)
+                }
+            } else {
+                content.glassEffect(.regular.tint(tint), in: shape)
+            }
+        }
+        .overlay { shape.strokeBorder(border, lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
 extension View {
-    /// One sheet of glass. Content on it stays a plain fill, never more glass.
-    func pane(_ radius: CGFloat = 20, tint: Color? = nil) -> some View {
-        glassEffect(.regular.tint(tint), in: .rect(cornerRadius: radius))
+    /// One sheet of glass. Content on it stays a light fill, never more glass. Text on it uses .primary and .secondary.
+    func surface(_ radius: CGFloat, tint: Color? = nil, id: String? = nil, in ns: Namespace.ID? = nil, morph: Bool = false) -> some View {
+        modifier(Surface(shape: RoundedRectangle(cornerRadius: radius), tint: tint, id: id, ns: ns, morph: morph))
     }
+
+    /// The same, as a capsule: bars and pills.
+    func surfaceCapsule(tint: Color? = nil, id: String? = nil, in ns: Namespace.ID? = nil) -> some View {
+        modifier(Surface(shape: Capsule(), tint: tint, id: id, ns: ns, morph: false))
+    }
+
+    /// The screens' sheets of glass (the board's columns, Overview's panes).
+    func pane(_ radius: CGFloat = 20, tint: Color? = nil) -> some View { surface(radius, tint: tint) }
 }
 
 extension Color {
@@ -88,14 +159,22 @@ extension View {
 }
 
 /// The one red action on a screen. Stays red when the window is in the background.
+/// Disabled, it fades to 0.45 so it never reads as the action to take.
 struct CherryButton: ButtonStyle {
     var radius: CGFloat = 20
-    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
-        configuration.label
-            .focusRing(radius)
-            .contentShape(.rect(cornerRadius: radius))
-            .glassEffect(.regular.tint(Color.cherry).interactive(), in: .rect(cornerRadius: radius))
-            .opacity(configuration.isPressed ? 0.85 : 1)
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View { Inner(configuration: configuration, radius: radius) }
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        let radius: CGFloat
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.white) // only white text on a cherry fill
+                .focusRing(radius)
+                .contentShape(.rect(cornerRadius: radius))
+                .glassEffect(.regular.tint(Color.cherry).interactive(), in: .rect(cornerRadius: radius))
+                .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.85 : 1)
+        }
     }
 }
 
@@ -142,7 +221,8 @@ struct SoftButton: ButtonStyle {
                 .focusRing(radius)
                 .background(Color.white.opacity(over ? base + 0.08 : base), in: .rect(cornerRadius: radius))
                 .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
-                .animation(still ? nil : .cherrySpring, value: configuration.isPressed)
+                .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
+                .animation(Motion.a(Motion.snap, still), value: over)
                 .onHover { over = $0 }
         }
     }
@@ -158,4 +238,94 @@ func age(_ since: Date?, _ now: Date) -> String {
 func duration(_ t: TimeInterval) -> String {
     let m = Int((t / 60).rounded())
     return m < 60 ? "\(m)m" : "\(m / 60)h \(String(format: "%02d", m % 60))m"
+}
+
+/// A round icon button on a glass bar: no glass of its own, a light fill on hover, a focus ring, and a hit target of at least 30 pt.
+struct IconButton: ButtonStyle {
+    var size: CGFloat = 30
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration, size: size) }
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        let size: CGFloat
+        @State private var over = false
+        @Environment(\.accessibilityReduceMotion) private var still
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .frame(minWidth: size, minHeight: size)
+                .contentShape(.capsule)
+                .background(Color.white.opacity(configuration.isPressed ? 0.18 : over ? 0.10 : 0), in: .capsule)
+                .focusRing(size / 2)
+                .opacity(enabled ? 1 : 0.45)
+                .animation(Motion.a(Motion.snap, still), value: over)
+                .onHover { over = $0 }
+        }
+    }
+}
+
+/// Chips that wrap onto the next line, each as wide as its content.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: proposal.width.map { min($0, width) } ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+                let w = min(size.width, bounds.width)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: w, height: size.height))
+                x += w + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
+        var rows: [Row] = [], row = Row()
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let w = min(size.width, width)
+            if !row.items.isEmpty, row.width + spacing + w > width { rows.append(row); row = Row() }
+            row.width += (row.items.isEmpty ? 0 : spacing) + w
+            row.height = max(row.height, size.height)
+            row.items.append(i)
+        }
+        if !row.items.isEmpty { rows.append(row) }
+        return rows
+    }
+}
+
+/// As tall as its content, up to the height it is offered: a scroll view inside it grows with its content and scrolls only past that.
+/// The question sheet uses it, so its height can animate between questions.
+struct UpToHeight: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = subviews.first else { return .zero }
+        let ideal = s.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, proposal.height ?? ideal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// A borderless button that still shows the keyboard focus ring (UI3 E).
+struct PlainButton: ButtonStyle {
+    var radius: CGFloat = 6
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(.rect(cornerRadius: radius))
+            .focusRing(radius)
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
 }
