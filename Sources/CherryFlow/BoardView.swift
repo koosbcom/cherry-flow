@@ -15,6 +15,7 @@ struct BoardView: View {
             HStack(spacing: 20) {
                 Text("Board").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
+                if model.onCherry { Button("New task") { model.newTaskOpen = true }.buttonStyle(.glass).keyboardShortcut("n", modifiers: .command) }
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
@@ -23,6 +24,7 @@ struct BoardView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(.leading, 10).padding(.trailing, 16).padding(.top, 26).padding(.bottom, 14)
+        .sheet(isPresented: Binding(get: { model.newTaskOpen }, set: { model.newTaskOpen = $0 })) { NewTaskView().environment(model) }
     }
 
     private func chip(_ t: TopicKey) -> some View {
@@ -58,7 +60,9 @@ private struct ColumnView: View {
         .padding(.horizontal, 7).padding(.top, 12).padding(.bottom, 7)
         .frame(minWidth: 150, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .pane(18, tint: column.kind == .needsYou ? Color.cherry.opacity(0.35) : nil)
+        .dropDestination(for: String.self) { ids, _ in model.dropped(ids, on: column.kind) } // only Ready takes cards; see canMove
     }
+    @Environment(AppModel.self) private var model
 }
 
 private struct CardView: View {
@@ -85,6 +89,7 @@ private struct CardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(SoftButton(radius: 13, base: 0.1))
+        .draggable(task.id)
     }
 }
 
@@ -169,8 +174,9 @@ struct TaskDetail: View {
                 }
                 FeatureMenu(task: task)
                 progress
+                if model.onCherry { CardExtras(task: task) }
                 VStack(spacing: 8) {
-                    Button { model.open(task.url) } label: { Text("Open the card").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass)
+                    if !model.onCherry { Button { model.open(task.url) } label: { Text("Open the card").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                     if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                 }
                 .controlSize(.large)
@@ -183,6 +189,8 @@ struct TaskDetail: View {
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
         .pane()
+        .onAppear { model.loadDetails(task.id) }
+        .onChange(of: task.id) { _, id in model.loadDetails(id) }
     }
 
     private var progress: some View {
@@ -199,5 +207,97 @@ struct TaskDetail: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+}
+
+/// On Cherry Flow cards have no web page, so the panel shows the card's text and comments, and takes a comment or a move.
+private struct CardExtras: View {
+    let task: TaskItem
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let busy = model.busyCards.contains(task.id)
+        let draft = model.commentDrafts[task.id] ?? ""
+        VStack(alignment: .leading, spacing: 14) {
+            let moves = model.moves(for: task)
+            if !moves.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(moves, id: \.self) { kind in
+                        Button("Move to \(kind.rawValue)") { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy)
+                    }
+                }
+            }
+            if let d = model.details[task.id] {
+                if !d.desc.isEmpty {
+                    DisclosureGroup("The card") {
+                        Text(d.desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                    }
+                }
+                if let problem = d.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber) }
+                ForEach(Array(d.comments.prefix(8).enumerated()), id: \.offset) { _, c in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(age(c.at, model.now)) ago").font(.system(size: 12)).foregroundStyle(Color.soft)
+                        Text(c.text).font(.system(size: 13)).lineLimit(6).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            TextField("Comment, e.g. override: keep the old API", text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
+                .lineLimit(2...6).textFieldStyle(.roundedBorder)
+            Button("Add comment") { model.comment(on: task.id) }
+                .buttonStyle(.glass).disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+}
+
+/// Typed by the user, optionally drafted by a helper. Created as the user, in To Do or Backlog.
+struct NewTaskView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var repo = ""
+    @State private var project = ""
+    @State private var list = ListKind.toDo
+    @State private var request = ""
+    @State private var title = ""
+    @State private var desc = ""
+    @State private var creating = false
+
+    var body: some View {
+        let draft = model.taskDraft
+        let asked = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("New task").font(.system(size: 22, weight: .semibold))
+                Picker("Repo", selection: $repo) { ForEach(model.taskRepos, id: \.self) { Text($0).tag($0) } }
+                TextField("Project, as in the title", text: $project).textFieldStyle(.roundedBorder)
+                Picker("List", selection: $list) { Text("To Do").tag(ListKind.toDo); Text("Backlog").tag(ListKind.backlog) }.pickerStyle(.segmented)
+                Text("What should happen? A helper can turn a few lines into the card.").foregroundStyle(Color.soft)
+                TextEditor(text: $request).font(.system(size: 14)).frame(minHeight: 70).scrollContentBackground(.hidden).padding(6).background(Color.white.opacity(0.06), in: .rect(cornerRadius: 8))
+                HStack(spacing: 10) {
+                    Button(draft.working ? "Drafting…" : "Draft with a helper") { model.draftTask(project: project, repo: repo, request: request) }
+                        .buttonStyle(.glass).disabled(draft.working || repo.isEmpty || project.isEmpty || asked.isEmpty)
+                    if draft.working { ProgressView().controlSize(.small) }
+                }
+                if let problem = draft.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).textSelection(.enabled) }
+                TextField("Title, e.g. [\(project.isEmpty ? "Project" : project)] what changes", text: $title).textFieldStyle(.roundedBorder)
+                TextEditor(text: $desc).font(.system(size: 13, design: .monospaced)).frame(minHeight: 220).scrollContentBackground(.hidden).padding(6).background(Color.white.opacity(0.06), in: .rect(cornerRadius: 8))
+                HStack {
+                    Button("Cancel") { model.forgetDraft(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button(creating ? "Creating…" : "Create in \(list.rawValue)") {
+                        creating = true
+                        Task {
+                            if await model.createTask(title: title, desc: desc, in: list) { dismiss() }
+                            creating = false
+                        }
+                    }
+                    .buttonStyle(.glassProminent).tint(Color.cherry).disabled(creating || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(24)
+        }
+        .frame(width: 640, height: 720)
+        .onAppear { if repo.isEmpty { repo = model.taskRepos.first ?? "" }; if project.isEmpty { project = model.project(of: repo) ?? "" } }
+        .onChange(of: repo) { _, r in if let p = model.project(of: r) { project = p } }
+        .onChange(of: model.taskDraft) { _, d in if !d.title.isEmpty { title = d.title; desc = d.desc } }
     }
 }

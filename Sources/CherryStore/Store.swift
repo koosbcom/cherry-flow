@@ -140,10 +140,10 @@ public final class Store {
         return file
     }
 
-    /// The newest 50, newest first, as Trello's comment actions.
-    public func comments(_ idOrAlias: String) throws -> Data {
+    /// The newest ones (50 unless asked), newest first, as Trello's comment actions.
+    public func comments(_ idOrAlias: String, limit: Int = 50) throws -> Data {
         let c = try need(idOrAlias)
-        let rows = try db.query("SELECT id, at, author, text FROM comments WHERE card = ? ORDER BY at DESC, id DESC LIMIT 50", [.int(c.seq)])
+        let rows = try db.query("SELECT id, at, author, text FROM comments WHERE card = ? ORDER BY at DESC, id DESC LIMIT ?", [.int(c.seq), .int(Int64(max(1, min(limit, 1_000))))])
         let out: [[String: Any]] = rows.map { r in
             ["id": "c\(r[0].int ?? 0)", "type": "commentCard", "date": iso(Date(timeIntervalSince1970: r[1].real ?? 0)),
              "data": ["text": r[3].text ?? "", "card": ["id": c.cf]], "memberCreator": ["username": r[2].text ?? ""]]
@@ -409,4 +409,28 @@ final class DB {
 }
 
 /// Moves whole Trello ids to CF ids in any JSON file, as keys or as string values. Returns how many it changed.
-public func rewriteIDs(_ json: Data, store: Store) throws -> (data: Data, changed: Int) { (json, -1) }
+/// With `toTrello`, the other way, for an undo: CF ids of imported cards go back to their Trello ids; new cards keep theirs.
+public func rewriteIDs(_ json: Data, store: Store, toTrello: Bool = false) throws -> (data: Data, changed: Int) {
+    var changed = 0
+    func cf(_ s: String) throws -> String? {
+        if toTrello {
+            guard s.hasPrefix("CF-"), let c = try store.resolve(s), c.cf == s else { return nil }
+            return c.trelloID
+        }
+        guard s.count == 24, s.allSatisfy(\.isHexDigit), let c = try store.resolve(s), c.trelloID == s else { return nil }
+        return c.cf
+    }
+    func walk(_ v: Any) throws -> Any {
+        switch v {
+        case let d as [String: Any]:
+            var out: [String: Any] = [:]
+            for (k, value) in d { let key = try cf(k); if key != nil { changed += 1 }; out[key ?? k] = try walk(value) }
+            return out
+        case let a as [Any]: return try a.map(walk)
+        case let s as String: if let id = try cf(s) { changed += 1; return id }; return s
+        default: return v
+        }
+    }
+    let root = try walk(try JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed]))
+    return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]), changed)
+}

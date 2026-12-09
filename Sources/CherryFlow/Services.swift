@@ -88,9 +88,18 @@ enum Keychain {
 
 enum Web {
     private static let session = URLSession(configuration: .ephemeral)
+    /// Set from the dispatcher's config.json. On Cherry Flow, Trello's requests go to CherryAgent's socket instead.
+    nonisolated(unsafe) static var store = CardStore.trello
 
     /// Status is nil when nothing answered.
     static func load(_ request: URLRequest) async -> (status: Int?, data: Data) {
+        if let route = agentRoute(request) {
+            if case .cherry(let socket) = store {
+                let reply = await Task.detached { agentHTTP(socket: socket, method: route.method, target: route.target, headers: route.headers, body: route.body.isEmpty && route.method == "GET" ? nil : route.body, timeout: 20) }.value
+                return reply.map { ($0.status, $0.data) } ?? (nil, Data())
+            }
+            if request.url?.host != "api.trello.com" { return (nil, Data()) } // moving, creating and free comments never leave this Mac
+        }
         var request = request
         request.timeoutInterval = 20
         guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }

@@ -40,7 +40,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         #expect(try decodeComments(send(reader.comments(card: "CF-1")).1).count == 80) // the app asks for up to 200
         #expect(try send(reader.card("CF-1")).0 == 200)
         #expect(try send(writer.comment(card: "CF-1", text: "retry")).0 == 200)
-        let last = try s.changes(since: noon.addingTimeInterval(500)).last
+        let last = try s.changes(since: .distantPast).last
         #expect(last?.author == "user" && last?.detail == "retry")
         let w = CherryWriter()
         #expect(try send(w.move(card: "CF-1", toList: "l-ready")).0 == 200)
@@ -66,5 +66,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         #expect(text.contains("see Aaaa1111") && text.contains("\(a) in text stays") && text.contains(#""board":"b1""#)) // only whole ids
         let again = try rewriteIDs(out, store: s)
         #expect(again.changed == 0)
+        let back = try rewriteIDs(out, store: s, toTrello: true) // for an undo
+        #expect(back.changed == 4 && String(decoding: back.data, as: UTF8.self).contains(#""rollout":"\#(b)""#))
     }
 }

@@ -104,7 +104,7 @@ public final class Router: @unchecked Sendable {
             let newest = (try JSONSerialization.jsonObject(with: store.comments(id)) as? [Any])?.first ?? [String: Any]()
             return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: newest, options: [.sortedKeys]))
         }
-        if let id = route("GET", "1/cards/*/actions")?.first { return HTTPResponse(status: 200, body: try store.comments(id)) }
+        if let id = route("GET", "1/cards/*/actions")?.first { return HTTPResponse(status: 200, body: try store.comments(id, limit: r.query["limit"].flatMap { Int($0) } ?? 50)) }
         if route("POST", "1/cards") != nil {
             let a = try author()
             guard let list = field("idList"), let name = field("name"), !name.isEmpty else { throw BadRequest(message: "A new card needs idList and name.") }

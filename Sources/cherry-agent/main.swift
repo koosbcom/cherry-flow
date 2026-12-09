@@ -57,6 +57,24 @@ case "rewrite-state":
         say("wrote \(file).cherry")
         for key in unknown { say("no card for \(key), kept as it was") }
     } catch { fail("\(error)") }
+case "rewrite-ids":
+    // The app's own files: deliverables, notified, conversations, answers, following. Each is rewritten in place, with a .trello copy kept.
+    let files = args.filter { !$0.hasPrefix("--") && $0 != option("--db") }
+    let back = args.contains("--to-trello")
+    guard !files.isEmpty else { fail("usage: cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]") }
+    let store = open()
+    for file in files {
+        let url = URL(fileURLWithPath: file)
+        guard let data = try? Data(contentsOf: url) else { say("\(file): not there, skipped"); continue }
+        do {
+            let (out, changed) = try rewriteIDs(data, store: store, toTrello: back)
+            if changed > 0 {
+                try data.write(to: URL(fileURLWithPath: file + (back ? ".cherry" : ".trello")), options: .atomic)
+                try out.write(to: url, options: .atomic)
+            }
+            say("\(url.lastPathComponent): \(changed) ids moved to \(back ? "Trello" : "CF") ids")
+        } catch { fail("\(file): \(error)") }
+    }
 case "changes":
     guard let since = option("--since").flatMap(isoDate) else { fail("usage: cherry-agent changes --since 2026-12-10T21:00:00Z [--db PATH]") }
     do { for c in try open().changes(since: since) { say("\(c.at)\t\(c.card)\t\(c.kind)\t\(c.author)\t\(c.detail.replacingOccurrences(of: "\n", with: " ⏎ "))") } }
@@ -66,6 +84,7 @@ default:
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
+    cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
     """)
 }

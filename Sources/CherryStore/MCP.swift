@@ -1,9 +1,5 @@
 import Foundation
-#if canImport(Glibc)
-import Glibc
-#elseif canImport(Darwin)
-import Darwin
-#endif
+import CherryCore
 
 /// One request to CherryAgent: method, path with query, JSON body. Nil when nothing answers.
 public typealias AgentCall = (_ method: String, _ target: String, _ body: Data?) -> (status: Int, data: Data)?
@@ -178,31 +174,7 @@ public func runCommand(_ args: [String], call: AgentCall, readFile: (String) -> 
     return (outcome.isError ? 1 : 0, outcome.text)
 }
 
-/// One HTTP request on CherryAgent's socket. Nil when nothing answers there.
+/// One request to CherryAgent's agent routes, with a JSON body. Nil when nothing answers there.
 public func agentRequest(socket path: String, method: String, target: String, body: Data?) -> (status: Int, data: Data)? {
-    let fd = Glibc_socket(AF_UNIX, streamType, 0)
-    guard fd >= 0 else { return nil }
-    defer { _ = sysClose(fd) }
-    var addr = AgentServer.address(path)
-    let connected = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-    guard connected == 0 else { return nil }
-    var limit = timeval(tv_sec: 30, tv_usec: 0)
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-    var head = "\(method) \(target) HTTP/1.1\r\nHost: cherry-agent\r\nAccept: application/json\r\nConnection: close\r\n"
-    if let body { head += "Content-Type: application/json\r\nContent-Length: \(body.count)\r\n" }
-    let request = Data((head + "\r\n").utf8) + (body ?? Data())
-    let sent = request.withUnsafeBytes { buf -> Bool in
-        var done = 0
-        while done < buf.count { let n = send(fd, buf.baseAddress! + done, buf.count - done, 0); if n <= 0 { return false }; done += n }
-        return true
-    }
-    guard sent else { return nil }
-    var reply = Data(), chunk = [UInt8](repeating: 0, count: 65_536)
-    while true { let n = recv(fd, &chunk, chunk.count, 0); if n <= 0 { break }; reply.append(contentsOf: chunk[0..<n]) }
-    guard let end = reply.range(of: Data("\r\n\r\n".utf8)) else { return nil }
-    let statusLine = String(decoding: reply[..<end.lowerBound], as: UTF8.self).split(separator: "\r\n").first ?? ""
-    guard let status = statusLine.split(separator: " ").dropFirst().first.flatMap({ Int($0) }) else { return nil }
-    return (status, Data(reply[end.upperBound...]))
+    agentHTTP(socket: path, method: method, target: target, headers: body == nil ? ["Accept": "application/json"] : ["Accept": "application/json", "Content-Type": "application/json"], body: body)
 }
-
-private func Glibc_socket(_ domain: Int32, _ type: Int32, _ proto: Int32) -> Int32 { socket(domain, type, proto) }

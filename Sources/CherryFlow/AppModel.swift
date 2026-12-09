@@ -19,7 +19,8 @@ struct AnswerTrouble: Identifiable {
 }
 
 /// Reads the three sources on a schedule and turns them into one snapshot.
-/// The only thing it can change is Trello, by adding the user's answer as a comment (`post`).
+/// On Trello the only thing it can change is adding the user's answer as a comment (`post`).
+/// On Cherry Flow's own store (after the cutover) it can also move cards by hand, create tasks and comment freely, through CherryAgent only.
 @MainActor @Observable
 final class AppModel {
     static let shared = AppModel(sample: CommandLine.arguments.contains("--sample"))
@@ -58,6 +59,15 @@ final class AppModel {
     private(set) var reviews: [String: FailedReview] = [:] // by card id
     var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`
     var rest: [String: FailedReview.Rest] = [:]
+    /// Where the cards live, from the dispatcher's config.json. Moving, new tasks and free comments exist only on Cherry Flow.
+    private(set) var store = CardStore.trello
+    var onCherry: Bool { if case .cherry = store { true } else { sample } }
+    var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
+    private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
+    var commentDrafts: [String: String] = [:]
+    private(set) var busyCards: Set<String> = [] // a move or comment is on its way
+    var newTaskOpen = false
+    private(set) var taskDraft = TaskDraftState()
 
     var folder: String {
         didSet {
@@ -86,6 +96,7 @@ final class AppModel {
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
     @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
     @ObservationIgnored private var helper: HelperSetup?
@@ -200,6 +211,12 @@ final class AppModel {
         }
         let configNow = stamp.split(separator: "|").last.map(String.init)
         if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
+        let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
+        if nextStore != store {
+            store = nextStore; Web.store = nextStore; access = nil; lists = [:]; details = [:]
+            commentsSeen = [:] // the cards have new ids, so read their questions again
+            hurryTrello()
+        }
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
@@ -214,6 +231,8 @@ final class AppModel {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
             throw Problem(description: "config.json could not be read")
         }
+        // On Cherry Flow the requests go to CherryAgent's socket without the Trello key, which is not needed or read.
+        if case .cherry = store { return (TrelloReader(boardID: c.boardId, key: "", token: ""), TrelloWriter(key: "", token: "")) }
         let key = try await Keychain.read(service: c.keychain.service, account: "trello-key")
         let token = try await Keychain.read(service: c.keychain.service, account: "trello-token")
         return (TrelloReader(boardID: c.boardId, key: key, token: token), TrelloWriter(key: key, token: token))
@@ -231,8 +250,9 @@ final class AppModel {
             guard folder == from else { return }
             status = board.status ?? 0
             if status == 401 { access = nil } // read the key and token again next time
-            guard status == 200 else { throw Problem(description: board.status.map { "Trello answered with error \($0)" } ?? "Trello did not answer") }
+            guard status == 200 else { throw Problem(description: board.status.map { "\(storeName) answered with error \($0)" } ?? "\(storeName) did not answer") }
             let lists = try decodeLists(board.data)
+            if case .cherry = store { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
             trelloBoard = reader.boardID
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
@@ -353,7 +373,7 @@ final class AppModel {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
             problem.map { p in good.map { "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))" } ?? "\(name): \(p)" }
         }
-        return warnings + [line("Dispatcher", files.problem, files.lastGood), line("Trello", trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [line("Dispatcher", files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
 
     // MARK: Asking the helper
@@ -903,7 +923,143 @@ final class AppModel {
 
     // MARK: Opening pages
 
-    func open(_ url: URL) { if !sample { NSWorkspace.shared.open(url) } else { say("Sample board: this would open \(url.host ?? "a page")") } }
+    func open(_ url: URL) {
+        // Cherry Flow cards have no web page: their links, and Trello links to them, open the card panel.
+        if url.scheme == "cherryflow" || (onCherry && url.host == "trello.com" && url.path.hasPrefix("/c/")) {
+            let key = url.lastPathComponent
+            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) { openTask = t.id; loadDetails(t.id) } else { say("That card is not on the board any more") }
+            return
+        }
+        if !sample { NSWorkspace.shared.open(url) } else { say("Sample board: this would open \(url.host ?? "a page")") }
+    }
+
+    // MARK: Cherry Flow only: moving, comments, new tasks
+
+    /// The card's text and latest comments, read again each time its panel opens.
+    func loadDetails(_ card: String) {
+        guard onCherry else { return }
+        let desc = trelloCard(card)?.desc ?? ""
+        if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); return }
+        Task {
+            guard let reader = try? await trelloAccess().reader else { return }
+            let r = await Web.load(reader.comments(card: card))
+            let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
+            details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? "The comments could not be read" : nil)
+        }
+    }
+
+    /// Where a card may be moved from where it is now.
+    func moves(for task: TaskItem) -> [ListKind] { onCherry ? [ListKind.ready, .backlog, .discarded].filter { canMove(from: task.list, to: $0) } : [] }
+
+    /// Dragging cards onto a column. Returns whether anything was taken.
+    @discardableResult func dropped(_ ids: [String], on kind: ListKind) -> Bool {
+        guard onCherry else { return false }
+        let tasks = ids.compactMap { task($0) }.filter { canMove(from: $0.list, to: kind) }
+        for t in tasks { move(t, to: kind) }
+        if tasks.isEmpty, !ids.isEmpty { say("Cards go by hand only to Ready, Backlog or Discarded") }
+        return !tasks.isEmpty
+    }
+
+    func move(_ task: TaskItem, to kind: ListKind) {
+        guard onCherry, canMove(from: task.list, to: kind), !busyCards.contains(task.id) else { return }
+        if sample { say("Sample board: \(task.title) would move to \(kind.rawValue)"); return }
+        guard let list = lists[kind] else { say("\(kind.rawValue) is not on the board"); return }
+        busyCards.insert(task.id)
+        Task {
+            defer { busyCards.remove(task.id) }
+            let r = await Web.load(CherryWriter().move(card: task.id, toList: list))
+            say(r.status == 200 ? "Moved to \(kind.rawValue)" : "Not moved. \(agentError(r))")
+            hurryTrello()
+        }
+    }
+
+    /// A comment as the user, on any card. The dispatcher reads `override:` and answers from it as it did on Trello.
+    func comment(on card: String) {
+        let text = (commentDrafts[card] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard onCherry, !text.isEmpty, !busyCards.contains(card) else { return }
+        if text.utf16.count > 16_384 { say("A comment takes at most 16,384 characters"); return }
+        if sample { commentDrafts[card] = nil; say("Sample board: nothing was sent"); return }
+        busyCards.insert(card)
+        Task {
+            defer { busyCards.remove(card) }
+            let r = await Web.load(CherryWriter().comment(card: card, text: text))
+            if r.status == 200 {
+                commentDrafts[card] = nil
+                details[card]?.comments.insert(TrelloComment(at: Date(), text: text), at: 0)
+                commentsSeen[card] = nil
+                say("Comment added")
+                hurryTrello()
+            } else { say("Not sent. \(agentError(r))") }
+        }
+    }
+
+    /// The repos the dispatcher serves, for a new task.
+    var taskRepos: [String] { (repos ?? []).sorted() }
+    /// The project a repo's cards already use, for the title prefix.
+    func project(of repo: String) -> String? { snapshot.tasks.first { $0.repo == repo }?.project }
+
+    /// A helper drafts the card from a few lines, in its own T3 thread that changes nothing.
+    func draftTask(project: String, repo: String, request: String) {
+        guard onCherry, !taskDraft.working, !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        taskDraft = TaskDraftState(working: true)
+        if sample {
+            Task { try? await Task.sleep(for: .seconds(1.5)); taskDraft = TaskDraftState(title: "[\(project)] \(request.prefix(60))", desc: "Repo: \(repo)\nDepends on: none\n\n## Goal\n\(request)\n## Acceptance criteria\n- (sample: a helper writes these on your own board)") }
+            return
+        }
+        let open = snapshot.tasks.filter { $0.project == project && ![.done, .discarded].contains($0.list) }.prefix(40).map { "\($0.id) \($0.title)" }
+        Task {
+            do {
+                guard let helper, let setup = helper.repos[repo] else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
+                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+                let said = try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
+                    [helper.t3ctl, "new", "--project", setup.project, "--title", "Cherry Flow new task", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", $0]
+                }
+                guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+                taskDraft.thread = thread
+                await followDraft(thread)
+            } catch { taskDraft = TaskDraftState(problem: "The helper could not start: \(error)") }
+        }
+    }
+
+    private func followDraft(_ thread: String) async {
+        let begun = Date()
+        while taskDraft.thread == thread, Date().timeIntervalSince(begun) < 900 {
+            try? await Task.sleep(for: .seconds(4))
+            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            guard let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { continue }
+            let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
+            guard let talk = await Task.detached(operation: { decodeTalk(data) }).value, !talk.working, Date().timeIntervalSince(begun) > 20,
+                  let answer = talk.turns.last?.answer else { continue }
+            if let d = parseTaskDraft(answer) { taskDraft = TaskDraftState(title: d.title, desc: d.desc, thread: thread) }
+            else { taskDraft = TaskDraftState(problem: "The helper answered without a card. Its answer:\n\(answer.prefix(1500))", thread: thread) }
+            if let helper, let node = Node.find(dispatcher: folder) { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
+            return
+        }
+        if taskDraft.thread == thread { taskDraft = TaskDraftState(problem: "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.") }
+    }
+
+    func forgetDraft() { taskDraft = TaskDraftState() }
+
+    /// Creates the task as the user. Returns false when it was not created, after saying why.
+    func createTask(title: String, desc: String, in kind: ListKind) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard onCherry, [.toDo, .backlog].contains(kind), !title.isEmpty else { return false }
+        if desc.utf16.count > 16_384 { say("A description takes at most 16,384 characters"); return false }
+        if sample { say("Sample board: nothing was created"); return true }
+        guard let list = lists[kind] else { say("\(kind.rawValue) is not on the board"); return false }
+        let r = await Web.load(CherryWriter().create(list: list, name: title, desc: desc))
+        guard r.status == 200 else { say("Not created. \(agentError(r))"); return false }
+        let id = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["id"] as? String ?? ""
+        say("Created \(id) in \(kind.rawValue)")
+        taskDraft = TaskDraftState()
+        hurryTrello()
+        return true
+    }
+
+    private func agentError(_ r: (status: Int?, data: Data)) -> String {
+        if let message = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["error"] as? String { return message }
+        return r.status.map { "CherryAgent answered with error \($0)." } ?? "CherryAgent did not answer. Is it running?"
+    }
 
     private func say(_ text: String) {
         notice = text

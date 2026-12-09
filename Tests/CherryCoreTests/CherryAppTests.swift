@@ -49,7 +49,7 @@ import Testing
         #expect(canMove(from: .building, to: .discarded) && canMove(from: .ready, to: .backlog) && canMove(from: .discarded, to: .backlog))
         #expect(!canMove(from: .toDo, to: .building) && !canMove(from: .ready, to: .done) && !canMove(from: .backlog, to: .verifying) && !canMove(from: .toDo, to: .needsYou))
         #expect(!canMove(from: .ready, to: .ready) && !canMove(from: .done, to: .ready) && !canMove(from: .done, to: .discarded))
-        #expect(canMove(from: .toDo, to: .toDo) == false && canMove(from: .backlog, to: .toDo)) // a Backlog card can be put up for grooming
+        #expect(!canMove(from: .toDo, to: .toDo) && !canMove(from: .backlog, to: .toDo)) // agreed: only Ready, Backlog and Discarded
     }
 
     @Test("E5 list ids come from the board") func lists() {
