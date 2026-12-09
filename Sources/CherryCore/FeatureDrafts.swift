@@ -125,13 +125,6 @@ extension FeatureDraft {
         return field
     }
 
-    /// Lines he answered and then reopened, still empty: what the interviewer must ask again.
-    /// Kept in the draft itself, so it survives a restart without a field of its own.
-    public var reopened: Set<DeliverableField> {
-        let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
-        return answered.filter { !filled($0) && !deliverable.defaulted.contains($0) }
-    }
-
     /// He locks the deliverable; research comes next.
     public mutating func lock(now: Date) {
         locked = true; open = nil; phase = .research

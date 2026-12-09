@@ -220,4 +220,89 @@ private func temporaryFolder() throws -> URL {
         b.answers = [FeatureAnswer(question: "q", chosen: [], tookRecommendation: true, at: noon)]
         #expect(recommendationRate([a, b]) == 0.75)
     }
+
+    @Test("R73.c reopen is stored: marked on reopen, cleared by an answer to that line and by enough") func reopenStored() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        _ = d.reopen(field: .promise, now: noon)
+        #expect(d.reopened == [.promise])
+        var copy = d; copy.answers = [] // the mark does not depend on the log
+        #expect(copy.reopened == [.promise])
+        d.enough(now: noon)
+        #expect(d.reopened.isEmpty)
+
+        // A line filled by the lock proposal can be reopened and is marked.
+        var p = FeatureDraft(id: "p", project: "Storefront", description: "Upload", at: ago(60))
+        _ = p.apply(.proposeLock(DeliverableDraft(feature: "Upload", steps: "Open the app")), revision: 0, now: noon)
+        let fromProposal = p.reopen(field: .steps, now: noon)
+        #expect(fromProposal == .steps && p.reopened == [.steps] && p.deliverable.steps.isEmpty)
+
+        // A line left empty and defaulted by enough can be reopened and is marked.
+        var e = FeatureDraft(id: "e", project: "Storefront", description: "Upload", at: ago(60))
+        e.enough(now: noon)
+        let fromDefault = e.reopen(field: .name, now: noon)
+        #expect(fromDefault == .name && e.reopened == [.name] && !e.deliverable.defaulted.contains(.name))
+    }
+
+    @Test("R73.c an answer with nothing in it, or a second answer to the same question, changes nothing") func answerRefusals() {
+        var d = asking(question("q1", .promise))
+        let before = d
+        let empty = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "  \n ", tookRecommendation: false, at: noon), now: noon)
+        #expect(!empty && d == before)
+        let first = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        let afterFirst = d
+        let second = d.answer(FeatureAnswer(question: "q1", chosen: ["Other q1"], tookRecommendation: false, at: noon), now: noon)
+        #expect(first && !second && d == afterFirst)
+        _ = d.reopen(field: .promise, now: noon)
+        let again = d.answer(FeatureAnswer(question: "q1", chosen: ["Other q1"], tookRecommendation: false, at: noon), now: noon)
+        #expect(again && d.deliverable.promise == "Other q1" && d.reopened.isEmpty && d.answers.count == 2)
+    }
+
+    @Test("R73.c where it runs is production only when the answer says exactly that") func runsInMapping() {
+        func runs(_ chosen: [String], _ typed: String? = nil, options: [FeatureQuestion.Option] = []) -> RunsIn? {
+            var q = question("r", .runsIn)
+            if !options.isEmpty { q.recommended = options[0]; q.alternatives = Array(options.dropFirst()) }
+            var d = asking(q)
+            _ = d.answer(FeatureAnswer(question: "r", chosen: chosen, typed: typed, tookRecommendation: false, at: noon), now: noon)
+            return d.deliverable.runsIn
+        }
+        #expect(runs(["Production"]) == .production)
+        #expect(runs([], " PROD ") == .production)
+        #expect(runs(["A test environment"], "staging-eu") == .test("staging-eu"))
+        #expect(runs(["Production-like staging"]) == .test("Production-like staging"))
+        #expect(runs([], "prod mirror") == .test("prod mirror"))
+        #expect(runs(["Live"], options: [.init(label: "Live", detail: "production"), .init(label: "Test")]) == .production)
+        #expect(runs(["Test"], options: [.init(label: "Live", detail: "production"), .init(label: "Test", detail: "staging")]) == .test("Test"))
+    }
+
+    @Test("R73.c a lock proposal fills gaps without wiping his work") func proposalKeepsWork() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        _ = d.apply(.started(feature: "Background upload", size: .small), revision: 0, now: ago(50))
+        _ = d.rename(feature: "Photo upload", existing: [], now: ago(45))
+        _ = d.apply(.question(question("q1", .promise)), revision: d.revision, now: ago(40))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "Photos upload while I browse", tookRecommendation: false, at: ago(40)), now: ago(40))
+        d.deliverable.link = "https://example.com/mine"
+        d.enough(now: ago(30)) // name, scenarios, outOfScope, steps defaulted; runsIn production
+        let proposal = DeliverableDraft(feature: "Something else", name: "Upload", promise: "", scenarios: [AcceptanceScenario(id: "S1", text: "I open X, do Y, I see Z")],
+                                        runsIn: nil, outOfScope: [], steps: "", link: "", defaulted: [])
+        _ = d.apply(.proposeLock(proposal), revision: d.revision, now: ago(20))
+        #expect(d.deliverable.feature == "Photo upload")
+        #expect(d.deliverable.promise == "Photos upload while I browse" && d.deliverable.link == "https://example.com/mine")
+        #expect(d.deliverable.name == "Upload" && d.deliverable.scenarios.count == 1 && d.deliverable.runsIn == .production)
+        #expect(d.deliverable.defaulted == [.runsIn, .outOfScope, .steps])
+        // With no name yet, the proposal names it.
+        var n = FeatureDraft(id: "n", project: "Storefront", description: "Upload", at: ago(60))
+        _ = n.apply(.proposeLock(DeliverableDraft(feature: "Fresh name")), revision: 0, now: noon)
+        #expect(n.deliverable.feature == "Fresh name")
+    }
+
+    @Test("R73.c rename folds case, accents and inner spaces before refusing") func renameFolding() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        let spaces = d.rename(feature: "Background  upload", existing: ["Background upload"], now: noon)
+        let accents = d.rename(feature: "cafe menu", existing: ["Café Menu"], now: noon)
+        let both = d.rename(feature: "CAFÉ\t  MENU", existing: ["cafe menu"], now: noon)
+        #expect(!spaces && !accents && !both && d.revision == 0)
+        let ok = d.rename(feature: "  Photo   upload ", existing: ["Café Menu"], now: noon)
+        #expect(ok && d.deliverable.feature == "Photo upload")
+    }
 }

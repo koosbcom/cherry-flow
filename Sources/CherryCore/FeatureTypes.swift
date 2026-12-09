@@ -202,10 +202,12 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var createdAt: Date
     public var touchedAt: Date
     public var archivedAt: Date?
+    /// Lines he reopened that the interviewer must ask again.
+    public var reopened: Set<DeliverableField>
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date) {
         self.id = id; self.project = project; self.description = description; self.attachments = attachments
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
-        self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil
+        self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
     }
 }
 
