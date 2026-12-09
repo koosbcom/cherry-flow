@@ -148,12 +148,12 @@ public struct MCPServer {
 /// The same five things from a shell. Exit 0 done, 1 refused, 2 wrong use.
 public func runCommand(_ args: [String], call: AgentCall, readFile: (String) -> String?) -> (code: Int32, output: String) {
     let usage = """
-    cherryflow board [--list NAME]
-    cherryflow card ID
-    cherryflow create --list "To Do"|Backlog --title TITLE --agent NAME [--desc-file FILE]
-    cherryflow answer ID --agent NAME
-    cherryflow done-since ISO_DATE
-    cherryflow mcp            (MCP server on stdin and stdout, for OpenBot)
+    cherry-flow board [--list NAME]
+    cherry-flow card ID
+    cherry-flow create --list "To Do"|Backlog --title TITLE --agent NAME [--desc-file FILE]
+    cherry-flow answer ID --agent NAME
+    cherry-flow done-since ISO_DATE
+    cherry-flow mcp            (MCP server on stdin and stdout, for OpenBot)
     """
     func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
     let positional = args.dropFirst().first { !$0.hasPrefix("--") && !(args.firstIndex(of: $0).map { $0 > 0 && args[$0 - 1].hasPrefix("--") } ?? false) }

@@ -8,7 +8,8 @@ var targets: [Target] = [
     .target(name: "CherryStore", dependencies: ["CherryCore", .target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
     .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
     .executableTarget(name: "cherry-agent", dependencies: ["CherryCore", "CherryStore"]),
-    .executableTarget(name: "cherryflow", dependencies: ["CherryStore"]),
+    // Not "cherryflow": macOS file names ignore case, so it would share the app's folder and binary name.
+    .executableTarget(name: "cherry-flow", dependencies: ["CherryStore"]),
     .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
     .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"]),
 ]

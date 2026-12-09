@@ -1,4 +1,4 @@
-// cherryflow: Cherry Flow for agents. `cherryflow mcp` is an MCP server on stdio; the other commands are the same tools from a shell.
+// cherry-flow: Cherry Flow for agents. `cherry-flow mcp` is an MCP server on stdio; the other commands are the same tools from a shell.
 // It reaches only CherryAgent's agent routes. See specs/step-3d-mcp.md.
 import CherryStore
 import Foundation
