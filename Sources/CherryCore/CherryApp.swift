@@ -44,7 +44,13 @@ public struct CherryWriter: Sendable {
     public func move(card: String, toList list: String) -> URLRequest { request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
-    public func createFeature(cards: [NewFeatureCard]) -> URLRequest { request("POST", "/todo", [], form: nil) }
+    /// Every card of a feature in one call, created all or nothing (step 4, R72).
+    public func createFeature(cards: [NewFeatureCard]) -> URLRequest {
+        var r = request("POST", "/agent/features", [], form: nil)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONEncoder().encode(["cards": cards])
+        return r
+    }
 
     private func request(_ method: String, _ path: String, _ query: [(String, String)], form: [String: String]?) -> URLRequest {
         var c = URLComponents()
@@ -81,12 +87,20 @@ public struct NewFeatureCard: Codable, Equatable, Sendable {
     }
 }
 
+/// CherryAgent's answer to `createFeature`: the id made for each ref, or why nothing was made and, when one card was refused, which.
 public enum FeatureCreation: Equatable, Sendable {
     case created([String: String])
     case refused(card: String?, message: String)
 }
 
-public func decodeFeatureCreation(_ data: Data) -> FeatureCreation? { nil }
+/// From the reply body, whatever the status. Nil when it is neither shape.
+public func decodeFeatureCreation(_ data: Data) -> FeatureCreation? {
+    struct Reply: Decodable { var created: [String: String]?; var error: String?; var card: String? }
+    guard let r = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }
+    if let created = r.created { return .created(created) }
+    if let error = r.error { return .refused(card: r.card, message: error) }
+    return nil
+}
 
 /// Percent-encodes everything but unreserved characters, as the comment writer does.
 func strict(_ s: String) -> String {
