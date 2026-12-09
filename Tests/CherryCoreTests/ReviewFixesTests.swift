@@ -37,7 +37,7 @@ private struct Shelf {
         guard case .unsure(let why) = r else { Issue.record("expected unsure, got \(r)"); return }
         #expect(why.contains(trelloBusy))
 
-        let group = await sendTogether(["a", "b", "c"], pause: {}) { $0 == "a" ? .unsure("not sure") : .sent(AnswerWindow(askAt: noon)) }
+        let group = await sendTogether(["a", "b", "c"], pause: {}) { $0 == "a" ? .unsure(why) : .sent(AnswerWindow(askAt: noon)) }
         #expect(group == GroupResult(sent: [], held: ["b", "c"]))
     }
 

@@ -30,13 +30,15 @@ public struct FeatureCard: Equatable, Identifiable, Sendable {
 
 /// Every card on the board with its feature. Works on the raw lists, because the snapshot leaves out older finished cards.
 public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repos: Set<String>? = nil, features: [String: String] = [:]) -> [FeatureCard] {
-    let all = lists.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
+    // A list Cherry Flow does not know still holds cards. They count as unfinished.
+    let all = lists.map { (ListKind(listName: $0.name), $0.cards) }
     let finished = Set(all.filter { $0.0 == .done }.flatMap { $0.1.map(\.shortLink) }).union(dispatcher.cards.values.filter { $0.phase == .done }.map(\.shortLink))
     return all.flatMap { list, cards in
         cards.map { c in
             let (project, title) = parseTitle(c.name), phase = dispatcher.cards[c.id]?.phase
             let served = repos.map { r in repoLine(c.desc).map(r.contains) ?? false } ?? true
             let stage: CardStage = switch list {
+            case nil: .resting
             case .done: .done
             case .discarded: .dropped
             case .needsYou: .needsYou
@@ -45,7 +47,7 @@ public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repo
                 if let phase { [.starting, .building, .ci, .verifying, .deciding, .waiting].contains(phase) ? .moving : .resting }
                 else { served && (list == .ready || (list == .toDo && dependencies(c.desc).allSatisfy(finished.contains))) ? .moving : .resting }
             }
-            let started = phase != nil || [.building, .verifying, .needsYou, .done].contains(list)
+            let started = phase != nil || list.map { [.building, .verifying, .needsYou, .done].contains($0) } ?? false
             return FeatureCard(id: c.id, project: project, feature: feature(of: c, title: title, features), seen: SeenCard(title: title, shortLink: c.shortLink, stage: stage, started: started))
         }
     }
@@ -219,12 +221,14 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
     public mutating func reopen(_ id: String) { change(id) { $0.acceptedAt = nil } }
     @discardableResult public mutating func complain(_ id: String, _ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var saved = false
         change(id) { d in
             guard !text.isEmpty, d.status == .ready || d.status == .accepted else { return }
+            saved = true
             d.acceptedAt = nil
             d.complaint = .init(text: text, cards: Set(d.cards.filter { $0.value.stage != .dropped }.keys))
         }
-        return true
+        return saved
     }
     public mutating func change(_ id: String, _ edit: (inout Deliverable) -> Void) { if let i = deliverables.firstIndex(where: { $0.id == id }) { edit(&deliverables[i]) } }
 }

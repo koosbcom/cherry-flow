@@ -71,7 +71,11 @@ public struct FailedReview: Equatable, Sendable {
         return parts.joined(separator: "\n\n")
     }
 
-    public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? { nil }
+    /// Why the reply for these findings can't go to Trello, or nil.
+    public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? {
+        guard let text = reply(fixing: fixing, rest: rest), text.utf16.count > 16_384 else { return nil }
+        return "This reply is \(text.utf16.count.formatted()) characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below."
+    }
 
     public func notes(fixing: Set<Int>, rest: Rest) -> [String] {
         guard fixing.count < findings.count, let start = decision(fixing, rest), start.utf16.count > 700 else { return [] }

@@ -67,14 +67,16 @@ public struct AnswerSender: Sendable {
         default: break
         }
         // No clear reply, so it may be on the card. Nobody had answered a moment ago, so this text can only be ours.
-        var known = false
+        var known = false, busy = false
         for wait in [2.0, 5, 10] {
             await pause(wait)
-            guard let after = found(await web(reader.comments(card: answer.id))) else { known = false; continue }
+            let reply = await web(reader.comments(card: answer.id))
+            if reply.status == 429 { busy = true }
+            guard let after = found(reply) else { known = false; continue }
             known = true
             if after.contains(where: { $0.at > window.askAt && words($0.text) == words(answer.text) }) { return .sent(window) }
         }
-        return known ? .notSent("Trello did not confirm it\(code(status)), and the answer is not on the card.") : .unsure("Trello did not confirm it\(code(status)). It may have arrived, so look at the card first.")
+        return known ? .notSent("Trello did not confirm it\(code(status)), and the answer is not on the card.") : .unsure("Trello did not confirm it\(code(status)). It may have arrived, so look at the card first." + (busy ? " \(trelloBusy)" : ""))
     }
 
     private func found(_ r: (status: Int?, data: Data)) -> [TrelloComment]? { r.status == 200 ? try? decodeComments(r.data) : nil }

@@ -9,12 +9,6 @@ enum Screen: String, CaseIterable, Identifiable {
 }
 
 /// An answer that is on the card and that the dispatcher has not acted on yet, as far as we know.
-private struct SentAnswer {
-    var window: AnswerWindow
-    var title: String
-    var at: Date
-    var pickedAt: Date?
-}
 
 /// Something about an answer the user has to know. It stays until dismissed.
 struct AnswerTrouble: Identifiable {
@@ -40,7 +34,7 @@ final class AppModel {
     private(set) var notice: String?
     private(set) var outbox = Outbox() { didSet { saveOutbox() } }
     private(set) var troubles: [AnswerTrouble] = []
-    private var sent: [String: SentAnswer] = [:] // by card id
+    private var sent: [String: FollowedAnswer] = [:] { didSet { saveFollowing() } } // by card id, kept in following.json
     private(set) var warnings: [String] = [] // what the watcher says is wrong now
     private(set) var notificationProblem: String?
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
@@ -122,6 +116,8 @@ final class AppModel {
     private let helperFile = AppModel.support.appendingPathComponent("conversations.json")
     private let watcherFile = AppModel.support.appendingPathComponent("notified.json")
     private let outboxFile = AppModel.support.appendingPathComponent("answers.json")
+    private let followingFile = AppModel.support.appendingPathComponent("following.json")
+    private var outboxSaveFailed = false
 
     init(sample: Bool) {
         self.sample = sample
@@ -147,6 +143,10 @@ final class AppModel {
             for item in old.items { giveBack(item, afterQuitting(item)) }
         }
         saveOutbox()
+        // Answers on a card that the dispatcher had not picked up yet. A day later they are not followed any more.
+        if let data = try? Data(contentsOf: followingFile), let old = try? JSONDecoder().decode([FollowedAnswer].self, from: data) {
+            sent = Dictionary(old.filter { !$0.finished && Date().timeIntervalSince($0.at) < 86_400 }.map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
+        }
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -533,7 +533,13 @@ final class AppModel {
     func reopen(_ id: String) { edit { $0.reopen(id) }; followDeliverables() }
     func confirmSuggestions(_ id: String) { edit { $0.change(id) { $0.suggested = [] } } }
     func complain(_ id: String, _ text: String) {
-        edit { $0.complain(id, text) }
+        var saved = false
+        edit { saved = $0.complain(id, text) }
+        guard saved else {
+            copy(text)
+            say("Not saved: a card joined this feature, so it is not ready any more. Your text is on the clipboard.")
+            return
+        }
         notifier?.remove(["deliverable-\(id)"])
         askForFix(id)
     }
@@ -822,7 +828,7 @@ final class AppModel {
     @discardableResult
     private func post(_ item: PendingAnswer) async -> SendResult {
         if sample { // it has no Trello access, so there is nothing to send with
-            sent[item.id] = SentAnswer(window: AnswerWindow(askAt: now), title: item.title, at: now)
+            sent[item.id] = FollowedAnswer(card: item.id, window: AnswerWindow(askAt: now), title: item.title, at: now)
             outbox.finish(item.id)
             say("Sample board: nothing was sent")
             return .notSent("")
@@ -832,7 +838,7 @@ final class AppModel {
         switch result {
         case .sent(let window):
             if folder == from {
-                sent[item.id] = SentAnswer(window: window, title: item.title, at: Date())
+                sent[item.id] = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
                 comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
             }
             say("Answer sent. The dispatcher reads it within a minute.")
@@ -842,7 +848,8 @@ final class AppModel {
         outbox.finish(item.id)
         if case .sent = result { return result }
         commentsSeen[item.id] = nil // read the question again
-        if result != .notSent(trelloBusy) { hurryTrello() }
+        // Read again soon to show where it went, unless Trello asked for a pause.
+        switch result { case .notSent(let why), .unsure(let why): if !why.contains(trelloBusy) { hurryTrello() }; default: break }
         return result
     }
 
@@ -863,18 +870,14 @@ final class AppModel {
     /// Runs right after the dispatcher's files were read.
     private func followAnswers() {
         guard files.problem == nil, let data = files.value else { return }
-        for (id, s) in sent where s.pickedAt == nil {
-            var message: String?
-            switch outcome(card: id, sent: s.window, dispatcher: data) {
-            case .waiting: if now.timeIntervalSince(s.at) > 180 { message = "Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running." }
-            case .pickedUp: sent[id]?.pickedAt = Date(); hurryTrello(); say("The dispatcher got your answer.")
-            case .lost: message = "The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again."
-            case .stopped: message = "The dispatcher stopped this task before reading your answer."
-            }
-            if let message {
-                sent[id] = nil
-                troubles.append(AnswerTrouble(title: s.title, message: message, card: id))
-            }
+        for (id, s) in sent where !s.finished {
+            var f = s
+            let message = f.update(outcome(card: id, sent: s.window, dispatcher: data), now: now)
+            if f == s { continue }
+            if f.pickedAt != nil { sent[id] = f; hurryTrello(); say("The dispatcher got your answer.") }
+            else if f.finished { sent[id] = nil } // lost or stopped: it can be answered again
+            else { sent[id] = f } // warned, still followed
+            if let message { troubles.append(AnswerTrouble(title: s.title, message: message, card: id)) }
         }
     }
 
@@ -883,7 +886,19 @@ final class AppModel {
     private func saveOutbox() {
         guard !sample else { return }
         try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(outbox).write(to: outboxFile, options: .atomic)
+        do {
+            try JSONEncoder().encode(outbox).write(to: outboxFile, options: .atomic)
+            outboxSaveFailed = false
+        } catch {
+            if !outboxSaveFailed { say("Cherry Flow could not save answers on their way (\(error.localizedDescription)). If it quits now, it can't tell you about them later.") }
+            outboxSaveFailed = true
+        }
+    }
+
+    private func saveFollowing() {
+        guard !sample else { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(sent.values.filter { !$0.finished }.sorted { $0.at < $1.at }).write(to: followingFile, options: .atomic)
     }
 
     // MARK: Opening pages

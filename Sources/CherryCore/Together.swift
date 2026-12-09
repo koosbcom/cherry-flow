@@ -47,7 +47,9 @@ public func sendTogether(_ cards: [String], pause: () async -> Void, send: (Stri
         if i > 0 { await pause() }
         switch await send(card) {
         case .sent: result.sent.append(card)
+        // Trello asked for a pause, also while checking a post it did not confirm: the rest waits.
         case .notSent(trelloBusy): result.held = Array(cards[(i + 1)...]); return result
+        case .unsure(let why) where why.contains(trelloBusy): result.held = Array(cards[(i + 1)...]); return result
         default: break
         }
     }

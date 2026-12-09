@@ -381,12 +381,16 @@ private struct ReviewChooser: View {
                     Text(reply).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
                 ForEach(review.notes(fixing: fixing, rest: rest.wrappedValue), id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber) }
+                if let tooLong = review.replyProblem(fixing: fixing, rest: rest.wrappedValue) {
+                    Text(tooLong).font(.system(size: 13)).foregroundStyle(Color.amber)
+                } else {
                 Button { send(reply) } label: {
                     Text(left.isEmpty ? "Fix all of them" : fixing.count == 1 ? "Fix the ticked one" : "Fix the \(fixing.count) ticked ones")
                         .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(CherryButton())
+                }
             } else {
                 Text("Tick at least one, or write your own answer below.").font(.system(size: 13)).foregroundStyle(Color.amber)
             }

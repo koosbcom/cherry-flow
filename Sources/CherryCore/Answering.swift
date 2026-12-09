@@ -193,5 +193,17 @@ public struct FollowedAnswer: Codable, Equatable, Sendable {
     public var pickedAt: Date?
     public var finished = false
     public init(card: String, window: AnswerWindow, title: String, at: Date) { self.card = card; self.window = window; self.title = title; self.at = at }
-    public mutating func update(_ outcome: Outcome, now: Date) -> String? { nil }
+    /// What to tell the user, at most once per outcome. Waiting past 3 minutes warns once and keeps following.
+    public mutating func update(_ outcome: Outcome, now: Date) -> String? {
+        guard !finished else { return nil }
+        switch outcome {
+        case .waiting:
+            guard !warned, now.timeIntervalSince(at) > 180 else { return nil }
+            warned = true
+            return "Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running. Cherry Flow keeps watching."
+        case .pickedUp: finished = true; pickedAt = now; return nil
+        case .lost: finished = true; return "The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again."
+        case .stopped: finished = true; return "The dispatcher stopped this task before reading your answer."
+        }
+    }
 }
