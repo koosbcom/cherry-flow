@@ -752,6 +752,7 @@ final class AppModel {
         case .stuck: topic = nil; openTask = card; screen = .board
         case .deliverable: pickedDeliverable = card; screen = .deliverables
         case .dispatcher, .disk: screen = .overview
+        case .plan: if let card { openFeatureFlow(card) } // the draft whose plan is ready for review
         }
         showWindow()
     }
