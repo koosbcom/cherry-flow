@@ -3,8 +3,12 @@ import PackageDescription
 
 var targets: [Target] = [
     .target(name: "CherryCore"),
+    // macOS has SQLite3 built in. Linux gets it from libsqlite3-dev through this module.
+    .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+    .target(name: "CherryStore", dependencies: ["CherryCore", .target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
     .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
     .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
+    .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"]),
 ]
 #if os(macOS)
 // The app needs SwiftUI. Everything else also builds and tests on Linux.
