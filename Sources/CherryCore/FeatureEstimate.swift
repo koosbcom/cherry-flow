@@ -67,23 +67,23 @@ struct SplitMix64 {
 }
 
 /// The past cards a planned card is drawn from: its look-alikes found in history, else the repo and type,
-/// else the repo, else all of history (the caller passes the project's cards). A fallback level is used only
-/// when it holds a done card; running cards in it still count.
+/// else the repo, else the project named in its title. A fallback level is used only when it holds a done card;
+/// running cards in it still count. Empty when the project has no past cards at all.
 func referenceClass(_ card: CardDraft, history: [PastCard]) -> [PastCard] {
     let likes = Set(card.lookAlikes)
     let alike = history.filter { likes.contains($0.id) }
     if !alike.isEmpty { return alike }
-    let type = typeLine(card.desc)
+    let type = typeLine(card.desc), project = parseTitle(card.title).project
     let levels: [(PastCard) -> Bool] = [
         { $0.repo == card.repo && type != nil && $0.type == type },
         { $0.repo == card.repo },
-        { _ in true },
+        { $0.project == project },
     ]
     for keep in levels {
         let found = history.filter(keep)
         if found.contains(where: \.done) { return found }
     }
-    return history
+    return history.filter(levels[2])
 }
 
 /// Nearest-rank percentile of sorted values.
@@ -91,13 +91,15 @@ func percentile(_ sorted: [Double], _ p: Double) -> Double {
     sorted[max(0, min(sorted.count - 1, Int((p * Double(sorted.count)).rounded(.up)) - 1))]
 }
 
-/// p50–p85 of the feature, per card, its agent/you split and the usual critical path. Nil without history.
+/// p50–p85 of the feature, per card, its agent/you split and the usual critical path.
+/// Nil without history, or when a card's project has no past cards to draw from.
 /// The same seed always gives the same estimate.
 public func estimateFeature(_ plan: FeaturePlan, history: [PastCard], calibration: Calibration, runs: Int = 10_000, seed: UInt64) -> FeatureEstimate? {
     let cards = plan.cards
     guard !history.isEmpty, !cards.isEmpty, runs > 0 else { return nil }
     let index = Dictionary(cards.enumerated().map { ($1.ref, $0) }, uniquingKeysWith: { a, _ in a })
     let classes = cards.map { referenceClass($0, history: history) }
+    guard classes.allSatisfy({ !$0.isEmpty }) else { return nil }
     let doneIn = classes.map { $0.filter(\.done) }
     let factors = cards.map { calibration.factor(repo: $0.repo) }
     let order = topologicalOrder(cards, index: index)
