@@ -64,7 +64,7 @@ private func imported() throws -> Store {
         #expect((c["desc"] as? String)?.contains("Depends on: D1 Bbbb2222 merged") == true) // not rewritten
         let one = try #require(try obj(s.card("Bbbb2222")) as? [String: Any])
         #expect(one["closed"] as? Bool == false && one["shortLink"] as? String == "Bbbb2222" && (one["list"] as? [String: Any])?["name"] as? String == "Done")
-        let archived = try #require(try obj(s.card("CF-4")) as? [String: Any])
+        let archived = try #require(try obj(s.card("Cccc3333")) as? [String: Any])
         #expect(archived["closed"] as? Bool == true)
         let comments = try decodeComments(s.comments("CF-2"))
         #expect(comments.map(\.text) == ["looks fine", "Dispatcher | moved to To Do"]) // newest first
@@ -104,16 +104,16 @@ private func imported() throws -> Store {
         #expect { try s.createTask(.toDo, title: "[Storefront] x", desc: good + String(repeating: "x", count: 8_000), agent: "a") } throws: { ($0 as? StoreError)?.message.contains("8,000") == true }
         #expect(try s.createTask(.backlog, title: "An idea", desc: "", agent: "a") == "CF-6") // Backlog takes anything
 
-        let asking = DispatcherData(cards: ["CF-3": CardState(shortLink: "Dddd4444", repo: "acme/storefront", phase: .asking, phaseAt: ago(10), askAt: ago(10))])
+        let asking = DispatcherData(cards: ["CF-4": CardState(shortLink: "Dddd4444", repo: "acme/storefront", phase: .asking, phaseAt: ago(10), askAt: ago(10))])
         let reply = try s.answer("Dddd4444", agent: "root", dispatcher: asking)
         #expect(reply == "Retry from where you stopped.")
-        let last = try decodeComments(s.comments("CF-3")).first
+        let last = try decodeComments(s.comments("CF-4")).first
         #expect(last?.text == reply && !(last?.text.contains("|") ?? true))
-        #expect(throws: StoreError.self) { try s.answer("CF-3", agent: "root", dispatcher: asking) } // already answered
+        #expect(throws: StoreError.self) { try s.answer("CF-4", agent: "root", dispatcher: asking) } // already answered
 
-        try s.comment("CF-3", "Dispatcher | Sergio ask: approve to ship. Verifier PASS on 1a2b3c4.", by: .dispatcher, at: noon.addingTimeInterval(60))
-        let merge = DispatcherData(cards: ["CF-3": CardState(shortLink: "Dddd4444", repo: "acme/storefront", phase: .approval, phaseAt: noon.addingTimeInterval(60), askAt: noon.addingTimeInterval(60))])
-        #expect { try s.answer("CF-3", agent: "root", dispatcher: merge) } throws: { ($0 as? StoreError)?.message.contains("Sergio") == true }
+        try s.comment("CF-4", "Dispatcher | Sergio ask: approve to ship. Verifier PASS on 1a2b3c4.", by: .dispatcher, at: noon.addingTimeInterval(60))
+        let merge = DispatcherData(cards: ["CF-4": CardState(shortLink: "Dddd4444", repo: "acme/storefront", phase: .asking, phaseAt: noon.addingTimeInterval(60), askAt: noon.addingTimeInterval(60))])
+        #expect { try s.answer("CF-4", agent: "root", dispatcher: merge) } throws: { ($0 as? StoreError)?.message.contains("Sergio") == true }
     }
 
     @Test("S5 the import takes everything once and counts it") func importing() throws {

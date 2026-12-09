@@ -55,3 +55,13 @@ public func sendTogether(_ cards: [String], pause: () async -> Void, send: (Stri
     }
     return result
 }
+
+/// The reply an agent may send for this ask, or nil. The same rule as answering together, for one card.
+/// The text is the dispatcher's own recommended reply, never the agent's.
+public func agentReply(ask: TrelloComment, pr: URL?, answer: Answerable) -> String? {
+    var d = classify(ask: ask.text, pr: pr)
+    d.ask = ask; d.answer = answer
+    guard d.kind == .retryAgent || d.kind == .checkAgain, d.lowRisk, !namedByAgent(d), !lacksChecks(d),
+          let r = d.recommended, d.offers(r), case .copyAndOpen(let reply) = r.action else { return nil }
+    return reply
+}

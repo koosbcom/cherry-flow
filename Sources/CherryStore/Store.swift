@@ -1,5 +1,10 @@
 import Foundation
 import CherryCore
+#if canImport(SQLite3)
+import SQLite3
+#else
+import CSQLite
+#endif
 
 /// Who made a change. Agent text never counts as the user's.
 public enum Author: Equatable, Sendable {
@@ -31,7 +36,9 @@ public enum StoreError: Error, Equatable, Sendable {
 public struct StoredCard: Equatable, Sendable {
     public var cf: String
     public var trelloID: String?
+    /// The dispatcher's short id: the Trello one for an imported card, else the CF id.
     public var short: String
+    fileprivate var seq: Int64
 }
 
 public struct Change: Equatable, Sendable {
@@ -42,21 +49,339 @@ public struct Change: Equatable, Sendable {
     public var detail: String
 }
 
+/// The cards, in SQLite. One process owns it (CherryAgent). Reads answer with the JSON the dispatcher already reads from Trello.
 public final class Store {
-    public init(path: String, now: @escaping () -> Date = Date.init) throws {}
-    public func resolve(_ idOrAlias: String) throws -> StoredCard? { nil }
-    public func lists() throws -> Data { Data("[]".utf8) }
-    public func card(_ idOrAlias: String) throws -> Data { throw StoreError.noCard(idOrAlias) }
-    public func comments(_ idOrAlias: String) throws -> Data { Data("[]".utf8) }
-    public func move(_ idOrAlias: String, toList list: String, by: Author) throws {}
-    public func setDesc(_ idOrAlias: String, _ desc: String, by: Author) throws {}
-    public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {}
-    @discardableResult public func createCard(list: String, name: String, desc: String, by: Author) throws -> Data { Data("{}".utf8) }
-    public func label(_ idOrAlias: String, _ name: String, color: String, by: Author) throws {}
-    public func createTask(_ list: ListKind, title: String, desc: String, agent: String) throws -> String { "" }
-    public func answer(_ idOrAlias: String, agent: String, dispatcher: DispatcherData) throws -> String { "" }
-    @discardableResult public func importBoard(_ board: Data, actions: Data) throws -> [String: Int] { [:] }
-    public func changes(since: Date) throws -> [Change] { [] }
+    private let db: DB
+    private let now: () -> Date
+
+    public init(path: String, now: @escaping () -> Date = Date.init) throws {
+        db = try DB(path: path)
+        self.now = now
+        try db.exec("""
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, name TEXT NOT NULL, pos REAL NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS cards(seq INTEGER PRIMARY KEY AUTOINCREMENT, trello_id TEXT UNIQUE, short TEXT UNIQUE, list TEXT NOT NULL,
+            name TEXT NOT NULL, desc TEXT NOT NULL, pos REAL NOT NULL, closed INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, active REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS labels(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT);
+        CREATE TABLE IF NOT EXISTS card_labels(card INTEGER NOT NULL, label TEXT NOT NULL, PRIMARY KEY(card, label));
+        CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY AUTOINCREMENT, card INTEGER NOT NULL, at REAL NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS comments_card ON comments(card, at);
+        CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, card TEXT NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, detail TEXT NOT NULL);
+        """)
+    }
+
+    private var boardID: String { (try? db.query("SELECT value FROM meta WHERE key = 'board'").first?[0].text) ?? "cherryflow" }
+
+    // MARK: Ids
+
+    public func resolve(_ idOrAlias: String) throws -> StoredCard? {
+        let key = idOrAlias.trimmingCharacters(in: .whitespaces)
+        let rows: [[Value]]
+        if let n = cfNumber(key) { rows = try db.query("SELECT seq, trello_id, short FROM cards WHERE seq = ?", [.int(n)]) }
+        else { rows = try db.query("SELECT seq, trello_id, short FROM cards WHERE trello_id = ? OR short = ?", [.text(key), .text(key)]) }
+        guard let r = rows.first, let seq = r[0].int else { return nil }
+        return StoredCard(cf: "CF-\(seq)", trelloID: r[1].text, short: r[2].text ?? "CF-\(seq)", seq: seq)
+    }
+
+    private func cfNumber(_ s: String) -> Int64? { s.hasPrefix("CF-") ? Int64(s.dropFirst(3)) : nil }
+    private func need(_ id: String) throws -> StoredCard { guard let c = try resolve(id) else { throw StoreError.noCard(id) }; return c }
+    private func needList(_ id: String) throws -> String {
+        guard let name = try db.query("SELECT name FROM lists WHERE id = ? AND closed = 0", [.text(id)]).first?[0].text else { throw StoreError.noList(id) }
+        return name
+    }
+
+    // MARK: Reads, shaped like Trello's
+
+    public func lists() throws -> Data {
+        let board = boardID
+        let lists = try db.query("SELECT id, name, pos FROM lists WHERE closed = 0 ORDER BY pos")
+        let labels = try labelsByCard()
+        var out: [[String: Any]] = []
+        for l in lists {
+            let id = l[0].text ?? ""
+            let cards = try db.query("SELECT seq, short, name, desc, pos, active FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
+            out.append(["id": id, "name": l[1].text ?? "", "closed": false, "pos": l[2].real ?? 0, "idBoard": board, "cards": cards.map { c in
+                let seq = c[0].int ?? 0, cf = "CF-\(seq)", tags = labels[seq] ?? []
+                return ["id": cf, "shortLink": c[1].text ?? cf, "name": c[2].text ?? "", "desc": c[3].text ?? "", "idList": id, "pos": c[4].real ?? 0,
+                        "shortUrl": "cherryflow://card/\(cf)", "idLabels": tags.map(\.id), "labels": tags.map { ["id": $0.id, "name": $0.name] },
+                        "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0))] as [String: Any]
+            }])
+        }
+        return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+    }
+
+    public func card(_ idOrAlias: String) throws -> Data {
+        let c = try need(idOrAlias)
+        let r = try db.query("SELECT c.name, c.closed, c.list, l.name FROM cards c JOIN lists l ON l.id = c.list WHERE c.seq = ?", [.int(c.seq)])[0]
+        let object: [String: Any] = ["id": c.cf, "name": r[0].text ?? "", "closed": r[1].int == 1, "shortLink": c.short, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// The newest 50, newest first, as Trello's comment actions.
+    public func comments(_ idOrAlias: String) throws -> Data {
+        let c = try need(idOrAlias)
+        let rows = try db.query("SELECT id, at, author, text FROM comments WHERE card = ? ORDER BY at DESC, id DESC LIMIT 50", [.int(c.seq)])
+        let out: [[String: Any]] = rows.map { r in
+            ["id": "c\(r[0].int ?? 0)", "type": "commentCard", "date": iso(Date(timeIntervalSince1970: r[1].real ?? 0)),
+             "data": ["text": r[3].text ?? "", "card": ["id": c.cf]], "memberCreator": ["username": r[2].text ?? ""]]
+        }
+        return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+    }
+
+    private func allComments(_ c: StoredCard) throws -> [TrelloComment] {
+        try db.query("SELECT at, text FROM comments WHERE card = ? ORDER BY at, id", [.int(c.seq)]).map { TrelloComment(at: Date(timeIntervalSince1970: $0[0].real ?? 0), text: $0[1].text ?? "") }
+    }
+
+    private func labelsByCard() throws -> [Int64: [(id: String, name: String)]] {
+        var out: [Int64: [(id: String, name: String)]] = [:]
+        for r in try db.query("SELECT cl.card, l.id, l.name FROM card_labels cl JOIN labels l ON l.id = cl.label ORDER BY l.name") {
+            out[r[0].int ?? 0, default: []].append((r[1].text ?? "", r[2].text ?? ""))
+        }
+        return out
+    }
+
+    // MARK: Writes
+
+    public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
+        let c = try need(idOrAlias), name = try needList(list)
+        try db.transaction {
+            try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
+            try log(c.cf, "move", by, "to \(name)")
+        }
+    }
+
+    public func setDesc(_ idOrAlias: String, _ desc: String, by: Author) throws {
+        let c = try need(idOrAlias)
+        try db.transaction {
+            try db.run("UPDATE cards SET desc = ?, active = ? WHERE seq = ?", [.text(desc), .real(stamp()), .int(c.seq)])
+            try log(c.cf, "description", by, desc)
+        }
+    }
+
+    public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
+        let c = try need(idOrAlias), when = at.map { $0.timeIntervalSince1970 } ?? stamp()
+        try db.transaction {
+            try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(c.seq), .real(when), .text(by.raw), .text(text)])
+            try db.run("UPDATE cards SET active = ? WHERE seq = ?", [.real(stamp()), .int(c.seq)])
+            try log(c.cf, "comment", by, text)
+        }
+    }
+
+    /// At the top of the list, like the dispatcher asks Trello for.
+    @discardableResult public func createCard(list: String, name: String, desc: String, by: Author) throws -> Data {
+        _ = try needList(list)
+        var made = ""
+        try db.transaction {
+            let t = stamp()
+            try db.run("INSERT INTO cards(list, name, desc, pos, created, active) VALUES (?, ?, ?, ?, ?, ?)", [.text(list), .text(name), .text(desc), .real(try top(of: list)), .real(t), .real(t)])
+            let seq = db.lastID
+            made = "CF-\(seq)"
+            try db.run("UPDATE cards SET short = ? WHERE seq = ?", [.text(made), .int(seq)])
+            try log(made, "create", by, name)
+        }
+        let object: [String: Any] = ["id": made, "shortLink": made, "name": name, "desc": desc, "idList": list, "shortUrl": "cherryflow://card/\(made)", "idLabels": [String](), "idBoard": boardID]
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// Adds it once. A missing label is created.
+    public func label(_ idOrAlias: String, _ name: String, color: String, by: Author) throws {
+        let c = try need(idOrAlias)
+        try db.transaction {
+            var id = try db.query("SELECT id FROM labels WHERE name = ?", [.text(name)]).first?[0].text
+            if id == nil { id = "label-\(UUID().uuidString.lowercased())"; try db.run("INSERT INTO labels(id, name, color) VALUES (?, ?, ?)", [.text(id!), .text(name), .text(color)]) }
+            let before = db.changes
+            try db.run("INSERT OR IGNORE INTO card_labels(card, label) VALUES (?, ?)", [.int(c.seq), .text(id!)])
+            if db.changes > before { try log(c.cf, "label", by, name) }
+        }
+    }
+
+    private func top(of list: String) throws -> Double { (try db.query("SELECT MIN(pos) FROM cards WHERE list = ?", [.text(list)]).first?[0].real).map { $0 - 1 } ?? 1 }
+    private func stamp() -> Double { (now().timeIntervalSince1970 * 1000).rounded() / 1000 }
+    private func log(_ card: String, _ kind: String, _ by: Author, _ detail: String) throws {
+        try db.run("INSERT INTO changes(at, card, kind, author, detail) VALUES (?, ?, ?, ?, ?)", [.real(stamp()), .text(card), .text(kind), .text(by.raw), .text(detail)])
+    }
+
+    // MARK: What agents may do
+
+    /// Agents create in To Do or Backlog only. To Do needs a card the dispatcher can work from.
+    public func createTask(_ list: ListKind, title: String, desc: String, agent: String) throws -> String {
+        guard list == .toDo || list == .backlog else { throw StoreError.notAllowed("Agents can create tasks in To Do or Backlog only.") }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw StoreError.notAllowed("A task needs a title.") }
+        if list == .toDo {
+            var missing: [String] = []
+            if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
+            if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
+            if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
+            if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
+                if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
+                    for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try resolve(String(m.output.1)) == nil {
+                        missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
+                    }
+                }
+            } else { missing.append("a Depends on: line (or Depends on: none)") }
+            if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
+            if !missing.isEmpty { throw StoreError.notAllowed("A task in To Do needs " + missing.joined(separator: "; ") + ".") }
+        }
+        guard let listID = try db.query("SELECT id, name FROM lists WHERE closed = 0 ORDER BY pos").first(where: { ListKind(listName: $0[1].text ?? "") == list })?[0].text else {
+            throw StoreError.noList(list.rawValue)
+        }
+        let made = try JSONSerialization.jsonObject(with: createCard(list: listID, name: title, desc: desc, by: .agent(agent))) as? [String: Any]
+        return made?["id"] as? String ?? ""
+    }
+
+    /// Only a retry or a wait, and only with the dispatcher's own recommended words.
+    @discardableResult public func answer(_ idOrAlias: String, agent: String, dispatcher: DispatcherData) throws -> String {
+        let c = try need(idOrAlias), comments = try allComments(c)
+        let open = answerable(card: c.cf, dispatcher: dispatcher, comments: comments)
+        if case .no(let why) = open { throw StoreError.notAllowed(why.isEmpty ? "Nobody would read an answer on \(c.cf) now." : why) }
+        guard let ask = latestAsk(comments) else { throw StoreError.notAllowed("\(c.cf) has no question from the dispatcher.") }
+        guard let reply = agentReply(ask: ask, pr: dispatcher.cards[c.cf]?.pr, answer: open) else {
+            throw StoreError.notAllowed("Only Sergio can answer this one: it is not a retry or a wait.")
+        }
+        try comment(c.cf, reply, by: .agent(agent))
+        return reply
+    }
+
+    // MARK: Import and the change report
+
+    /// From a Trello board export plus its comment actions. Only into an empty store.
+    @discardableResult public func importBoard(_ board: Data, actions: Data) throws -> [String: Int] {
+        struct Board: Decodable {
+            struct L: Decodable { var id, name: String; var closed: Bool?; var pos: Double? }
+            struct C: Decodable { var id, shortLink, name: String; var desc: String?; var idList: String; var pos: Double?; var idLabels: [String]?; var closed: Bool? }
+            struct Tag: Decodable { var id: String; var name: String?; var color: String? }
+            var id: String?; var lists: [L]; var cards: [C]; var labels: [Tag]?
+        }
+        struct Act: Decodable { struct D: Decodable { struct Ref: Decodable { var id: String }; var text: String?; var card: Ref? }; var type: String; var date: String; var data: D }
+        let b = try JSONDecoder().decode(Board.self, from: board)
+        let acts = try JSONDecoder().decode([Act].self, from: actions)
+        guard try db.query("SELECT COUNT(*) FROM cards").first?[0].int == 0 else { throw StoreError.notEmpty }
+
+        var counts: [String: Int] = [:]
+        let names = Dictionary(b.lists.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        // Trello ids start with the creation time in seconds.
+        func made(_ id: String) -> Double { Double(UInt64(id.prefix(8), radix: 16) ?? 0) }
+        try db.transaction {
+            if let id = b.id { try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('board', ?)", [.text(id)]) }
+            for (i, l) in b.lists.enumerated() { try db.run("INSERT INTO lists(id, name, pos, closed) VALUES (?, ?, ?, ?)", [.text(l.id), .text(l.name), .real(l.pos ?? Double(i)), .int(l.closed == true ? 1 : 0)]) }
+            for t in b.labels ?? [] where !(t.name ?? "").isEmpty { try db.run("INSERT OR IGNORE INTO labels(id, name, color) VALUES (?, ?, ?)", [.text(t.id), .text(t.name!), t.color.map(Value.text) ?? .null]) }
+            var seqs: [String: Int64] = [:]
+            for c in b.cards.sorted(by: { (made($0.id), $0.id) < (made($1.id), $1.id) }) {
+                guard names[c.idList] != nil else { throw StoreError.noList(c.idList) }
+                try db.run("INSERT INTO cards(trello_id, short, list, name, desc, pos, closed, created, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           [.text(c.id), .text(c.shortLink), .text(c.idList), .text(c.name), .text(c.desc ?? ""), .real(c.pos ?? 0), .int(c.closed == true ? 1 : 0), .real(made(c.id)), .real(made(c.id))])
+                let seq = db.lastID
+                seqs[c.id] = seq
+                for l in c.idLabels ?? [] { try db.run("INSERT OR IGNORE INTO card_labels(card, label) SELECT ?, id FROM labels WHERE id = ?", [.int(seq), .text(l)]) }
+                counts[names[c.idList]!, default: 0] += 1
+                try log("CF-\(seq)", "import", .importBot, "\(c.shortLink) \(c.name)")
+            }
+            for a in acts where a.type == "commentCard" {
+                guard let text = a.data.text, let card = a.data.card?.id, let seq = seqs[card], let at = isoDate(a.date) else { continue }
+                let author: Author = text.firstMatch(of: /^\s*[^|\n]{2,40} \|/) != nil ? .importBot : .importHuman
+                try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(seq), .real(at.timeIntervalSince1970), .text(author.raw), .text(text)])
+                try db.run("UPDATE cards SET active = MAX(active, ?) WHERE seq = ?", [.real(at.timeIntervalSince1970), .int(seq)])
+                try log("CF-\(seq)", "comment", author, text)
+            }
+        }
+        return counts
+    }
+
+    /// Every write after `since`, oldest first.
+    public func changes(since: Date) throws -> [Change] {
+        try db.query("SELECT at, card, kind, author, detail FROM changes WHERE at > ? ORDER BY id", [.real(since == .distantPast ? -Double.greatestFiniteMagnitude : since.timeIntervalSince1970)]).map {
+            Change(at: Date(timeIntervalSince1970: $0[0].real ?? 0), card: $0[1].text ?? "", kind: $0[2].text ?? "", author: $0[3].text ?? "", detail: $0[4].text ?? "")
+        }
+    }
 }
 
-public func rewriteState(_ json: Data, store: Store) throws -> (Data, unknown: [String]) { (json, []) }
+/// The dispatcher's state with card keys moved from Trello ids to CF ids. Everything else stays. Keys with no card are kept and returned.
+public func rewriteState(_ json: Data, store: Store) throws -> (Data, unknown: [String]) {
+    guard var root = try JSONSerialization.jsonObject(with: json) as? [String: Any] else { throw StoreError.notAllowed("state.json is not an object.") }
+    var unknown: [String] = []
+    for section in ["cards", "groom"] {
+        guard let old = root[section] as? [String: Any] else { continue }
+        var new: [String: Any] = [:]
+        for (key, value) in old {
+            if let c = try store.resolve(key), c.trelloID == key || c.cf == key { new[c.cf] = value }
+            else { new[key] = value; if !unknown.contains(key) { unknown.append(key) } }
+        }
+        root[section] = new
+    }
+    return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .prettyPrinted]), unknown.sorted())
+}
+
+private func iso(_ d: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    f.timeZone = TimeZone(identifier: "UTC")
+    return f.string(from: d)
+}
+
+// MARK: SQLite
+
+enum Value {
+    case int(Int64), real(Double), text(String), null
+    var int: Int64? { if case .int(let v) = self { v } else if case .real(let v) = self { Int64(v) } else { nil } }
+    var real: Double? { if case .real(let v) = self { v } else if case .int(let v) = self { Double(v) } else { nil } }
+    var text: String? { if case .text(let v) = self { v } else { nil } }
+}
+
+private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+final class DB {
+    private var handle: OpaquePointer?
+
+    init(path: String) throws {
+        guard sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { throw StoreError.sqlite(message) }
+        sqlite3_busy_timeout(handle, 5_000)
+        try exec("PRAGMA foreign_keys = ON;")
+    }
+    deinit { sqlite3_close_v2(handle) }
+
+    var message: String { handle.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open" }
+    var lastID: Int64 { sqlite3_last_insert_rowid(handle) }
+    var changes: Int32 { sqlite3_total_changes(handle) }
+    var lastChanges: Int32 { sqlite3_changes(handle) }
+
+    func exec(_ sql: String) throws { guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.sqlite(message) } }
+
+    func transaction(_ body: () throws -> Void) throws {
+        try exec("BEGIN IMMEDIATE")
+        do { try body(); try exec("COMMIT") } catch { try? exec("ROLLBACK"); throw error }
+    }
+
+    func run(_ sql: String, _ args: [Value] = []) throws { _ = try query(sql, args) }
+
+    func query(_ sql: String, _ args: [Value] = []) throws -> [[Value]] {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK else { throw StoreError.sqlite(message) }
+        defer { sqlite3_finalize(stmt) }
+        for (i, a) in args.enumerated() {
+            let n = Int32(i + 1)
+            switch a {
+            case .int(let v): sqlite3_bind_int64(stmt, n, v)
+            case .real(let v): sqlite3_bind_double(stmt, n, v)
+            case .text(let v): sqlite3_bind_text(stmt, n, v, -1, transient)
+            case .null: sqlite3_bind_null(stmt, n)
+            }
+        }
+        var rows: [[Value]] = []
+        while true {
+            let step = sqlite3_step(stmt)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW else { throw StoreError.sqlite(message) }
+            rows.append((0..<sqlite3_column_count(stmt)).map { c in
+                switch sqlite3_column_type(stmt, c) {
+                case SQLITE_INTEGER: .int(sqlite3_column_int64(stmt, c))
+                case SQLITE_FLOAT: .real(sqlite3_column_double(stmt, c))
+                case SQLITE_TEXT: .text(String(cString: sqlite3_column_text(stmt, c)))
+                default: .null
+                }
+            })
+        }
+        return rows
+    }
+}

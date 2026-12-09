@@ -2,7 +2,7 @@ import Foundation
 
 /// Reads `2026-12-08T11:30:00Z` and `2026-12-08T11:30:00.123Z`, the only forms Trello, T3 and the dispatcher write.
 /// Hand-written because the event log has tens of thousands of them.
-func isoDate(_ s: String) -> Date? {
+public func isoDate(_ s: String) -> Date? {
     let b = Array(s.utf8)
     guard b.count >= 20, b.last == UInt8(ascii: "Z"), b[4] == UInt8(ascii: "-"), b[7] == UInt8(ascii: "-"), b[10] == UInt8(ascii: "T"), b[13] == UInt8(ascii: ":"), b[16] == UInt8(ascii: ":") else { return nil }
     func number(_ range: Range<Int>) -> Int? {
