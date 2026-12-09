@@ -412,7 +412,7 @@ private func hours(_ t: TimeInterval) -> String { String(format: "%.1f h", t / 3
 // MARK: - Interviewer
 
 /// The first message of the interviewer's thread.
-public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String) -> String {
+public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = []) -> String {
     """
     Sergio wants a new feature in the project \(project). Interview him to settle the deliverable: what he will be able to do when it is done, and how he will check it. A planner writes the cards later from what you settle, so you do not plan the work.
 
@@ -448,7 +448,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
 }
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
-public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, draft: FeatureDraft) -> String {
+public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft) -> String {
     let asked = draft.asked.count, budget = (draft.size ?? .medium).questionBudget
     let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
@@ -481,7 +481,7 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
 // MARK: - Researcher
 
 /// The researcher's only message. It runs once the deliverable is locked, before the planner.
-public func researcherPrompt(deliverable: DeliverableDraft, repos: [String]) -> String {
+public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], files: [FeatureFile] = []) -> String {
     """
     Sergio has locked the deliverable below for the feature "\(deliverable.feature)". Before a planner writes the cards, find out how this kind of feature is built well today, so the plan follows current practice rather than habit.
 
@@ -508,7 +508,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String]) -> 
 // MARK: - Planner
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
-public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard]) -> String {
+public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = []) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let name = project.isEmpty ? history.first?.project ?? "<project>" : project
     let notes = research.map { "- \($0.text) (\($0.source ?? "no source"))" }.joined(separator: "\n")
@@ -585,7 +585,7 @@ public func plannerRevision(findings: [RefuterVerdict.Finding]) -> String {
 }
 
 /// Sends Sergio's request, in his words, to the planner.
-public func plannerRevision(request: String, plan: FeaturePlan? = nil) -> String {
+public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles: [FeatureFile] = []) -> String {
     let current = plan.map {
         "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n"
     } ?? ""
@@ -612,7 +612,7 @@ private func planText(_ plan: FeaturePlan) -> String {
 }
 
 /// The refuter's only message, in a fresh thread, so it judges the plan without the planner's reasoning.
-public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft) -> String {
+public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, files: [FeatureFile] = []) -> String {
     """
     Check the plan below before Sergio sees it. A planner wrote these cards to build the feature "\(deliverable.feature)". Coding agents build each card on its own, in one run on an isolated branch, one pull request per card, and a card starts only once the cards it depends on are merged. Your job is to find what would make the plan fail, not to improve it.
 

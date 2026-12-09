@@ -188,13 +188,31 @@ public struct FeatureEstimate: Codable, Equatable, Sendable {
 /// Which helper thread does what.
 public enum FeatureRole: String, Codable, CaseIterable, Sendable { case interviewer, researcher, planner, refuter }
 
+/// A document he attached while planning: a copy in Cherry Flow's own folder, which the helpers open with their own read-only tools.
+public struct FeatureFile: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    /// The file name as he had it.
+    public var name: String
+    /// Absolute path of the copy.
+    public var path: String
+    public var bytes: Int64
+    public var addedAt: Date
+    /// The helpers that have been given it.
+    public var sentTo: Set<FeatureRole>
+    public init(id: String = UUID().uuidString, name: String, path: String, bytes: Int64, addedAt: Date, sentTo: Set<FeatureRole> = []) {
+        self.id = id; self.name = name; self.path = path; self.bytes = bytes; self.addedAt = addedAt; self.sentTo = sentTo
+    }
+}
+
 /// An interview in progress, saved after every answer (decision 19).
 public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var project: String
     public var description: String
-    /// Links and file paths he pasted or dropped.
+    /// Links he pasted or dropped. Files are in `files`.
     public var attachments: [String]
+    /// Documents he attached, copied into Cherry Flow's folder.
+    public var files: [FeatureFile]
     public var size: FeatureSize?
     public var phase: FeaturePhase
     public var threads: [FeatureRole: String]
@@ -220,12 +238,12 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     /// Ref → `CF-<n>` of the cards made, kept until the deliverable is saved, so a restart still finds the rollout card.
     public var created: [String: String]
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date) {
-        self.id = id; self.project = project; self.description = description; self.attachments = attachments
+        self.id = id; self.project = project; self.description = description; self.attachments = attachments; self.files = []
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
         self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
         self.oneMoreThing = nil; self.saidEnough = false; self.created = [:]
     }
-    /// As synthesized, except that drafts saved before `reopened`, `oneMoreThing`, `saidEnough` or `created` existed load without them.
+    /// As synthesized, except that drafts saved before `reopened`, `oneMoreThing`, `saidEnough`, `created` or `files` existed load without them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id); project = try c.decode(String.self, forKey: .project)
@@ -241,6 +259,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         oneMoreThing = try c.decodeIfPresent(String.self, forKey: .oneMoreThing)
         saidEnough = try c.decodeIfPresent(Bool.self, forKey: .saidEnough) ?? false
         created = try c.decodeIfPresent([String: String].self, forKey: .created) ?? [:]
+        files = try c.decodeIfPresent([FeatureFile].self, forKey: .files) ?? []
     }
 }
 
