@@ -457,9 +457,14 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
         let given = (answer.chosen + [answer.typed].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: "\n")
         parts.append("He answered your question \"\(text)\"\(answer.tookRecommendation ? ", taking your recommendation" : ""):\n\(fenced("His answer", given))")
     }
+    if let more {
+        parts.append("Before locking, he added one more thing. It is not an answer to a question:\n\(fenced("His one more thing", more))\nIf it changes the deliverable, ask about it, or propose the lock again with the lines it changes updated, even lines he answered before. Otherwise propose the lock again as it was. \(next)")
+    }
     if let reopen {
         // He asked to change a line, so it comes before any budget: the lock can be proposed again once it is settled.
         parts.append("He reopened the \(reopen.rawValue) line of the panel, so it is cleared. Ask about the \(reopen.rawValue) line first, then only what it affects, and keep the rest as it is. \(next)")
+    } else if more != nil {
+        // Already said above.
     } else if answer == nil && asked == 0 {
         parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature. \(next)")
     } else if asked >= budget {
@@ -581,10 +586,13 @@ public func plannerRevision(findings: [RefuterVerdict.Finding]) -> String {
 
 /// Sends Sergio's request, in his words, to the planner.
 public func plannerRevision(request: String, plan: FeaturePlan? = nil) -> String {
-    """
+    let current = plan.map {
+        "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n"
+    } ?? ""
+    return """
     Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line.
 
-    \(fenced("His request", request))
+    \(current)\(fenced("His request", request))
 
     \(readOnly) The other rules still hold too.
     \(replyReminder("a `plan`"))
