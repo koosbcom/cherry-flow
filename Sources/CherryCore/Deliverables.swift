@@ -103,12 +103,89 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var job: Job?
     /// A helper was asked to complete it since it became ready.
     public var finishTried = false
+    /// What New feature settled (step 4). Empty for deliverables described by hand.
+    public var scenarios: [AcceptanceScenario] = []
+    /// Nil means production, as before step 4.
+    public var runsIn: RunsIn?
+    public var outOfScope: [String] = []
+    public var estimate: FeatureEstimate?
+    public var plannedAt: Date?
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
 
     public init(id: String = UUID().uuidString, project: String, feature: String, name: String, promise: String = "", steps: String = "", link: String = "", rollout: String? = nil) {
         self.id = id; self.project = project; self.feature = feature; self.name = name; self.promise = promise; self.steps = steps; self.link = link; self.rollout = rollout
+    }
+
+    /// From a locked draft. Lines filled with a default after "That's enough" stay marked suggested.
+    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date) {
+        self.init(project: project, feature: draft.feature, name: draft.name, promise: draft.promise, steps: draft.steps, link: draft.link, rollout: rollout)
+        scenarios = draft.scenarios; runsIn = draft.runsIn; outOfScope = draft.outOfScope; self.estimate = estimate; plannedAt = at
+        suggested = Set(draft.defaulted.compactMap { f in [DeliverableField.steps: "steps", .link: "link"][f] })
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, project, feature, name, promise, steps, link, rollout, suggested, cards, complaint, acceptedAt, job, finishTried, announced, settled
+        case scenarios, runsIn, outOfScope, estimate, plannedAt
+    }
+    /// Files written before step 4 have none of its fields.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id); project = try c.decode(String.self, forKey: .project); feature = try c.decode(String.self, forKey: .feature)
+        name = try c.decode(String.self, forKey: .name); promise = try c.decode(String.self, forKey: .promise)
+        steps = try c.decode(String.self, forKey: .steps); link = try c.decode(String.self, forKey: .link)
+        rollout = try c.decodeIfPresent(String.self, forKey: .rollout); suggested = try c.decode(Set<String>.self, forKey: .suggested)
+        cards = try c.decode([String: SeenCard].self, forKey: .cards); complaint = try c.decodeIfPresent(Complaint.self, forKey: .complaint)
+        acceptedAt = try c.decodeIfPresent(Date.self, forKey: .acceptedAt); job = try c.decodeIfPresent(Job.self, forKey: .job)
+        finishTried = try c.decode(Bool.self, forKey: .finishTried); announced = try c.decode(Bool.self, forKey: .announced)
+        settled = try c.decodeIfPresent(Set<String>.self, forKey: .settled)
+        scenarios = try c.decodeIfPresent([AcceptanceScenario].self, forKey: .scenarios) ?? []
+        runsIn = try c.decodeIfPresent(RunsIn.self, forKey: .runsIn)
+        outOfScope = try c.decodeIfPresent([String].self, forKey: .outOfScope) ?? []
+        estimate = try c.decodeIfPresent(FeatureEstimate.self, forKey: .estimate)
+        plannedAt = try c.decodeIfPresent(Date.self, forKey: .plannedAt)
+    }
+
+    /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:
+    /// a moment is the agents' while one of them works, and his while a card waits for him and no agent works.
+    public func elapsed(now: Date, events: [PhaseEvent]) -> Elapsed? {
+        let links = Set(counted.values.map(\.shortLink))
+        let byCard = Dictionary(grouping: events.enumerated().filter { links.contains($0.element.card) && $0.element.at <= now }, by: \.element.card)
+            .mapValues { $0.sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element) }
+        let begins = byCard.values.compactMap { $0.first { $0.to == .starting || $0.to == .building } }.map(\.at)
+        guard let first = begins.min() else { return nil }
+        let finished = links.allSatisfy { byCard[$0]?.last?.to == .done }
+        let end = finished ? byCard.values.compactMap(\.last?.at).max() ?? now : now
+        // Each card's phases as spans, from its first start on.
+        var spans: [(from: Date, to: Date, phase: Phase)] = []
+        for steps in byCard.values {
+            guard let s = steps.firstIndex(where: { $0.to == .starting || $0.to == .building }) else { continue }
+            for i in s..<steps.count { spans.append((steps[i].at, i + 1 < steps.count ? steps[i + 1].at : end, steps[i].to)) }
+        }
+        let cuts = Set(spans.flatMap { [$0.from, $0.to] } + [first, end]).filter { $0 >= first && $0 <= end }.sorted()
+        var agents = 0.0, you = 0.0
+        for (a, b) in zip(cuts, cuts.dropFirst()) {
+            let here = spans.filter { $0.from <= a && $0.to >= b }.map(\.phase)
+            if here.contains(where: [.starting, .building, .ci, .verifying, .deciding, .waiting].contains) { agents += b.timeIntervalSince(a) }
+            else if here.contains(where: [.asking, .approval].contains) { you += b.timeIntervalSince(a) }
+        }
+        let total = end.timeIntervalSince(first), share = agents + you > 0 ? agents / (agents + you) : 1
+        return Elapsed(total: total, agents: total * share, you: total - total * share)
+    }
+
+    /// "estimated 6–9 h, now 7 h", or only the estimate before anything started.
+    public func estimateLine(now: Date, events: [PhaseEvent]) -> String? {
+        guard let estimate else { return nil }
+        let line = "estimated \(hours(estimate.total.p50))–\(hours(estimate.total.p85)) h"
+        return elapsed(now: now, events: events).map { "\(line), now \(hours($0.total)) h" } ?? line
+    }
+
+    /// For an accepted deliverable with an estimate: the rollout card's repo, the estimated p50 and the time it took.
+    public func calibrationSample(dispatcher: DispatcherData) -> CalibrationSample? {
+        guard let acceptedAt, let estimate, let repo = rollout.flatMap({ dispatcher.cards[$0]?.repo }),
+              let took = elapsed(now: acceptedAt, events: dispatcher.events) else { return nil }
+        return CalibrationSample(repo: repo, estimated: estimate.total.p50, actual: took.total)
     }
 
     private var counted: [String: SeenCard] { cards.filter { $0.value.stage != .dropped } }
@@ -137,14 +214,18 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         func cards(_ n: Int) -> String { n == 1 ? "1 new card" : "\(n) new cards" }
-        if acceptedAt != nil { return grown > 0 ? ["\(cards(grown)) since you accepted it"] : [] }
+        if case .test(let env) = runsIn { found.append("Runs in \(env)") }
+        if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
         if awaitsFix { found.append("Waiting for a fix card with the feature \(feature)") }
         else if grown > 0, status != .ready { found.append("\(cards(grown)) since it was ready") }
         if self.cards.isEmpty { found.append("No card has the feature \(feature) yet") }
-        else if rollout == nil { found.append("Choose the production rollout card, or it can never be ready") }
+        else if rollout == nil { found.append("Choose the \(place) rollout card, or it can never be ready") }
         else if rollout.flatMap({ counted[$0] }) == nil { found.append("The rollout card was dropped or has another feature. Choose another one") }
         return found
     }
+
+    /// Where it runs, in words: production, or the test environment's name.
+    public var place: String { if case .test(let env) = runsIn { env } else { "production" } }
 
     /// Only a web address. A helper may have written it.
     public var url: URL? { webAddress(link) }
@@ -171,6 +252,20 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         cards = next
     }
     fileprivate mutating func settle() { announced = true; settled = Set(counted.keys) }
+}
+
+/// Time a feature has taken so far, in seconds, split like `CycleTime`.
+public struct Elapsed: Equatable, Sendable { public var total, agents, you: TimeInterval }
+/// What the app records in the estimate's calibration when a deliverable is accepted.
+public struct CalibrationSample: Equatable, Sendable {
+    public var repo: String; public var estimated, actual: TimeInterval
+    public init(repo: String, estimated: TimeInterval, actual: TimeInterval) { self.repo = repo; self.estimated = estimated; self.actual = actual }
+}
+
+/// Whole hours, or one decimal below 10 h when it is not whole.
+private func hours(_ seconds: TimeInterval) -> String {
+    let h = seconds / 3600, tenth = (h * 10).rounded() / 10
+    return h >= 10 || tenth == tenth.rounded() ? String(Int(h.rounded())) : String(tenth)
 }
 
 func webAddress(_ text: String) -> URL? {
