@@ -362,7 +362,7 @@ struct FeatureFlowView: View {
     /// The feature's name as a 15 pt eyebrow, its project, and a check that shows for a moment after each save (UI3 C10).
     private func eyebrow(_ d: FeatureDraft?) -> some View {
         HStack(spacing: 10) {
-            Text(d.map { $0.deliverable.feature.isEmpty ? "New feature" : $0.deliverable.feature } ?? "New feature")
+            Text(eyebrowTitle(d))
                 .font(.system(size: 15, weight: .semibold))
                 .contentTransition(.interpolate)
                 .accessibilityAddTraits(.isHeader)
@@ -374,9 +374,15 @@ struct FeatureFlowView: View {
         .animation(Motion.a(Motion.snap, still), value: d?.deliverable.feature)
     }
 
+    private func eyebrowTitle(_ d: FeatureDraft?) -> String {
+        guard let feature = d?.deliverable.feature, !feature.isEmpty else { return "New feature" }
+        return feature
+    }
+
     /// What a helper is doing, what went wrong, or that nobody is working on the draft, with Try again.
     @ViewBuilder private func status(_ d: FeatureDraft) -> some View {
-        if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created { // earlier steps have the checklist or the shell
+        // Earlier steps, and the estimate, have the checklist or the shell with their own spinner: one loop on screen at most.
+        if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created, !model.featureEstimating(d.id) {
             HStack(spacing: 10) {
                 Working()
                 Text(doing).font(.system(size: 13)).foregroundStyle(.secondary)
@@ -398,7 +404,7 @@ struct FeatureFlowView: View {
     private func dropOverlay(_ d: FeatureDraft?) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 28).strokeBorder(Color.live, lineWidth: 2)
-            Text(d.map { $0.locked ? "Drop to give to the planner" : "Drop to give to the interviewer" } ?? "Drop to give to the interviewer")
+            Text((d?.locked ?? false) ? "Drop to give to the planner" : "Drop to give to the interviewer")
                 .font(.system(size: 17, weight: .semibold))
                 .padding(.horizontal, 22).padding(.vertical, 12)
                 .background(Color.panel, in: .capsule) // solid: with the glass already on screen, a seventh shape would be one too many
@@ -413,6 +419,7 @@ struct FeatureFlowView: View {
 /// A check beside the project that fades in for 1.5 s after a save, and only then.
 private struct SavedMark: View {
     let touched: Date
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var shown = false
     @State private var hide: Task<Void, Never>?
     var body: some View {
@@ -422,12 +429,12 @@ private struct SavedMark: View {
             .accessibilityHidden(!shown)
             .help("Draft saved")
             .onChange(of: touched) { _, _ in
-                withAnimation(Motion.snap) { shown = true }
+                withAnimation(Motion.a(Motion.snap, still)) { shown = true }
                 hide?.cancel()
                 hide = Task {
                     try? await Task.sleep(for: .seconds(1.5))
                     guard !Task.isCancelled else { return }
-                    withAnimation(Motion.snap) { shown = false }
+                    withAnimation(Motion.a(Motion.snap, still)) { shown = false }
                 }
             }
     }
@@ -522,7 +529,14 @@ private struct ActionBar: View {
     }
 
     private func primary(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8) }
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 15, weight: .semibold))
+                Text("⌘↩").font(.system(size: 13, weight: .medium)).opacity(0.75).accessibilityHidden(true)
+            }
+            .foregroundStyle(.white) // only white text on cherry
+            .padding(.horizontal, 8)
+        }
             .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!enabled)
@@ -634,8 +648,11 @@ private struct ActionBar: View {
         }
         let ready = blocking.isEmpty && !ui.unsaved && !working && d.phase == .review
         Button { if plan.objections.isEmpty { create(d) } else { confirming = true } } label: {
-            Text(ui.creating ? "Creating…" : "Create feature")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+            HStack(spacing: 8) {
+                Text(ui.creating ? "Creating…" : "Create feature").font(.system(size: 15, weight: .semibold))
+                if !ui.creating { Text("⌘↩").font(.system(size: 13, weight: .medium)).opacity(0.75).accessibilityHidden(true) }
+            }
+                .foregroundStyle(.white)
                 .padding(.horizontal, 18).frame(height: 36)
                 .surfaceCapsule(tint: Color.cherry, id: "action", in: ns)
                 .contentShape(.capsule)
@@ -683,7 +700,7 @@ private struct ActionBar: View {
                 withAnimation(Motion.a(Motion.land, still)) { ui.create?.flown.insert(ref) }
                 Task {
                     try? await Task.sleep(for: .milliseconds(still ? 50 : 300))
-                    if ui.create?.closed == false { withAnimation(Motion.snap) { ui.create?.landed += 1 } }
+                    if ui.create?.closed == false { withAnimation(Motion.a(Motion.snap, still)) { ui.create?.landed += 1 } }
                 }
                 if step > 0 { try? await Task.sleep(for: .seconds(step)) }
             }
@@ -1036,16 +1053,31 @@ private struct QuestionContent: View {
             .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func option(_ o: FeatureQuestion.Option, index i: Int) -> some View {
+    private func option(_ o: FeatureQuestion.Option, index i: Int) -> some View {
         let recommended = i == 0
         let on = question.multiSelect ? picked.contains(o.label) : decided == o.label
-        let label = HStack(alignment: .top, spacing: 12) {
+        let takesReturn = recommended && !typing && decided == nil && !question.multiSelect
+        return Button { pick(o) } label: { optionLabel(o, index: i, on: on) }
+            .buttonStyle(OptionStyle(selected: on, outlined: recommended))
+            .focused($focused, equals: i)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityHint(recommended ? "Recommended. Return takes it." : "")
+            .modifier(Picked(decided: decided != nil, chosen: on, still: still))
+            .keyboardShortcut(takesReturn ? KeyboardShortcut.defaultAction : nil) // ↩ takes the recommendation
+    }
+
+    /// Detail text: secondary, or .primary at 0.85 on a chosen option.
+    private func detailStyle(_ on: Bool) -> AnyShapeStyle { on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(.secondary) }
+
+    private func optionLabel(_ o: FeatureQuestion.Option, index i: Int, on: Bool) -> some View {
+        let recommended = i == 0
+        return HStack(alignment: .top, spacing: 12) {
             keycap("\(i + 1)")
             VStack(alignment: .leading, spacing: 3) {
                 Text(o.label).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
-                if !o.detail.isEmpty { Text(o.detail).font(.system(size: 13)).foregroundStyle(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(.secondary)).multilineTextAlignment(.leading) }
+                if !o.detail.isEmpty { Text(o.detail).font(.system(size: 13)).foregroundStyle(detailStyle(on)).multilineTextAlignment(.leading) }
                 if recommended, let reason = question.checked, !reason.isEmpty { // why it is recommended: what the interviewer found
-                    Text(reason).font(.system(size: 13)).foregroundStyle(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(.secondary)).lineLimit(1).truncationMode(.tail).help(reason)
+                    Text(reason).font(.system(size: 13)).foregroundStyle(detailStyle(on)).lineLimit(1).truncationMode(.tail).help(reason)
                 }
             }
             Spacer(minLength: 8)
@@ -1065,14 +1097,6 @@ private struct QuestionContent: View {
             // Where the answer starts its flight; the chip itself is drawn by InterviewStage.
             if let f = flying, decided != own, f.text == o.label { Color.clear.frame(width: 120, height: 26).padding(.leading, 18).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
         }
-
-        Button { pick(o) } label: { label }
-            .buttonStyle(OptionStyle(selected: on, outlined: recommended))
-            .focused($focused, equals: i)
-            .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityHint(recommended ? "Recommended. Return takes it." : "")
-            .modifier(Picked(decided: decided != nil, chosen: question.multiSelect ? picked.contains(o.label) : decided == o.label, still: still))
-            .keyboardShortcut(recommended && !typing && decided == nil && !question.multiSelect ? KeyboardShortcut.defaultAction : nil) // ↩ takes the recommendation
     }
 
     private func pick(_ o: FeatureQuestion.Option) {

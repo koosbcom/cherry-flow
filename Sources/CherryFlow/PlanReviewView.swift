@@ -74,9 +74,7 @@ struct PlanReviewView: View {
 
     private func review(_ plan: FeaturePlan) -> some View {
         let problems = model.planProblems(draft)
-        let groups = waves(plan)
-        // When the last card has landed, the estimate starts counting (UI3 D7).
-        let landing = still ? 0 : Double(min(max(groups.count - 1, 0), 5)) * 0.08 + Double(min(max((groups.map(\.count).max() ?? 1) - 1, 0), 5)) * 0.04 + 0.42
+        let landing = still ? 0 : lastLanding(waves(plan))
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 EstimateHeader(estimate: draft.estimate, after: landing)
@@ -85,8 +83,9 @@ struct PlanReviewView: View {
                         Text("The check still objects").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
                         ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
                             Button { ui.editing = f.card } label: {
-                                Text("• " + (f.card.map { "\($0): " } ?? "") + f.problem).font(.system(size: 13)).foregroundStyle(Color.amber)
+                                Text(objectionLine(f)).font(.system(size: 13)).foregroundStyle(Color.amber)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                    .frame(minHeight: 24)
                             }
                             .buttonStyle(PlainButton()).disabled(f.card == nil)
                         }
@@ -98,7 +97,7 @@ struct PlanReviewView: View {
                         ForEach(plan.checkChanges, id: \.self) { Text("• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, flown: ui.create?.flown ?? [])
+                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, flown: ui.create?.flown ?? [], armed: ui.creating, settleAfter: landing)
                 if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
             }
             .padding(.horizontal, 6).padding(.vertical, 8)
@@ -110,6 +109,20 @@ struct PlanReviewView: View {
     }
 }
 
+/// When the last card of the first appearance has landed: the stagger of its wave and place, plus one Motion.move (UI3 D6, D7).
+private func lastLanding(_ groups: [[String]]) -> Double {
+    let lastWave = Double(min(max(groups.count - 1, 0), 5))
+    let widest = groups.map(\.count).max() ?? 1
+    let lastPlace = Double(min(max(widest - 1, 0), 5))
+    return lastWave * 0.08 + lastPlace * 0.04 + 0.42
+}
+
+/// "• D3: the problem", for the list of objections.
+private func objectionLine(_ f: RefuterVerdict.Finding) -> String {
+    guard let card = f.card else { return "• " + f.problem }
+    return "• \(card): \(f.problem)"
+}
+
 /// The estimate on top of the review. It counts up from zero once the cards are on the board, and from the old to the new
 /// numbers after a revision.
 private struct EstimateHeader: View {
@@ -119,16 +132,26 @@ private struct EstimateHeader: View {
     @State private var p50: Double = 0
     @State private var p85: Double = 0
 
+    private func source(_ e: FeatureEstimate) -> String {
+        let past = e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards"
+        return " · " + past + (e.lowConfidence ? " · low confidence" : "")
+    }
+
+    private func detail(_ e: FeatureEstimate) -> String {
+        let path = e.criticalPath.isEmpty ? "" : " · critical path " + e.criticalPath.joined(separator: " → ")
+        return "\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you" + path + ". A forecast from past cards, not a promise."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let e = estimate {
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     CountingHours(p50: p50, p85: p85)
-                    Text(" · " + (e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards") + (e.lowConfidence ? " · low confidence" : ""))
+                    Text(source(e))
                 }
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(e.lowConfidence ? Color.amber : Color.primary)
-                Text("\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you" + (e.criticalPath.isEmpty ? "" : " · critical path \(e.criticalPath.joined(separator: " → "))") + ". A forecast from past cards, not a promise.")
+                Text(detail(e))
                     .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("No estimate: there are no past cards to draw from yet.").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -326,12 +349,17 @@ private struct WaveBoard: View {
     let estimate: FeatureEstimate?
     let problems: [PlanProblem]
     let flown: Set<String>
+    /// Create was pressed: the cards start tracking where they are, so they can fly from there.
+    let armed: Bool
+    /// When the first appearance has landed; no dependency lines (and no anchor preferences) before that.
+    let settleAfter: Double
     @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var appeared = false
+    @State private var settled = false
     @State private var hovered: String?
 
-    private var focus: String? { flown.isEmpty ? hovered ?? ui.editing : nil }
+    private var focus: String? { flown.isEmpty && settled ? hovered ?? ui.editing : nil }
 
     var body: some View {
         let groups = waves(plan)
@@ -352,7 +380,7 @@ private struct WaveBoard: View {
                                     .opacity(appeared ? 1 : 0)
                                     .offset(y: appeared || still ? 0 : 12)
                                     .animation(Motion.a(Motion.move, still).delay(still ? 0 : Double(min(w, 5)) * 0.08 + Double(min(i, 5)) * 0.04), value: appeared)
-                                    .modifier(FlyToPill(flown: flown.contains(ref), pill: ui.pillFrame, still: still))
+                                    .modifier(FlyToPill(flown: flown.contains(ref), armed: armed, pill: ui.pillFrame, still: still))
                                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                             }
                         }
@@ -372,6 +400,10 @@ private struct WaveBoard: View {
             .animation(Motion.a(Motion.snap, still), value: focus)
         }
         .onAppear { DispatchQueue.main.async { appeared = true } }
+        .task {
+            try? await Task.sleep(for: .seconds(settleAfter))
+            settled = true
+        }
     }
 
     private func waveTitle(_ w: Int, count: Int) -> String {
@@ -406,14 +438,19 @@ private struct WaveBoard: View {
 /// After Create a card shrinks and flies into the "in To Do" pill. With Reduce Motion it only fades.
 private struct FlyToPill: ViewModifier {
     let flown: Bool
+    /// Only once Create was pressed does a card follow where it is: no geometry work while the board scrolls or animates in.
+    let armed: Bool
     let pill: CGRect
     let still: Bool
     @State private var frame: CGRect = .zero
 
     func body(content: Content) -> some View {
-        let fly = flown && !still && pill != .zero
+        let fly = flown && !still && pill != .zero && frame != .zero // never seen where it is: it only fades
+        let tracking = armed
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { if !flown { frame = $0 } }
+            .onGeometryChange(for: CGRect.self) { tracking ? $0.frame(in: .named("flow")) : .zero } action: { new in
+                if !flown, new != .zero { frame = new }
+            }
             .scaleEffect(fly ? 0.25 : 1)
             .offset(fly ? CGSize(width: pill.midX - frame.midX, height: pill.midY - frame.midY) : .zero)
             .opacity(flown ? 0 : 1)
