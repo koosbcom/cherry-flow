@@ -51,12 +51,13 @@ private struct Hero: View {
                     Text(model.decisions.isEmpty ? "Open the board" : "Start deciding").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
                 .buttonBorderShape(.capsule).controlSize(.large)
-                if model.canPlanFeatures {
-                    decide.buttonStyle(.glass) // one prominent button per screen: planning a feature is it
-                    PlanFeatureCall().padding(.top, 14)
+                // One red button per screen (UI3 C8): deciding while decisions wait, planning a feature only when nothing needs him.
+                if model.decisions.isEmpty && model.canPlanFeatures {
+                    decide.buttonStyle(.glass)
                 } else {
                     decide.buttonStyle(.glassProminent).tint(Color.cherry)
                 }
+                if model.canPlanFeatures { PlanFeatureCall(prominent: model.decisions.isEmpty).padding(.top, 14) }
             }
             .frame(maxWidth: 520, alignment: .leading)
             Spacer(minLength: 0)
@@ -68,16 +69,18 @@ private struct Hero: View {
 
 /// The large in-content way into New feature (UI2 §1), with the latest draft beside it.
 private struct PlanFeatureCall: View {
+    let prominent: Bool
     @Environment(AppModel.self) private var model
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Button { model.openFeatureFlow() } label: {
+                let plan = Button { model.openFeatureFlow(fromHero: true) } label: {
                     Label("Plan a new feature…", systemImage: "sparkles").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
+                .buttonBorderShape(.capsule).controlSize(.large)
+                if prominent { plan.buttonStyle(.glassProminent).tint(Color.cherry) } else { plan.buttonStyle(.glass) }
                 if let d = latestDraft(model.featureDrafts) {
-                    Button { model.openFeatureFlow(d.id) } label: {
+                    Button { model.openFeatureFlow(d.id, fromHero: true) } label: {
                         Text("Continue \(d.deliverable.feature.isEmpty ? String(d.description.prefix(30)) : d.deliverable.feature)…").font(.system(size: 16, weight: .medium)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 6)
                     }
                     .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
@@ -124,7 +127,7 @@ private struct Circles: View {
             .frame(width: size, height: size)
             .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PlainButton(radius: size / 2))
         .glassEffect(.regular.tint(Color.cherry.opacity(0.28)).interactive(), in: .circle)
         .animation(still ? nil : .cherrySpring, value: n)
         .accessibilityLabel("\(n) \(label)")
@@ -232,7 +235,7 @@ private struct StuckPane: View {
                 }
                 .buttonStyle(SoftButton())
             }
-            if tasks.count > 4 { Button("See all on the board") { model.screen = .board }.buttonStyle(.plain).underline().foregroundStyle(Color.soft).padding(.horizontal, 10) }
+            if tasks.count > 4 { Button("See all on the board") { model.screen = .board }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).padding(.horizontal, 10) }
         }
         .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)

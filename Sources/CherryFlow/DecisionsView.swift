@@ -150,7 +150,7 @@ private struct DecisionCard: View {
                 HStack(spacing: 10) {
                     Text(c.project).font(.system(size: 13, weight: .semibold))
                     if let topic = c.topic { TopicTag(project: c.project, topic: topic) }
-                    Button(c.title) { model.openTask = c.id }.buttonStyle(.plain).underline().foregroundStyle(Color.soft).lineLimit(1)
+                    Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
                 }
             }
             Text(decision.question).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
