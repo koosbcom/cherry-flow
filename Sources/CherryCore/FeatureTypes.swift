@@ -202,10 +202,26 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var createdAt: Date
     public var touchedAt: Date
     public var archivedAt: Date?
+    /// Lines he reopened that the interviewer must ask again.
+    public var reopened: Set<DeliverableField>
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date) {
         self.id = id; self.project = project; self.description = description; self.attachments = attachments
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
-        self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil
+        self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
+    }
+    /// As synthesized, except that drafts saved before `reopened` existed load with none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id); project = try c.decode(String.self, forKey: .project)
+        description = try c.decode(String.self, forKey: .description); attachments = try c.decode([String].self, forKey: .attachments)
+        size = try c.decodeIfPresent(FeatureSize.self, forKey: .size); phase = try c.decode(FeaturePhase.self, forKey: .phase)
+        threads = try c.decode([FeatureRole: String].self, forKey: .threads); deliverable = try c.decode(DeliverableDraft.self, forKey: .deliverable)
+        asked = try c.decode([FeatureQuestion].self, forKey: .asked); answers = try c.decode([FeatureAnswer].self, forKey: .answers)
+        open = try c.decodeIfPresent(FeatureQuestion.self, forKey: .open); locked = try c.decode(Bool.self, forKey: .locked)
+        plan = try c.decodeIfPresent(FeaturePlan.self, forKey: .plan); estimate = try c.decodeIfPresent(FeatureEstimate.self, forKey: .estimate)
+        revision = try c.decode(Int.self, forKey: .revision); createdAt = try c.decode(Date.self, forKey: .createdAt)
+        touchedAt = try c.decode(Date.self, forKey: .touchedAt); archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
+        reopened = try c.decodeIfPresent(Set<DeliverableField>.self, forKey: .reopened) ?? []
     }
 }
 
