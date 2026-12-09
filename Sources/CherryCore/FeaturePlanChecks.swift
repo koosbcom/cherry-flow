@@ -1,12 +1,204 @@
 import Foundation
 
+// New feature, part B: the checks a plan must pass before its cards can be created, run live in the review.
+// The To Do rules match `Store.createTask`; the rest keep the plan's shape (decisions 1, 2, 8, 24).
+
+/// Something that stops a plan from being created. `card` is the ref it is about, nil for the whole plan.
 public struct PlanProblem: Equatable, Sendable {
     public var card: String?
     public var message: String
     public init(card: String?, message: String) { self.card = card; self.message = message }
 }
 
-public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, project: String, repos: Set<String>, existing: Set<String>) -> [PlanProblem] { [PlanProblem(card: nil, message: "not yet")] }
-public func waves(_ plan: FeaturePlan) -> [[String]] { [] }
-public func orderForCreation(_ plan: FeaturePlan) -> [String] { [] }
-public func resolve(desc: String, ids: [String: String]) -> String { desc }
+/// Every problem with the plan. Empty means it can be created.
+public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, project: String, repos: Set<String>, existing: Set<String>) -> [PlanProblem] {
+    var problems: [PlanProblem] = []
+    let refs = Set(plan.cards.map(\.ref))
+    var seen: Set<String> = []
+    for c in plan.cards {
+        if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: "\(c.ref) is not a ref like D1, D2…")) }
+        if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: "More than one card is \(c.ref).")) }
+    }
+    for c in plan.cards {
+        problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0) }
+        problems += dependencyProblems(c, refs: refs, existing: existing).map { PlanProblem(card: c.ref, message: $0) }
+        problems += needsSergio(c.desc).map { PlanProblem(card: c.ref, message: "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “\($0)”") }
+    }
+    problems += cycles(plan).map { PlanProblem(card: $0.first, message: "Dependency cycle: " + $0.joined(separator: " → ")) }
+    problems += shapeProblems(plan, scenarios: deliverable.scenarios.map(\.id))
+    return problems
+}
+
+/// Refs grouped by dependency depth: a card's wave is one after the deepest planned card it waits for.
+/// Cards caught in a cycle come last, together, so the review can still show them.
+public func waves(_ plan: FeaturePlan) -> [[String]] {
+    let graph = plannedGraph(plan)
+    var placed: Set<String> = [], left = Set(graph.keys), result: [[String]] = []
+    while !left.isEmpty {
+        let wave = left.filter { graph[$0]!.isSubset(of: placed) }
+        if wave.isEmpty { result.append(left.sorted(by: refOrder)); break }
+        result.append(wave.sorted(by: refOrder))
+        placed.formUnion(wave); left.subtract(wave)
+    }
+    return result
+}
+
+/// The order to create cards in, so every card's dependencies exist before it.
+public func orderForCreation(_ plan: FeaturePlan) -> [String] { waves(plan).flatMap { $0 } }
+
+/// Replaces every `{{Dn}}` by its id. A placeholder with no id is left as it is (and `checkPlan` reports it).
+public func resolve(desc: String, ids: [String: String]) -> String {
+    desc.replacing(placeholder) { ids[String($0.1)] ?? String($0.0) }
+}
+
+// MARK: Per card
+
+/// `{{D1}}` in a card's text: the id of planned card D1 until it exists.
+private var placeholder: Regex<(Substring, Substring)> { /\{\{(D\d+)\}\}/ }
+
+/// The rules `Store.createTask` applies to To Do, plus the `Topic:` line and the card's repo.
+func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<String>) -> [String] {
+    var out: [String] = []
+    let title = c.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let m = title.wholeMatch(of: /\[([^\]\n]+)\]\s+\S.*/), m.1.trimmingCharacters(in: .whitespaces) == project {} else {
+        out.append("The title must start with [\(project)] and then say what the card does.")
+    }
+    if let named = c.desc.firstMatch(of: /(?m)^Repo:\s*(\S+)/)?.1 {
+        if named != c.repo { out.append("The Repo: line names \(named), but the card's repo is \(c.repo).") }
+    } else { out.append("It needs a Repo: line naming \(c.repo).") }
+    if !repos.contains(c.repo) { out.append("\(c.repo) is not one of \(project)'s repos.") }
+    if c.desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { out.append("It needs an ## Acceptance criteria section.") }
+    if c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/) == nil { out.append("It needs a Depends on: line (or Depends on: none).") }
+    if let topic = c.desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/)?.1 {
+        if topic.lowercased() != feature.lowercased() { out.append("The Topic: line says \(topic), but the feature is \(feature).") }
+    } else { out.append("It needs a Topic: \(feature) line.") }
+    let size = c.desc.replacing(placeholder) { _ in "CF-99999" }.utf16.count
+    if size > 8_000 { out.append("The description is \(size) characters once ids are filled in; at most 8,000.") }
+    return out
+}
+
+/// `dependsOn` names real cards, the `Depends on:` line names exactly the same ones, and every placeholder names a planned card.
+func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>) -> [String] {
+    var out: [String] = []
+    for d in c.dependsOn where !refs.contains(d) && !existing.contains(d) {
+        out.append("It depends on \(d), which is neither a card of this plan nor an existing card.")
+    }
+    for p in Set(c.desc.matches(of: placeholder).map { String($0.1) }).subtracting(refs).sorted(by: refOrder) {
+        out.append("{{\(p)}} names no card of this plan.")
+    }
+    guard let line = c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1 else { return out }
+    var named: Set<String> = []
+    if line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil {
+        for m in line.matches(of: /\b([A-Z]\d+[a-z]?)\s+(?:\{\{(D\d+)\}\}|(CF-\d+|[A-Za-z0-9]{8})\b)/) {
+            if let ref = m.2 {
+                named.insert(String(ref))
+                if m.1 != ref { out.append("The Depends on: line writes {{\(ref)}} under \(m.1); write it \(ref) {{\(ref)}}.") }
+            } else if let id = m.3 { named.insert(String(id)) }
+        }
+    }
+    let wanted = Set(c.dependsOn)
+    for d in wanted.subtracting(named).sorted(by: refOrder) {
+        out.append("The Depends on: line does not name \(d); write it " + (refs.contains(d) ? "\(d) {{\(d)}}." : "D<n> \(d)."))
+    }
+    for d in named.subtracting(wanted).sorted(by: refOrder) {
+        out.append("The Depends on: line names \(d), but the card does not depend on it.")
+    }
+    return out
+}
+
+/// Lines under `## Acceptance criteria` that only Sergio or a named reviewer could tick off.
+func needsSergio(_ desc: String) -> [String] {
+    var inSection = false, out: [String] = []
+    for raw in desc.split(separator: "\n", omittingEmptySubsequences: false) {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if line.wholeMatch(of: /## Acceptance criteria\s*/) != nil { inSection = true; continue }
+        if line.prefixMatch(of: /#{1,2}\s/) != nil { inSection = false; continue }
+        guard inSection, !line.isEmpty else { continue }
+        let human = line.firstMatch(of: /sign(?:s|ed)?[- ]?off|approv|sergio|manual(?:ly)?\s+(?:verif|check|test|confirm)/.ignoresCase()) != nil
+            || line.firstMatch(of: /\b[Rr]eview(?:ed|er|s)?\s+(?:by\s+)?[A-Z][a-z]+/) != nil
+        if human { out.append(line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")) }
+    }
+    return out
+}
+
+// MARK: The whole plan
+
+/// Scenario coverage, one end-to-end card that waits for every card but the rollout, one rollout card that waits for everything.
+func shapeProblems(_ plan: FeaturePlan, scenarios: [String]) -> [PlanProblem] {
+    var out: [PlanProblem] = []
+    let known = Set(scenarios)
+    for c in plan.cards {
+        for s in c.scenarios where !known.contains(s) { out.append(PlanProblem(card: c.ref, message: "Scenario \(s) is not one of the deliverable's.")) }
+    }
+    // Built by some card, and tested by the end-to-end card: the end-to-end card alone does not count as building it.
+    let served = Set(plan.cards.filter { !$0.isEndToEnd }.flatMap(\.scenarios))
+    for s in scenarios where !served.contains(s) { out.append(PlanProblem(card: nil, message: "No card but the end-to-end one serves scenario \(s).")) }
+
+    let e2e = plan.cards.filter(\.isEndToEnd), rollouts = plan.cards.filter(\.isRollout)
+    if e2e.count != 1 {
+        out.append(PlanProblem(card: nil, message: "The plan needs exactly one end-to-end card; it has \(e2e.count)" + (e2e.isEmpty ? "." : ": " + e2e.map(\.ref).joined(separator: ", ") + ".")))
+    }
+    if rollouts.count != 1 {
+        out.append(PlanProblem(card: nil, message: "The plan needs exactly one rollout card; it has \(rollouts.count)" + (rollouts.isEmpty ? "." : ": " + rollouts.map(\.ref).joined(separator: ", ") + ".")))
+    }
+    let graph = plannedGraph(plan)
+    if let r = rollouts.first, rollouts.count == 1 {
+        let missing = Set(graph.keys).subtracting(reach(r.ref, graph)).subtracting([r.ref]).sorted(by: refOrder)
+        if !missing.isEmpty { out.append(PlanProblem(card: r.ref, message: "The rollout card must come after every other card; it does not wait for " + missing.joined(separator: ", ") + ".")) }
+        for c in plan.cards where c.ref != r.ref && c.dependsOn.contains(r.ref) {
+            out.append(PlanProblem(card: c.ref, message: "\(c.ref) depends on the rollout card \(r.ref), which must be last."))
+        }
+    }
+    if let e = e2e.first, e2e.count == 1 {
+        if e.isRollout { out.append(PlanProblem(card: e.ref, message: "The end-to-end card and the rollout card must be two cards.")) }
+        let missing = scenarios.filter { !e.scenarios.contains($0) }
+        if !missing.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card does not cover " + missing.joined(separator: ", ") + ".")) }
+        let direct = Set(e.dependsOn)
+        let notWaited = plan.cards.filter { !$0.isRollout && $0.ref != e.ref && !direct.contains($0.ref) }.map(\.ref)
+        if !notWaited.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card must depend on every other card but the rollout; it does not depend on " + notWaited.joined(separator: ", ") + ".")) }
+    }
+    return out
+}
+
+/// Each planned ref and the planned refs it waits for. Ids of existing cards are left out; the first card wins a repeated ref.
+func plannedGraph(_ plan: FeaturePlan) -> [String: Set<String>] {
+    let refs = Set(plan.cards.map(\.ref))
+    var graph: [String: Set<String>] = [:]
+    for c in plan.cards where graph[c.ref] == nil { graph[c.ref] = Set(c.dependsOn).intersection(refs) }
+    return graph
+}
+
+/// Every planned card `ref` waits for, directly or not.
+func reach(_ ref: String, _ graph: [String: Set<String>]) -> Set<String> {
+    var seen: Set<String> = [], todo = Array(graph[ref] ?? [])
+    while let r = todo.popLast() {
+        if seen.insert(r).inserted { todo += graph[r, default: []].subtracting(seen) }
+    }
+    return seen
+}
+
+/// Each dependency cycle once, as refs from its lowest ref back to it: ["D1", "D2", "D1"].
+func cycles(_ plan: FeaturePlan) -> [[String]] {
+    let graph = plannedGraph(plan)
+    var state: [String: Int] = [:], stack: [String] = [], found: [[String]] = [], keys: Set<String> = []
+    func visit(_ r: String) {
+        state[r] = 1; stack.append(r)
+        for d in graph[r, default: []].sorted(by: refOrder) {
+            if state[d] == 1, let i = stack.firstIndex(of: d) {
+                var loop = Array(stack[i...])
+                let low = loop.indices.min { refOrder(loop[$0], loop[$1]) }!
+                loop = Array(loop[low...] + loop[..<low])
+                if keys.insert(loop.joined(separator: " ")).inserted { found.append(loop + [loop[0]]) }
+            } else if state[d] == nil { visit(d) }
+        }
+        stack.removeLast(); state[r] = 2
+    }
+    for r in graph.keys.sorted(by: refOrder) where state[r] == nil { visit(r) }
+    return found
+}
+
+/// D2 before D10; anything not shaped like D<n> after, by text.
+func refOrder(_ a: String, _ b: String) -> Bool {
+    func n(_ s: String) -> Int { s.wholeMatch(of: /D(\d+)/).flatMap { Int($0.1) } ?? .max }
+    return (n(a), a) < (n(b), b)
+}
