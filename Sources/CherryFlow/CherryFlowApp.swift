@@ -77,12 +77,14 @@ private struct GoCommands: Commands {
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
-            Divider()
-            Button("New feature…") {
+        }
+        // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
+        CommandGroup(replacing: .newItem) {
+            Button("New Feature…") {
                 model.showWindow()
                 model.openFeatureFlow()
             }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
         }
     }

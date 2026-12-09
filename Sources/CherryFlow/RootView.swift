@@ -28,6 +28,20 @@ struct RootView: View {
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .overlay { if model.featureOpen { FeatureFlowView().transition(still ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.98))) } }
         .animation(still ? nil : .cherrySpring, value: model.featureOpen)
+        .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
+        .toolbar(model.featureOpen ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
+    }
+
+    /// New Feature… on the trailing edge of every screen, with the drafts beside it when there are some (UI2 §1).
+    /// Its values are read in `body`, so the toolbar follows them. No background of our own: the toolbar is glass already.
+    @ToolbarContentBuilder private func featureToolbar(can: Bool, drafts: Int) -> some ToolbarContent {
+        if can {
+            if drafts > 0 {
+                ToolbarItem(placement: .primaryAction) { FeatureDraftsMenu() }
+                ToolbarSpacer(.fixed, placement: .primaryAction)
+            }
+            ToolbarItem(placement: .primaryAction) { NewFeatureButton() }
+        }
     }
 
     @ViewBuilder private var content: some View {

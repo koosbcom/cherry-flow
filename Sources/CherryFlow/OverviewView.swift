@@ -8,7 +8,6 @@ struct OverviewView: View {
         GeometryReader { space in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    HStack { Spacer(); NewFeatureButtons().controlSize(.large) }
                     ForEach(model.readyDeliverables) { ReadyToTry(deliverable: $0) }
                     Hero().frame(maxHeight: .infinity)
                     HStack(alignment: .top, spacing: 14) {
@@ -48,16 +47,45 @@ private struct Hero: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text(headline).font(.system(size: 46, weight: .semibold)).tracking(-1).lineSpacing(-2).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text(subline).font(.system(size: 16)).foregroundStyle(Color.soft)
-                Button { model.screen = model.decisions.isEmpty ? .board : .decisions } label: {
+                let decide = Button { model.screen = model.decisions.isEmpty ? .board : .decisions } label: {
                     Text(model.decisions.isEmpty ? "Open the board" : "Start deciding").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
+                .buttonBorderShape(.capsule).controlSize(.large)
+                if model.canPlanFeatures {
+                    decide.buttonStyle(.glass) // one prominent button per screen: planning a feature is it
+                    PlanFeatureCall().padding(.top, 14)
+                } else {
+                    decide.buttonStyle(.glassProminent).tint(Color.cherry)
+                }
             }
             .frame(maxWidth: 520, alignment: .leading)
             Spacer(minLength: 0)
             Circles().padding(.trailing, 16)
         }
         .frame(minHeight: 270)
+    }
+}
+
+/// The large in-content way into New feature (UI2 §1), with the latest draft beside it.
+private struct PlanFeatureCall: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { model.openFeatureFlow() } label: {
+                    Label("Plan a new feature…", systemImage: "sparkles").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
+                if let d = latestDraft(model.featureDrafts) {
+                    Button { model.openFeatureFlow(d.id) } label: {
+                        Text("Continue \(d.deliverable.feature.isEmpty ? String(d.description.prefix(30)) : d.deliverable.feature)…").font(.system(size: 16, weight: .medium)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
+                    .help(featureTitle(d))
+                }
+            }
+            Text("Describe it, answer a few questions, get every card and an estimate").font(.system(size: 13)).foregroundStyle(.secondary)
+        }
     }
 }
 

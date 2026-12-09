@@ -1,28 +1,32 @@
 import CherryCore
 import SwiftUI
 
-/// "New feature" beside New task, with the drafts in progress. On Board and Deliverables; ⌘⇧N from the Go menu.
-struct NewFeatureButtons: View {
+/// The window toolbar's one prominent action, on every screen (UI2 §1). ⌘N does the same from the File menu.
+struct NewFeatureButton: View {
     @Environment(AppModel.self) private var model
-
     var body: some View {
-        if model.canPlanFeatures {
-            let drafts = model.featureDrafts.active
-            HStack(spacing: 6) {
-                Button("New feature") { model.openFeatureFlow() } // ⌘⇧N lives in the Go menu, so it works from every screen
-                    .buttonStyle(.glass)
-                if !drafts.isEmpty {
-                    Menu(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
-                        ForEach(drafts) { d in Button(featureTitle(d)) { model.openFeatureFlow(d.id) } }
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.glass)
-                    .fixedSize()
-                }
-            }
-        }
+        Button("New Feature…", systemImage: "sparkles") { model.openFeatureFlow() }
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(.glassProminent)
+            .tint(Color.cherry)
+            .help("Describe a feature, answer a few questions, get every card and an estimate (⌘N)")
     }
 }
+
+/// Beside it, the drafts in progress. Shown only when there are some.
+struct FeatureDraftsMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let drafts = model.featureDrafts.active
+        Menu(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
+            ForEach(drafts) { d in Button(featureTitle(d)) { model.openFeatureFlow(d.id) } }
+        }
+        .fixedSize()
+    }
+}
+
+/// The draft touched last, for "Continue …".
+func latestDraft(_ drafts: FeatureDrafts) -> FeatureDraft? { drafts.active.max { $0.touchedAt < $1.touchedAt } }
 
 /// How a draft is named in menus: its feature once the interviewer proposed one, else the start of the description.
 func featureTitle(_ d: FeatureDraft) -> String {

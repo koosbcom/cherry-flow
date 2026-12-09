@@ -15,7 +15,6 @@ struct BoardView: View {
             HStack(spacing: 20) {
                 Text("Board").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
-                NewFeatureButtons()
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
