@@ -1099,6 +1099,11 @@ final class AppModel {
     /// Why a file was not attached, by draft id (the start screen's id too). Cleared by the next attach.
     private(set) var featureFileProblems: [String: String] = [:]
 
+    /// The start screen's project, text and files. Closing the flow keeps them, copies included; starting the interview clears them.
+    var featureStartForm = FeatureStartForm()
+    /// The flow was opened from Overview's big button, so it grows from there rather than from the toolbar.
+    var featureFromHero = false
+
     /// New features are created through CherryAgent, so only on Cherry Flow.
     var canPlanFeatures: Bool { onCherry }
     func featureDraft(_ id: String?) -> FeatureDraft? { id.flatMap { featureDrafts.draft($0) } }
@@ -1113,8 +1118,9 @@ final class AppModel {
         return own.isEmpty ? all : own
     }
 
-    func openFeatureFlow(_ id: String? = nil) {
+    func openFeatureFlow(_ id: String? = nil, fromHero: Bool = false) {
         guard canPlanFeatures else { return }
+        featureFromHero = fromHero
         if let id, featureDrafts.draft(id)?.archivedAt != nil { editFeatureDrafts { _ = $0.restore(id: id, now: Date()) } }
         featureShown = id
         if let id { notifier?.remove(["plan-\(id)"]) }
@@ -1217,6 +1223,33 @@ final class AppModel {
     }
 
     // The interview
+
+    /// Files and links dropped or picked on the start screen: files are copied into the form's own folder as they come, so a file
+    /// that moves later is still there; links go into the text, where the interviewer reads them.
+    func addToStartForm(_ urls: [URL]) {
+        for url in urls {
+            if url.isFileURL {
+                if let f = prepareFeatureFile(url, draft: featureStartForm.id, have: featureStartForm.files) { featureStartForm.files.append(f) }
+            } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                featureStartForm.text = addingLink(url.absoluteString, to: featureStartForm.text)
+            }
+        }
+    }
+
+    /// The ✕ on a file chip of the start screen: the copy is deleted.
+    func removeStartFile(_ id: String) {
+        guard let f = featureStartForm.files.first(where: { $0.id == id }) else { return }
+        featureStartForm.files.removeAll { $0.id == id }
+        discardCopy(f)
+    }
+
+    /// Start the interview with what the form holds. The form is cleared, keeping the project for next time.
+    func startFeatureFromForm() {
+        let form = featureStartForm
+        guard form.ready else { return }
+        startFeature(id: form.id, project: form.project, description: form.text, attachments: form.links, files: form.files)
+        featureStartForm = FeatureStartForm(project: form.project)
+    }
 
     /// Picks the project and describes the feature. The interviewer answers with a name and a size, then the first question.
     /// `id` is the one the start screen made, so the files it copied are already in this draft's folder.
