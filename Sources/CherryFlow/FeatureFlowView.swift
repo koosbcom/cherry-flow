@@ -111,15 +111,23 @@ struct FeatureFlowView: View {
 
     private func header(_ d: FeatureDraft?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 14) {
+            HStack(alignment: .center, spacing: 14) {
+                // Always the first thing on the left: the way out. Esc does the same. The draft is saved after every change.
+                Button { model.closeFeatureFlow() } label: {
+                    Label("Close", systemImage: "xmark").labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .keyboardShortcut(.cancelAction)
+                .help(d == nil ? "Close (Esc)" : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
+                .accessibilityLabel(d == nil ? "Close" : "Close and keep the draft")
                 Text(d.map { $0.deliverable.feature.isEmpty ? "New feature" : $0.deliverable.feature } ?? "New feature")
                     .font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                if let d { Text(d.project).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.soft) }
+                if let d {
+                    Text(d.project).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.soft)
+                    Text("Draft saved").font(.system(size: 12)).foregroundStyle(Color.soft)
+                }
                 Spacer()
                 if d != nil { Button("All drafts") { model.featureShown = nil }.buttonStyle(.glass) }
-                Button(d == nil ? "Close" : "Keep as draft") { model.closeFeatureFlow() }
-                    .buttonStyle(.glass)
-                    .keyboardShortcut(.cancelAction)
             }
             if let d {
                 PhaseTrack(draft: d)
