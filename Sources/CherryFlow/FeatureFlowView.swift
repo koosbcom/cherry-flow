@@ -84,6 +84,20 @@ extension View {
     }
 }
 
+/// A button on a glass pane: a plain fill, so there is no glass on glass.
+struct PaneButton: View {
+    let title: String
+    var disabled = false
+    let action: () -> Void
+    init(_ title: String, disabled: Bool = false, action: @escaping () -> Void) { self.title = title; self.disabled = disabled; self.action = action }
+    var body: some View {
+        Button(action: action) { Text(title).fontWeight(.medium).padding(.horizontal, 14).padding(.vertical, 7) }
+            .buttonStyle(SoftButton(radius: 10, base: 0.14))
+            .disabled(disabled)
+            .opacity(disabled ? 0.4 : 1)
+    }
+}
+
 /// The whole window while a feature is planned (decision 11). Esc keeps the draft.
 struct FeatureFlowView: View {
     @Environment(AppModel.self) private var model
@@ -94,20 +108,22 @@ struct FeatureFlowView: View {
         let d = model.shownFeature
         VStack(alignment: .leading, spacing: 16) {
             header(d)
-            GlassEffectContainer(spacing: 24) {
-                ZStack(alignment: .top) {
-                    if let d {
+            ZStack(alignment: .top) {
+                if let d {
+                    // One container for the panel ↔ pinned card morph. Its spacing is below every gap between panes,
+                    // so the lock card and the review's side pane never blend into it.
+                    GlassEffectContainer(spacing: 8) {
                         if d.phase == .deliverable && !d.locked {
                             InterviewStage(draft: d, glass: glass).transition(.opacity)
                         } else {
                             PlanReviewView(draft: d, glass: glass).transition(.opacity)
                         }
-                    } else {
-                        FeatureStart().transition(.opacity)
                     }
+                } else {
+                    FeatureStart().transition(.opacity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .padding(.horizontal, 30).padding(.top, 34).padding(.bottom, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -141,6 +157,11 @@ struct FeatureFlowView: View {
                     HStack(spacing: 10) {
                         Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         if model.featureWork[d.id] == nil { Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass) }
+                    }
+                } else if model.featureStalled(d), d.phase != .deliverable { // e.g. after a restart; the interview shows its own
+                    HStack(spacing: 10) {
+                        Text("No helper is working on this draft right now.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                        Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass)
                     }
                 }
             }
@@ -206,9 +227,15 @@ private struct FeatureStart: View {
                         .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 14))
                         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(dropping ? Color.live : Color.white.opacity(0.3), lineWidth: dropping ? 2 : 1) }
                         .dropDestination(for: URL.self) { urls, _ in
-                            attachments += urls.map { $0.isFileURL ? $0.path : $0.absoluteString }.filter { !attachments.contains($0) }
-                            return !urls.isEmpty
-                        } isTargeted: { dropping = $0 }
+                            let new = urls.map { $0.isFileURL ? $0.path : $0.absoluteString }.filter { !attachments.contains($0) }
+                            attachments += new
+                        }
+                        .onDropSessionUpdated { session in
+                            switch session.phase {
+                            case .entering, .active: dropping = true
+                            default: dropping = false
+                            }
+                        }
                         .accessibilityLabel("What the feature should do")
                     Text("Drop screenshots or links on the text, or paste a link here.").font(.system(size: 12)).foregroundStyle(Color.soft)
                     HStack(spacing: 8) {
@@ -217,7 +244,7 @@ private struct FeatureStart: View {
                             .background(Color.black.opacity(0.42), in: .capsule)
                             .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
                             .onSubmit(addLink)
-                        Button("Add", action: addLink).buttonStyle(.glass).disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                        PaneButton("Add", disabled: link.trimmingCharacters(in: .whitespaces).isEmpty, action: addLink)
                     }
                     ForEach(attachments, id: \.self) { a in
                         HStack {
@@ -317,13 +344,17 @@ private struct InterviewStage: View {
                         QuestionCard(question: q, draftID: draft.id, flying: flying, flight: flight, send: send)
                             .id(q.id)
                             .transition(slide)
-                    } else if !working, model.lockProposals[draft.id] != nil || !draft.answers.isEmpty {
+                    } else if !working, model.lockProposals[draft.id] != nil {
                         LockCard(draft: draft).transition(slide)
                     } else {
-                        Text(draft.answers.isEmpty ? "The interviewer reads the code before the first question." : "The interviewer is thinking about the next question.")
-                            .font(.system(size: 15)).foregroundStyle(Color.soft)
-                            .padding(34).frame(maxWidth: .infinity, alignment: .leading)
-                            .transition(.opacity)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(waiting).font(.system(size: 15)).foregroundStyle(Color.soft)
+                            if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
+                                Button("Try again") { model.retryFeature(draft.id) }.buttonStyle(.glass)
+                            }
+                        }
+                        .padding(34).frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -339,8 +370,29 @@ private struct InterviewStage: View {
             DeliverablePanel(draft: draft, glass: glass, flight: flight, flying: flying, glow: glow, working: working)
                 .frame(width: 360)
         }
+        // The answer in flight is drawn above both columns, so neither scroll view clips it.
+        .overlay(alignment: .topLeading) {
+            if let f = flying {
+                chip(f.text)
+                    .matchedGeometryEffect(id: f.landed ? "to" : "from", in: flight, properties: .position, anchor: .center, isSource: false)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .animation(still ? nil : .cherrySpring, value: draft.open?.id)
         .animation(still ? nil : .cherrySpring, value: model.lockProposals[draft.id] != nil)
+    }
+
+    private var waiting: String {
+        if working { return draft.answers.isEmpty ? "The interviewer reads the code before the first question." : "The interviewer is thinking about the next question." }
+        return model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question."
+    }
+
+    private func chip(_ text: String) -> some View {
+        Text(text).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.live, in: .capsule)
+            .frame(maxWidth: 300)
     }
 
     private var slide: AnyTransition {
@@ -397,6 +449,9 @@ private struct QuestionCard: View {
                         Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").fontWeight(.semibold).padding(.horizontal, 10).padding(.vertical, 4)
                     }
                     .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
+                    .overlay {
+                        if let f = flying, decided != own, !options.contains(where: { $0.label == f.text }) { Color.clear.matchedGeometryEffect(id: "from", in: flight, isSource: true) }
+                    }
                     .disabled(picked.isEmpty || decided != nil)
                     .keyboardShortcut(typing ? nil : KeyboardShortcut.defaultAction)
                 }
@@ -443,7 +498,8 @@ private struct QuestionCard: View {
         .padding(.horizontal, recommended ? 22 : 18).padding(.vertical, recommended ? 16 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
-            if let f = flying, !f.landed, f.text == o.label { chip(f.text).padding(.leading, 18) }
+            // Where the answer starts its flight; the chip itself is drawn by InterviewStage.
+            if let f = flying, decided != own, f.text == o.label { Color.clear.frame(width: 120, height: 26).padding(.leading, 18).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
         }
 
         let button = Button { pick(o) } label: { label }
@@ -455,13 +511,6 @@ private struct QuestionCard: View {
         } else {
             button.buttonStyle(SoftButton(radius: 16, base: on ? 0.22 : 0.1))
         }
-    }
-
-    private func chip(_ text: String) -> some View {
-        Text(text).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Color.live, in: .capsule)
-            .matchedGeometryEffect(id: "answer", in: flight)
     }
 
     private func pick(_ o: FeatureQuestion.Option) {
@@ -497,6 +546,9 @@ private struct QuestionCard: View {
                 .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 21))
                 .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
                 .onSubmit(go)
+                .overlay(alignment: .leading) {
+                    if let f = flying, decided == own, f.text == text { Color.clear.frame(width: 120, height: 26).padding(.leading, 18).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
+                }
             Button("Send", action: go).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || decided != nil)
         }
         .modifier(Picked(decided: decided != nil, chosen: decided == own, still: still))
@@ -552,11 +604,10 @@ private struct DeliverablePanel: View {
                 }
                 Text(filled ? value : "Not settled yet").font(.system(size: 14)).foregroundStyle(filled ? Color.white : Color.soft.opacity(0.7))
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                if let f = flying, f.landed, f.field == field {
-                    Text(f.text).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.live, in: .capsule)
-                        .matchedGeometryEffect(id: "answer", in: flight)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let f = flying, f.field == field { // where the answer lands; InterviewStage draws it
+                    Color.clear.frame(width: 120, height: 26).matchedGeometryEffect(id: "to", in: flight, isSource: true)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -575,6 +626,7 @@ private struct LockCard: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
     @State private var more = ""
+    @FocusState private var typingMore: Bool
 
     var body: some View {
         let proposal = model.lockProposals[draft.id] ?? draft.deliverable
@@ -596,14 +648,15 @@ private struct LockCard: View {
             }
             .buttonStyle(CherryButton())
             .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(typingMore ? nil : .defaultAction) // Return in "One more thing…" asks, it never locks
             HStack(spacing: 8) {
                 TextField("One more thing…", text: $more)
                     .textFieldStyle(.plain).padding(.horizontal, 18).frame(height: 40)
                     .background(Color.black.opacity(0.42), in: .capsule)
                     .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
+                    .focused($typingMore)
                     .onSubmit { model.oneMoreThing(draft.id, more); more = "" }
-                Button("Ask") { model.oneMoreThing(draft.id, more); more = "" }.buttonStyle(.glass).disabled(more.trimmingCharacters(in: .whitespaces).isEmpty)
+                PaneButton("Ask", disabled: more.trimmingCharacters(in: .whitespaces).isEmpty) { model.oneMoreThing(draft.id, more); more = "" }
             }
         }
         .padding(.horizontal, 34).padding(.vertical, 30)

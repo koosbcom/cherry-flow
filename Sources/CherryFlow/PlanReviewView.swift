@@ -9,8 +9,10 @@ struct PlanReviewView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var editing: String?
+    @State private var unsaved = false
     @State private var request = ""
     @State private var flying = false
+    @State private var confirming = false
 
     private var working: Bool { model.featureWork[draft.id] != nil }
 
@@ -25,6 +27,12 @@ struct PlanReviewView: View {
         }
         .onAppear { editing = model.featureFocus[draft.id] ?? editing }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { editing = card } }
+        .onChange(of: editing) { _, _ in unsaved = false }
+        .confirmationDialog("The check still objects. Create anyway?", isPresented: $confirming) {
+            Button("Create anyway") { create() }
+        } message: {
+            Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".")
+        }
     }
 
     /// Research, cards and check are running. What is known so far is shown as it comes.
@@ -50,6 +58,18 @@ struct PlanReviewView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if let e = draft.estimate { EstimateRow(estimate: e) } else { Text("No estimate: there are no past cards to draw from yet.").font(.system(size: 13)).foregroundStyle(Color.soft) }
+                    if !plan.objections.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("The check still objects").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
+                            ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
+                                Button { editing = f.card } label: {
+                                    Text("• " + (f.card.map { "\($0): " } ?? "") + f.problem).font(.system(size: 13)).foregroundStyle(Color.amber)
+                                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                                }
+                                .buttonStyle(.plain).disabled(f.card == nil)
+                            }
+                        }
+                    }
                     if !plan.checkChanges.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("What the check changed").font(.system(size: 14, weight: .semibold))
@@ -71,7 +91,7 @@ struct PlanReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let ref = editing, let card = plan.cards.first(where: { $0.ref == ref }) {
-                    CardEditor(draft: draft, card: card) { editing = nil }.id(ref)
+                    CardEditor(draft: draft, card: card, unsaved: $unsaved) { editing = nil }.id(ref)
                 }
                 if !problems.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -89,7 +109,7 @@ struct PlanReviewView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(warnings.enumerated()), id: \.offset) { _, p in
                             Button { editing = p.card } label: {
-                                Text("May need a person: " + (p.card.map { "\($0): " } ?? "") + p.message).font(.system(size: 13)).foregroundStyle(Color.amber)
+                                Text((p.card.map { "\($0): " } ?? "") + p.message).font(.system(size: 13)).foregroundStyle(Color.amber)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             }
                             .buttonStyle(.plain).disabled(p.card == nil)
@@ -100,19 +120,21 @@ struct PlanReviewView: View {
                     Text("Ask for changes").font(.system(size: 14, weight: .semibold))
                     TextField("e.g. split D2, the API and the screen are two PRs", text: $request, axis: .vertical)
                         .lineLimit(2...5).textFieldStyle(.roundedBorder)
-                    Button("Ask the planner") { model.askForPlanChange(draft.id, request); request = "" }
-                        .buttonStyle(.glass).disabled(working || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    PaneButton("Ask the planner", disabled: working || draft.phase != .review || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                        model.askForPlanChange(draft.id, request); request = ""
+                    }
                     Text("The planner revises, the check runs again and the estimate updates.").font(.system(size: 12)).foregroundStyle(Color.soft)
                 }
-                Button { create() } label: {
+                let ready = problems.isEmpty && !unsaved && !working && draft.phase == .review
+                Button { if plan.objections.isEmpty { create() } else { confirming = true } } label: {
                     Text(model.featureWork[draft.id] == "Creating the cards" ? "Creating…" : "Create feature")
                         .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(CherryButton())
-                .disabled(!problems.isEmpty || working || editing != nil || draft.phase != .review)
-                .opacity(problems.isEmpty && !working && editing == nil ? 1 : 0.4)
-                .accessibilityHint(problems.isEmpty ? "Creates every card in To Do, then the deliverable" : "Fix the problems first")
+                .disabled(!ready) // only blocking problems or unsaved card text hold it back
+                .opacity(ready ? 1 : 0.4)
+                .accessibilityHint(!problems.isEmpty ? "Fix the problems first" : unsaved ? "Save or close the card you are editing first" : "Creates every card in To Do, then the deliverable")
                 Text("All cards are created together in To Do, or none is.").font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(20)
@@ -124,6 +146,7 @@ struct PlanReviewView: View {
 
     /// On success the cards fly toward To Do, then the deliverable shows as Planned.
     private func create() {
+        editing = nil
         Task {
             guard await model.createFeature(draft.id) else { return }
             if still { flying = true } else { withAnimation { flying = true } }
@@ -311,7 +334,7 @@ private struct PlanCard: View {
                 }
                 .font(.system(size: 12)).foregroundStyle(Color.soft)
                 if !card.scenarios.isEmpty { Text(card.scenarios.joined(separator: " ")).font(.system(size: 11)).foregroundStyle(Color.soft) }
-                ForEach(warnings, id: \.self) { Text("May need a person: \($0)").font(.system(size: 11)).foregroundStyle(Color.amber).lineLimit(2).multilineTextAlignment(.leading) }
+                ForEach(warnings, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(Color.amber).lineLimit(2).multilineTextAlignment(.leading) }
             }
             .padding(.horizontal, 11).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -330,6 +353,7 @@ private struct PlanCard: View {
 private struct CardEditor: View {
     let draft: FeatureDraft
     let card: CardDraft
+    @Binding var unsaved: Bool
     let close: () -> Void
     @Environment(AppModel.self) private var model
     @State private var text = ""
@@ -350,15 +374,17 @@ private struct CardEditor: View {
                 Text("\(text.utf16.count) of 8,000").font(.system(size: 11)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.soft)
                 Spacer()
             }
-            ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.blocking ? p.message : "May need a person: \(p.message)").font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.message).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                Button("Close", action: close).buttonStyle(.glass)
+                PaneButton("Close", action: close)
                 Spacer()
-                Button("Save the text") { model.editFeatureCard(draft.id, ref: card.ref, desc: text); close() }
-                    .buttonStyle(.glass).disabled(text == card.desc || model.featureWork[draft.id] != nil)
+                PaneButton("Save the text", disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
+                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); close()
+                }
             }
         }
         .onAppear { text = card.desc }
+        .onChange(of: text) { _, now in unsaved = now != card.desc }
     }
 
     private var liveProblems: [PlanProblem] {

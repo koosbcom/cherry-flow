@@ -70,6 +70,7 @@ private struct GoCommands: Commands {
         CommandMenu("Go") {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.rawValue) {
+                    model.closeFeatureFlow() // the flow covers every screen; its draft is kept
                     model.screen = screen
                     model.openTask = nil
                     model.showWindow() // it may be closed while the menu bar item keeps the app running
