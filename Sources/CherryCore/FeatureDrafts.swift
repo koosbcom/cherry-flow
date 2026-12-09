@@ -71,9 +71,11 @@ public func saveFeatureDrafts(_ drafts: FeatureDrafts, to file: URL) throws {
 // MARK: Transitions
 
 extension FeatureDraft {
-    /// Takes in a helper reply written against `revision`. A reply to an older revision changes nothing and returns false.
+    /// Takes in a helper reply written against `revision`. A reply to an older revision, or a lock proposal once he locked,
+    /// changes nothing and returns false.
     @discardableResult public mutating func apply(_ reply: FeatureReply, revision: Int, now: Date) -> Bool {
         guard revision == self.revision else { return false }
+        if locked, case .proposeLock = reply { return false }
         switch reply {
         case let .started(feature, size):
             deliverable.feature = feature.trimmingCharacters(in: .whitespacesAndNewlines); self.size = size
@@ -99,9 +101,9 @@ extension FeatureDraft {
     }
 
     /// Logs his answer and fills the panel line its question names. Refused (false, no change) when no question he was asked has
-    /// that id, when the answer holds nothing, or when the question was answered already and its line was not reopened.
+    /// that id, when the answer holds nothing, when the question was answered already and its line was not reopened, or once locked.
     @discardableResult public mutating func answer(_ a: FeatureAnswer, now: Date) -> Bool {
-        guard let q = asked.first(where: { $0.id == a.question }) ?? open.flatMap({ $0.id == a.question ? $0 : nil }) else { return false }
+        guard !locked, let q = asked.first(where: { $0.id == a.question }) ?? open.flatMap({ $0.id == a.question ? $0 : nil }) else { return false }
         let chosen = a.chosen.map(trimmed).filter { !$0.isEmpty }
         let typed = (a.typed ?? "").components(separatedBy: .newlines).map(trimmed).filter { !$0.isEmpty }
         let items = chosen + typed
@@ -119,9 +121,10 @@ extension FeatureDraft {
     }
 
     /// Clears a filled line so the interviewer asks it again; the closed question and the bumped revision stop any reply on the way.
-    /// The line is kept in `reopened` until it is answered again. Returns the field, or nil when the line was empty and not defaulted.
+    /// The line is kept in `reopened` until it is answered again. Returns the field, or nil when the line was empty and not defaulted,
+    /// or once locked.
     @discardableResult public mutating func reopen(field: DeliverableField, now: Date) -> DeliverableField? {
-        guard filled(field) || deliverable.defaulted.contains(field) else { return nil }
+        guard !locked, filled(field) || deliverable.defaulted.contains(field) else { return nil }
         fill(field, [])
         deliverable.defaulted.remove(field)
         reopened.insert(field)
@@ -136,8 +139,9 @@ extension FeatureDraft {
         bump(now)
     }
 
-    /// "That's enough": every empty line becomes a marked default. Where it runs defaults to production.
+    /// "That's enough": every empty line becomes a marked default. Where it runs defaults to production. Refused once locked.
     @discardableResult public mutating func enough(now: Date) -> Bool {
+        guard !locked else { return false }
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
         reopened = []
@@ -158,12 +162,15 @@ extension FeatureDraft {
 
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
 
-    /// Takes the lines a lock proposal fills, keeping the feature name if set and every line the proposal leaves empty, with its default mark.
+    /// Takes the lines a lock proposal fills, as marked defaults. Never touches a line he answered, edited or reopened, and keeps the
+    /// feature name once set.
     private mutating func take(_ proposed: DeliverableDraft) {
-        let mine = deliverable
-        deliverable.feature = mine.feature.isEmpty ? collapsed(proposed.feature) : mine.feature
+        if deliverable.feature.isEmpty { deliverable.feature = collapsed(proposed.feature) }
         var theirs = self; theirs.deliverable = proposed
+        let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {
+            let edited = filled(field) && !deliverable.defaulted.contains(field)
+            guard !answered.contains(field), !reopened.contains(field), !edited else { continue }
             switch field {
             case .name: deliverable.name = proposed.name
             case .promise: deliverable.promise = proposed.promise
@@ -173,18 +180,24 @@ extension FeatureDraft {
             case .steps: deliverable.steps = proposed.steps
             case .link: deliverable.link = proposed.link
             }
-            if proposed.defaulted.contains(field) { deliverable.defaulted.insert(field) } else { deliverable.defaulted.remove(field) }
-            reopened.remove(field)
+            deliverable.defaulted.insert(field)
         }
     }
 
-    /// Production only when he says exactly that, or picks an option described as exactly that. Typed text wins over a pick.
+    /// Production when the answer, read loosely, says production ("In production", "Produção", "live"), or picks an option described
+    /// that way. Otherwise the test place, without a leading "test:". Typed text wins over a pick.
     private func place(chosen: [String], typed: [String], question q: FeatureQuestion) -> RunsIn? {
-        let words: Set<String> = ["production", "prod"]
-        if let text = typed.first { return words.contains(folded(text)) ? .production : .test(typed.joined(separator: " ")) }
+        let words: Set<String> = ["production", "prod", "in production", "live", "producao", "produccion"]
+        func isProduction(_ s: String) -> Bool { words.contains(normalised(s)) }
+        func test(_ s: String) -> RunsIn {
+            let lower = s.lowercased()
+            let rest = lower.hasPrefix("test:") || lower.hasPrefix("test ") ? trimmed(String(s.dropFirst(5))) : s
+            return .test(rest.isEmpty ? s : rest)
+        }
+        if !typed.isEmpty { let text = typed.joined(separator: " "); return isProduction(text) ? .production : test(text) }
         guard let label = chosen.first else { return nil }
         let option = ([q.recommended] + q.alternatives).first { $0.label == label }
-        return words.contains(folded(label)) || option.map({ words.contains(folded($0.detail)) }) == true ? .production : .test(label)
+        return isProduction(label) || option.map({ isProduction($0.detail) }) == true ? .production : test(label)
     }
 
     private func filled(_ field: DeliverableField) -> Bool {
@@ -222,7 +235,14 @@ public func recommendationRate(_ drafts: [FeatureDraft]) -> Double? {
     return Double(answers.filter(\.tookRecommendation).count) / Double(answers.count)
 }
 
-private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces) }
+private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+/// Lowercased, accents and text in parentheses dropped, punctuation made spaces, spaces collapsed.
+private func normalised(_ s: String) -> String {
+    let t = s.lowercased().replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression)
+        .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    let marks = CharacterSet.punctuationCharacters.union(.symbols)
+    return collapsed(String(String.UnicodeScalarView(t.unicodeScalars.map { marks.contains($0) ? " " : $0 })))
+}
 /// Inner runs of spaces made one, ends trimmed.
 private func collapsed(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 /// For comparing names: spaces collapsed, case and accents ignored.
