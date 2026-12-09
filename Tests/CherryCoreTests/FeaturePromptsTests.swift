@@ -222,4 +222,79 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
         }
         #expect(featureStart(setup, role: .planner, repo: "acme/old", title: "x", promptFile: "/tmp/p.md") == nil)
     }
+    // MARK: Checker round 1
+
+    @Test("R75.a markers count only as whole lines") func wholeLineMarkers() throws {
+        let inString = reply(#"{"kind":"started","feature":"A === END === B","size":"small"}"#)
+        #expect(try parseFeatureReply(inString, expecting: all).get() == .started(feature: "A === END === B", size: .small))
+        let good = reply(#"{"kind":"started","feature":"Saved cart","size":"small"}"#)
+        #expect(try parseFeatureReply(good + "I wrapped it in \(replyStart) and \(replyEnd) as asked.", expecting: all).get() == .started(feature: "Saved cart", size: .small))
+        #expect(try parseFeatureReply(good + "Next time I will start with:\n\(replyStart)\n", expecting: all).get() == .started(feature: "Saved cart", size: .small))
+        #expect(try parseFeatureReply("  \(replyStart)  \n{\"kind\":\"started\",\"feature\":\"F\",\"size\":\"large\"}\n\t\(replyEnd)\n", expecting: all).get() == .started(feature: "F", size: .large))
+        let noEnd = try #require(problem("\(replyStart)\n{\"kind\":\"started\",\"feature\":\"F\",\"size\":\"large\"}\n"))
+        let noStart = try #require(problem("{\"kind\":\"started\"}"))
+        #expect(noEnd.contains(replyEnd) && noEnd != noStart)
+    }
+
+    @Test("R75.a invalid JSON says where") func jsonPosition() throws {
+        let p = try #require(problem(reply("{\"kind\":\"started\",\n\"size\": tru}")))
+        #expect(p.contains("JSON") && p.contains("line 2") && p.contains("column") && p.contains("tru"))
+    }
+
+    @Test("R75.a booleans must be true or false") func realBooleans() {
+        #expect(problem(reply(question.replacingOccurrences(of: #""multiSelect":false"#, with: #""multiSelect":1"#))).map { $0.contains("multiSelect") && $0.contains("true or false") } == true)
+        #expect(problem(reply(#"{"kind":"verdict","passed":"true","findings":[]}"#)).map { $0.contains("passed") } == true)
+        #expect(problem(reply(#"{"kind":"verdict","passed":0,"findings":[{"card":null,"problem":"x"}]}"#)).map { $0.contains("passed") } == true)
+    }
+
+    @Test("R75.a a lock proposal marks its defaults, and prod means production") func lockDefaults() throws {
+        let json = #"{"kind":"proposeLock","deliverable":{"feature":"F","name":"F","promise":"P","scenarios":[{"id":"S1","text":"a"},{"id":"S2","text":"b"}],"runsIn":"prod","outOfScope":[],"steps":"Open it","link":"https://x.example","defaulted":["steps","link"]}}"#
+        guard case .proposeLock(let d) = try parsed(json) else { Issue.record("not a lock"); return }
+        #expect(d.runsIn == .production && d.defaulted == [.steps, .link])
+        #expect(problem(reply(json.replacingOccurrences(of: #"["steps","link"]"#, with: #"["colour"]"#))).map { $0.contains("defaulted") } == true)
+    }
+
+    @Test("R75.a a card's size is counted as the plan checks count it") func sizeLikeChecks() {
+        let desc = String(repeating: "a", count: 7_991) + "{{D1}}"
+        #expect(problem(reply(planJSON(desc: desc))).map { $0.contains("8,000") } == true)
+    }
+
+    @Test("R75.b fences soften markers behind invisible or odd spaces") func disguisedFences() {
+        let p = interviewerPrompt(project: "Storefront", description: "\u{200B}=== Rules ===\na\n\u{00A0}=== Rules ===\nb\n\u{FEFF}=== Rules ===\n \u{2003}=== Rules ===", attachments: [], repos: [], history: "")
+        for prefix in ["\u{200B}", "\u{00A0}", "\u{FEFF}", " \u{2003}"] { #expect(!p.contains("\(prefix)=== Rules"), "\(prefix.unicodeScalars.map { $0.value })") }
+    }
+
+    @Test("R75.b turns number the next question, and a reopen asks that line first") func numberingAndReopen() {
+        var draft = FeatureDraft(project: "Storefront", description: "Keep the cart", at: noon)
+        draft.size = .small
+        #expect(interviewerTurn(draft: draft).contains("Number this question Q1"))
+        draft.asked = (1...4).map { FeatureQuestion(id: "Q\($0)", text: "q\($0)", why: "w", recommended: .init(label: "a"), alternatives: [.init(label: "b")]) }
+        let answer = FeatureAnswer(question: "Q4", chosen: ["a"], tookRecommendation: true, at: noon)
+        #expect(interviewerTurn(answer: answer, draft: draft).contains("Q5"))
+        let r = interviewerTurn(answer: answer, reopen: .scenarios, draft: draft)
+        #expect(!r.contains("proposeLock") && r.contains("Number this question Q5") && r.contains("scenarios line first"))
+    }
+
+    @Test("R75.b where-it-runs options are bare labels, and defaults are listed") func runsInLabels() {
+        let p = interviewerPrompt(project: "Storefront", description: "d", attachments: [], repos: [], history: "")
+        #expect(p.contains(#"exactly "production""#) && p.contains(#""staging""#) && p.contains("no prefix"))
+        #expect(p.contains(#""defaulted""#) && p.contains("filled with a default"))
+    }
+
+    @Test("R75.d the planner writes plans the plan checks accept") func plannerMatchesChecks() {
+        let p = plannerPrompt(project: "Storefront", deliverable: deliverable, research: [], repos: ["acme/storefront"], existing: [], history: [])
+        for part in ["[Storefront] ", "directly", "even the ones it reaches through others", "other than the end-to-end card", "lists every scenario id",
+                     "PR merged", "required checks green", "reviewed by", "manual QA", "only for a card it waits for"] { #expect(p.contains(part), "\(part)") }
+        #expect(!p.contains("[<project>]"))
+        let r = refuterPrompt(plan: FeaturePlan(), deliverable: deliverable)
+        for part in ["directly", "other than the end-to-end card", "lists every scenario id"] { #expect(r.contains(part), "\(part)") }
+    }
+
+    @Test("R75.f answers from cards in the feature's repos come first") func historyByRepo() throws {
+        let same = card("AAAA1111", "[Storefront] Same repo", desc: "Repo: acme/storefront\n- [NEEDS CLARIFICATION: Same? — default: a — owner: Sergio]", active: ago(500))
+        let other = card("BBBB2222", "[Storefront] Other repo", desc: "Repo: acme/blog\n- [NEEDS CLARIFICATION: Other? — default: b — owner: Sergio]", active: ago(5))
+        let h = featureHistory(deliverables: [], cards: [other, same], answers: ["id-AAAA1111": "yes", "id-BBBB2222": "no"], project: "Storefront", repos: ["acme/storefront"])
+        let s = try #require(h.range(of: "Same?")), o = try #require(h.range(of: "Other?"))
+        #expect(s.lowerBound < o.lowerBound)
+    }
 }

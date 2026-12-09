@@ -409,7 +409,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String]) -> 
 // MARK: - Planner
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
-public func plannerPrompt(deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard]) -> String {
+public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard]) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let notes = research.map { "- \($0.text) (\($0.source ?? "no source"))" }.joined(separator: "\n")
     let past = history.prefix(300).map { c in
@@ -542,7 +542,7 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft) -> S
 /// Material for the interview: the project's past deliverables (promise and what he found wrong) and open questions he
 /// answered on its cards. Newest first, at most 6,000 characters. `deliverables` come oldest first, as their file keeps them;
 /// `answers` holds his answer by card id.
-public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], answers: [String: String], project: String) -> String {
+public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], answers: [String: String], project: String, repos: Set<String> = []) -> String {
     let past = deliverables.filter { $0.project == project }.reversed().map { d in
         "- Deliverable \"\(d.name)\" (feature \(d.feature)): \(d.promise)" + (d.complaint.map { "\n  Something's wrong: \($0.text)" } ?? "")
     }
