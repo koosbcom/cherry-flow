@@ -68,9 +68,9 @@ import Testing
         #expect(!problems(with("D1") { $0.desc = $0.desc.replacingOccurrences(of: "Depends on: none", with: "") }, card: "D1", containing: "Depends on:").isEmpty)
     }
 
-    @Test("R71.b at most 8,000 UTF-16 units after placeholders become CF-99999") func size() {
+    @Test("R71.b at most 8,000 UTF-16 units after placeholders become CF-9999999") func size() {
         let header = card("D2", repo: "acme/shop-app", deps: ["D1", "CF-12"], scenarios: ["S2"]).desc
-        let fits = header + String(repeating: "é", count: 8_000 - header.replacingOccurrences(of: "{{D1}}", with: "CF-99999").utf16.count)
+        let fits = header + String(repeating: "é", count: 8_000 - header.replacingOccurrences(of: "{{D1}}", with: "CF-9999999").utf16.count)
         #expect(check(with("D2") { $0.desc = fits }) == [])
         #expect(!problems(with("D2") { $0.desc = fits + "x" }, card: "D2", containing: "8,000").isEmpty)
         let emoji = header + String(repeating: "😀", count: (8_001 - header.utf16.count) / 2 + 1) // 2 UTF-16 units each
@@ -150,12 +150,27 @@ import Testing
     }
 
     @Test("R71.e acceptance criteria that need Sergio are problems") func needsSergio() {
-        for ac in ["Sergio confirms the cart looks right", "Product sign-off on the copy", "The design is approved", "Manually verify the cart on a phone",
-                   "Reviewed by Ana before merge"] {
-            #expect(!problems(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["tests pass", ac]).desc }, card: "D1", containing: ac).isEmpty, "\(ac)")
+        func flagged(_ ac: String) -> Bool {
+            !problems(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["tests pass", ac]).desc }, card: "D1", containing: ac).isEmpty
+        }
+        for ac in ["Sergio signs off", "Approved by Sergio", "Ana reviews the PR", "Reviewed by Ana", "Verify manually on a phone", "Manually verify the copy",
+                   "Sérgio confirms", "Ask Ana to check the copy", "Manual QA passes", "Sergio confirms the cart looks right", "Product sign-off on the copy"] {
+            #expect(flagged(ac), "\(ac)")
+        }
+        // Human actions only: the same words naming things in the app or the code are fine.
+        for ac in ["The approval list is sorted by age", "The Approvals column shows the card", "`approve()` returns 200", "The asking/approval split in cycleTime matches",
+                   "Review Findings panel lists the finding", "The sign-off dialog test passes", "Lint checks pass", "The CI job is green"] {
+            #expect(!flagged(ac), "\(ac)")
         }
         // Outside the section (Out of scope mentions Sergio) and plain test ACs are fine.
         #expect(check(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["the CI job is green", "the log shows `cart saved`"]).desc }) == [])
+    }
+
+    @Test("R71.c a placeholder names a card it waits for, directly or not") func placeholderNotWaitedFor() {
+        // D1 waits for nothing, so {{D2}} would reach the store unresolved.
+        #expect(!problems(with("D1") { $0.desc += "\nThe app side is {{D2}}." }, card: "D1", containing: "{{D2}}").isEmpty)
+        // D4 waits for D1 through D3: fine.
+        #expect(check(with("D4") { $0.desc += "\nThe API came in {{D1}}." }) == [])
     }
 
     @Test("R71.f waves group refs by dependency depth") func wavesByDepth() {
@@ -169,8 +184,8 @@ import Testing
     @Test("R71.g creation order and placeholder resolution") func creation() {
         let p = FeaturePlan(cards: [card("D3", deps: ["D1", "D2"]), card("D2", deps: ["D1"]), card("D1")])
         #expect(orderForCreation(p) == ["D1", "D2", "D3"])
-        #expect(resolve(desc: "Depends on: D1 {{D1}}, D2 {{D2}}\nsee {{D1}} and {{D7}}", ids: ["D1": "CF-210", "D2": "CF-211"])
-                == "Depends on: D1 CF-210, D2 CF-211\nsee CF-210 and {{D7}}")
+        #expect(resolve(desc: "Depends on: D1 {{D1}}, D2 {{D2}}\nsee {{D1}} and {{D7}}, {{D1}} with {{D10}}", ids: ["D1": "CF-210", "D2": "CF-211", "D10": "CF-219"])
+                == "Depends on: D1 CF-210, D2 CF-211\nsee CF-210 and {{D7}}, CF-210 with CF-219")
     }
 
     @Test("R71.g an unknown placeholder is reported") func unknownPlaceholder() {
