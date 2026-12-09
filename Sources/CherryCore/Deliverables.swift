@@ -103,6 +103,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var job: Job?
     /// A helper was asked to complete it since it became ready.
     public var finishTried = false
+    public var scenarios: [AcceptanceScenario] = []
+    public var runsIn: RunsIn?
+    public var outOfScope: [String] = []
+    public var estimate: FeatureEstimate?
+    public var plannedAt: Date?
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -110,6 +115,13 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public init(id: String = UUID().uuidString, project: String, feature: String, name: String, promise: String = "", steps: String = "", link: String = "", rollout: String? = nil) {
         self.id = id; self.project = project; self.feature = feature; self.name = name; self.promise = promise; self.steps = steps; self.link = link; self.rollout = rollout
     }
+
+    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date) {
+        self.init(project: project, feature: draft.feature, name: draft.name)
+    }
+    public func elapsed(now: Date, events: [PhaseEvent]) -> Elapsed? { nil }
+    public func estimateLine(now: Date, events: [PhaseEvent]) -> String? { nil }
+    public func calibrationSample(dispatcher: DispatcherData) -> CalibrationSample? { nil }
 
     private var counted: [String: SeenCard] { cards.filter { $0.value.stage != .dropped } }
     private var rolledOut: Bool { rollout.flatMap { counted[$0] }?.stage == .done }
@@ -171,6 +183,12 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         cards = next
     }
     fileprivate mutating func settle() { announced = true; settled = Set(counted.keys) }
+}
+
+public struct Elapsed: Equatable, Sendable { public var total, agents, you: TimeInterval }
+public struct CalibrationSample: Equatable, Sendable {
+    public var repo: String; public var estimated, actual: TimeInterval
+    public init(repo: String, estimated: TimeInterval, actual: TimeInterval) { self.repo = repo; self.estimated = estimated; self.actual = actual }
 }
 
 func webAddress(_ text: String) -> URL? {
