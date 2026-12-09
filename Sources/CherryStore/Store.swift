@@ -285,15 +285,13 @@ public final class Store {
         return made
     }
 
-    /// `{{Dn}}` replaced by the ids made so far. One that names no card made yet is a refusal.
+    /// `{{Dn}}` replaced by the ids made so far, through CherryCore's `resolve` as the review does. One that names no card made yet
+    /// is a refusal. Other braces, such as `{{version}}` or `${{github.ref}}`, are text and stay as written.
     private func fillPlaceholders(_ desc: String, made: [String: String], refuse: (String) -> StoreError) throws -> String {
-        var out = desc
-        for m in desc.matches(of: /\{\{([^{}\s]+)\}\}/) {
-            let ref = String(m.output.1)
-            guard let id = made[ref] else { throw refuse("{{\(ref)}} names no card created before it.") }
-            out = out.replacingOccurrences(of: String(m.output.0), with: id)
+        if let m = desc.matches(of: /\{\{(D\d+)\}\}/).first(where: { made[String($0.output.1)] == nil }) {
+            throw refuse("{{\(m.output.1)}} names no card created before it.")
         }
-        return out
+        return CherryCore.resolve(desc: desc, ids: made)
     }
 
     /// Only a retry or a wait, and only with the dispatcher's own recommended words.
