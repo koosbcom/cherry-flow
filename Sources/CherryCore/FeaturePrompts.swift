@@ -448,7 +448,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
 }
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
-public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, draft: FeatureDraft) -> String {
+public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, draft: FeatureDraft) -> String {
     let asked = draft.asked.count, budget = (draft.size ?? .medium).questionBudget
     let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
@@ -580,7 +580,7 @@ public func plannerRevision(findings: [RefuterVerdict.Finding]) -> String {
 }
 
 /// Sends Sergio's request, in his words, to the planner.
-public func plannerRevision(request: String) -> String {
+public func plannerRevision(request: String, plan: FeaturePlan? = nil) -> String {
     """
     Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line.
 

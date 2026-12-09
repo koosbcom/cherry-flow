@@ -324,7 +324,7 @@ private func temporaryFolder() throws -> URL {
         #expect(d.deliverable.promise == "MY promise" && d.deliverable.runsIn == .test("staging"))
         #expect(d.deliverable.name.isEmpty && d.reopened == [.name])
         #expect(d.deliverable.scenarios.count == 2)
-        #expect(d.deliverable.defaulted == [.scenarios]) // filled by the proposal and never answered
+        #expect(d.deliverable.defaulted.isEmpty) // filled by the proposal, which did not list it as a default (final-review fix 3)
     }
 
     @Test("R73.c where it runs reads production loosely and a test place without its prefix") func runsInNormalised() {
@@ -382,5 +382,81 @@ private func temporaryFolder() throws -> URL {
         try JSONSerialization.data(withJSONObject: bookObject).write(to: file)
         let loaded = try loadFeatureDrafts(from: file, now: noon)
         #expect(loaded.keptAside == nil && loaded.drafts == book)
+    }
+
+    // MARK: Final review: "one more thing" and the proposal's own defaults
+
+    @Test("Fix 3 a line the proposal fills is a default only when the proposal lists it in defaulted") func proposalDefaultsFromItsList() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        _ = d.apply(.proposeLock(fullProposal(defaulted: [.runsIn])), revision: 0, now: noon)
+        #expect(d.deliverable.name == "Upload" && d.deliverable.scenarios.count == 2)
+        #expect(d.deliverable.defaulted == [.runsIn])
+    }
+
+    @Test("Fix 3 after that's enough, every line a proposal fills stays a default") func proposalAfterEnough() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
+        d.enough(now: ago(30))
+        _ = d.apply(.proposeLock(fullProposal(defaulted: [])), revision: d.revision, now: noon)
+        #expect(d.deliverable.name == "Upload" && d.deliverable.defaulted == Set(DeliverableField.allCases))
+    }
+
+    @Test("Fix 3 one more thing reopens no line, bumps the revision and is kept until the next reply") func oneMoreThing() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "MY promise", tookRecommendation: false, at: noon), now: noon)
+        _ = d.apply(.proposeLock(fullProposal(defaulted: [])), revision: d.revision, now: noon)
+        let r = d.revision, answers = d.answers
+        let blank = d.more("   ", now: noon)
+        #expect(!blank && d.revision == r)
+        let taken = d.more("Guests keep their cart too", now: noon.addingTimeInterval(5))
+        #expect(taken && d.oneMoreThing == "Guests keep their cart too" && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(5))
+        #expect(d.reopened.isEmpty && d.answers == answers && d.deliverable.promise == "MY promise")
+        _ = d.apply(.question(question("q2", .outOfScope)), revision: d.revision, now: noon)
+        #expect(d.oneMoreThing == nil)
+        var locked = d; locked.lock(now: noon)
+        let afterLock = locked.more("Anything", now: noon)
+        #expect(!afterLock)
+    }
+
+    @Test("Fix 3 a proposal right after one more thing may replace answered lines it changes") func proposalAfterMore() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "MY promise", tookRecommendation: false, at: noon), now: noon)
+        _ = d.apply(.question(question("q2", .name)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q2", chosen: [], typed: "My name", tookRecommendation: false, at: noon), now: noon)
+        // Without one more thing, answered lines are kept.
+        var plain = d
+        _ = plain.apply(.proposeLock(fullProposal(defaulted: [])), revision: plain.revision, now: noon)
+        #expect(plain.deliverable.promise == "MY promise" && plain.deliverable.name == "My name")
+        // After it, the proposal's lines win where they differ; the rest stays his.
+        _ = d.more("Guests too", now: noon)
+        var proposal = fullProposal(defaulted: [])
+        proposal.promise = "Promise, guests included"; proposal.name = "My name"
+        _ = d.apply(.proposeLock(proposal), revision: d.revision, now: noon)
+        #expect(d.deliverable.promise == "Promise, guests included" && d.deliverable.name == "My name")
+        #expect(d.oneMoreThing == nil && !d.deliverable.defaulted.contains(.promise))
+        // The next proposal is plain again.
+        var next = proposal; next.promise = "Something else"
+        _ = d.apply(.proposeLock(next), revision: d.revision, now: noon)
+        #expect(d.deliverable.promise == "Promise, guests included")
+    }
+
+    @Test("Fix 3 the interviewer is told about one more thing, not that he answered a question") func moreTurn() {
+        var d = asking(question("q1", .promise))
+        _ = d.more("Guests keep their cart too", now: noon)
+        let t = interviewerTurn(more: "Guests keep their cart too", draft: d)
+        #expect(t.contains("Guests keep their cart too") && t.contains("one more thing"))
+        #expect(!t.contains("answered your question"))
+    }
+
+    @Test("Fix 7 the ids of created cards are kept on the draft and saved with it") func createdIDsKept() throws {
+        var d = asking(question("q1", .promise))
+        let r = d.revision
+        d.markCreated(["D1": "CF-210", "D2": "CF-211"], now: noon)
+        #expect(d.phase == .created && d.created == ["D1": "CF-210", "D2": "CF-211"] && d.revision == r + 1)
+        let back = try JSONDecoder().decode(FeatureDraft.self, from: JSONEncoder().encode(d))
+        #expect(back == d)
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(d)) as? [String: Any])
+        for key in ["created", "oneMoreThing", "saidEnough"] { object[key] = nil }
+        let old = try JSONDecoder().decode(FeatureDraft.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.created.isEmpty && old.oneMoreThing == nil && !old.saidEnough)
     }
 }

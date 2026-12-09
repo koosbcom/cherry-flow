@@ -182,4 +182,15 @@ private func json(_ cards: [NewFeatureCard]) throws -> String { String(decoding:
         #expect(o == ["ref": "D1", "title": "[Shop] x", "desc": "y", "list": "To Do"])
         #expect(try JSONDecoder().decode(NewFeatureCard.self, from: data) == NewFeatureCard(ref: "D1", title: "[Shop] x", desc: "y", list: .toDo))
     }
+
+    @Test("Fix 4 only {{Dn}} is a placeholder: other braces in a card are created as written") func otherBracesKept() throws {
+        let s = try board()
+        var d2 = good("D2", dependsOn: "D1 {{D1}}")
+        d2.desc += "\n- the version reads {{version}} from the template\n- CI uses ${{github.ref}}"
+        let made = try s.createFeature([good("D1"), d2], by: .user)
+        let id1 = try #require(made["D1"]), id2 = try #require(made["D2"])
+        let text = try #require(try desc(s, id2))
+        #expect(text.contains("Depends on: D1 \(id1)"))
+        #expect(text.contains("{{version}}") && text.contains("${{github.ref}}"))
+    }
 }

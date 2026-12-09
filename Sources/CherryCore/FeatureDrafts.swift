@@ -160,6 +160,12 @@ extension FeatureDraft {
         return true
     }
 
+    /// "One more thing" on the lock card. Not written yet.
+    @discardableResult public mutating func more(_ text: String, now: Date) -> Bool { false }
+
+    /// The cards were made. Not written yet.
+    public mutating func markCreated(_ ids: [String: String], now: Date) {}
+
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
 
     /// Takes the lines a lock proposal fills, as marked defaults. Never touches a line he answered, edited or reopened, and keeps the

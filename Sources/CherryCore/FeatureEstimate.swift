@@ -36,7 +36,12 @@ public func pastCards(events: [PhaseEvent], cards: [TrelloCard], now: Date) -> [
 /// How far actuals missed, per repo: actual ÷ estimated p50 of accepted deliverables.
 public struct Calibration: Codable, Equatable, Sendable {
     public var ratios: [String: [Double]]
+    /// Deliverables already recorded, so each counts once.
+    public var recorded: Set<String> = []
     public init(ratios: [String: [Double]] = [:]) { self.ratios = ratios }
+
+    /// Not written yet.
+    @discardableResult public mutating func record(deliverable: String, repo: String, estimated: TimeInterval, actual: TimeInterval) -> Bool { false }
 
     public mutating func record(repo: String, estimated: TimeInterval, actual: TimeInterval) {
         guard estimated > 0, actual >= 0 else { return }

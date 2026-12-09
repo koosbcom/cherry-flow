@@ -125,8 +125,17 @@ public struct FeaturePlan: Codable, Equatable, Sendable {
     public var research: [ResearchNote]
     /// What the refuter's rounds changed, for the "what the check changed" note.
     public var checkChanges: [String]
-    public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = []) {
-        self.cards = cards; self.research = research; self.checkChanges = checkChanges
+    /// What the refuter still found after the last fix round. Shown in the review; creating then needs his confirmation.
+    public var objections: [RefuterVerdict.Finding]
+    public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = [], objections: [RefuterVerdict.Finding] = []) {
+        self.cards = cards; self.research = research; self.checkChanges = checkChanges; self.objections = objections
+    }
+    /// As synthesized, except that plans saved before `objections` existed load with none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cards = try c.decode([CardDraft].self, forKey: .cards); research = try c.decode([ResearchNote].self, forKey: .research)
+        checkChanges = try c.decode([String].self, forKey: .checkChanges)
+        objections = try c.decodeIfPresent([RefuterVerdict.Finding].self, forKey: .objections) ?? []
     }
 }
 
@@ -204,12 +213,19 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var archivedAt: Date?
     /// Lines he reopened that the interviewer must ask again.
     public var reopened: Set<DeliverableField>
+    /// What he added with "One more thing", until the interviewer's next reply. A lock proposal that follows it may change answered lines.
+    public var oneMoreThing: String?
+    /// He pressed "That's enough": every line a proposal fills from then on is a default.
+    public var saidEnough: Bool
+    /// Ref → `CF-<n>` of the cards made, kept until the deliverable is saved, so a restart still finds the rollout card.
+    public var created: [String: String]
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date) {
         self.id = id; self.project = project; self.description = description; self.attachments = attachments
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
         self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
+        self.oneMoreThing = nil; self.saidEnough = false; self.created = [:]
     }
-    /// As synthesized, except that drafts saved before `reopened` existed load with none.
+    /// As synthesized, except that drafts saved before `reopened`, `oneMoreThing`, `saidEnough` or `created` existed load without them.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id); project = try c.decode(String.self, forKey: .project)
@@ -222,6 +238,9 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         revision = try c.decode(Int.self, forKey: .revision); createdAt = try c.decode(Date.self, forKey: .createdAt)
         touchedAt = try c.decode(Date.self, forKey: .touchedAt); archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
         reopened = try c.decodeIfPresent(Set<DeliverableField>.self, forKey: .reopened) ?? []
+        oneMoreThing = try c.decodeIfPresent(String.self, forKey: .oneMoreThing)
+        saidEnough = try c.decodeIfPresent(Bool.self, forKey: .saidEnough) ?? false
+        created = try c.decodeIfPresent([String: String].self, forKey: .created) ?? [:]
     }
 }
 
