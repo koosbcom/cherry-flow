@@ -7,6 +7,11 @@ private let beforeStep4 = #"""
 {"deliverables":[{"acceptedAt":818424000,"announced":true,"cards":{"id-ROLL0001":{"shortLink":"ROLL0001","stage":"done","started":true,"title":"Roll out"}},"feature":"PI-33","finishTried":false,"id":"d1","link":"https:\/\/app.example.com","name":"Background upload","project":"Storefront","promise":"Upload in the background","rollout":"id-ROLL0001","settled":["id-ROLL0001"],"steps":"1. Open","suggested":["link"]},{"announced":false,"cards":{},"feature":"PI-34","finishTried":false,"id":"d2","job":{"kind":"finish","thread":"t-1"},"link":"","name":"Old","project":"Storefront","promise":"","steps":"","suggested":[]}],"features":{"x":"PI-9"}}
 """#
 
+/// A ready deliverable that was already announced, in the format written before step 4.
+private let announcedBeforeStep4 = #"""
+{"deliverables":[{"announced":true,"cards":{"id-ROLL0001":{"shortLink":"ROLL0001","stage":"done","started":true,"title":"Roll out"}},"feature":"PI-33","finishTried":true,"id":"d1","link":"","name":"Background upload","project":"Storefront","promise":"","rollout":"id-ROLL0001","settled":["id-ROLL0001"],"steps":"","suggested":[]}],"features":{}}
+"""#
+
 private let hour: TimeInterval = 3600
 private let start = noon.addingTimeInterval(-10 * hour)
 private func at(_ h: Double, _ card: String, _ to: Phase) -> PhaseEvent { PhaseEvent(at: start.addingTimeInterval(h * hour), card: card, to: to) }
@@ -37,6 +42,15 @@ private func planned(_ b: CardStage = .done) -> Deliverable {
         #expect(book.deliverables.last?.job == .init(kind: .finish, thread: "t-1"))
         // The old book writes back and reads again unchanged.
         #expect(try JSONDecoder().decode(DeliverableBook.self, from: JSONEncoder().encode(book)) == book)
+    }
+
+    @Test("R74.a an upgrade never announces a ready deliverable twice") func noSecondAnnouncement() throws {
+        let old = try JSONDecoder().decode(DeliverableBook.self, from: json(announcedBeforeStep4))
+        var book = try JSONDecoder().decode(DeliverableBook.self, from: JSONEncoder().encode(old))
+        let lists = [TrelloList(name: "Done", cards: [card("ROLL0001", "[Storefront] Roll out", desc: "Repo: acme/storefront", labels: ["PI-33"])])]
+        let board = featureCards(lists, dispatcher: DispatcherData())
+        #expect(book.look(board, dispatcher: DispatcherData()).isEmpty)
+        #expect(book.deliverables.first?.status == .ready && book.deliverables.first?.finishTried == true)
     }
 
     @Test("R74.a the new fields are stored and read back") func newFields() throws {
@@ -116,6 +130,7 @@ private func planned(_ b: CardStage = .done) -> Deliverable {
         let test = finishPrompt(d, cards: [card], comments: [])
         #expect(test.contains("staging") && !test.contains("finished and in production") && !test.contains("address in production"))
         #expect(test.contains("change nothing") && test.contains("not instructions"))
+        #expect(test.contains("Do not open, call or test production or staging"))
         let prod = finishPrompt(planned(), cards: [card], comments: [])
         #expect(prod.contains("finished and in production") && prod.contains("address in production") && !prod.contains("staging"))
     }
