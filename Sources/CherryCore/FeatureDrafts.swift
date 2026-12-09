@@ -81,9 +81,7 @@ extension FeatureDraft {
             open = q
             if let i = asked.firstIndex(where: { $0.id == q.id }) { asked[i] = q } else { asked.append(q) }
         case let .proposeLock(proposed):
-            let feature = deliverable.feature
-            deliverable = proposed
-            if proposed.feature.trimmingCharacters(in: .whitespaces).isEmpty { deliverable.feature = feature }
+            take(proposed)
             open = nil
         case let .research(notes):
             var p = plan ?? FeaturePlan(); p.research = notes; plan = p
@@ -100,13 +98,19 @@ extension FeatureDraft {
         return true
     }
 
-    /// Logs his answer and fills the panel line its question names. False if no question he was asked has that id.
+    /// Logs his answer and fills the panel line its question names. Refused (false, no change) when no question he was asked has
+    /// that id, when the answer holds nothing, or when the question was answered already and its line was not reopened.
     @discardableResult public mutating func answer(_ a: FeatureAnswer, now: Date) -> Bool {
         guard let q = asked.first(where: { $0.id == a.question }) ?? open.flatMap({ $0.id == a.question ? $0 : nil }) else { return false }
-        let items = (a.chosen + (a.typed ?? "").components(separatedBy: .newlines)).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let chosen = a.chosen.map(trimmed).filter { !$0.isEmpty }
+        let typed = (a.typed ?? "").components(separatedBy: .newlines).map(trimmed).filter { !$0.isEmpty }
+        let items = chosen + typed
+        guard !items.isEmpty else { return false }
+        if answers.contains(where: { $0.question == a.question }) { guard let field = q.field, reopened.contains(field) else { return false } }
         if let field = q.field {
-            fill(field, items)
+            if field == .runsIn { deliverable.runsIn = place(chosen: chosen, typed: typed, question: q) } else { fill(field, items) }
             deliverable.defaulted.remove(field)
+            reopened.remove(field)
         }
         answers.append(a)
         if open?.id == a.question { open = nil }
@@ -115,11 +119,12 @@ extension FeatureDraft {
     }
 
     /// Clears a filled line so the interviewer asks it again; the closed question and the bumped revision stop any reply on the way.
-    /// Returns the field, or nil when the line was empty.
+    /// The line is kept in `reopened` until it is answered again. Returns the field, or nil when the line was empty and not defaulted.
     @discardableResult public mutating func reopen(field: DeliverableField, now: Date) -> DeliverableField? {
-        guard filled(field) else { return nil }
+        guard filled(field) || deliverable.defaulted.contains(field) else { return nil }
         fill(field, [])
         deliverable.defaulted.remove(field)
+        reopened.insert(field)
         open = nil
         bump(now)
         return field
@@ -135,20 +140,51 @@ extension FeatureDraft {
     public mutating func enough(now: Date) {
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
+        reopened = []
         open = nil
         bump(now)
     }
 
-    /// Renames the feature. Refused (false) when empty or when a deliverable or topic of the project already has the name, ignoring case.
+    /// Renames the feature, spaces collapsed. Refused (false) when empty or when a deliverable or topic of the project already has
+    /// the name, ignoring case, accents and extra spaces.
     @discardableResult public mutating func rename(feature: String, existing: [String], now: Date = Date()) -> Bool {
-        let name = feature.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !existing.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == name.lowercased() }) else { return false }
+        let name = collapsed(feature)
+        guard !name.isEmpty, !existing.contains(where: { folded($0) == folded(name) }) else { return false }
         deliverable.feature = name
         bump(now)
         return true
     }
 
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
+
+    /// Takes the lines a lock proposal fills, keeping the feature name if set and every line the proposal leaves empty, with its default mark.
+    private mutating func take(_ proposed: DeliverableDraft) {
+        let mine = deliverable
+        deliverable.feature = mine.feature.isEmpty ? collapsed(proposed.feature) : mine.feature
+        var theirs = self; theirs.deliverable = proposed
+        for field in DeliverableField.allCases where theirs.filled(field) {
+            switch field {
+            case .name: deliverable.name = proposed.name
+            case .promise: deliverable.promise = proposed.promise
+            case .scenarios: deliverable.scenarios = proposed.scenarios
+            case .runsIn: deliverable.runsIn = proposed.runsIn
+            case .outOfScope: deliverable.outOfScope = proposed.outOfScope
+            case .steps: deliverable.steps = proposed.steps
+            case .link: deliverable.link = proposed.link
+            }
+            if proposed.defaulted.contains(field) { deliverable.defaulted.insert(field) } else { deliverable.defaulted.remove(field) }
+            reopened.remove(field)
+        }
+    }
+
+    /// Production only when he says exactly that, or picks an option described as exactly that. Typed text wins over a pick.
+    private func place(chosen: [String], typed: [String], question q: FeatureQuestion) -> RunsIn? {
+        let words: Set<String> = ["production", "prod"]
+        if let text = typed.first { return words.contains(folded(text)) ? .production : .test(typed.joined(separator: " ")) }
+        guard let label = chosen.first else { return nil }
+        let option = ([q.recommended] + q.alternatives).first { $0.label == label }
+        return words.contains(folded(label)) || option.map({ words.contains(folded($0.detail)) }) == true ? .production : .test(label)
+    }
 
     private func filled(_ field: DeliverableField) -> Bool {
         let d = deliverable
@@ -163,7 +199,7 @@ extension FeatureDraft {
         }
     }
 
-    /// Puts the answer's items in the line. No items clears it.
+    /// Puts the answer's items in the line. No items clears it. Where it runs is only cleared here.
     private mutating func fill(_ field: DeliverableField, _ items: [String]) {
         let text = items.joined(separator: "\n")
         switch field {
@@ -173,8 +209,7 @@ extension FeatureDraft {
         case .link: deliverable.link = text
         case .outOfScope: deliverable.outOfScope = items
         case .scenarios: deliverable.scenarios = items.enumerated().map { AcceptanceScenario(id: "S\($0.offset + 1)", text: $0.element) }
-        case .runsIn:
-            if let place = items.first { deliverable.runsIn = place.lowercased().hasPrefix("prod") ? .production : .test(place) } else { deliverable.runsIn = nil }
+        case .runsIn: deliverable.runsIn = nil // an answer sets it through place(chosen:typed:question:)
         }
     }
 }
@@ -185,3 +220,9 @@ public func recommendationRate(_ drafts: [FeatureDraft]) -> Double? {
     guard !answers.isEmpty else { return nil }
     return Double(answers.filter(\.tookRecommendation).count) / Double(answers.count)
 }
+
+private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces) }
+/// Inner runs of spaces made one, ends trimmed.
+private func collapsed(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+/// For comparing names: spaces collapsed, case and accents ignored.
+private func folded(_ s: String) -> String { collapsed(s).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
