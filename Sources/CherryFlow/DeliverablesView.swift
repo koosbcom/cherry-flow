@@ -12,6 +12,7 @@ struct DeliverablesView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Deliverables").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
+                NewFeatureButtons().controlSize(.large)
                 Button("New deliverable") { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") }
                     .buttonStyle(.glass).controlSize(.large).disabled(!model.canEditDeliverables)
             }
@@ -88,6 +89,7 @@ private struct DeliverableDetail: View {
                 Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                 StatusLine(deliverable: d).frame(maxWidth: 420)
+                if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                 ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
                 HowToTry(deliverable: d)

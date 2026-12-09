@@ -129,12 +129,14 @@ final class AppModel {
     private let outboxFile = AppModel.support.appendingPathComponent("answers.json")
     private let followingFile = AppModel.support.appendingPathComponent("following.json")
     private var outboxSaveFailed = false
+    private let calibrationFile = AppModel.support.appendingPathComponent("calibration.json")
 
     init(sample: Bool) {
         self.sample = sample
         let standard = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("OpenBot/scripts/dispatcher").path
         folder = UserDefaults.standard.string(forKey: "dispatcherFolder") ?? standard
         if let data = try? Data(contentsOf: colorsFile), let saved = try? JSONDecoder().decode(TopicColors.self, from: data) { colors = saved }
+        if !sample, let data = try? Data(contentsOf: calibrationFile), let saved = try? JSONDecoder().decode(Calibration.self, from: data) { calibration = saved }
     }
 
     func start() {
@@ -488,6 +490,7 @@ final class AppModel {
             }
         }
         bookBoard = board
+        openFeatureDrafts(board)
     }
 
     /// Changes to the book go through here, so that none is forgotten on disk.
@@ -521,6 +524,7 @@ final class AppModel {
         if cards != boardCards { boardCards = cards }
         var ready: [Deliverable] = []
         edit { ready = $0.look(cards, dispatcher: data) }
+        for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
         for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
@@ -549,7 +553,7 @@ final class AppModel {
         return saved
     }
     func removeDeliverable(_ id: String) { edit { $0.remove(id) }; notifier?.remove(["deliverable-\(id)"]) }
-    func accept(_ id: String) { edit { $0.accept(id, now: Date()) }; notifier?.remove(["deliverable-\(id)"]) }
+    func accept(_ id: String) { edit { $0.accept(id, now: Date()) }; notifier?.remove(["deliverable-\(id)"]); recordCalibration(id) }
     func reopen(_ id: String) { edit { $0.reopen(id) }; followDeliverables() }
     func confirmSuggestions(_ id: String) { edit { $0.change(id) { $0.suggested = [] } } }
     func complain(_ id: String, _ text: String) {
@@ -1066,4 +1070,464 @@ final class AppModel {
         noticeTask?.cancel()
         noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
     }
+
+    // MARK: New feature
+
+    /// The full-window flow is on screen.
+    var featureOpen = false
+    /// The draft on screen. Nil shows the start.
+    var featureShown: String?
+    private(set) var featureDrafts = FeatureDrafts()
+    /// What a helper is doing for a draft right now, in words. Nothing else starts on that draft meanwhile.
+    private(set) var featureWork: [String: String] = [:]
+    private(set) var featureProblems: [String: String] = [:]
+    /// The interviewer found nothing material open. Shown on the lock card until he locks or adds one more thing.
+    private(set) var lockProposals: [String: DeliverableDraft] = [:]
+    /// The card a refusal named, so the review opens on it.
+    var featureFocus: [String: String] = [:]
+    @ObservationIgnored private var featureBoard: String?
+    @ObservationIgnored private var featureSaveFailed = false
+    @ObservationIgnored private var calibration = Calibration()
+    @ObservationIgnored private var createdIDs: [String: [String: String]] = [:] // ref → CF id, by draft, until the deliverable is saved
+    @ObservationIgnored private var sampleReopened: [String: DeliverableField] = [:]
+
+    /// New features are created through CherryAgent, so only on Cherry Flow.
+    var canPlanFeatures: Bool { onCherry }
+    func featureDraft(_ id: String?) -> FeatureDraft? { id.flatMap { featureDrafts.draft($0) } }
+    var shownFeature: FeatureDraft? { featureDraft(featureShown) }
+    /// How often he takes the recommendation (decision 27).
+    var recommendationShare: Double? { recommendationRate(featureDrafts.active + featureDrafts.archived) }
+
+    /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
+    func featureRepos(_ project: String) -> [String] {
+        let all = sample ? Array(Set(snapshot.tasks.compactMap(\.repo))).sorted() : taskRepos
+        let own = all.filter { r in snapshot.tasks.contains { $0.repo == r && $0.project == project } }
+        return own.isEmpty ? all : own
+    }
+
+    func openFeatureFlow(_ id: String? = nil) {
+        guard canPlanFeatures else { return }
+        if let id, featureDrafts.draft(id)?.archivedAt != nil { editFeatureDrafts { _ = $0.restore(id: id, now: Date()) } }
+        featureShown = id
+        openTask = nil // its Esc would compete with the flow's
+        featureOpen = true
+        showWindow()
+    }
+
+    /// Esc. The draft stays as it is, with its threads.
+    func closeFeatureFlow() { featureOpen = false }
+
+    /// Throws a draft away for good, after he confirmed it.
+    func removeFeatureDraft(_ id: String) {
+        guard featureWork[id] == nil, let d = featureDraft(id) else { return }
+        for t in d.threads.values { settleHelper(t) }
+        editFeatureDrafts { $0.remove(id) }
+        if featureShown == id { featureShown = nil }
+    }
+
+    // Saving drafts. Each board has its own file; one that can't be read is kept aside by `loadFeatureDrafts`.
+
+    private func featureFile(_ board: String) -> URL { AppModel.support.appendingPathComponent("feature-drafts-\(board.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }).json") }
+
+    private func openFeatureDrafts(_ board: String) {
+        featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]
+        guard !sample else { return }
+        do {
+            let found = try loadFeatureDrafts(from: featureFile(board), now: Date())
+            featureDrafts = found.drafts
+            if let aside = found.keptAside { troubles.append(AnswerTrouble(title: "New feature", message: "The saved feature drafts could not be understood. The file was kept as \(aside.lastPathComponent).", card: "")) }
+        } catch {
+            troubles.append(AnswerTrouble(title: "New feature", message: "The saved feature drafts could not be opened, so changes to them are not kept: \(error.localizedDescription)", card: ""))
+            return
+        }
+        featureBoard = board
+        editFeatureDrafts { _ = $0.archiveStale(now: Date()) } // archived, never deleted
+    }
+
+    /// Every change to drafts goes through here and is saved at once (decision 19).
+    private func editFeatureDrafts(_ change: (inout FeatureDrafts) -> Void) {
+        var next = featureDrafts
+        change(&next)
+        guard next != featureDrafts else { return }
+        featureDrafts = next
+        guard !sample, let board = featureBoard else { return }
+        do {
+            try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+            try saveFeatureDrafts(next, to: featureFile(board))
+            featureSaveFailed = false
+        } catch {
+            if !featureSaveFailed { troubles.append(AnswerTrouble(title: "New feature", message: "Your feature draft could not be saved: \(error.localizedDescription)", card: "")) }
+            featureSaveFailed = true
+        }
+    }
+
+    private func changeFeature(_ id: String, _ edit: (inout FeatureDraft) -> Void) {
+        guard var d = featureDrafts.draft(id) else { return }
+        edit(&d)
+        editFeatureDrafts { $0.save(d) }
+    }
+
+    // The interview
+
+    /// Picks the project and describes the feature. The interviewer answers with a name and a size, then the first question.
+    func startFeature(project: String, description: String, attachments: [String]) {
+        let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canPlanFeatures, !text.isEmpty, !project.isEmpty else { return }
+        let d = FeatureDraft(project: project, description: text, attachments: attachments, at: Date())
+        editFeatureDrafts { $0.save(d) }
+        featureShown = d.id
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project))
+        interview(d.id, prompt: prompt, expecting: ["started"])
+    }
+
+    /// His answer to the question on screen: the labels he picked, or his own words.
+    func answerFeature(_ id: String, chosen: [String], typed: String?) {
+        guard let d = featureDraft(id), !d.locked, let q = d.open, featureWork[id] == nil else { return }
+        let typed = typed?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = typed?.isEmpty == false ? typed : nil
+        guard !chosen.isEmpty || own != nil else { return }
+        let a = FeatureAnswer(question: q.id, chosen: chosen, typed: own, tookRecommendation: own == nil && chosen == [q.recommended.label], at: Date())
+        var taken = false
+        changeFeature(id) { taken = $0.answer(a, now: Date()) }
+        guard taken, let next = featureDraft(id) else { return } // refused: the question stays on screen
+        lockProposals[id] = nil
+        interview(id, prompt: interviewerTurn(answer: a, draft: next), expecting: ["question", "proposeLock"])
+    }
+
+    /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
+    func reopenFeatureLine(_ id: String, _ field: DeliverableField) {
+        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        var cleared: DeliverableField?
+        changeFeature(id) { cleared = $0.reopen(field: field, now: Date()) }
+        guard cleared != nil, let next = featureDraft(id) else { return }
+        lockProposals[id] = nil
+        if sample { sampleReopened[id] = field }
+        interview(id, prompt: interviewerTurn(reopen: field, draft: next), expecting: ["question", "proposeLock"])
+    }
+
+    /// On the lock card: something he still wants settled before the lock.
+    func oneMoreThing(_ id: String, _ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        lockProposals[id] = nil
+        let a = FeatureAnswer(question: d.open?.id ?? "lock", chosen: [], typed: text, tookRecommendation: false, at: Date())
+        interview(id, prompt: interviewerTurn(answer: a, draft: d), expecting: ["question", "proposeLock"])
+    }
+
+    /// One turn with the interviewer. After `started` it asks for the first question straight away.
+    private func interview(_ id: String, prompt: String, expecting: Set<String>) {
+        work(id, "The interviewer is reading the code") {
+            let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting)
+            guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(draft: d), expecting: ["question", "proposeLock"])
+            self.take(first, for: id)
+        }
+    }
+
+    /// Applies a reply unless he changed the draft since it was asked for. The revision is read when the turn was sent, see `ask`.
+    @discardableResult private func take(_ reply: FeatureReply, for id: String) -> Bool {
+        let revision = askedAt[id] ?? -1
+        var applied = false
+        changeFeature(id) { applied = $0.apply(reply, revision: revision, now: Date()) }
+        if applied, case .proposeLock(let p) = reply { lockProposals[id] = p }
+        return applied
+    }
+    @ObservationIgnored private var askedAt: [String: Int] = [:] // the draft's revision when the last turn was sent
+
+    /// Locks the deliverable, under his name for the feature if he changed it, and starts planning. `enough` fills open lines as marked defaults.
+    /// The interviewer's proposal was already merged into the draft by `apply` when it came (`take`).
+    func lockFeature(_ id: String, name: String? = nil, enough: Bool = false) {
+        guard var d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        let now = Date()
+        if enough { d.enough(now: now) }
+        let wanted = (name ?? d.deliverable.feature).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { featureProblems[id] = "Give the feature a name first."; return }
+        let taken = book.deliverables.filter { $0.project == d.project }.map(\.feature) + boardCards.features(project: d.project)
+        guard d.rename(feature: wanted, existing: taken, now: now) else { featureProblems[id] = "\(d.project) already has a feature called \(wanted). Choose another name."; return }
+        d.lock(now: now)
+        lockProposals[id] = nil
+        featureProblems[id] = nil
+        editFeatureDrafts { $0.save(d) }
+        planFeature(id)
+    }
+
+    // Planning
+
+    /// Research, then the cards, then the check and the estimate (R76.a).
+    private func planFeature(_ id: String) {
+        work(id, "Researching current practice") {
+            guard let d = self.featureDraft(id) else { return }
+            let repos = self.featureRepos(d.project)
+            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos), expecting: ["research"], fresh: true)
+            self.settle(.researcher, of: id)
+            guard self.take(research, for: id), let now = self.featureDraft(id) else { return }
+            var notes: [ResearchNote] = []
+            if case .research(let n) = research { notes = n }
+            self.featureWork[id] = "Writing the cards"
+            let prompt = plannerPrompt(deliverable: now.deliverable, research: notes, repos: repos, existing: self.openCards(d.project), history: self.pastHistory(d.project))
+            let plan = try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"], fresh: true)
+            guard self.take(plan, for: id) else { return }
+            if notes.count > 0, self.featureDraft(id)?.plan?.research.isEmpty == true { self.changeFeature(id) { $0.plan?.research = notes } }
+            try await self.check(id)
+        }
+    }
+
+    /// Words in the review go to the planner; then the check and the estimate run again (decision 16).
+    func askForPlanChange(_ id: String, _ request: String) {
+        let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let d = featureDraft(id), d.phase == .review, featureWork[id] == nil else { return }
+        work(id, "The planner is changing the plan") {
+            self.changeFeature(id) { $0.phase = .cards }
+            var prompt = plannerRevision(request: text)
+            if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything
+                prompt = plannerPrompt(deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project)) + "\n\n" + prompt
+            }
+            let research = d.plan?.research ?? []
+            guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"]), for: id) else { return }
+            self.changeFeature(id) { if $0.plan?.research.isEmpty == true { $0.plan?.research = research }; $0.plan?.checkChanges = [] }
+            try await self.check(id)
+        }
+    }
+
+    /// A fresh refuter checks the plan, with the checks in code beside it. The planner fixes what they find, at most twice. Then the estimate.
+    private func check(_ id: String) async throws {
+        for round in 0...2 {
+            guard let d = featureDraft(id), let plan = d.plan else { return }
+            featureWork[id] = round == 0 ? "Checking the plan" : "Checking the fixed plan"
+            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable), expecting: ["verdict"], fresh: true)
+            settle(.refuter, of: id)
+            guard take(reply, for: id), let checked = featureDraft(id) else { return }
+            var found = planProblems(checked).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
+            if case .verdict(let v) = reply { found = v.findings + found }
+            if found.isEmpty || round == 2 { break }
+            featureWork[id] = "Fixing what the check found"
+            changeFeature(id) { $0.phase = .cards }
+            let before = plan.checkChanges
+            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: ["plan"]), for: id) else { return }
+            changeFeature(id) { d in
+                if d.plan?.research.isEmpty == true { d.plan?.research = plan.research }
+                let said = d.plan?.checkChanges ?? []
+                d.plan?.checkChanges = before + (said.isEmpty ? found.map { f in f.card.map { "\($0): \(f.problem)" } ?? f.problem } : said)
+            }
+        }
+        featureWork[id] = "Estimating from past cards"
+        guard let d = featureDraft(id), let plan = d.plan else { return }
+        let history = pastHistory(d.project), calibration = calibration, seed = seed(id)
+        let estimate = await Task.detached { estimateFeature(plan, history: history, calibration: calibration, seed: seed) }.value
+        changeFeature(id) { $0.estimate = estimate; $0.phase = .review }
+    }
+
+    /// His own text for one card. The checks in code run on it as he types, in the review.
+    func editFeatureCard(_ id: String, ref: String, desc: String) {
+        guard featureWork[id] == nil else { return }
+        changeFeature(id) { d in
+            guard let i = d.plan?.cards.firstIndex(where: { $0.ref == ref }) else { return }
+            d.plan?.cards[i].desc = desc
+            d.revision += 1
+            d.touchedAt = Date()
+        }
+        if featureFocus[id] == ref { featureFocus[id] = nil }
+    }
+
+    /// What B's checks find. Blocking ones keep the plan from being created; the others are warnings ("May need a person").
+    func planProblems(_ d: FeatureDraft, plan: FeaturePlan? = nil) -> [PlanProblem] {
+        guard let plan = plan ?? d.plan else { return [] }
+        let existing = Set(snapshot.tasks.flatMap { [$0.id, $0.shortLink] })
+        return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: Set(featureRepos(d.project)), existing: existing)
+    }
+
+    // Creating
+
+    /// All or nothing (R76.b): every card in one CherryAgent call, then the deliverable. A refusal creates nothing and reopens the plan on that card.
+    func createFeature(_ id: String) async -> Bool {
+        guard let d = featureDraft(id), let plan = d.plan, d.phase == .review, featureWork[id] == nil, blockingProblems(planProblems(d)).isEmpty else { return false }
+        featureWork[id] = "Creating the cards"
+        featureProblems[id] = nil
+        defer { featureWork[id] = nil }
+        let byRef = Dictionary(plan.cards.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
+        let cards = orderForCreation(plan).compactMap { byRef[$0] }.map { NewFeatureCard(ref: $0.ref, title: $0.title, desc: $0.desc, list: .toDo) }
+        var created: [String: String] = [:]
+        if sample {
+            try? await Task.sleep(for: .seconds(1))
+            for (i, c) in cards.enumerated() { created[c.ref] = "CF-\(901 + i)" }
+        } else {
+            let r = await Web.load(CherryWriter().createFeature(cards: cards))
+            switch decodeFeatureCreation(r.data) {
+            case .created(let ids) where r.status == 200: created = ids
+            case .refused(let card, let message):
+                featureProblems[id] = "Nothing was created. " + (card.map { "\($0): " } ?? "") + message
+                if let card { featureFocus[id] = card }
+                return false
+            default:
+                featureProblems[id] = "Nothing was created, as far as Cherry Flow can tell. \(agentError(r)) Look at To Do before you try again."
+                return false
+            }
+        }
+        createdIDs[id] = created
+        changeFeature(id) { $0.phase = .created }
+        say("Created \(created.count) cards in To Do")
+        hurryTrello()
+        saveCreatedFeature(id)
+        return true
+    }
+
+    /// The deliverable of a created feature. Its draft stays until it is saved, and this is tried again on every look at the board.
+    private func saveCreatedFeature(_ id: String) {
+        guard let d = featureDraft(id), d.phase == .created else { return }
+        let rolloutCard = d.plan?.cards.first(where: \.isRollout)
+        let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { $0.seen.title == rolloutCard?.title }?.id
+        let rollout = rolloutCard.flatMap { createdIDs[id]?[$0.ref] } ?? onBoard
+        let deliverable = Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
+        guard save(deliverable) else {
+            featureProblems[id] = "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again."
+            return
+        }
+        createdIDs[id] = nil
+        featureProblems[id] = nil
+        for t in d.threads.values { settleHelper(t) }
+        editFeatureDrafts { $0.remove(id) }
+        if featureShown == id { featureShown = nil }
+    }
+
+    /// After the cards flew to To Do: the deliverable, now Planned.
+    func showCreatedFeature() {
+        featureOpen = false
+        screen = .deliverables
+    }
+
+    // Talking to the helpers
+
+    /// Runs one piece of helper work on a draft. On failure it says why and leaves the draft as it was, to try again.
+    private func work(_ id: String, _ doing: String, _ job: @escaping @MainActor () async throws -> Void) {
+        guard featureWork[id] == nil else { return }
+        featureWork[id] = doing
+        featureProblems[id] = nil
+        Task {
+            do { try await job() } catch { featureProblems[id] = "\(error)" }
+            featureWork[id] = nil
+        }
+    }
+
+    /// Starts again from where a draft stopped: a failed helper, or a restart of the app.
+    func retryFeature(_ id: String) {
+        guard let d = featureDraft(id), featureWork[id] == nil else { return }
+        switch d.phase {
+        case .deliverable:
+            if d.deliverable.feature.isEmpty && d.asked.isEmpty {
+                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project)), expecting: ["started"])
+            } else if d.open == nil {
+                interview(id, prompt: interviewerTurn(answer: d.answers.last, draft: d), expecting: ["question", "proposeLock"])
+            }
+        case .research: planFeature(id)
+        case .cards, .check: if d.plan == nil { planFeature(id) } else { work(id, "Checking the plan") { try await self.check(id) } }
+        case .review: break
+        case .created: saveCreatedFeature(id)
+        }
+    }
+
+    /// Sends one prompt to a role's thread, starting the thread when there is none (or `fresh`), and reads its reply.
+    /// A reply that can't be read gets one retry with what was wrong with it.
+    private func ask(_ role: FeatureRole, for id: String, prompt: String, expecting: Set<String>, fresh: Bool = false) async throws -> FeatureReply {
+        guard let draft = featureDraft(id) else { throw Problem(description: "The draft is gone") }
+        askedAt[id] = draft.revision
+        if sample {
+            try? await Task.sleep(for: .seconds(role == .interviewer ? 1.2 : 2))
+            let reopened = sampleReopened.removeValue(forKey: id)
+            return SampleFeature.reply(role, draft: draft, expecting: expecting, reopened: reopened, repo: featureRepos(draft.project).first ?? "acme/app")
+        }
+        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
+        guard let repo = featureRepos(draft.project).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "The dispatcher has no T3 project for the repos of \(draft.project)") }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        let thread: String, turn: Int
+        if !fresh, let t = draft.threads[role] {
+            turn = (await readTalk(t)?.turns.count ?? 0) + 1
+            _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
+            thread = t
+        } else {
+            let name = draft.deliverable.feature.isEmpty ? String(draft.description.prefix(40)) : draft.deliverable.feature
+            guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
+            let said = try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0) ?? [] }
+            guard let t = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+            if let old = draft.threads[role] { settleHelper(old) }
+            changeFeature(id) { $0.threads[role] = t }
+            thread = t; turn = 1
+        }
+        switch parseFeatureReply(try await featureAnswer(in: thread, turn: turn), expecting: expecting) {
+        case .success(let reply): return reply
+        case .failure(let problem):
+            _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
+            switch parseFeatureReply(try await featureAnswer(in: thread, turn: turn + 1), expecting: expecting) {
+            case .success(let reply): return reply
+            case .failure(let again): throw Problem(description: "The \(role.rawValue) answered twice in a way Cherry Flow could not read: \(again.message)")
+            }
+        }
+    }
+
+    private func readTalk(_ thread: String) async -> HelperTalk? {
+        if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+        guard let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return nil }
+        let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
+        guard r.status == 200 else { return nil }
+        return await Task.detached(operation: { decodeTalk(data) }).value
+    }
+
+    /// Waits for the answer to the thread's `turn`th message. Gives up as `answer(in:)` does.
+    private func featureAnswer(in thread: String, turn: Int) async throws -> String {
+        let begun = Date()
+        var lastRead = Date()
+        while Date().timeIntervalSince(begun) < 1800 {
+            try? await Task.sleep(for: .seconds(4))
+            if let talk = await readTalk(thread) {
+                lastRead = Date()
+                if talk.turns.count >= turn, !talk.working {
+                    if let answer = talk.turns.last?.answer { return answer }
+                    if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? "The helper gave no answer.") }
+                }
+            }
+            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: "The helper's answer could not be read in T3.") }
+        }
+        throw Problem(description: "The helper took longer than half an hour. Look at it in T3.")
+    }
+
+    private func settle(_ role: FeatureRole, of id: String) { if !sample, let t = featureDraft(id)?.threads[role] { settleHelper(t) } }
+
+    /// Past deliverables, complaints and answered questions of the project, as material for the helpers (decision 22).
+    private func history(_ project: String) -> String {
+        let cards = projectCards(project)
+        var answers: [String: String] = [:] // his answer to a card's open question: his latest comment on it
+        for c in cards where c.desc.contains("[NEEDS CLARIFICATION") {
+            if let mine = comments[c.id]?.filter({ !$0.text.hasPrefix("Dispatcher") }).max(by: { $0.at < $1.at }) { answers[c.id] = mine.text }
+        }
+        return featureHistory(deliverables: book.deliverables, cards: cards, answers: answers, project: project)
+    }
+
+    private func projectCards(_ project: String) -> [TrelloCard] {
+        let ids = Set(snapshot.tasks.filter { $0.project == project }.map(\.id))
+        return (trello.value ?? []).flatMap(\.cards).filter { ids.contains($0.id) }
+    }
+
+    private func openCards(_ project: String) -> [String] {
+        snapshot.tasks.filter { $0.project == project && ![.done, .discarded].contains($0.list) }.prefix(60).map { "\($0.id) \($0.title)" }
+    }
+
+    /// The project's cards as history for the estimate. The last fallback is all of what is given, so only this project's.
+    private func pastHistory(_ project: String) -> [PastCard] {
+        pastCards(events: files.value?.events ?? [], cards: projectCards(project), now: Date())
+    }
+
+    /// The same draft always gets the same estimate.
+    private func seed(_ text: String) -> UInt64 { text.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } }
+
+    /// At acceptance the miss is recorded, and corrects later estimates for that repo (decision 10).
+    private func recordCalibration(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }), d.status == .accepted, let data = files.value else { return }
+        guard let s = d.calibrationSample(dispatcher: data) else { return }
+        calibration.record(repo: s.repo, estimated: s.estimated, actual: s.actual)
+        guard !sample else { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(calibration).write(to: calibrationFile, options: .atomic)
+    }
+
+    /// "estimated 6–9 h, now 7 h" for a deliverable planned here.
+    func estimateLine(_ d: Deliverable) -> String? { d.estimate == nil ? nil : d.estimateLine(now: now, events: files.value?.events ?? []) }
 }

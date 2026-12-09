@@ -26,6 +26,8 @@ struct RootView: View {
         }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.notice)
+        .overlay { if model.featureOpen { FeatureFlowView().transition(still ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.98))) } }
+        .animation(still ? nil : .cherrySpring, value: model.featureOpen)
     }
 
     @ViewBuilder private var content: some View {

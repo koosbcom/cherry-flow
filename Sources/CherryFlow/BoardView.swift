@@ -16,6 +16,7 @@ struct BoardView: View {
                 Text("Board").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
                 if model.onCherry { Button("New task") { model.newTaskOpen = true }.buttonStyle(.glass).keyboardShortcut("n", modifiers: .command) }
+                NewFeatureButtons()
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
