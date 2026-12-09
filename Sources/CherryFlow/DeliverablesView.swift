@@ -12,7 +12,7 @@ struct DeliverablesView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Deliverables").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("New deliverable") { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") }
+                Button("New deliverable…") { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") }
                     .buttonStyle(.glass).controlSize(.large).disabled(!model.canEditDeliverables)
             }
             if let current {
