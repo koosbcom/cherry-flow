@@ -1,7 +1,7 @@
 import CherryCore
 import SwiftUI
 
-/// "New feature" beside New task, with the drafts in progress. On Board and Deliverables; ⌘⇧N.
+/// "New feature" beside New task, with the drafts in progress. On Board and Deliverables; ⌘⇧N from the Go menu.
 struct NewFeatureButtons: View {
     @Environment(AppModel.self) private var model
 
@@ -9,9 +9,8 @@ struct NewFeatureButtons: View {
         if model.canPlanFeatures {
             let drafts = model.featureDrafts.active
             HStack(spacing: 6) {
-                Button("New feature") { model.openFeatureFlow() }
+                Button("New feature") { model.openFeatureFlow() } // ⌘⇧N lives in the Go menu, so it works from every screen
                     .buttonStyle(.glass)
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
                 if !drafts.isEmpty {
                     Menu(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
                         ForEach(drafts) { d in Button(featureTitle(d)) { model.openFeatureFlow(d.id) } }

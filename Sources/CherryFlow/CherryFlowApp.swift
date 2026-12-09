@@ -76,6 +76,13 @@ private struct GoCommands: Commands {
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
+            Divider()
+            Button("New feature…") {
+                model.showWindow()
+                model.openFeatureFlow()
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+            .disabled(!model.canPlanFeatures)
         }
     }
 }

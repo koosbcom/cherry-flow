@@ -1264,7 +1264,7 @@ final class AppModel {
             var notes: [ResearchNote] = []
             if case .research(let n) = research { notes = n }
             self.featureWork[id] = "Writing the cards"
-            let prompt = plannerPrompt(deliverable: now.deliverable, research: notes, repos: repos, existing: self.openCards(d.project), history: self.pastHistory(d.project))
+            let prompt = plannerPrompt(project: d.project, deliverable: now.deliverable, research: notes, repos: repos, existing: self.openCards(d.project), history: self.pastHistory(d.project))
             let plan = try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"], fresh: true)
             guard self.take(plan, for: id) else { return }
             if notes.count > 0, self.featureDraft(id)?.plan?.research.isEmpty == true { self.changeFeature(id) { $0.plan?.research = notes } }
@@ -1280,7 +1280,7 @@ final class AppModel {
             self.changeFeature(id) { $0.phase = .cards }
             var prompt = plannerRevision(request: text)
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything
-                prompt = plannerPrompt(deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project)) + "\n\n" + prompt
+                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project)) + "\n\n" + prompt
             }
             let research = d.plan?.research ?? []
             guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: ["plan"]), for: id) else { return }
@@ -1498,7 +1498,7 @@ final class AppModel {
         for c in cards where c.desc.contains("[NEEDS CLARIFICATION") {
             if let mine = comments[c.id]?.filter({ !$0.text.hasPrefix("Dispatcher") }).max(by: { $0.at < $1.at }) { answers[c.id] = mine.text }
         }
-        return featureHistory(deliverables: book.deliverables, cards: cards, answers: answers, project: project)
+        return featureHistory(deliverables: book.deliverables, cards: cards, answers: answers, project: project, repos: Set(featureRepos(project)))
     }
 
     private func projectCards(_ project: String) -> [TrelloCard] {
