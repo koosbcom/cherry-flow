@@ -15,13 +15,14 @@ public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, projec
     var problems: [PlanProblem] = []
     let refs = Set(plan.cards.map(\.ref))
     var seen: Set<String> = []
+    let graph = plannedGraph(plan)
     for c in plan.cards {
         if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: "\(c.ref) is not a ref like D1, D2…")) }
         if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: "More than one card is \(c.ref).")) }
     }
     for c in plan.cards {
         problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0) }
-        problems += dependencyProblems(c, refs: refs, existing: existing).map { PlanProblem(card: c.ref, message: $0) }
+        problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0) }
         problems += needsSergio(c.desc).map { PlanProblem(card: c.ref, message: "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “\($0)”") }
     }
     problems += cycles(plan).map { PlanProblem(card: $0.first, message: "Dependency cycle: " + $0.joined(separator: " → ")) }
@@ -72,19 +73,25 @@ func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<S
     if let topic = c.desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/)?.1 {
         if topic.lowercased() != feature.lowercased() { out.append("The Topic: line says \(topic), but the feature is \(feature).") }
     } else { out.append("It needs a Topic: \(feature) line.") }
-    let size = c.desc.replacing(placeholder) { _ in "CF-99999" }.utf16.count
+    let size = c.desc.replacing(placeholder) { _ in "CF-9999999" }.utf16.count
     if size > 8_000 { out.append("The description is \(size) characters once ids are filled in; at most 8,000.") }
     return out
 }
 
-/// `dependsOn` names real cards, the `Depends on:` line names exactly the same ones, and every placeholder names a planned card.
-func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>) -> [String] {
+/// `dependsOn` names real cards, the `Depends on:` line names exactly the same ones, and every placeholder names a planned card
+/// this one waits for, directly or not, so its id exists when this card is created.
+func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>, graph: [String: Set<String>]) -> [String] {
     var out: [String] = []
     for d in c.dependsOn where !refs.contains(d) && !existing.contains(d) {
         out.append("It depends on \(d), which is neither a card of this plan nor an existing card.")
     }
     for p in Set(c.desc.matches(of: placeholder).map { String($0.1) }).subtracting(refs).sorted(by: refOrder) {
         out.append("{{\(p)}} names no card of this plan.")
+    }
+    let direct = Set(c.dependsOn).intersection(refs)
+    let waits = direct.reduce(into: direct) { $0.formUnion(reach($1, graph)) }
+    for p in Set(c.desc.matches(of: placeholder).map { String($0.1) }).intersection(refs).subtracting(waits).sorted(by: refOrder) {
+        out.append("{{\(p)}} names a card this one does not wait for, so it has no id yet when this card is created.")
     }
     guard let line = c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1 else { return out }
     var named: Set<String> = []
@@ -114,11 +121,24 @@ func needsSergio(_ desc: String) -> [String] {
         if line.wholeMatch(of: /## Acceptance criteria\s*/) != nil { inSection = true; continue }
         if line.prefixMatch(of: /#{1,2}\s/) != nil { inSection = false; continue }
         guard inSection, !line.isEmpty else { continue }
-        let human = line.firstMatch(of: /sign(?:s|ed)?[- ]?off|approv|sergio|manual(?:ly)?\s+(?:verif|check|test|confirm)/.ignoresCase()) != nil
-            || line.firstMatch(of: /\b[Rr]eview(?:ed|er|s)?\s+(?:by\s+)?[A-Z][a-z]+/) != nil
-        if human { out.append(line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")) }
+        if needsAPerson(line) { out.append(line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")) }
     }
     return out
+}
+
+/// A person acting: Sergio by name, a sign-off, an approval or review by someone, a manual check.
+/// The same words naming things ("the approval list", "the sign-off dialog test", "Review Findings panel") are fine.
+func needsAPerson(_ line: String) -> Bool {
+    // Capitalised words that start a sentence about a tool, not a person.
+    let notPeople: Set<String> = ["The", "This", "That", "It", "Each", "Every", "Lint", "Linter", "Test", "Tests", "Script", "Agent", "Refuter",
+                                  "Dispatcher", "Build", "Swift", "Xcode", "Code", "App", "Store", "Server", "Job", "Workflow", "Check", "Checks"]
+    if line.firstMatch(of: /\bS[eé]rgio\b/.ignoresCase()) != nil { return true }
+    if line.firstMatch(of: /\b(?:signs?|signed)[- ]off\b(?![- ](?:dialog|button|screen|test))/.ignoresCase()) != nil { return true }
+    if line.firstMatch(of: /\bapproved by\b|\bapproves\b/.ignoresCase()) != nil { return true }
+    if line.firstMatch(of: /verify manually|manually\s+(?:verify|check|test|confirm)|manual QA/.ignoresCase()) != nil { return true }
+    if line.firstMatch(of: /\b[Rr]eviewed by [A-Z]\w+|\b[Aa]sk [A-Z]\w+ to\b/) != nil { return true }
+    for m in line.matches(of: /\b([A-Z][a-z]+) (?:reviews|checks|confirms|approves|signs off)\b/) where !notPeople.contains(String(m.1)) { return true }
+    return false
 }
 
 // MARK: The whole plan
