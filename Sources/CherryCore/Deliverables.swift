@@ -32,7 +32,9 @@ public struct FeatureCard: Equatable, Identifiable, Sendable {
 public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repos: Set<String>? = nil, features: [String: String] = [:]) -> [FeatureCard] {
     // A list Cherry Flow does not know still holds cards. They count as unfinished.
     let all = lists.map { (ListKind(listName: $0.name), $0.cards) }
-    let finished = Set(all.filter { $0.0 == .done }.flatMap { $0.1.map(\.shortLink) }).union(dispatcher.cards.values.filter { $0.phase == .done }.map(\.shortLink))
+    // On Cherry Flow a card is also named by its CF id, which is the dispatcher's key.
+    let finished = Set(all.filter { $0.0 == .done }.flatMap { $0.1.flatMap { [$0.shortLink, $0.id] } })
+        .union(dispatcher.cards.filter { $0.value.phase == .done }.flatMap { [$0.value.shortLink, $0.key] })
     return all.flatMap { list, cards in
         cards.map { c in
             let (project, title) = parseTitle(c.name), phase = dispatcher.cards[c.id]?.phase

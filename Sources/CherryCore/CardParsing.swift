@@ -19,10 +19,10 @@ public func topic(desc: String, labels: [String], title: String = "") -> String?
     return title.prefixMatch(of: /([A-Z][A-Z0-9]*-\d+)\b/).map { String($0.1) }
 }
 
-/// Short links on the `Depends on:` line, in the format the dispatcher understands: an id, then an 8-character word.
+/// Cards on the `Depends on:` line, in the format the dispatcher understands: an id, then a CF id or an 8-character short link.
 public func dependencies(_ desc: String) -> [String] {
     guard let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
-    return line.matches(of: /\b[A-Z]\d+[a-z]?\s+([A-Za-z0-9]{8})\b/).map { String($0.1) }
+    return line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/).map { String($0.1) }
 }
 
 /// The card's `Repo:` line, which decides whether the dispatcher takes it.
