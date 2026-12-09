@@ -3,7 +3,9 @@ import Foundation
 // New feature, part B: the checks a plan must pass before its cards can be created, run live in the review.
 // The To Do rules match `Store.createTask`; the rest keep the plan's shape (decisions 1, 2, 8, 24).
 
-/// Something that stops a plan from being created. `card` is the ref it is about, nil for the whole plan.
+/// Something wrong with a plan. `card` is the ref it is about, nil for the whole plan.
+/// A blocking problem stops the plan from being created; a warning (an AC that may need a person) is only shown,
+/// because the refuter, not a pattern, is the real judge of sign-offs (decision 8).
 public struct PlanProblem: Equatable, Sendable {
     public var card: String?
     public var message: String
@@ -11,9 +13,10 @@ public struct PlanProblem: Equatable, Sendable {
     public init(card: String?, message: String, blocking: Bool = true) { self.card = card; self.message = message; self.blocking = blocking }
 }
 
-public func blockingProblems(_ problems: [PlanProblem]) -> [PlanProblem] { problems }
+/// The problems that stop creation. Empty means **Create feature** can be pressed.
+public func blockingProblems(_ problems: [PlanProblem]) -> [PlanProblem] { problems.filter(\.blocking) }
 
-/// Every problem with the plan. Empty means it can be created.
+/// Every problem with the plan, warnings included. No blocking ones (`blockingProblems`) means it can be created.
 public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, project: String, repos: Set<String>, existing: Set<String>) -> [PlanProblem] {
     var problems: [PlanProblem] = []
     let refs = Set(plan.cards.map(\.ref))
@@ -26,7 +29,10 @@ public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, projec
     for c in plan.cards {
         problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0) }
         problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0) }
-        problems += needsSergio(c.desc).map { PlanProblem(card: c.ref, message: "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “\($0)”") }
+        problems += needsSergio(c.desc).map { line, sergio in
+            sergio ? PlanProblem(card: c.ref, message: "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “\(line)”")
+                   : PlanProblem(card: c.ref, message: "May need a person: \(line)", blocking: false)
+        }
     }
     problems += cycles(plan).map { PlanProblem(card: $0.first, message: "Dependency cycle: " + $0.joined(separator: " → ")) }
     problems += shapeProblems(plan, scenarios: deliverable.scenarios.map(\.id))
@@ -116,32 +122,37 @@ func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>
     return out
 }
 
-/// Lines under `## Acceptance criteria` that only Sergio or a named reviewer could tick off.
-func needsSergio(_ desc: String) -> [String] {
-    var inSection = false, out: [String] = []
-    for raw in desc.split(separator: "\n", omittingEmptySubsequences: false) {
+/// Lines under `## Acceptance criteria` that name Sergio (`true`, blocking) or may need another person (`false`, a warning).
+func needsSergio(_ desc: String) -> [(line: String, sergio: Bool)] {
+    var inSection = false, out: [(line: String, sergio: Bool)] = []
+    for raw in desc.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
         let line = raw.trimmingCharacters(in: .whitespaces)
         if line.wholeMatch(of: /## Acceptance criteria\s*/) != nil { inSection = true; continue }
         if line.prefixMatch(of: /#{1,2}\s/) != nil { inSection = false; continue }
         guard inSection, !line.isEmpty else { continue }
-        if needsAPerson(line) { out.append(line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")) }
+        let text = line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")
+        if text.firstMatch(of: /\bS[eé]rgio\b/.ignoresCase()) != nil { out.append((text, true)) }
+        else if mayNeedAPerson(text) { out.append((text, false)) }
     }
     return out
 }
 
-/// A person acting: Sergio by name, a sign-off, an approval or review by someone, a manual check.
-/// The same words naming things ("the approval list", "the sign-off dialog test", "Review Findings panel") are fine.
-func needsAPerson(_ line: String) -> Bool {
-    // Capitalised words that start a sentence about a tool, not a person.
-    let notPeople: Set<String> = ["The", "This", "That", "It", "Each", "Every", "Lint", "Linter", "Test", "Tests", "Script", "Agent", "Refuter",
-                                  "Dispatcher", "Build", "Swift", "Xcode", "Code", "App", "Store", "Server", "Job", "Workflow", "Check", "Checks"]
-    if line.firstMatch(of: /\bS[eé]rgio\b/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /\b(?:signs?|signed)[- ]off\b(?![- ](?:dialog|button|screen|test))/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /\bapproved by\b|\bapproves\b/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /verify manually|manually\s+(?:verify|check|test|confirm)|manual QA/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /\b[Rr]eviewed by [A-Z]\w+|\b[Aa]sk [A-Z]\w+ to\b/) != nil { return true }
-    for m in line.matches(of: /\b([A-Z][a-z]+) (?:reviews|checks|confirms|approves|signs off)\b/) where !notPeople.contains(String(m.1)) { return true }
-    return false
+/// A person may be needed: a sign-off, an approval, a manual check, QA, a role or a named person reviewing.
+/// Only a warning, so a false alarm costs a glance; tools ("Playwright checks the toast") and things in the app
+/// ("the approval list", "the sign-off modal", "Signed-off-by trailer") are left alone where a short pattern can tell.
+func mayNeedAPerson(_ line: String) -> Bool {
+    let patterns: [Regex<Substring>] = [
+        /\b(?:signs?|signed)[- ]off\b(?!-by)(?![- ](?:dialog|button|screen|test|modal|page|sheet|form)\b)/.ignoresCase(),
+        /\b(?:approved|accepted) by\b|\b(?:is|are|be|been|gets?|got|was|were)\s+(?:approved|accepted|signed off)\b|\bapproval from\b/.ignoresCase(),
+        /\bmanual(?:ly)?\b|\bby hand\b|\bin person\b/.ignoresCase(),
+        /\bQA\b|\b[Rr]eviewed by [A-Z]\w+|\b[Aa]sk [A-Z]\w+ to\b/,
+        /\b(?:team|designer|reviewer|owner|PM|lead|stakeholder|client|customer|someone|person|human|product)s?\s+(?:reviews?|checks?|confirms?|approves?|verif(?:y|ies)|signs? off|accepts?|tests?)\b/.ignoresCase(),
+    ]
+    if patterns.contains(where: { line.firstMatch(of: $0) != nil }) { return true }
+    // "Ana reviews the PR": a capitalised word doing what people do. Not sentence starters and review bots.
+    let notPeople: Set<String> = ["The", "This", "That", "It", "Each", "Every", "Agent", "Refuter", "Dispatcher", "Bot", "Danger", "Renovate",
+                                  "Dependabot", "Copilot", "Mergify", "Codecov", "Middleware", "Server", "App", "Store", "Script", "Workflow"]
+    return line.matches(of: /\b([A-Z][a-z]+) (?:reviews|approves|signs off)\b/).contains { !notPeople.contains(String($0.1)) }
 }
 
 // MARK: The whole plan
