@@ -1,38 +1,58 @@
 import CherryCore
 import SwiftUI
 
-/// After the lock: the deliverable pinned on top, then a checklist of the planning steps while they run,
-/// and the review once they are done, with the estimate and Create in a pinned footer (decisions 16 and 17).
+/// After the lock: the deliverable pinned on top as one line, then a checklist of the planning steps while they run, and the review
+/// once they are done: the estimate, the waves as rows, the card being edited in the inspector (decisions 16 and 17, UI3 C4).
+/// Create and the planner request are in the flow's action bar.
 struct PlanReviewView: View {
     let draft: FeatureDraft
     let lock: Namespace.ID
     @Environment(AppModel.self) private var model
+    @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var editing: String?
-    @State private var unsaved = false
-    @State private var request = ""
-    @State private var flying = false
-    @State private var confirming = false
+    @State private var checklistIn = false
 
-    private var working: Bool { model.featureWork[draft.id] != nil }
+    private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             PinnedDeliverable(draft: draft, lock: lock)
-            if let plan = draft.plan, draft.phase == .review || draft.phase == .created, !model.featureEstimating(draft.id) {
-                review(plan)
-            } else {
-                planning
+            ZStack(alignment: .top) {
+                if let plan = draft.plan, reviewing {
+                    review(plan).transition(.opacity)
+                } else if checklistIn || still {
+                    planning.transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .animation(Motion.a(Motion.move, still), value: reviewing)
+        .animation(Motion.a(Motion.move, still), value: draft.phase)
+        .inspector(isPresented: Binding(get: { ui.editing != nil && reviewing }, set: { if !$0 { closeEditor() } })) {
+            Group {
+                if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
+                    CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
+                } else {
+                    Text("Select a card to edit its text.").font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
+                }
+            }
+            .inspectorColumnWidth(min: 320, ideal: 420, max: 640)
+        }
+        .onAppear {
+            if let card = model.featureFocus[draft.id] { ui.editing = card }
+            // The checklist comes up from below just after the deliverable has sealed (UI3 D1).
+            Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                withAnimation(Motion.a(Motion.move, still)) { checklistIn = true }
             }
         }
-        .onAppear { editing = model.featureFocus[draft.id] ?? editing }
-        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { editing = card } }
-        .onChange(of: editing) { _, _ in unsaved = false }
-        .confirmationDialog("The check still objects. Create anyway?", isPresented: $confirming) {
-            Button("Create anyway") { create() }
-        } message: {
-            Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".")
-        }
+        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
+        .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
+    }
+
+    /// Closing the editor with changed text asks first.
+    private func closeEditor() {
+        if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
     }
 
     /// Research, cards, check and estimate as a live checklist; what is known so far below it.
@@ -40,8 +60,6 @@ struct PlanReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PlanChecklist(draft: draft)
-                // Files added now reach the planner when it starts and every check; later ones go with the next request.
-                FeatureFilesBox(draft: draft).padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: 720, alignment: .leading).contentPanel(18)
                 if let research = draft.plan?.research, !research.isEmpty {
                     ResearchNotes(notes: research).padding(20).frame(maxWidth: 720, alignment: .leading).contentPanel(18)
                 }
@@ -56,180 +74,161 @@ struct PlanReviewView: View {
 
     private func review(_ plan: FeaturePlan) -> some View {
         let problems = model.planProblems(draft)
-        let blocking = blockingProblems(problems)
-        return HStack(alignment: .top, spacing: 22) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if !plan.objections.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("The check still objects").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
-                            ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
-                                Button { editing = f.card } label: {
-                                    Text("• " + (f.card.map { "\($0): " } ?? "") + f.problem).font(.system(size: 13)).foregroundStyle(Color.amber)
-                                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                                }
-                                .buttonStyle(.plain).disabled(f.card == nil)
-                            }
-                        }
-                    }
-                    if !plan.checkChanges.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("What the check changed").font(.system(size: 14, weight: .semibold))
-                            ForEach(plan.checkChanges, id: \.self) { Text("• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                        }
-                    }
-                    WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, editing: $editing, flying: flying)
-                    if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollEdgeEffectStyle(.hard, for: .top)
-            .safeAreaBar(edge: .bottom) { footer(plan, ready: blocking.isEmpty && !unsaved && !working && draft.phase == .review, blocking: blocking) }
-            .contentPanel(22)
-            .clipShape(.rect(cornerRadius: 22))
-            side(plan, blocking, warnings: problems.filter { !$0.blocking }).frame(width: 380)
-        }
-    }
-
-    /// Pinned under the plan: the estimate in words, and Create, the one prominent button here.
-    private func footer(_ plan: FeaturePlan, ready: Bool, blocking: [PlanProblem]) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let e = draft.estimate {
-                    Text(estimateSentence(e)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(e.lowConfidence ? Color.amber : Color.primary)
-                        .help("\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you" + (e.criticalPath.isEmpty ? "" : ". Critical path \(e.criticalPath.joined(separator: " → "))"))
-                    Text("A forecast from past cards, not a promise.").font(.system(size: 12)).foregroundStyle(.secondary)
-                } else {
-                    Text("No estimate: there are no past cards to draw from yet.").font(.system(size: 13)).foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 12)
-            Button("Back to the deliverable") { model.backToDeliverable(draft.id) }
-                .buttonStyle(.glass).controlSize(.large)
-                .disabled(working || draft.phase != .review)
-                .help("Opens the deliverable again. This plan and its estimate are dropped; locking again plans afresh.")
-            Button { if plan.objections.isEmpty { create() } else { confirming = true } } label: {
-                Text(model.featureWork[draft.id] == "Creating the cards" ? "Creating…" : "Create feature").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 8)
-            }
-            .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
-            .disabled(!ready) // only blocking problems or unsaved card text hold it back
-            .help("All cards are created together in To Do, or none is.")
-            .accessibilityHint(!blocking.isEmpty ? "Fix the problems first" : unsaved ? "Save or close the card you are editing first" : "Creates every card in To Do, then the deliverable")
-        }
-        .padding(.horizontal, 24).padding(.vertical, 14)
-    }
-
-    private func side(_ plan: FeaturePlan, _ problems: [PlanProblem], warnings: [PlanProblem]) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let ref = editing, let card = plan.cards.first(where: { $0.ref == ref }) {
-                    CardEditor(draft: draft, card: card, unsaved: $unsaved) { editing = nil }.id(ref)
-                }
-                if !problems.isEmpty {
+        let groups = waves(plan)
+        // When the last card has landed, the estimate starts counting (UI3 D7).
+        let landing = still ? 0 : Double(min(max(groups.count - 1, 0), 5)) * 0.08 + Double(min(max((groups.map(\.count).max() ?? 1) - 1, 0), 5)) * 0.04 + 0.42
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                EstimateHeader(estimate: draft.estimate, after: landing)
+                if !plan.objections.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(problems.count == 1 ? "1 thing to fix before creating" : "\(problems.count) things to fix before creating").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
-                        ForEach(Array(problems.enumerated()), id: \.offset) { _, p in
-                            Button { editing = p.card } label: {
-                                Text((p.card.map { "\($0): " } ?? "") + p.message).font(.system(size: 13)).foregroundStyle(Color.amber)
+                        Text("The check still objects").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
+                        ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
+                            Button { ui.editing = f.card } label: {
+                                Text("• " + (f.card.map { "\($0): " } ?? "") + f.problem).font(.system(size: 13)).foregroundStyle(Color.amber)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             }
-                            .buttonStyle(.plain).disabled(p.card == nil)
+                            .buttonStyle(PlainButton()).disabled(f.card == nil)
                         }
                     }
                 }
-                if !warnings.isEmpty {
+                if !plan.checkChanges.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(warnings.enumerated()), id: \.offset) { _, p in
-                            Button { editing = p.card } label: {
-                                Text((p.card.map { "\($0): " } ?? "") + p.message).font(.system(size: 13)).foregroundStyle(Color.amber)
-                                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                            }
-                            .buttonStyle(.plain).disabled(p.card == nil)
-                        }
+                        Text("What the check changed").font(.system(size: 14, weight: .semibold))
+                        ForEach(plan.checkChanges, id: \.self) { Text("• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Ask for changes").font(.system(size: 14, weight: .semibold))
-                    TextField("e.g. split D2, the API and the screen are two PRs", text: $request, axis: .vertical)
-                        .lineLimit(2...5).textFieldStyle(.roundedBorder)
-                    let waiting = model.filesWaitingForPlanner(draft), typed = !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    if !waiting.isEmpty && !typed {
-                        // He attached something without asking for anything: one click sends it with a default request.
-                        PaneButton(waiting.count == 1 ? "Ask the planner to use it" : "Ask the planner to use them", disabled: working || draft.phase != .review) {
-                            model.askPlannerToUseFiles(draft.id)
-                        }
-                        .help("Sends \(waiting.map(\.name).joined(separator: ", ")) to the planner, asking it to use the documents where they matter")
-                    } else {
-                        PaneButton("Ask the planner", disabled: working || draft.phase != .review || !typed) {
-                            model.askForPlanChange(draft.id, request); request = ""
-                        }
-                    }
-                    Text(waiting.isEmpty ? "The planner revises, the check runs again and the estimate updates."
-                         : "\(waiting.map(\.name).joined(separator: ", ")) \(waiting.count == 1 ? "goes" : "go") to the planner with your next request.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                FeatureFilesBox(draft: draft)
+                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, flown: ui.create?.flown ?? [])
+                if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
             }
-            .padding(20)
+            .padding(.horizontal, 6).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .contentPanel(22)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollClipDisabled(ui.create != nil) // the cards fly out of it into the pill
     }
+}
 
-    /// On success the cards fly toward To Do, then the deliverable shows as Planned.
-    private func create() {
-        editing = nil
-        Task {
-            guard await model.createFeature(draft.id) else { return }
-            if still { flying = true } else { withAnimation { flying = true } }
-            try? await Task.sleep(for: .milliseconds(still ? 200 : 900))
-            model.showCreatedFeature()
+/// The estimate on top of the review. It counts up from zero once the cards are on the board, and from the old to the new
+/// numbers after a revision.
+private struct EstimateHeader: View {
+    let estimate: FeatureEstimate?
+    let after: Double
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var p50: Double = 0
+    @State private var p85: Double = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let e = estimate {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    CountingHours(p50: p50, p85: p85)
+                    Text(" · " + (e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards") + (e.lowConfidence ? " · low confidence" : ""))
+                }
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(e.lowConfidence ? Color.amber : Color.primary)
+                Text("\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you" + (e.criticalPath.isEmpty ? "" : " · critical path \(e.criticalPath.joined(separator: " → "))") + ". A forecast from past cards, not a promise.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("No estimate: there are no past cards to draw from yet.").font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(estimate.map(estimateSentence) ?? "")
+        .task {
+            guard let e = estimate else { return }
+            try? await Task.sleep(for: .seconds(after))
+            withAnimation(Motion.a(.spring(duration: 0.9, bounce: 0), still)) { p50 = e.total.p50; p85 = e.total.p85 }
+        }
+        .onChange(of: estimate) { _, e in
+            guard let e else { return }
+            withAnimation(Motion.a(.spring(duration: 0.9, bounce: 0), still)) { p50 = e.total.p50; p85 = e.total.p85 }
         }
     }
 }
 
-/// The locked deliverable on a solid panel. The interview's panel moves up into it (same matched geometry id).
+/// "Likely 6.0 h · 85% sure by 9.0 h", drawn at every step of an animation so the numbers count.
+struct CountingHours: View, Animatable {
+    var p50: Double
+    var p85: Double
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(p50, p85) }
+        set { p50 = newValue.first; p85 = newValue.second }
+    }
+    var body: some View {
+        Text("Likely \(hours(p50)) h · 85% sure by \(hours(p85)) h").monospacedDigit()
+    }
+}
+
+/// The locked deliverable as one line on glass: the lock, the name, the promise cut short. Click for all of it.
+/// The interview's panel morphs into it (the same glass id); once created it says Planned.
 private struct PinnedDeliverable: View {
     let draft: FeatureDraft
     let lock: Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var sealed = false
+    @State private var full = false
 
     var body: some View {
-        let d = draft.deliverable
-        VStack(alignment: .leading, spacing: 8) {
+        let d = draft.deliverable, created = draft.phase == .created
+        Button { full = true } label: {
             HStack(spacing: 10) {
-                Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(.secondary).accessibilityLabel("Locked")
-                Text(d.name.isEmpty ? d.feature : d.name).font(.system(size: 17, weight: .semibold))
-                if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 12)).foregroundStyle(.secondary) }
-                Spacer()
+                Image(systemName: !sealed ? "lock.open" : created ? "checkmark.seal.fill" : "lock.fill")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityLabel(created ? "Planned" : "Locked")
+                Text(d.name.isEmpty ? d.feature : d.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                if created { Text("Planned").font(.system(size: 13, weight: .semibold)).transition(.opacity) }
+                if !d.promise.isEmpty { Text(d.promise).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
+                Spacer(minLength: 8)
+                if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            if !d.promise.isEmpty { Text(d.promise).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true) }
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(d.scenarios, id: \.id) { s in Text("\(s.id)  \(s.text)").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2) }
-                }
-                if !d.outOfScope.isEmpty {
-                    Text("Not: " + d.outOfScope.joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3)
-                }
-            }
+            .padding(.horizontal, 18).frame(height: 46)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(.opacity)
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel(20)
-        .matchedGeometryEffect(id: "deliverable", in: lock)
+        .buttonStyle(PlainButton(radius: 23))
+        .surface(23, id: "deliverable", in: lock, morph: true)
+        .help("The locked deliverable. Click to read all of it.")
+        .accessibilityHint("Shows the whole deliverable")
+        .popover(isPresented: $full, arrowEdge: .bottom) { whole(d) }
+        .animation(Motion.a(Motion.snap, still), value: created)
+        .task {
+            try? await Task.sleep(for: .milliseconds(still ? 0 : 300)) // while the panel seals into the strip
+            withAnimation(Motion.a(Motion.snap, still)) { sealed = true }
+        }
+    }
+
+    private func whole(_ d: DeliverableDraft) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(d.name.isEmpty ? d.feature : d.name).font(.system(size: 17, weight: .semibold))
+                ForEach(DeliverableField.allCases.filter { $0 != .name }, id: \.self) { field in
+                    let value = deliverableLine(d, field)
+                    if !value.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(fieldName(field)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                            Text(value).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(width: 460, alignment: .leading)
+        }
+        .frame(maxHeight: 560)
     }
 }
 
 /// Researching → writing the cards → checking (round n) → estimating, each pending, in progress with its time, done or failed.
-/// Cancel stops waiting and keeps the draft; the window may be closed, a notification says when the plan is ready.
+/// Stop planning is in the action bar; the window may be closed, a notification says when the plan is ready.
 private struct PlanChecklist: View {
     let draft: FeatureDraft
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var now = Date()
 
     var body: some View {
         let rows = model.planChecklist(draft)
@@ -238,20 +237,18 @@ private struct PlanChecklist: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(rows, id: \.step) { row($0) }
             }
-            HStack(spacing: 14) {
-                if model.canCancelFeatureWork(draft.id) {
-                    Button("Cancel") { model.cancelFeatureWork(draft.id) }
-                        .buttonStyle(.glass)
-                        .help("Stops waiting. The draft is kept; Try again starts this step again.")
-                }
-                Text("You can close this window; Cherry Flow tells you when the plan is ready.").font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
         }
         .padding(.horizontal, 24).padding(.vertical, 20)
         .frame(maxWidth: 720, alignment: .leading)
         .contentPanel(20)
-        .animation(still ? nil : .cherrySpring, value: rows)
+        .animation(Motion.a(Motion.snap, still), value: rows)
+        // A one-second tick for the time on the active step; no animation loop.
+        .task(id: rows.contains { $0.state == .active }) {
+            while !Task.isCancelled, rows.contains(where: { $0.state == .active }) {
+                try? await Task.sleep(for: .seconds(1))
+                withAnimation(Motion.a(Motion.snap, still)) { now = Date() }
+            }
+        }
     }
 
     private func row(_ r: PlanStepRow) -> some View {
@@ -261,9 +258,8 @@ private struct PlanChecklist: View {
                 .foregroundStyle(r.state == .pending ? Color.secondary : r.state == .failed ? Color.amber : Color.primary)
             Spacer(minLength: 8)
             if r.state == .active, let since = model.featureStepSince[draft.id] {
-                TimelineView(.periodic(from: .now, by: 1)) { t in
-                    Text(elapsed(since, t.date)).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
-                }
+                Text(elapsed(since, now)).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
         }
         .padding(.vertical, 7)
@@ -271,13 +267,14 @@ private struct PlanChecklist: View {
         .accessibilityValue(stateWord(r.state))
     }
 
-    @ViewBuilder private func mark(_ s: PlanStepRow.State) -> some View {
-        switch s {
-        case .pending: Image(systemName: "circle").font(.system(size: 15)).foregroundStyle(.tertiary)
-        case .active: ProgressView().controlSize(.small)
-        case .done: Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(.white)
-        case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15)).foregroundStyle(Color.amber)
-        }
+    /// One symbol that changes in place: circle, checkmark, warning. A spinner covers it while the step runs.
+    private func mark(_ s: PlanStepRow.State) -> some View {
+        Image(systemName: s == .done ? "checkmark.circle.fill" : s == .failed ? "exclamationmark.triangle.fill" : "circle")
+            .font(.system(size: 16))
+            .foregroundStyle(s == .failed ? Color.amber : s == .done ? Color.white : Color.secondary)
+            .contentTransition(.symbolEffect(.replace))
+            .opacity(s == .active ? 0 : 1)
+            .overlay { if s == .active { ProgressView().controlSize(.small) } }
     }
 
     private func stateWord(_ s: PlanStepRow.State) -> String {
@@ -307,88 +304,119 @@ private struct CardFrames: PreferenceKey {
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) { value.merge(nextValue()) { $1 } }
 }
 
-/// Cards in waves, side by side, rollout last. They appear wave by wave (decision 23). Each card says what it needs in words;
-/// lines are drawn only for the hovered or selected card, its incoming and outgoing edges, so the board never turns into spaghetti.
+/// One dependency line, from the bottom of the card needed to the top of the card that needs it.
+private struct DependencyLine: Shape, Identifiable {
+    let id: String
+    let from: CGPoint
+    let to: CGPoint
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let bend = max(18, (to.y - from.y) / 2)
+        p.move(to: from)
+        p.addCurve(to: to, control1: CGPoint(x: from.x, y: from.y + bend), control2: CGPoint(x: to.x, y: to.y - bend))
+        return p
+    }
+}
+
+/// Cards in waves, top to bottom, each wave a row of cards side by side, rollout last (decision 16). One scroll direction.
+/// They appear wave by wave the first time only; after a revision cards come and go one by one. Lines are drawn only for the
+/// hovered or selected card, and the cards it has nothing to do with dim.
 private struct WaveBoard: View {
     let plan: FeaturePlan
     let estimate: FeatureEstimate?
     let problems: [PlanProblem]
-    @Binding var editing: String?
-    let flying: Bool
+    let flown: Set<String>
+    @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var shownWaves = 0
-    @State private var drawn: CGFloat = 0
+    @State private var appeared = false
     @State private var hovered: String?
 
-    private var focus: String? { hovered ?? editing }
+    private var focus: String? { flown.isEmpty ? hovered ?? ui.editing : nil }
 
     var body: some View {
         let groups = waves(plan)
         let byRef = Dictionary(plan.cards.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 34) {
-                ForEach(Array(groups.enumerated()), id: \.offset) { w, refs in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(w == 0 ? "Starts first" : "Wave \(w + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
-                        ForEach(refs, id: \.self) { ref in
+        let near = related(focus)
+        VStack(alignment: .leading, spacing: 22) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { w, refs in
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(waveTitle(w, count: refs.count)).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 12)], alignment: .leading, spacing: 12) {
+                        ForEach(Array(refs.enumerated()), id: \.element) { i, ref in
                             if let card = byRef[ref] {
-                                PlanCard(card: card, range: estimate?.perCard[ref], problems: problems.filter { $0.card == ref && $0.blocking }.count, warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: editing == ref, hovered: $hovered) { editing = ref }
-                                    .anchorPreference(key: CardFrames.self, value: .bounds) { [ref: $0] }
-                                    .offset(flying && !still ? CGSize(width: -420, height: -360) : .zero)
-                                    .scaleEffect(flying && !still ? 0.5 : 1)
-                                    .opacity(flying ? 0 : 1)
-                                    .animation(still ? nil : .easeIn(duration: 0.45).delay(Double(w) * 0.08), value: flying)
+                                PlanCard(card: card, range: estimate?.perCard[ref], problems: problems.filter { $0.card == ref && $0.blocking }.count,
+                                         warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: ui.editing == ref, hovered: $hovered) { ui.editing = ref }
+                                    .anchorPreference(key: CardFrames.self, value: .bounds) { focus == nil ? [:] : [ref: $0] }
+                                    .opacity(focus == nil || near.contains(ref) ? 1 : 0.55)
+                                    .animation(Motion.a(Motion.snap, still), value: focus)
+                                    .opacity(appeared ? 1 : 0)
+                                    .offset(y: appeared || still ? 0 : 12)
+                                    .animation(Motion.a(Motion.move, still).delay(still ? 0 : Double(min(w, 5)) * 0.08 + Double(min(i, 5)) * 0.04), value: appeared)
+                                    .modifier(FlyToPill(flown: flown.contains(ref), pill: ui.pillFrame, still: still))
+                                    .transition(.scale(scale: 0.96).combined(with: .opacity))
                             }
                         }
                     }
-                    .frame(width: 250, alignment: .leading)
-                    .opacity(w < shownWaves ? 1 : 0)
-                    .offset(y: w < shownWaves || still ? 0 : 14)
                 }
             }
-            .padding(.vertical, 6)
-            .overlayPreferenceValue(CardFrames.self) { frames in
-                GeometryReader { g in lines(frames, in: g).trim(from: 0, to: drawn).stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)) }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .opacity(flying ? 0 : 1)
-            }
         }
-        .scrollIndicators(.never)
-        .task(id: plan) { await appear(groups.count) }
-        .onChange(of: focus) { _, _ in draw() }
+        .animation(Motion.a(Motion.move, still), value: plan.cards.map(\.ref))
+        .overlayPreferenceValue(CardFrames.self) { frames in
+            GeometryReader { g in
+                ForEach(lines(frames, in: g)) { line in
+                    line.stroke(Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .animation(Motion.a(Motion.snap, still), value: focus)
+        }
+        .onAppear { DispatchQueue.main.async { appeared = true } }
+    }
+
+    private func waveTitle(_ w: Int, count: Int) -> String {
+        let name = w == 0 ? "Starts first" : "Wave \(w + 1)"
+        return count > 1 ? "\(name) · \(count) side by side" : name
+    }
+
+    /// The focused card, what it needs and what needs it.
+    private func related(_ focus: String?) -> Set<String> {
+        guard let focus else { return [] }
+        var out: Set<String> = [focus]
+        if let card = plan.cards.first(where: { $0.ref == focus }) { out.formUnion(card.dependsOn) }
+        for c in plan.cards where c.dependsOn.contains(focus) { out.insert(c.ref) }
+        return out
     }
 
     /// The edges into and out of the focused card. None when nothing is hovered or selected.
-    private func lines(_ frames: [String: Anchor<CGRect>], in g: GeometryProxy) -> Path {
-        var path = Path()
-        guard let focus else { return path }
+    private func lines(_ frames: [String: Anchor<CGRect>], in g: GeometryProxy) -> [DependencyLine] {
+        guard let focus else { return [] }
+        var out: [DependencyLine] = []
         for card in plan.cards {
             guard let to = frames[card.ref].map({ g[$0] }) else { continue }
             for dep in card.dependsOn where card.ref == focus || dep == focus {
                 guard let from = frames[dep].map({ g[$0] }) else { continue } // existing cards have no box here
-                let a = CGPoint(x: from.maxX, y: from.midY), b = CGPoint(x: to.minX, y: to.midY)
-                path.move(to: a)
-                path.addCurve(to: b, control1: CGPoint(x: a.x + 18, y: a.y), control2: CGPoint(x: b.x - 18, y: b.y))
+                out.append(DependencyLine(id: "\(dep)→\(card.ref)", from: CGPoint(x: from.midX, y: from.maxY), to: CGPoint(x: to.midX, y: to.minY)))
             }
         }
-        return path
+        return out
     }
+}
 
-    private func appear(_ count: Int) async {
-        if still { shownWaves = count; return }
-        shownWaves = 0
-        for w in 1...max(1, count) {
-            withAnimation(.cherrySpring) { shownWaves = w }
-            try? await Task.sleep(for: .milliseconds(160))
-        }
-    }
+/// After Create a card shrinks and flies into the "in To Do" pill. With Reduce Motion it only fades.
+private struct FlyToPill: ViewModifier {
+    let flown: Bool
+    let pill: CGRect
+    let still: Bool
+    @State private var frame: CGRect = .zero
 
-    /// The focused card's lines draw themselves out from their start.
-    private func draw() {
-        if still { drawn = 1; return }
-        drawn = 0
-        withAnimation(.easeOut(duration: 0.35)) { drawn = 1 }
+    func body(content: Content) -> some View {
+        let fly = flown && !still && pill != .zero
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { if !flown { frame = $0 } }
+            .scaleEffect(fly ? 0.25 : 1)
+            .offset(fly ? CGSize(width: pill.midX - frame.midX, height: pill.midY - frame.midY) : .zero)
+            .opacity(flown ? 0 : 1)
     }
 }
 
@@ -419,9 +447,9 @@ private struct PlanCard: View {
                     if let range { Text("\(hours(range.p50))–\(hours(range.p85)) h").monospacedDigit() }
                 }
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-                if !card.dependsOn.isEmpty { Text("needs " + card.dependsOn.joined(separator: ", ")).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary) }
-                if !card.scenarios.isEmpty { Text(card.scenarios.joined(separator: " ")).font(.system(size: 11)).foregroundStyle(.secondary) }
-                ForEach(warnings, id: \.self) { Text($0).font(.system(size: 11)).foregroundStyle(Color.amber).lineLimit(2).multilineTextAlignment(.leading) }
+                if !card.dependsOn.isEmpty { Text("needs " + card.dependsOn.joined(separator: ", ")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary) }
+                if !card.scenarios.isEmpty { Text(card.scenarios.joined(separator: " ")).font(.system(size: 12)).foregroundStyle(.secondary) }
+                ForEach(warnings, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(2).multilineTextAlignment(.leading) }
             }
             .padding(.horizontal, 11).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -433,50 +461,58 @@ private struct PlanCard: View {
             if inside { hovered = card.ref } else if hovered == card.ref { hovered = nil }
         }
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(card.dependsOn.isEmpty ? "" : "Needs \(card.dependsOn.joined(separator: ", "))")
+        .accessibilityHint(card.dependsOn.isEmpty ? "Opens its text" : "Needs \(card.dependsOn.joined(separator: ", ")). Opens its text")
     }
 
     private func tag(_ s: String) -> some View {
-        Text(s).font(.system(size: 10, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 1).background(Color.white.opacity(0.18), in: .capsule)
+        Text(s).font(.system(size: 11, weight: .semibold)).padding(.horizontal, 5).padding(.vertical, 1).background(Color.white.opacity(0.18), in: .capsule)
     }
 }
 
-/// Edits one card's text in place, with the store's To Do checks live as he types.
+/// Edits one card's text in place, with the store's To Do checks live as he types. In the inspector; Esc with changed text asks first.
 private struct CardEditor: View {
     let draft: FeatureDraft
     let card: CardDraft
-    @Binding var unsaved: Bool
     let close: () -> Void
     @Environment(AppModel.self) private var model
+    @Environment(FlowUI.self) private var ui
     @State private var text = ""
 
     var body: some View {
         let live = liveProblems
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("\(card.ref)  \(card.title)").font(.system(size: 14, weight: .semibold)).lineLimit(2)
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(card.ref)  \(card.title)").font(.system(size: 15, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
                 Spacer()
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
+                    .buttonStyle(IconButton(size: 26))
+                    .help("Close the card (Esc)")
+                    .accessibilityLabel("Close the card")
             }
             TextEditor(text: $text)
-                .font(.system(size: 12, design: .monospaced)).frame(minHeight: 260)
-                .scrollContentBackground(.hidden).padding(6)
-                .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 10))
+                .font(.system(size: 12, design: .monospaced))
+                .frame(maxHeight: .infinity)
+                .scrollContentBackground(.hidden).padding(8)
+                .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
                 .accessibilityLabel("Text of \(card.ref)")
             HStack {
-                Text("\(text.utf16.count) of 8,000").font(.system(size: 11)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.soft)
+                Text("\(text.utf16.count) of 8,000").font(.system(size: 12)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.secondary)
                 Spacer()
             }
-            ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.message).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 PaneButton("Close", action: close)
                 Spacer()
                 PaneButton("Save the text", disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
-                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); close()
+                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.editing = nil
                 }
+                .keyboardShortcut("s", modifiers: .command)
             }
         }
+        .padding(16)
         .onAppear { text = card.desc }
-        .onChange(of: text) { _, now in unsaved = now != card.desc }
+        .onChange(of: text) { _, now in ui.unsaved = now != card.desc }
+        .onExitCommand(perform: close)
     }
 
     private var liveProblems: [PlanProblem] {
@@ -496,7 +532,7 @@ private struct ResearchNotes: View {
                 ForEach(Array(notes.enumerated()), id: \.offset) { _, n in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(n.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        if let s = n.source { Text(s).font(.system(size: 11)).foregroundStyle(Color.soft).textSelection(.enabled) }
+                        if let s = n.source { Text(s).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled) }
                     }
                 }
             }
