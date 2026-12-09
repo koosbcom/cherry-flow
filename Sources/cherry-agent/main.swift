@@ -5,7 +5,7 @@ import Foundation
 
 /// Unbuffered, so each line reaches the launchd log at once.
 func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
-let home = FileManager.default.homeDirectoryForCurrentUser
+let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
 let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
 let command = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "help"
 let args = Array(CommandLine.arguments.dropFirst(2))
