@@ -72,4 +72,39 @@ import Testing
         #expect(Alert.Kind(rawValue: "plan") == .plan)
         #expect(a.sound)
     }
+
+    // MARK: Back to the deliverable
+
+    func planned(_ phase: FeaturePhase) -> FeatureDraft {
+        var d = FeatureDraft(project: "Storefront", description: "Saved carts", at: Date(timeIntervalSince1970: 0))
+        d.deliverable.feature = "Saved carts"
+        d.lock(now: Date(timeIntervalSince1970: 1))
+        d.plan = FeaturePlan(cards: [CardDraft(ref: "D1", title: "[Storefront] One", repo: "acme/shop", desc: "")], research: [ResearchNote(text: "A note")])
+        d.estimate = FeatureEstimate(total: Range85(p50: hour, p85: 2 * hour), agents: hour, you: 0, perCard: [:], criticalPath: [], sample: 3, lowConfidence: false)
+        d.phase = phase
+        return d
+    }
+
+    @Test("UI2.5 back to the deliverable unlocks the draft, drops the plan and the estimate, and stops replies on the way") func unlock() {
+        var d = planned(.review)
+        let before = d.revision
+        let unlocked = d.unlock(now: Date(timeIntervalSince1970: 50))
+        #expect(unlocked)
+        #expect(!d.locked)
+        #expect(d.phase == .deliverable)
+        #expect(d.plan == nil)
+        #expect(d.estimate == nil)
+        #expect(d.revision > before)
+        #expect(d.touchedAt == Date(timeIntervalSince1970: 50))
+        #expect(d.deliverable.feature == "Saved carts")
+    }
+
+    @Test("UI2.5 back to the deliverable is refused before the lock and once created") func unlockRefused() {
+        var open = FeatureDraft(project: "Storefront", description: "Saved carts", at: Date())
+        let early = open.unlock(now: Date())
+        var created = planned(.created)
+        let late = created.unlock(now: Date())
+        #expect(!early && !late)
+        #expect(created.locked && created.plan != nil)
+    }
 }

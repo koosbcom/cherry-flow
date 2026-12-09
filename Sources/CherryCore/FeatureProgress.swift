@@ -51,3 +51,8 @@ public func estimateSentence(_ e: FeatureEstimate) -> String {
     return parts.joined(separator: " · ")
 }
 
+
+extension FeatureDraft {
+    /// "Back to the deliverable" in the review.
+    @discardableResult public mutating func unlock(now: Date) -> Bool { false }
+}
