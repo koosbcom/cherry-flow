@@ -1,5 +1,6 @@
 import CherryCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The window toolbar's one prominent action, on every screen (UI2 §1). ⌘N does the same from the File menu.
 struct NewFeatureButton: View {
@@ -77,6 +78,83 @@ struct PaneButton: View {
     }
 }
 
+/// Runs `body` with read access to files picked in an open panel.
+func withAccess(_ urls: [URL], _ body: ([URL]) -> Void) {
+    let opened = urls.map { $0.startAccessingSecurityScopedResource() }
+    body(urls)
+    for (url, open) in zip(urls, opened) where open { url.stopAccessingSecurityScopedResource() }
+}
+
+/// The paperclip: picks documents for the helpers, several at once, of any type.
+struct AttachButton: View {
+    let attach: ([URL]) -> Void
+    @State private var importing = false
+    var body: some View {
+        Button("Attach…", systemImage: "paperclip") { importing = true }
+            .buttonStyle(.glass)
+            .help("Attach documents for the helpers to read: PDF, images, text, Word and more, up to 25 MB each")
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { withAccess(urls, attach) }
+            }
+    }
+}
+
+/// One attached file: its name and size, and a ✕ that takes it off. A plain fill, not glass (it is content).
+struct FileChip: View {
+    let file: FeatureFile
+    var unread = false
+    let remove: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: unread ? "exclamationmark.triangle.fill" : "doc").font(.system(size: 12)).foregroundStyle(unread ? Color.amber : Color.soft).accessibilityHidden(true)
+            Text(file.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(file.name)
+            Text(fileSize(file.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
+            Spacer(minLength: 0)
+            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 18) }
+                .buttonStyle(.plain).foregroundStyle(Color.soft)
+                .help("Remove \(file.name). No helper is given it from now on.")
+                .accessibilityLabel("Remove \(file.name)")
+        }
+        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+        .background(Color.white.opacity(0.08), in: .capsule)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// "Files" in the deliverable panel and the review's side pane: the chips, the paperclip, why a file was not attached,
+/// and the files a helper could not open, with Try again.
+struct FeatureFilesBox: View {
+    let draft: FeatureDraft
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let unread = Set(model.featureUnread[draft.id] ?? [])
+        let unreadNames = draft.files.filter { unread.contains($0.id) }.map(\.name)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Files").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+                Spacer()
+                if draft.phase != .created { AttachButton { model.attachToFeature(draft.id, urls: $0) }.controlSize(.small) }
+            }
+            if draft.files.isEmpty {
+                Text("Drop documents on the window, or attach them. The helper working at that moment reads them.").font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(draft.files) { f in FileChip(file: f, unread: unread.contains(f.id)) { model.detachFeatureFile(draft.id, file: f.id) } }
+            if !unreadNames.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("The helper couldn't open: \(unreadNames.joined(separator: ", "))").font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Try again") { model.resendUnreadFiles(draft.id) }.buttonStyle(.glass).controlSize(.small)
+                        .help("Sends \(unreadNames.count == 1 ? "it" : "them") again with the next turn")
+                }
+            }
+            if let problem = model.featureFileProblems[draft.id] {
+                Text(problem).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// The whole window while a feature is planned (decision 11). Esc keeps the draft.
 struct FeatureFlowView: View {
     @Environment(AppModel.self) private var model
@@ -100,6 +178,10 @@ struct FeatureFlowView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Files dropped anywhere on a draft go to the helper working at that moment (the start screen takes its own drops).
+            .dropDestination(for: URL.self) { urls, _ in
+                if let d, d.phase != .created { model.attachToFeature(d.id, urls: urls) }
+            }
         }
         .padding(.horizontal, 30).padding(.top, 34).padding(.bottom, 22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -192,6 +274,10 @@ private struct FeatureStart: View {
     @State private var project = ""
     @State private var text = ""
     @State private var attachments: [String] = []
+    /// Made before anything is copied, so the files land in the draft's own folder.
+    @State private var draftID = UUID().uuidString
+    @State private var files: [FeatureFile] = []
+    @State private var started = false
     @State private var link = ""
     @State private var dropping = false
     @State private var removing: FeatureDraft?
@@ -211,8 +297,8 @@ private struct FeatureStart: View {
                         .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 14))
                         .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(dropping ? Color.live : Color.white.opacity(0.3), lineWidth: dropping ? 2 : 1) }
                         .dropDestination(for: URL.self) { urls, _ in
-                            let new = urls.map { $0.isFileURL ? $0.path : $0.absoluteString }.filter { !attachments.contains($0) }
-                            attachments += new
+                            attachments += urls.filter { !$0.isFileURL }.map(\.absoluteString).filter { !attachments.contains($0) }
+                            add(urls.filter(\.isFileURL))
                         }
                         .onDropSessionUpdated { session in
                             switch session.phase {
@@ -221,7 +307,17 @@ private struct FeatureStart: View {
                             }
                         }
                         .accessibilityLabel("What the feature should do")
-                    Text("Drop screenshots or links on the text, or paste a link here.").font(.system(size: 12)).foregroundStyle(Color.soft)
+                    HStack(spacing: 10) {
+                        Text("Drop documents, screenshots or links on the text, attach files, or paste a link below.").font(.system(size: 12)).foregroundStyle(Color.soft)
+                        Spacer(minLength: 8)
+                        AttachButton { withAccess($0, add) }
+                    }
+                    ForEach(files) { f in
+                        FileChip(file: f) { model.discardCopy(f); files.removeAll { $0.id == f.id } }
+                    }
+                    if let problem = model.featureFileProblems[draftID] {
+                        Text(problem).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack(spacing: 8) {
                         TextField("https://…", text: $link)
                             .textFieldStyle(.plain).padding(.horizontal, 16).frame(height: 36)
@@ -239,7 +335,7 @@ private struct FeatureStart: View {
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 10))
                     }
-                    Button { model.startFeature(project: project, description: text, attachments: attachments) } label: {
+                    Button { started = true; model.startFeature(id: draftID, project: project, description: text, attachments: attachments, files: files) } label: {
                         Text("Start the interview").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -256,9 +352,15 @@ private struct FeatureStart: View {
             drafts
         }
         .onAppear { if project.isEmpty { project = model.project ?? model.snapshot.projects.first ?? "" } }
+        .onDisappear { if !started { files.forEach { model.discardCopy($0) } } } // copies of a draft never started
         .confirmationDialog("Throw away this draft?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
             Button("Throw away", role: .destructive) { model.removeFeatureDraft(d.id) }
-        } message: { _ in Text("Its answers are gone. Nothing was created yet.") }
+        } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.") }
+    }
+
+    /// Copies the files into the draft's folder as they come, so a file that moves later is still there.
+    private func add(_ urls: [URL]) {
+        for url in urls { if let f = model.prepareFeatureFile(url, draft: draftID, have: files) { files.append(f) } }
     }
 
     private func addLink() {
@@ -571,6 +673,7 @@ private struct DeliverablePanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("The deliverable").font(.system(size: 14, weight: .semibold)).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
+                FeatureFilesBox(draft: draft).padding(.horizontal, 10).padding(.top, 12)
                 Text(working ? "Lines can be reopened once the interviewer has written." : "Click a filled line to change it. The interviewer asks again only what it affects.")
                     .font(.system(size: 12)).foregroundStyle(Color.soft).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
             }

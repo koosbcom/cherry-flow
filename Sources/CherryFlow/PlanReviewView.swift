@@ -40,6 +40,8 @@ struct PlanReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PlanChecklist(draft: draft)
+                // Files added now reach the planner when it starts and every check; later ones go with the next request.
+                FeatureFilesBox(draft: draft).padding(.horizontal, 24).padding(.vertical, 16).frame(maxWidth: 720, alignment: .leading).contentPanel(18)
                 if let research = draft.plan?.research, !research.isEmpty {
                     ResearchNotes(notes: research).padding(20).frame(maxWidth: 720, alignment: .leading).contentPanel(18)
                 }
@@ -154,11 +156,23 @@ struct PlanReviewView: View {
                     Text("Ask for changes").font(.system(size: 14, weight: .semibold))
                     TextField("e.g. split D2, the API and the screen are two PRs", text: $request, axis: .vertical)
                         .lineLimit(2...5).textFieldStyle(.roundedBorder)
-                    PaneButton("Ask the planner", disabled: working || draft.phase != .review || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                        model.askForPlanChange(draft.id, request); request = ""
+                    let waiting = model.filesWaitingForPlanner(draft), typed = !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if !waiting.isEmpty && !typed {
+                        // He attached something without asking for anything: one click sends it with a default request.
+                        PaneButton(waiting.count == 1 ? "Ask the planner to use it" : "Ask the planner to use them", disabled: working || draft.phase != .review) {
+                            model.askPlannerToUseFiles(draft.id)
+                        }
+                        .help("Sends \(waiting.map(\.name).joined(separator: ", ")) to the planner, asking it to use the documents where they matter")
+                    } else {
+                        PaneButton("Ask the planner", disabled: working || draft.phase != .review || !typed) {
+                            model.askForPlanChange(draft.id, request); request = ""
+                        }
                     }
-                    Text("The planner revises, the check runs again and the estimate updates.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(waiting.isEmpty ? "The planner revises, the check runs again and the estimate updates."
+                         : "\(waiting.map(\.name).joined(separator: ", ")) \(waiting.count == 1 ? "goes" : "go") to the planner with your next request.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                FeatureFilesBox(draft: draft)
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
