@@ -81,10 +81,12 @@ extension FeatureDraft {
             deliverable.feature = feature.trimmingCharacters(in: .whitespacesAndNewlines); self.size = size
         case let .question(q):
             open = q
+            oneMoreThing = nil
             if let i = asked.firstIndex(where: { $0.id == q.id }) { asked[i] = q } else { asked.append(q) }
         case let .proposeLock(proposed):
-            take(proposed)
+            take(proposed, afterMore: oneMoreThing != nil)
             open = nil
+            oneMoreThing = nil
         case let .research(notes):
             var p = plan ?? FeaturePlan(); p.research = notes; plan = p
             phase = .cards
@@ -94,6 +96,8 @@ extension FeatureDraft {
             plan = next
             phase = .check
         case let .verdict(v):
+            // The last failed verdict stays on the plan as objections; a pass clears them.
+            plan?.objections = v.passed ? [] : v.findings
             if v.passed { phase = .review }
         }
         bump(now)
@@ -116,6 +120,7 @@ extension FeatureDraft {
         }
         answers.append(a)
         if open?.id == a.question { open = nil }
+        oneMoreThing = nil
         bump(now)
         return true
     }
@@ -129,6 +134,7 @@ extension FeatureDraft {
         deliverable.defaulted.remove(field)
         reopened.insert(field)
         open = nil
+        oneMoreThing = nil
         bump(now)
         return field
     }
@@ -144,6 +150,7 @@ extension FeatureDraft {
         guard !locked else { return false }
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
+        saidEnough = true
         reopened = []
         open = nil
         bump(now)
@@ -160,23 +167,37 @@ extension FeatureDraft {
         return true
     }
 
-    /// "One more thing" on the lock card. Not written yet.
-    @discardableResult public mutating func more(_ text: String, now: Date) -> Bool { false }
+    /// "One more thing" on the lock card: reopens no line, but a lock proposal that answers it may change lines he answered.
+    /// The bumped revision stops any reply on the way. Refused when empty or once locked.
+    @discardableResult public mutating func more(_ text: String, now: Date) -> Bool {
+        let text = trimmed(text)
+        guard !locked, !text.isEmpty else { return false }
+        oneMoreThing = text
+        open = nil
+        bump(now)
+        return true
+    }
 
-    /// The cards were made. Not written yet.
-    public mutating func markCreated(_ ids: [String: String], now: Date) {}
+    /// The cards were made: their ids are kept until the deliverable is saved.
+    public mutating func markCreated(_ ids: [String: String], now: Date) {
+        created = ids
+        phase = .created
+        bump(now)
+    }
 
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
 
-    /// Takes the lines a lock proposal fills, as marked defaults. Never touches a line he answered, edited or reopened, and keeps the
-    /// feature name once set.
-    private mutating func take(_ proposed: DeliverableDraft) {
+    /// Takes the lines a lock proposal fills. A line is marked a default when the proposal lists it in `defaulted`, or when he said
+    /// "That's enough". Never touches a line he reopened, and keeps the feature name once set. A line he answered or edited is kept,
+    /// except right after "one more thing" (`afterMore`), when the proposal may change it.
+    private mutating func take(_ proposed: DeliverableDraft, afterMore: Bool) {
         if deliverable.feature.isEmpty { deliverable.feature = collapsed(proposed.feature) }
         var theirs = self; theirs.deliverable = proposed
         let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {
-            let edited = filled(field) && !deliverable.defaulted.contains(field)
-            guard !answered.contains(field), !reopened.contains(field), !edited else { continue }
+            let his = answered.contains(field) || (filled(field) && !deliverable.defaulted.contains(field))
+            guard !reopened.contains(field), afterMore || !his else { continue }
+            let before = deliverable
             switch field {
             case .name: deliverable.name = proposed.name
             case .promise: deliverable.promise = proposed.promise
@@ -186,7 +207,8 @@ extension FeatureDraft {
             case .steps: deliverable.steps = proposed.steps
             case .link: deliverable.link = proposed.link
             }
-            deliverable.defaulted.insert(field)
+            if his && deliverable == before { continue } // unchanged, still his
+            if proposed.defaulted.contains(field) || saidEnough { deliverable.defaulted.insert(field) } else { deliverable.defaulted.remove(field) }
         }
     }
 
