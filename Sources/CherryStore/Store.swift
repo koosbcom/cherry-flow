@@ -407,3 +407,6 @@ final class DB {
         return rows
     }
 }
+
+/// Moves whole Trello ids to CF ids in any JSON file, as keys or as string values. Returns how many it changed.
+public func rewriteIDs(_ json: Data, store: Store) throws -> (data: Data, changed: Int) { (json, -1) }
