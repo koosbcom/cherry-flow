@@ -8,6 +8,7 @@ var targets: [Target] = [
     .target(name: "CherryStore", dependencies: ["CherryCore", .target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
     .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
     .executableTarget(name: "cherry-agent", dependencies: ["CherryCore", "CherryStore"]),
+    .executableTarget(name: "cherryflow", dependencies: ["CherryStore"]),
     .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
     .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"]),
 ]

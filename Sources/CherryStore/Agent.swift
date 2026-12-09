@@ -125,7 +125,7 @@ public final class Router: @unchecked Sendable {
         if route("POST", "agent/answer") != nil {
             struct Answer: Decodable { var card: String; var agent: String }
             let a = try decode(Answer.self, r.body)
-            guard let data = dispatcher() else { throw StoreError.sqlite("the dispatcher's state.json could not be read") }
+            guard let data = dispatcher() else { throw StoreError.notAllowed("The dispatcher's state.json could not be read, so nobody can tell whether it would read an answer. Try again in a minute.") }
             let card = try store.resolve(a.card)?.cf ?? a.card
             return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
         }
