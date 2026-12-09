@@ -62,6 +62,20 @@ extension View {
     }
 }
 
+extension Color {
+    /// Solid surfaces of the content layer: a near-black panel, and a card raised on it. Body text on them uses .primary and .secondary.
+    static let panel = Color(white: 0.075)
+    static let panelRaised = Color(white: 0.13)
+}
+
+extension View {
+    /// Content, not chrome: a solid near-black panel with a hairline, never glass (HIG: no Liquid Glass in the content layer).
+    func contentPanel(_ radius: CGFloat = 22) -> some View {
+        background(Color.panel, in: .rect(cornerRadius: radius))
+            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
+    }
+}
+
 /// Custom button styles get no focus ring from the system, so keyboard users need this one.
 private struct FocusRing: ViewModifier {
     let radius: CGFloat

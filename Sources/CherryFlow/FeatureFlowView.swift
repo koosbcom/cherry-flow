@@ -63,32 +63,7 @@ func fieldName(_ field: DeliverableField) -> String {
     }
 }
 
-/// Glass for chrome only (panel, lock card, pinned card), never for rows. Solid with Reduce Transparency.
-/// The id lets the lock morph the panel into the pinned card inside one `GlassEffectContainer`.
-private struct FeatureChrome: ViewModifier {
-    let radius: CGFloat
-    let id: String?
-    let space: Namespace.ID?
-    @Environment(\.accessibilityReduceTransparency) private var solid
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if solid {
-            content.background(Color(white: 0.11), in: .rect(cornerRadius: radius))
-        } else if let id, let space {
-            content.glassEffect(.regular, in: .rect(cornerRadius: radius)).glassEffectID(id, in: space)
-        } else {
-            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
-        }
-    }
-}
-
-extension View {
-    func featureChrome(_ radius: CGFloat, id: String? = nil, in space: Namespace.ID? = nil) -> some View {
-        modifier(FeatureChrome(radius: radius, id: id, space: space))
-    }
-}
-
-/// A button on a glass pane: a plain fill, so there is no glass on glass.
+/// A secondary button on a content panel: a plain fill, not glass.
 struct PaneButton: View {
     let title: String
     var disabled = false
@@ -106,7 +81,7 @@ struct PaneButton: View {
 struct FeatureFlowView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
-    @Namespace private var glass
+    @Namespace private var lock
 
     var body: some View {
         let d = model.shownFeature
@@ -114,14 +89,11 @@ struct FeatureFlowView: View {
             header(d)
             ZStack(alignment: .top) {
                 if let d {
-                    // One container for the panel ↔ pinned card morph. Its spacing is below every gap between panes,
-                    // so the lock card and the review's side pane never blend into it.
-                    GlassEffectContainer(spacing: 8) {
-                        if d.phase == .deliverable && !d.locked {
-                            InterviewStage(draft: d, glass: glass).transition(.opacity)
-                        } else {
-                            PlanReviewView(draft: d, glass: glass).transition(.opacity)
-                        }
+                    // The lock (decision 23): the deliverable panel moves up and pins above the plan, one matched geometry id.
+                    if d.phase == .deliverable && !d.locked {
+                        InterviewStage(draft: d, lock: lock).transition(.opacity)
+                    } else {
+                        PlanReviewView(draft: d, lock: lock).transition(.opacity)
                     }
                 } else {
                     FeatureStart().transition(.opacity)
@@ -151,7 +123,7 @@ struct FeatureFlowView: View {
             }
             if let d {
                 PhaseTrack(draft: d)
-                if let doing = model.featureWork[d.id] {
+                if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created { // earlier steps have the checklist or the skeleton
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         Text(doing).font(.system(size: 13)).foregroundStyle(Color.soft)
@@ -173,7 +145,7 @@ struct FeatureFlowView: View {
     }
 }
 
-/// Deliverable → Research → Cards → Check → Review, with "question 3 of ~7" under the first (decisions 13 and 26).
+/// Deliverable → Research → Cards → Check → Review on one glass capsule: a control, so it may be glass (decision 13).
 private struct PhaseTrack: View {
     let draft: FeatureDraft
     @Environment(\.accessibilityReduceMotion) private var still
@@ -185,25 +157,25 @@ private struct PhaseTrack: View {
         HStack(spacing: 6) {
             ForEach(Array(phases.enumerated()), id: \.offset) { i, p in
                 if i > 0 { Rectangle().fill(i <= current ? Color.white.opacity(0.6) : Color.white.opacity(0.2)).frame(width: 22, height: 1.5) }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(p.1).font(.system(size: 13, weight: i == current ? .semibold : .regular))
-                        .foregroundStyle(i <= current ? Color.white : Color.soft)
-                    if p.0 == .deliverable, let count = questionCount { Text(count).font(.system(size: 11)).foregroundStyle(Color.soft).monospacedDigit() }
-                }
-                .padding(.horizontal, 11).padding(.vertical, 5)
+                Text(p.1).font(.system(size: 13, weight: i == current ? .semibold : .regular))
+                    .foregroundStyle(i <= current ? Color.white : Color.soft)
+                    .padding(.horizontal, 11).padding(.vertical, 5)
                 .background { if i == current { Capsule().fill(Color.white.opacity(0.16)).matchedGeometryEffect(id: "phase", in: pill) } }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(i == current ? .isSelected : [])
             }
         }
+        .padding(4)
+        .glassEffect(.regular, in: .capsule)
         .animation(still ? nil : .cherrySpring, value: draft.phase)
     }
+}
 
-    private var questionCount: String? {
-        guard draft.phase == .deliverable, let size = draft.size else { return nil }
-        let n = max(1, draft.answers.count + (draft.open == nil ? 0 : 1))
-        return "question \(n) of ~\(size.questionBudget)"
-    }
+/// "Question 3 of about 7 → Scenarios": how far the interview is and which line of the deliverable this question fills (decision 26).
+func questionProgress(_ draft: FeatureDraft, _ question: FeatureQuestion) -> String {
+    let n = max(1, draft.answers.count + 1)
+    let count = draft.size.map { "Question \(n) of about \($0.questionBudget)" } ?? "Question \(n)"
+    return question.field.map { "\(count) → \(fieldName($0))" } ?? count
 }
 
 /// Pick the project, describe the feature, drop screenshots and links (decision 21). Drafts in progress below.
@@ -272,7 +244,7 @@ private struct FeatureStart: View {
                 .frame(maxWidth: 720, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .featureChrome(24)
+            .contentPanel(24)
             drafts
         }
         .onAppear { if project.isEmpty { project = model.project ?? model.snapshot.projects.first ?? "" } }
@@ -331,7 +303,7 @@ private struct Flight: Equatable {
 /// The question in the centre, the deliverable taking shape on the right (decision 11).
 private struct InterviewStage: View {
     let draft: FeatureDraft
-    let glass: Namespace.ID
+    let lock: Namespace.ID
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var flight
@@ -345,19 +317,22 @@ private struct InterviewStage: View {
             VStack(alignment: .leading, spacing: 14) {
                 ZStack(alignment: .top) {
                     if let q = draft.open {
-                        QuestionCard(question: q, draftID: draft.id, flying: flying, flight: flight, send: send)
+                        QuestionCard(question: q, progress: questionProgress(draft, q), flying: flying, flight: flight, send: send)
                             .id(q.id)
                             .transition(slide)
                     } else if !working, model.lockProposals[draft.id] != nil {
                         LockCard(draft: draft).transition(slide)
+                    } else if working {
+                        SkeletonQuestion(label: "Reading the code…").transition(.opacity)
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(waiting).font(.system(size: 15)).foregroundStyle(Color.soft)
+                            Text(waiting).font(.system(size: 15)).foregroundStyle(.secondary)
                             if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
                                 Button("Try again") { model.retryFeature(draft.id) }.buttonStyle(.glass)
                             }
                         }
                         .padding(34).frame(maxWidth: .infinity, alignment: .leading)
+                        .contentPanel(24)
                         .transition(.opacity)
                     }
                 }
@@ -371,7 +346,7 @@ private struct InterviewStage: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            DeliverablePanel(draft: draft, glass: glass, flight: flight, flying: flying, glow: glow, working: working)
+            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glow: glow, working: working)
                 .frame(width: 360)
         }
         // The answer in flight is drawn above both columns, so neither scroll view clips it.
@@ -388,14 +363,14 @@ private struct InterviewStage: View {
     }
 
     private var waiting: String {
-        if working { return draft.answers.isEmpty ? "The interviewer reads the code before the first question." : "The interviewer is thinking about the next question." }
-        return model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question."
+        model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question."
     }
 
     private func chip(_ text: String) -> some View {
         Text(text).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            .foregroundStyle(.black) // no red behind text
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Color.live, in: .capsule)
+            .background(Color.white, in: .capsule)
             .frame(maxWidth: 300)
     }
 
@@ -420,10 +395,11 @@ private struct InterviewStage: View {
     }
 }
 
-/// Like a decision: the recommendation first and highlighted, 1 to 3 alternatives, a free answer, keys 1–4 and ↩ (decision 12).
+/// Like a decision: the recommendation first, 1 to 3 alternatives, a free answer, keys 1–4 and ↩ (decision 12).
+/// Every option has the same size and style; the recommendation is told by its badge and reason, not by size or red (anchoring).
 private struct QuestionCard: View {
     let question: FeatureQuestion
-    let draftID: String
+    let progress: String
     let flying: Flight?
     let flight: Namespace.ID
     let send: (_ chosen: [String], _ typed: String?, _ shown: String) -> Void
@@ -440,11 +416,9 @@ private struct QuestionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
+                    Text(progress).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
                     Text(question.text).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    Text(question.why).font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                    if let checked = question.checked, !checked.isEmpty {
-                        Text("Checked: \(checked)").font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(question.why).font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if question.multiSelect { Text("Choose all that apply").font(.system(size: 13, weight: .medium)) }
                 }
                 ForEach(Array(options.enumerated()), id: \.offset) { i, o in option(o, index: i) }
@@ -466,7 +440,7 @@ private struct QuestionCard: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
-        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 24))
+        .contentPanel(24)
         .background { keys }
         .onAppear { if question.multiSelect { picked = [question.recommended.label] } }
     }
@@ -491,15 +465,23 @@ private struct QuestionCard: View {
                 .frame(width: 22, height: 22).background(Color.white.opacity(0.14), in: .rect(cornerRadius: 6))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                if recommended { Text("Recommended").font(.system(size: 13, weight: .medium)) }
-                Text(o.label).font(.system(size: recommended ? 20 : 15, weight: .semibold)).multilineTextAlignment(.leading)
-                if !o.detail.isEmpty { Text(o.detail).font(.system(size: recommended ? 14 : 13)).multilineTextAlignment(.leading) }
+                if recommended {
+                    Text("Recommended").font(.system(size: 11, weight: .semibold)).textCase(.uppercase).tracking(0.4)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .overlay { Capsule().strokeBorder(Color.white.opacity(0.55), lineWidth: 1) }
+                        .padding(.bottom, 2)
+                }
+                Text(o.label).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
+                if !o.detail.isEmpty { Text(o.detail).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                if recommended, let reason = question.checked, !reason.isEmpty { // why it is recommended: what the interviewer found
+                    Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(reason)
+                }
             }
             Spacer(minLength: 0)
             if question.multiSelect { Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 18)).accessibilityHidden(true) }
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, recommended ? 22 : 18).padding(.vertical, recommended ? 16 : 12)
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 18).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
             // Where the answer starts its flight; the chip itself is drawn by InterviewStage.
@@ -509,12 +491,8 @@ private struct QuestionCard: View {
         let button = Button { pick(o) } label: { label }
             .accessibilityAddTraits(on ? .isSelected : [])
             .modifier(Picked(decided: decided != nil, chosen: question.multiSelect ? picked.contains(o.label) : decided == o.label, still: still))
-        if recommended {
-            button.buttonStyle(CherryButton())
-                .keyboardShortcut(typing || decided != nil || question.multiSelect ? nil : KeyboardShortcut.defaultAction) // ↩ takes it
-        } else {
-            button.buttonStyle(SoftButton(radius: 16, base: on ? 0.22 : 0.1))
-        }
+        button.buttonStyle(SoftButton(radius: 16, base: on ? 0.22 : 0.1))
+            .keyboardShortcut(recommended && !typing && decided == nil && !question.multiSelect ? KeyboardShortcut.defaultAction : nil) // ↩ takes the recommendation
     }
 
     private func pick(_ o: FeatureQuestion.Option) {
@@ -574,7 +552,7 @@ private struct Picked: ViewModifier {
 /// The deliverable as the interview builds it. A filled line can be clicked to reopen it (decision 14).
 private struct DeliverablePanel: View {
     let draft: FeatureDraft
-    let glass: Namespace.ID
+    let lock: Namespace.ID
     let flight: Namespace.ID
     let flying: Flight?
     let glow: DeliverableField?
@@ -592,7 +570,8 @@ private struct DeliverablePanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .featureChrome(22, id: "deliverable", in: glass)
+        .contentPanel(22)
+        .matchedGeometryEffect(id: "deliverable", in: lock) // on the lock it moves up and pins above the plan
     }
 
     @Environment(AppModel.self) private var model
@@ -616,7 +595,7 @@ private struct DeliverablePanel: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.live.opacity(glow == field ? 0.32 : 0), in: .rect(cornerRadius: 10))
+            .background(Color.white.opacity(glow == field ? 0.18 : 0), in: .rect(cornerRadius: 10))
         }
         .buttonStyle(SoftButton(radius: 10))
         .disabled(!filled || working || draft.locked)
@@ -665,7 +644,68 @@ private struct LockCard: View {
         }
         .padding(.horizontal, 34).padding(.vertical, 30)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .featureChrome(24)
+        .contentPanel(24)
         .onAppear { name = draft.deliverable.feature }
+    }
+}
+
+/// While the interviewer writes the next question: the shape of a question card, its text redacted, with a light passing over it
+/// (still with Reduce Motion).
+private struct SkeletonQuestion: View {
+    let label: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("What should the feature promise to the people who use it?").font(.system(size: 28, weight: .semibold))
+                    Text("Every card is checked against this one sentence, so it is asked first.").font(.system(size: 15))
+                }
+                ForEach(0..<3, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("An option the interviewer suggests").font(.system(size: 15, weight: .semibold))
+                        Text("A line that says what it means").font(.system(size: 13))
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 16))
+                }
+            }
+            .redacted(reason: .placeholder)
+            .modifier(Shimmer())
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 34).padding(.vertical, 30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentPanel(24)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A soft light that passes over placeholder content. Off with Reduce Motion.
+private struct Shimmer: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var x: CGFloat = -0.5
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if !still {
+                    GeometryReader { g in
+                        LinearGradient(colors: [.clear, .white.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: g.size.width * 0.45)
+                            .offset(x: x * g.size.width)
+                    }
+                    .mask(content)
+                    .allowsHitTesting(false)
+                }
+            }
+            .onAppear {
+                guard !still else { return }
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) { x = 1.1 }
+            }
     }
 }
