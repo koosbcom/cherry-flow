@@ -7,8 +7,11 @@ import Foundation
 public struct PlanProblem: Equatable, Sendable {
     public var card: String?
     public var message: String
-    public init(card: String?, message: String) { self.card = card; self.message = message }
+    public var blocking: Bool
+    public init(card: String?, message: String, blocking: Bool = true) { self.card = card; self.message = message; self.blocking = blocking }
 }
+
+public func blockingProblems(_ problems: [PlanProblem]) -> [PlanProblem] { problems }
 
 /// Every problem with the plan. Empty means it can be created.
 public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, project: String, repos: Set<String>, existing: Set<String>) -> [PlanProblem] {

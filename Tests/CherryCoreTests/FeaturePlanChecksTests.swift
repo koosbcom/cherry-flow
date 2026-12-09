@@ -149,21 +149,41 @@ import Testing
         #expect(!problems(p, card: "D3", containing: "D1").isEmpty)
     }
 
-    @Test("R71.e acceptance criteria that need Sergio are problems") func needsSergio() {
-        func flagged(_ ac: String) -> Bool {
-            !problems(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["tests pass", ac]).desc }, card: "D1", containing: ac).isEmpty
+    @Test("R71.e only Sergio by name blocks; other people in ACs are warnings") func needsSergio() {
+        func found(_ ac: String) -> [PlanProblem] {
+            check(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["tests pass", ac]).desc }).filter { $0.card == "D1" && $0.message.contains(ac) }
         }
-        for ac in ["Sergio signs off", "Approved by Sergio", "Ana reviews the PR", "Reviewed by Ana", "Verify manually on a phone", "Manually verify the copy",
-                   "Sérgio confirms", "Ask Ana to check the copy", "Manual QA passes", "Sergio confirms the cart looks right", "Product sign-off on the copy"] {
-            #expect(flagged(ac), "\(ac)")
+        for ac in ["Sergio signs off", "Approved by Sergio", "Sérgio confirms", "Sergio confirms the cart looks right", "sergio approves"] {
+            #expect(found(ac).map(\.blocking) == [true], "\(ac)")
         }
-        // Human actions only: the same words naming things in the app or the code are fine.
+        for ac in ["Ana reviews the PR", "Reviewed by Ana", "Verify manually on a phone", "Manually verify the copy", "Ask Ana to check the copy", "Manual QA passes",
+                   "Product sign-off on the copy", "QA team confirms the flow", "The PR is approved", "Tested manually on iOS 18", "The designer signs off on the colours"] {
+            let f = found(ac)
+            #expect(f.count == 1 && f.first?.blocking == false && f.first?.message == "May need a person: \(ac)", "\(ac)")
+        }
+        // Tools and things in the app or the code are not people.
         for ac in ["The approval list is sorted by age", "The Approvals column shows the card", "`approve()` returns 200", "The asking/approval split in cycleTime matches",
-                   "Review Findings panel lists the finding", "The sign-off dialog test passes", "Lint checks pass", "The CI job is green"] {
-            #expect(!flagged(ac), "\(ac)")
+                   "Review Findings panel lists the finding", "The sign-off dialog test passes", "Lint checks pass", "The CI job is green",
+                   "Playwright checks the toast", "Jest checks the reducer", "Vitest checks the store", "Zod checks the payload", "Node checks the version",
+                   "Express checks the header", "Postgres checks the constraint", "Prettier checks the format", "Danger checks the PR size", "Renovate checks the lockfile",
+                   "The middleware approves requests", "The commit has a Signed-off-by trailer", "The sign-off modal closes on Esc"] {
+            #expect(found(ac).isEmpty, "\(ac)")
         }
         // Outside the section (Out of scope mentions Sergio) and plain test ACs are fine.
         #expect(check(with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["the CI job is green", "the log shows `cart saved`"]).desc }) == [])
+    }
+
+    @Test("R71.e warnings do not block a plan") func warningsDoNotBlock() {
+        let p = with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["Playwright checks the toast", "Ana reviews the PR"]).desc }
+        #expect(blockingProblems(check(p)) == [])
+        #expect(check(p).count == 1)
+        #expect(PlanProblem(card: nil, message: "x").blocking)
+    }
+
+    @Test("R71.e CRLF descriptions are read line by line") func crlf() {
+        let p = with("D1") { $0.desc = card("D1", scenarios: ["S1", "S2"], acs: ["tests pass", "Sergio approves"]).desc.replacingOccurrences(of: "\n", with: "\r\n") }
+        let all = check(p)
+        #expect(all.count == 1 && all.first?.blocking == true && all.first?.message.contains("Sergio approves") == true)
     }
 
     @Test("R71.c a placeholder names a card it waits for, directly or not") func placeholderNotWaitedFor() {
