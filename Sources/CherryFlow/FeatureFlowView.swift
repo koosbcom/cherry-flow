@@ -287,8 +287,10 @@ struct FeatureFlowView: View {
         .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
     }
 
-    /// Esc and ✕: skip the Create sequence to its end; close the card editor (asking first if its text changed); else close the flow.
+    /// Esc and ✕: nothing while the cards are being created (the flow must not close halfway); skip the Create sequence to its end;
+    /// close the card editor (asking first if its text changed); else close the flow.
     private func close() {
+        if ui.creating && ui.create == nil { return }
         if ui.create != nil { finishCreate(); return }
         if ui.editing != nil {
             if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
@@ -304,26 +306,35 @@ struct FeatureFlowView: View {
         model.showCreatedFeature()
     }
 
-    /// One glass capsule: the way out, the phase track and the files (UI3 A1). Buttons on it are plain, the current phase a tinted pill.
+    /// Three glass capsules side by side in one container: the way out, the phase track and the files (UI3 A1). Siblings, never
+    /// glass on glass: the buttons on them are plain and the current phase is a light fill inside the track. They sit 14 pt apart,
+    /// more than the container's 10, so they stay three shapes.
     private func headerBar(_ d: FeatureDraft?) -> some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 6) {
+        let creating = ui.creating && ui.create == nil
+        return GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 14) {
                 // Always the first thing on the left: the way out. Esc does the same. The draft is saved after every change.
+                // While the cards are being created it waits, so the flow never closes halfway through Create.
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
                 }
                 .buttonStyle(IconButton(size: 32))
                 .keyboardShortcut(.cancelAction)
-                .help(d == nil ? "Close (Esc). What you typed is kept." : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
+                .disabled(creating)
+                .help(creating ? "Creating the cards… The window closes by itself once they are in To Do." : d == nil ? "Close (Esc). What you typed is kept." : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
                 .accessibilityLabel(d == nil ? "Close and keep what you typed" : "Close and keep the draft")
+                .padding(4)
+                .surfaceCapsule()
                 if let d {
                     PhaseTrack(draft: d, ns: header)
+                        .padding(4)
+                        .surfaceCapsule()
                         .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
                 }
                 clip(d)
+                    .padding(4)
+                    .surfaceCapsule()
             }
-            .padding(4)
-            .surfaceCapsule()
         }
         .animation(Motion.a(Motion.move, still), value: d == nil)
     }
@@ -367,19 +378,19 @@ struct FeatureFlowView: View {
     @ViewBuilder private func status(_ d: FeatureDraft) -> some View {
         if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created { // earlier steps have the checklist or the shell
             HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
+                Working()
                 Text(doing).font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
         if let problem = model.featureProblems[d.id] {
             HStack(spacing: 10) {
                 Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if model.featureWork[d.id] == nil { Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass) }
+                if model.featureWork[d.id] == nil { PaneButton("Try again") { model.retryFeature(d.id) } }
             }
         } else if model.featureStalled(d), d.phase != .deliverable { // e.g. after a restart; the interview shows its own
             HStack(spacing: 10) {
                 Text("No helper is working on this draft right now.").font(.system(size: 13)).foregroundStyle(.secondary)
-                Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass)
+                PaneButton("Try again") { model.retryFeature(d.id) }
             }
         }
     }
@@ -390,7 +401,8 @@ struct FeatureFlowView: View {
             Text(d.map { $0.locked ? "Drop to give to the planner" : "Drop to give to the interviewer" } ?? "Drop to give to the interviewer")
                 .font(.system(size: 17, weight: .semibold))
                 .padding(.horizontal, 22).padding(.vertical, 12)
-                .surfaceCapsule()
+                .background(Color.panel, in: .capsule) // solid: with the glass already on screen, a seventh shape would be one too many
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1) }
         }
         .padding(8)
         .allowsHitTesting(false)
@@ -421,12 +433,14 @@ private struct SavedMark: View {
     }
 }
 
-/// Deliverable → Research → Cards → Check → Review inside the header bar. The current phase is a glass pill tinted cherry that
-/// slides from phase to phase; untinted on Review, so Create is the only red there (decision 13, UI3 A1).
+/// Deliverable → Research → Cards → Check → Review on its own glass capsule in the header. The current phase is a light fill tinted
+/// cherry (not glass: glass never sits on glass) that slides from phase to phase; untinted on Review, so Create is the only red
+/// there (decision 13, UI3 A1). With Reduce Motion it crossfades instead of sliding.
 private struct PhaseTrack: View {
     let draft: FeatureDraft
     let ns: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorSchemeContrast) private var contrast
     private let phases: [(FeaturePhase, String)] = [(.deliverable, "Deliverable"), (.research, "Research"), (.cards, "Cards"), (.check, "Check"), (.review, "Review")]
 
     var body: some View {
@@ -434,22 +448,42 @@ private struct PhaseTrack: View {
         HStack(spacing: 4) {
             ForEach(Array(phases.enumerated()), id: \.offset) { i, p in
                 if i > 0 { Rectangle().fill(Color.white.opacity(i <= current ? 0.6 : 0.2)).frame(width: 14, height: 1.5).accessibilityHidden(true) }
-                Text(p.1).font(.system(size: 13, weight: i == current ? .semibold : .regular))
-                    .foregroundStyle(i == current ? Color.white : i < current ? Color.primary : Color.secondary)
-                    .padding(.horizontal, 11).padding(.vertical, 6)
-                    .background {
-                        if i == current {
-                            Color.clear.surfaceCapsule(tint: draft.phase == .review ? nil : Color.cherry.opacity(0.30), id: "now", in: ns)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(i == current ? .isSelected : [])
+                step(p.1, index: i, current: current)
             }
         }
         .animation(Motion.a(Motion.morph, still), value: draft.phase)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Phase")
     }
+
+    private func step(_ title: String, index i: Int, current: Int) -> some View {
+        let style: Color = i == current ? .white : i < current ? .primary : .secondary
+        return Text(title).font(.system(size: 13, weight: i == current ? .semibold : .regular))
+            .foregroundStyle(style)
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background { if i == current { marker } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(i == current ? .isSelected : [])
+    }
+
+    /// The light fill under the current phase. White text only on it.
+    @ViewBuilder private var marker: some View {
+        let fill = draft.phase == .review ? Color.white.opacity(0.16) : Color.cherry.opacity(0.55)
+        let pill = Capsule().fill(fill).overlay { Capsule().strokeBorder(Color.white.opacity(contrast == .increased ? 0.6 : 0), lineWidth: 1) }
+        if still {
+            pill.transition(.opacity)
+        } else {
+            pill.matchedGeometryEffect(id: "now", in: ns)
+        }
+    }
+}
+
+/// The problems as lines, each with its card: the help of "Fix N first".
+func problemList(_ problems: [PlanProblem]) -> String {
+    problems.map { p -> String in
+        guard let card = p.card else { return p.message }
+        return "\(card): \(p.message)"
+    }.joined(separator: "\n")
 }
 
 /// "Question 3 of about 7 → Scenarios": how far the interview is and which line of the deliverable this question fills (decision 26).
@@ -459,8 +493,10 @@ func questionProgress(_ draft: FeatureDraft, _ question: FeatureQuestion) -> Str
     return question.field.map { "\(count) → \(fieldName($0))" } ?? count
 }
 
-/// The one bar of actions at the bottom of the flow (UI3 C1): a floating glass capsule, the secondary action leading, the primary
-/// trailing with ⌘↩. A disabled primary says what is missing.
+/// The one bar of actions at the bottom of the flow (UI3 C1): the secondary action leading, the primary trailing with ⌘↩, each its
+/// own glass button or capsule side by side in the stage's container, never glass buttons on a glass bar. 12 pt apart, more than
+/// the container's 8, so they stay separate shapes; Create still morphs into the "in To Do" pill by its glass id.
+/// A disabled primary says what is missing, in plain text between them.
 private struct ActionBar: View {
     let draft: FeatureDraft?
     let ns: Namespace.ID
@@ -475,9 +511,7 @@ private struct ActionBar: View {
             if let d = draft { bar(d) } else { start }
         }
         .font(.system(size: 13))
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .frame(minHeight: 52)
-        .surfaceCapsule()
+        .frame(minHeight: 44)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
         .animation(Motion.a(Motion.morph, still), value: ui.create)
@@ -555,39 +589,44 @@ private struct ActionBar: View {
         let waiting = model.filesWaitingForPlanner(d)
         let typed = !ui.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         @Bindable var ui = ui
-        Menu {
-            Button("Back to the deliverable…") { reopening = true }.disabled(working)
-        } label: {
-            Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 24, height: 24)
-        }
-        .menuStyle(.button).menuIndicator(.hidden)
-        .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
-        .fixedSize()
-        .help("More")
-        .accessibilityLabel("More")
-        .confirmationDialog("Reopen the deliverable? This plan and its estimate are dropped.", isPresented: $reopening) {
-            Button("Reopen the deliverable", role: .destructive) { withAnimation(Motion.a(Motion.morph, still)) { model.backToDeliverable(d.id) } }
-        } message: { Text("Locking it again plans the cards afresh.") }
-        TextField(waiting.isEmpty ? "Ask the planner…" : "Ask the planner… (\(waiting.map(\.name).joined(separator: ", ")) go\(waiting.count == 1 ? "es" : "") with it)", text: $ui.request)
-            .textFieldStyle(.plain)
-            .font(.system(size: 14))
-            .padding(.horizontal, 16).frame(height: 36)
-            .background(Color.black.opacity(0.45), in: .capsule)
-            .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
-            .frame(maxWidth: 460)
-            .disabled(working)
-            .onSubmit {
-                if typed { model.askForPlanChange(d.id, ui.request); ui.request = "" } else if !waiting.isEmpty { model.askPlannerToUseFiles(d.id) }
+        let prompt = waiting.isEmpty ? "Ask the planner…" : "Ask the planner… (\(waiting.map(\.name).joined(separator: ", ")) go\(waiting.count == 1 ? "es" : "") with it)"
+        // One glass capsule for the secondary group: the … menu (plain on the glass) and the field (a solid inset).
+        HStack(spacing: 6) {
+            Menu {
+                Button("Back to the deliverable…") { reopening = true }.disabled(working)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28).contentShape(.circle)
             }
-            .help("The planner revises, the check runs again and the estimate updates. Return sends.")
-            .accessibilityLabel("Ask the planner for changes")
+            .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
+            .fixedSize()
+            .help("More")
+            .accessibilityLabel("More")
+            .confirmationDialog("Reopen the deliverable? This plan and its estimate are dropped.", isPresented: $reopening) {
+                Button("Reopen the deliverable", role: .destructive) { withAnimation(Motion.a(Motion.morph, still)) { model.backToDeliverable(d.id) } }
+            } message: { Text("Locking it again plans the cards afresh.") }
+            TextField(prompt, text: $ui.request)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .padding(.horizontal, 14).frame(height: 32)
+                .background(Color.black.opacity(0.45), in: .capsule)
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
+                .disabled(working)
+                .onSubmit {
+                    if typed { model.askForPlanChange(d.id, ui.request); ui.request = "" } else if !waiting.isEmpty { model.askPlannerToUseFiles(d.id) }
+                }
+                .help("The planner revises, the check runs again and the estimate updates. Return sends.")
+                .accessibilityLabel("Ask the planner for changes")
+        }
+        .padding(.leading, 6).padding(.trailing, 4).padding(.vertical, 4)
+        .frame(maxWidth: 500)
+        .surfaceCapsule()
         Spacer(minLength: 8)
         if !blocking.isEmpty {
             Button { ui.editing = blocking.first?.card } label: {
                 Text(blocking.count == 1 ? "Fix 1 first" : "Fix \(blocking.count) first").font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
             }
                 .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
-                .help(blocking.map { ($0.card.map { "\($0): " } ?? "") + $0.message }.joined(separator: "\n"))
+                .help(problemList(blocking))
         } else if ui.unsaved {
             missing("Save or close the card first")
         } else if working {
@@ -833,7 +872,7 @@ private struct InterviewStage: View {
             VStack(alignment: .leading, spacing: 14) {
                 if working {
                     HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
+                        Working()
                         Text("Reading the code…").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                     }
                     Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
@@ -842,7 +881,7 @@ private struct InterviewStage: View {
                     Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
                         .font(.system(size: 15)).foregroundStyle(.secondary)
                     if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                        Button("Try again") { model.retryFeature(draft.id) }.buttonStyle(.glass)
+                        PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
                     }
                 }
             }
@@ -953,9 +992,9 @@ private struct QuestionContent: View {
             ownAnswer
             if question.multiSelect {
                 Button { sendPicked() } label: {
-                    Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").fontWeight(.semibold).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 4)
+                    Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).frame(height: 34)
                 }
-                .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
+                .buttonStyle(SolidCherry()) // a solid fill, not glass: it sits on the question's sheet of glass
                 .overlay {
                     if let f = flying, decided != own, !options.contains(where: { $0.label == f.text }) { Color.clear.matchedGeometryEffect(id: "from", in: flight, isSource: true) }
                 }

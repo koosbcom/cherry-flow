@@ -274,7 +274,7 @@ private struct PlanChecklist: View {
             .foregroundStyle(s == .failed ? Color.amber : s == .done ? Color.white : Color.secondary)
             .contentTransition(.symbolEffect(.replace))
             .opacity(s == .active ? 0 : 1)
-            .overlay { if s == .active { ProgressView().controlSize(.small) } }
+            .overlay { if s == .active { Working() } }
     }
 
     private func stateWord(_ s: PlanStepRow.State) -> String {

@@ -205,6 +205,44 @@ struct LiveDot: View {
     }
 }
 
+/// The red action on a sheet of glass, where a glass button would be glass on glass: a solid cherry fill with white text.
+/// Disabled, it fades to 0.45.
+struct SolidCherry: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.colorSchemeContrast) private var contrast
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.white)
+                .background(Color.cherry, in: .capsule)
+                .overlay { if contrast == .increased { Capsule().strokeBorder(Color.white.opacity(0.6), lineWidth: 1) } }
+                .contentShape(.capsule)
+                .focusRing(17)
+                .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.85 : 1)
+        }
+    }
+}
+
+/// A helper at work: a small spinner, the screen's one looping animation. It stands still (an hourglass) when the window is not
+/// key and with Reduce Motion.
+struct Working: View {
+    @Environment(\.appearsActive) private var active
+    @Environment(\.accessibilityReduceMotion) private var still
+    var body: some View {
+        Group {
+            if active && !still {
+                ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: "hourglass").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 18, height: 18)
+        .accessibilityLabel("Working")
+    }
+}
+
 /// A row or card that reacts to the pointer without being glass.
 struct SoftButton: ButtonStyle {
     var radius: CGFloat = 12
