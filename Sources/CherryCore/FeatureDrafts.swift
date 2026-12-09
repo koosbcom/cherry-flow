@@ -137,12 +137,13 @@ extension FeatureDraft {
     }
 
     /// "That's enough": every empty line becomes a marked default. Where it runs defaults to production.
-    public mutating func enough(now: Date) {
+    @discardableResult public mutating func enough(now: Date) -> Bool {
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
         reopened = []
         open = nil
         bump(now)
+        return true
     }
 
     /// Renames the feature, spaces collapsed. Refused (false) when empty or when a deliverable or topic of the project already has

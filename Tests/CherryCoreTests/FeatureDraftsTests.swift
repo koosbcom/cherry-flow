@@ -16,6 +16,13 @@ private func asking(_ q: FeatureQuestion, at: Date = noon) -> FeatureDraft {
     return d
 }
 
+/// A lock proposal shaped like part F's: name, promise, 2 scenarios and where it runs always filled; the guessed lines marked.
+private func fullProposal(feature: String = "Background upload", defaulted: Set<DeliverableField> = [.runsIn]) -> DeliverableDraft {
+    DeliverableDraft(feature: feature, name: "Upload", promise: "Their promise",
+                     scenarios: [AcceptanceScenario(id: "S1", text: "I open X, do Y, I see Z"), AcceptanceScenario(id: "S2", text: "I open A, do B, I see C")],
+                     runsIn: .production, defaulted: defaulted)
+}
+
 private func temporaryFolder() throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -120,7 +127,7 @@ private func temporaryFolder() throws -> URL {
         #expect(d.deliverable.feature == "Background upload" && d.size == .medium && d.revision == 1 && d.touchedAt == ago(50))
         _ = d.apply(.question(question("q1", .promise)), revision: 1, now: ago(40))
         #expect(d.open?.id == "q1" && d.asked.map(\.id) == ["q1"])
-        let proposal = DeliverableDraft(feature: "Background upload", name: "Upload", promise: "Photos upload while I browse")
+        var proposal = fullProposal(feature: "Background upload"); proposal.promise = "Photos upload while I browse"
         _ = d.apply(.proposeLock(proposal), revision: d.revision, now: ago(30))
         #expect(d.deliverable.promise == "Photos upload while I browse" && d.open == nil && !d.locked)
         d.lock(now: ago(25))
@@ -283,16 +290,15 @@ private func temporaryFolder() throws -> URL {
         _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "Photos upload while I browse", tookRecommendation: false, at: ago(40)), now: ago(40))
         d.deliverable.link = "https://example.com/mine"
         d.enough(now: ago(30)) // name, scenarios, outOfScope, steps defaulted; runsIn production
-        let proposal = DeliverableDraft(feature: "Something else", name: "Upload", promise: "", scenarios: [AcceptanceScenario(id: "S1", text: "I open X, do Y, I see Z")],
-                                        runsIn: nil, outOfScope: [], steps: "", link: "", defaulted: [])
-        _ = d.apply(.proposeLock(proposal), revision: d.revision, now: ago(20))
+        _ = d.apply(.proposeLock(fullProposal(feature: "Something else")), revision: d.revision, now: ago(20))
         #expect(d.deliverable.feature == "Photo upload")
         #expect(d.deliverable.promise == "Photos upload while I browse" && d.deliverable.link == "https://example.com/mine")
-        #expect(d.deliverable.name == "Upload" && d.deliverable.scenarios.count == 1 && d.deliverable.runsIn == .production)
-        #expect(d.deliverable.defaulted == [.runsIn, .outOfScope, .steps])
+        #expect(d.deliverable.name == "Upload" && d.deliverable.scenarios.count == 2 && d.deliverable.runsIn == .production)
+        // Lines he never answered stay marked as defaults.
+        #expect(d.deliverable.defaulted == [.name, .scenarios, .runsIn, .outOfScope, .steps])
         // With no name yet, the proposal names it.
         var n = FeatureDraft(id: "n", project: "Storefront", description: "Upload", at: ago(60))
-        _ = n.apply(.proposeLock(DeliverableDraft(feature: "Fresh name")), revision: 0, now: noon)
+        _ = n.apply(.proposeLock(fullProposal(feature: "Fresh name")), revision: 0, now: noon)
         #expect(n.deliverable.feature == "Fresh name")
     }
 
@@ -304,5 +310,77 @@ private func temporaryFolder() throws -> URL {
         #expect(!spaces && !accents && !both && d.revision == 0)
         let ok = d.rename(feature: "  Photo   upload ", existing: ["Café Menu"], now: noon)
         #expect(ok && d.deliverable.feature == "Photo upload")
+    }
+
+    @Test("R73.c a lock proposal never replaces an answered line and leaves reopened lines alone") func proposalKeepsAnswers() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "MY promise", tookRecommendation: false, at: noon), now: noon)
+        _ = d.apply(.question(question("q2", .runsIn)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q2", chosen: [], typed: "staging", tookRecommendation: false, at: noon), now: noon)
+        _ = d.apply(.question(question("q3", .name)), revision: d.revision, now: noon)
+        _ = d.answer(FeatureAnswer(question: "q3", chosen: ["Recommended q3"], tookRecommendation: true, at: noon), now: noon)
+        _ = d.reopen(field: .name, now: noon)
+        _ = d.apply(.proposeLock(fullProposal(defaulted: [.runsIn, .promise])), revision: d.revision, now: noon)
+        #expect(d.deliverable.promise == "MY promise" && d.deliverable.runsIn == .test("staging"))
+        #expect(d.deliverable.name.isEmpty && d.reopened == [.name])
+        #expect(d.deliverable.scenarios.count == 2)
+        #expect(d.deliverable.defaulted == [.scenarios]) // filled by the proposal and never answered
+    }
+
+    @Test("R73.c where it runs reads production loosely and a test place without its prefix") func runsInNormalised() {
+        func runs(_ chosen: [String], _ typed: String? = nil) -> RunsIn? {
+            var d = asking(question("r", .runsIn))
+            _ = d.answer(FeatureAnswer(question: "r", chosen: chosen, typed: typed, tookRecommendation: false, at: noon), now: noon)
+            return d.deliverable.runsIn
+        }
+        for p in ["In production", "production.", "Production (recommended)", "Produção", "live", "producción"] { #expect(runs([p]) == .production, "\(p)") }
+        #expect(runs([], "test: staging") == .test("staging"))
+        #expect(runs(["Test staging-eu"]) == .test("staging-eu"))
+        #expect(runs(["Pre-production"]) == .test("Pre-production"))
+        #expect(runs(["Production"], "prod mirror") == .test("prod mirror"))
+    }
+
+    @Test("R73.c once locked, answers, reopen, lock proposals and enough change nothing; the plan still moves") func lockedRefuses() {
+        var d = asking(question("q1", .promise))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        _ = d.apply(.question(question("q2", .steps)), revision: d.revision, now: noon)
+        d.lock(now: noon)
+        let before = d
+        let answered = d.answer(FeatureAnswer(question: "q2", chosen: ["Recommended q2"], tookRecommendation: true, at: noon), now: noon)
+        let reopened = d.reopen(field: .promise, now: noon)
+        let proposed = d.apply(.proposeLock(fullProposal()), revision: d.revision, now: noon)
+        let enough = d.enough(now: noon)
+        #expect(!answered && reopened == nil && !proposed && !enough && d == before)
+        let research = d.apply(.research([ResearchNote(text: "Note")]), revision: d.revision, now: noon)
+        let plan = d.apply(.plan(FeaturePlan()), revision: d.revision, now: noon)
+        let verdict = d.apply(.verdict(RefuterVerdict(passed: true, findings: [])), revision: d.revision, now: noon)
+        #expect(research && plan && verdict && d.phase == .review)
+    }
+
+    @Test("R73.c a chosen label of only spaces and new lines is no answer") func blankLabel() {
+        var d = asking(question("q1", .promise))
+        let before = d
+        let blank = d.answer(FeatureAnswer(question: "q1", chosen: [" \n\t", "\n"], typed: nil, tookRecommendation: true, at: noon), now: noon)
+        #expect(!blank && d == before)
+    }
+
+    @Test("R73.a a draft saved before reopened existed still loads") func oldDraftLoads() throws {
+        var draft = asking(question("q1", .promise))
+        draft.threads[.interviewer] = "thread-1"
+        _ = draft.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft)) as? [String: Any])
+        #expect(object["reopened"] != nil)
+        object["reopened"] = nil
+        let old = try JSONSerialization.data(withJSONObject: object)
+        let back = try JSONDecoder().decode(FeatureDraft.self, from: old)
+        #expect(back == draft && back.reopened.isEmpty)
+        var book = FeatureDrafts(); book.save(draft)
+        var bookObject = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(book)) as? [String: Any])
+        var all = try #require(bookObject["drafts"] as? [String: Any]), one = try #require(all[draft.id] as? [String: Any])
+        one["reopened"] = nil; all[draft.id] = one; bookObject["drafts"] = all
+        let folder = try temporaryFolder(), file = folder.appendingPathComponent("feature-drafts-old.json")
+        try JSONSerialization.data(withJSONObject: bookObject).write(to: file)
+        let loaded = try loadFeatureDrafts(from: file, now: noon)
+        #expect(loaded.keptAside == nil && loaded.drafts == book)
     }
 }
