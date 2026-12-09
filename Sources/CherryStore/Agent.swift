@@ -122,6 +122,17 @@ public final class Router: @unchecked Sendable {
             guard let kind = ListKind(listName: t.list) else { throw BadRequest(message: "There is no list called \(t.list).") }
             return try ok(["id": try store.createTask(kind, title: t.title, desc: t.desc ?? "", agent: try named(t.agent))])
         }
+        if route("POST", "agent/features") != nil {
+            struct Feature: Decodable { var cards: [NewFeatureCard] }
+            let a = try author(), cards = try decode(Feature.self, r.body).cards
+            do { return try ok(["created": try store.createFeature(cards, by: a)]) }
+            catch StoreError.notAllowed(let why) {
+                // The store starts a refusal with the card's ref, so the app can reopen the plan on that card.
+                var body: [String: Any] = ["error": why]
+                if let card = cards.first(where: { why.hasPrefix($0.ref + ": ") }) { body["card"] = card.ref }
+                return HTTPResponse(status: 403, body: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]))
+            }
+        }
         if route("POST", "agent/answer") != nil {
             struct Answer: Decodable { var card: String; var agent: String }
             let a = try decode(Answer.self, r.body)

@@ -194,16 +194,19 @@ public final class Store {
     @discardableResult public func createCard(list: String, name: String, desc: String, by: Author) throws -> Data {
         _ = try needList(list)
         var made = ""
-        try db.transaction {
-            let t = stamp()
-            try db.run("INSERT INTO cards(list, name, desc, pos, created, active) VALUES (?, ?, ?, ?, ?, ?)", [.text(list), .text(name), .text(desc), .real(try top(of: list)), .real(t), .real(t)])
-            let seq = db.lastID
-            made = "CF-\(seq)"
-            try db.run("UPDATE cards SET short = ? WHERE seq = ?", [.text(made), .int(seq)])
-            try log(made, "create", by, name)
-        }
+        try db.transaction { made = try insertCard(list: list, name: name, desc: desc, by: by) }
         let object: [String: Any] = ["id": made, "shortLink": made, "name": name, "desc": desc, "idList": list, "shortUrl": "cherryflow://card/\(made)", "idLabels": [String](), "idBoard": boardID]
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// Inside a transaction the caller holds. Returns the new CF id.
+    private func insertCard(list: String, name: String, desc: String, by: Author) throws -> String {
+        let t = stamp()
+        try db.run("INSERT INTO cards(list, name, desc, pos, created, active) VALUES (?, ?, ?, ?, ?, ?)", [.text(list), .text(name), .text(desc), .real(try top(of: list)), .real(t), .real(t)])
+        let seq = db.lastID, made = "CF-\(seq)"
+        try db.run("UPDATE cards SET short = ? WHERE seq = ?", [.text(made), .int(seq)])
+        try log(made, "create", by, name)
+        return made
     }
 
     /// Adds it once. A missing label is created.
@@ -231,26 +234,66 @@ public final class Store {
         guard list == .toDo || list == .backlog else { throw StoreError.notAllowed("Agents can create tasks in To Do or Backlog only.") }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw StoreError.notAllowed("A task needs a title.") }
-        if list == .toDo {
-            var missing: [String] = []
-            if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
-            if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
-            if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
-            if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
-                if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
-                    for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try resolve(String(m.output.1)) == nil {
-                        missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
-                    }
-                }
-            } else { missing.append("a Depends on: line (or Depends on: none)") }
-            if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
-            if !missing.isEmpty { throw StoreError.notAllowed("A task in To Do needs " + missing.joined(separator: "; ") + ".") }
-        }
-        guard let listID = try db.query("SELECT id, name FROM lists WHERE closed = 0 ORDER BY pos").first(where: { ListKind(listName: $0[1].text ?? "") == list })?[0].text else {
-            throw StoreError.noList(list.rawValue)
-        }
-        let made = try JSONSerialization.jsonObject(with: createCard(list: listID, name: title, desc: desc, by: .agent(agent))) as? [String: Any]
+        if list == .toDo, let why = try toDoProblem(title: title, desc: desc) { throw StoreError.notAllowed(why) }
+        let made = try JSONSerialization.jsonObject(with: createCard(list: try listID(list), name: title, desc: desc, by: .agent(agent))) as? [String: Any]
         return made?["id"] as? String ?? ""
+    }
+
+    /// Why a card can't go to To Do, or nil when the dispatcher can work from it.
+    private func toDoProblem(title: String, desc: String) throws -> String? {
+        var missing: [String] = []
+        if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
+        if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
+        if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
+        if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
+            if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
+                for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try resolve(String(m.output.1)) == nil {
+                    missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
+                }
+            }
+        } else { missing.append("a Depends on: line (or Depends on: none)") }
+        if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
+        return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
+    }
+
+    private func listID(_ kind: ListKind) throws -> String {
+        guard let id = try db.query("SELECT id, name FROM lists WHERE closed = 0 ORDER BY pos").first(where: { ListKind(listName: $0[1].text ?? "") == kind })?[0].text else {
+            throw StoreError.noList(kind.rawValue)
+        }
+        return id
+    }
+
+    /// Every card of a feature, or none (step 4, R72). Cards are made in the order given; `{{D1}}` in a desc becomes the id made for D1,
+    /// so it must name an earlier card. Each passes the To Do checks agents get. A refusal undoes all of it and starts with the card's ref.
+    /// Only the user, through the app: agents can't create features in v1.
+    public func createFeature(_ cards: [NewFeatureCard], by: Author) throws -> [String: String] {
+        guard by == .user else { throw StoreError.notAllowed("Only Sergio can create a feature, from the app.") }
+        guard !cards.isEmpty else { throw StoreError.notAllowed("A feature needs at least one card.") }
+        var made: [String: String] = [:]
+        try db.transaction {
+            for card in cards {
+                func refuse(_ why: String) -> StoreError { .notAllowed("\(card.ref): \(why)") }
+                guard made[card.ref] == nil else { throw refuse("Another card has the same ref.") }
+                guard card.list == .toDo || card.list == .backlog else { throw refuse("A feature's cards go to To Do or Backlog only.") }
+                let title = card.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { throw refuse("A task needs a title.") }
+                let desc = try fillPlaceholders(card.desc, made: made, refuse: refuse)
+                if card.list == .toDo, let why = try toDoProblem(title: title, desc: desc) { throw refuse(why) }
+                made[card.ref] = try insertCard(list: try listID(card.list), name: title, desc: desc, by: by)
+            }
+        }
+        return made
+    }
+
+    /// `{{Dn}}` replaced by the ids made so far. One that names no card made yet is a refusal.
+    private func fillPlaceholders(_ desc: String, made: [String: String], refuse: (String) -> StoreError) throws -> String {
+        var out = desc
+        for m in desc.matches(of: /\{\{([^{}\s]+)\}\}/) {
+            let ref = String(m.output.1)
+            guard let id = made[ref] else { throw refuse("{{\(ref)}} names no card created before it.") }
+            out = out.replacingOccurrences(of: String(m.output.0), with: id)
+        }
+        return out
     }
 
     /// Only a retry or a wait, and only with the dispatcher's own recommended words.

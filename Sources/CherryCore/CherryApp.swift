@@ -44,6 +44,13 @@ public struct CherryWriter: Sendable {
     public func move(card: String, toList list: String) -> URLRequest { request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
+    /// Every card of a feature in one call, created all or nothing (step 4, R72).
+    public func createFeature(cards: [NewFeatureCard]) -> URLRequest {
+        var r = request("POST", "/agent/features", [], form: nil)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONEncoder().encode(["cards": cards])
+        return r
+    }
 
     private func request(_ method: String, _ path: String, _ query: [(String, String)], form: [String: String]?) -> URLRequest {
         var c = URLComponents()
@@ -57,6 +64,42 @@ public struct CherryWriter: Sendable {
         }
         return r
     }
+}
+
+/// One card of a feature to create. `desc` may hold `{{D1}}` for the id of an earlier card in the same feature.
+public struct NewFeatureCard: Codable, Equatable, Sendable {
+    public var ref: String, title: String, desc: String
+    public var list: ListKind
+    public init(ref: String, title: String, desc: String, list: ListKind) { self.ref = ref; self.title = title; self.desc = desc; self.list = list }
+
+    private enum Key: String, CodingKey { case ref, title, desc, list }
+    /// The list goes by its name, as in `agent/tasks`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        ref = try c.decode(String.self, forKey: .ref); title = try c.decode(String.self, forKey: .title); desc = try c.decode(String.self, forKey: .desc)
+        let name = try c.decode(String.self, forKey: .list)
+        guard let kind = ListKind(listName: name) else { throw DecodingError.dataCorruptedError(forKey: .list, in: c, debugDescription: "There is no list called \(name).") }
+        list = kind
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(ref, forKey: .ref); try c.encode(title, forKey: .title); try c.encode(desc, forKey: .desc); try c.encode(list.rawValue, forKey: .list)
+    }
+}
+
+/// CherryAgent's answer to `createFeature`: the id made for each ref, or why nothing was made and, when one card was refused, which.
+public enum FeatureCreation: Equatable, Sendable {
+    case created([String: String])
+    case refused(card: String?, message: String)
+}
+
+/// From the reply body, whatever the status. Nil when it is neither shape.
+public func decodeFeatureCreation(_ data: Data) -> FeatureCreation? {
+    struct Reply: Decodable { var created: [String: String]?; var error: String?; var card: String? }
+    guard let r = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }
+    if let created = r.created { return .created(created) }
+    if let error = r.error { return .refused(card: r.card, message: error) }
+    return nil
 }
 
 /// Percent-encodes everything but unreserved characters, as the comment writer does.
