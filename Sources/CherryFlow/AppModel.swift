@@ -1085,6 +1085,11 @@ final class AppModel {
     private(set) var lockProposals: [String: DeliverableDraft] = [:]
     /// The card a refusal named, so the review opens on it.
     var featureFocus: [String: String] = [:]
+    /// The planning step each draft's helper is on, or was on last, when it began, and which round of the check it is (the checklist).
+    private(set) var featureStep: [String: PlanStep] = [:]
+    private(set) var featureStepSince: [String: Date] = [:]
+    private(set) var featureRound: [String: Int] = [:]
+    @ObservationIgnored private var featureTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var featureBoard: String?
     @ObservationIgnored private var featureSaveFailed = false
     @ObservationIgnored private var calibration = Calibration()
@@ -1108,6 +1113,7 @@ final class AppModel {
         guard canPlanFeatures else { return }
         if let id, featureDrafts.draft(id)?.archivedAt != nil { editFeatureDrafts { _ = $0.restore(id: id, now: Date()) } }
         featureShown = id
+        if let id { notifier?.remove(["plan-\(id)"]) }
         openTask = nil // its Esc would compete with the flow's
         featureOpen = true
         showWindow()
@@ -1131,6 +1137,28 @@ final class AppModel {
     }
 
     /// Throws a draft away for good, after he confirmed it.
+    /// Research → cards → check → estimate, for the waiting screen.
+    func planChecklist(_ d: FeatureDraft) -> [PlanStepRow] {
+        let working = featureWork[d.id] != nil && d.phase != .review && d.phase != .created
+        return CherryCore.planChecklist(phase: d.phase, current: featureStep[d.id], working: working, failed: featureProblems[d.id] != nil, round: featureRound[d.id] ?? 0)
+    }
+
+    /// Stops waiting for the helper. The draft stays as it was before the step; Try again starts the step again.
+    /// The helper's thread in T3 is not stopped. Creating the cards can't be cancelled: it is one call that either happens or not.
+    func cancelFeatureWork(_ id: String) {
+        guard let task = featureTasks[id], featureWork[id] != "Creating the cards" else { return }
+        task.cancel()
+        featureTasks[id] = nil
+        featureWork[id] = nil
+    }
+    func canCancelFeatureWork(_ id: String) -> Bool { featureWork[id] != nil && featureWork[id] != "Creating the cards" }
+
+    private func step(_ id: String, _ s: PlanStep, round: Int? = nil) {
+        featureStep[id] = s
+        featureStepSince[id] = Date()
+        if let round { featureRound[id] = round }
+    }
+
     func removeFeatureDraft(_ id: String) {
         guard featureWork[id] == nil, let d = featureDraft(id) else { return }
         for t in d.threads.values { settleHelper(t) }
@@ -1279,6 +1307,7 @@ final class AppModel {
     private func planFeature(_ id: String) {
         work(id, "Researching current practice") {
             guard let d = self.featureDraft(id) else { return }
+            self.step(id, .research, round: 0)
             let repos = self.featureRepos(d.project)
             let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos), expecting: FeatureReplyKind.research, fresh: true)
             self.settle(.researcher, of: id)
@@ -1292,6 +1321,7 @@ final class AppModel {
         guard let d = featureDraft(id) else { return }
         let notes = d.plan?.research ?? []
         featureWork[id] = "Writing the cards"
+        step(id, .cards, round: 0)
         let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project))
         guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true), for: id) else { return }
         if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
@@ -1303,6 +1333,7 @@ final class AppModel {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = featureDraft(id), d.phase == .review, featureWork[id] == nil else { return }
         work(id, "The planner is changing the plan") {
+            self.step(id, .cards, round: 0)
             self.changeFeature(id) { $0.phase = .cards }
             var prompt = plannerRevision(request: text, plan: d.plan) // his edited text goes along, to be kept
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything
@@ -1321,6 +1352,7 @@ final class AppModel {
         for round in 0...2 {
             guard let d = featureDraft(id), let plan = d.plan else { return }
             featureWork[id] = round == 0 ? "Checking the plan" : "Checking the fixed plan"
+            step(id, .check, round: round + 1)
             let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable), expecting: FeatureReplyKind.verdict, fresh: true)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
@@ -1343,10 +1375,23 @@ final class AppModel {
     /// A's estimate from past cards; the review comes next.
     private func estimate(_ id: String) async throws {
         featureWork[id] = "Estimating from past cards"
+        step(id, .estimate)
         guard let d = featureDraft(id), let plan = d.plan else { return }
         let history = pastHistory(d.project), calibration = calibration, seed = seed(id)
         let estimate = await Task.detached { estimateFeature(plan, history: history, calibration: calibration, seed: seed) }.value
+        try Task.checkCancellation()
         changeFeature(id) { $0.estimate = estimate; $0.phase = .review }
+        planReady(id)
+    }
+
+    /// A notification when the plan reaches review while its flow is not on screen.
+    private func planReady(_ id: String) {
+        guard let d = featureDraft(id), !(featureOpen && featureShown == id && NSApp.isActive) else { return }
+        let title = "\(d.deliverable.feature.isEmpty ? "The plan" : d.deliverable.feature) is ready for review"
+        let cards = d.plan?.cards.count ?? 0
+        let body = "\(d.project), \(cards) \(cards == 1 ? "card" : "cards")" + (d.estimate.map { ". " + estimateSentence($0) } ?? "")
+        if sample { say("Sample board: a notification would say \"\(title)\""); return }
+        notifier?.show(CherryCore.Alert(id: "plan-\(id)", kind: .plan, title: title, body: body, card: id))
     }
 
     /// His own text for one card. The checks in code run on it as he types, in the review.
@@ -1438,9 +1483,11 @@ final class AppModel {
         guard featureWork[id] == nil else { return }
         featureWork[id] = doing
         featureProblems[id] = nil
-        Task {
-            do { try await job() } catch { featureProblems[id] = "\(error)" }
+        featureTasks[id] = Task {
+            do { try await job() } catch is CancellationError {} catch { if !Task.isCancelled { featureProblems[id] = "\(error)" } }
+            guard !Task.isCancelled else { return } // cancelled: `cancelFeatureWork` cleared it, and newer work may be running
             featureWork[id] = nil
+            featureTasks[id] = nil
         }
     }
 
@@ -1470,7 +1517,8 @@ final class AppModel {
         guard let draft = featureDraft(id) else { throw Problem(description: "The draft is gone") }
         askedAt[id] = draft.revision
         if sample {
-            try? await Task.sleep(for: .seconds(role == .interviewer ? 1.2 : 2))
+            try? await Task.sleep(for: .seconds(role == .interviewer ? 1.2 : 2.5))
+            try Task.checkCancellation()
             let reopened = sampleReopened.removeValue(forKey: id)
             return SampleFeature.reply(role, draft: draft, expecting: expecting, reopened: reopened, repo: featureRepos(draft.project).first ?? "acme/app")
         }
@@ -1492,11 +1540,15 @@ final class AppModel {
             changeFeature(id) { $0.threads[role] = t }
             thread = t; turn = 1
         }
-        switch parseFeatureReply(try await featureAnswer(in: thread, turn: turn), expecting: expecting) {
+        let answer = try await featureAnswer(in: thread, turn: turn)
+        try Task.checkCancellation()
+        switch parseFeatureReply(answer, expecting: expecting) {
         case .success(let reply): return reply
         case .failure(let problem):
             _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
-            switch parseFeatureReply(try await featureAnswer(in: thread, turn: turn + 1), expecting: expecting) {
+            let second = try await featureAnswer(in: thread, turn: turn + 1)
+            try Task.checkCancellation()
+            switch parseFeatureReply(second, expecting: expecting) {
             case .success(let reply): return reply
             case .failure(let again): throw Problem(description: "The \(role.rawValue) answered twice in a way Cherry Flow could not read: \(again.message)")
             }
@@ -1516,7 +1568,7 @@ final class AppModel {
         let begun = Date()
         var lastRead = Date()
         while Date().timeIntervalSince(begun) < 1800 {
-            try? await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(4)) // throws when he cancels
             if let talk = await readTalk(thread) {
                 lastRead = Date()
                 if talk.turns.count >= turn, !talk.working {
