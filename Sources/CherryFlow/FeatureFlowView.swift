@@ -699,7 +699,7 @@ private struct Shimmer: ViewModifier {
                             .frame(width: g.size.width * 0.45)
                             .offset(x: x * g.size.width)
                     }
-                    .mask(content)
+                    .mask { content }
                     .allowsHitTesting(false)
                 }
             }
