@@ -6,8 +6,8 @@ import Testing
     let hour: TimeInterval = 3_600
 
     /// A past card in repo `repo` that took `agents` hours of agent time and `you` hours waiting.
-    func past(_ id: String, repo: String = "acme/shop", type: String = "build", agents: Double, you: Double = 0, done: Bool = true) -> PastCard {
-        PastCard(id: id, project: "Storefront", repo: repo, type: type, title: "Card \(id)", agents: agents * hour, you: you * hour, done: done)
+    func past(_ id: String, project: String = "Storefront", repo: String = "acme/shop", type: String = "build", agents: Double, you: Double = 0, done: Bool = true) -> PastCard {
+        PastCard(id: id, project: project, repo: repo, type: type, title: "Card \(id)", agents: agents * hour, you: you * hour, done: done)
     }
     /// A planned card. `type` goes into its `Type:` line.
     func planned(_ ref: String, repo: String = "acme/shop", type: String = "build", after: [String] = [], like: [String] = []) -> CardDraft {
@@ -185,5 +185,41 @@ import Testing
         #expect(landed(actual: 4 * hour, estimate: e) == "estimated 6–9 h, now 4 h, below p50")
         #expect(landed(actual: 12 * hour, estimate: e) == "estimated 6–9 h, now 12 h, above p85")
         #expect(landed(actual: 1.5 * hour, estimate: e) == "estimated 6–9 h, now 1.5 h, below p50")
+    }
+    // MARK: Checker follow-ups
+
+    @Test("R70.a stopped time counts for nobody, ci and waiting count as agents") func pastCardsPhases() {
+        let events = history("A", [(300, .building), (240, .ci), (200, .waiting), (180, .stopped), (120, .building), (90, .asking), (60, .done)])
+        let got = pastCards(events: events, cards: [card("A", desc: "Type: build\nRepo: acme/shop\n")], now: noon)
+        #expect(hours(got.first?.agents) == 2.5 && hours(got.first?.you) == 0.5 && got.first?.done == true)
+    }
+
+    @Test("R70.c the last fallback level is the project, never another project's cards") func projectLevel() {
+        let history = [past("OTHER", project: "Backoffice", repo: "acme/web", agents: 9), past("MINE", repo: "acme/web", agents: 1)]
+        let e = estimate([planned("D1", repo: "acme/new", type: "ci")], history)
+        #expect(hours(e?.total.p85) == 1 && e?.sample == 1)
+        #expect(estimate([planned("D1", repo: "acme/new")], [past("OTHER", project: "Backoffice", agents: 9)]) == nil)
+    }
+
+    @Test("R70.e a chain's p85 is not the sum of its cards' p85") func chainNotSummed() {
+        // Each card is 1, 2 or 9 h. Chained, 18 h happens one run in nine, so p85 is 11 h, not 9 + 9.
+        let history = [past("A", agents: 1), past("B", agents: 2), past("C", agents: 9)]
+        let e = estimate([planned("D1"), planned("D2", after: ["D1"])], history)
+        let p85Sum = (e?.perCard["D1"]?.p85 ?? 0) + (e?.perCard["D2"]?.p85 ?? 0)
+        #expect(hours(p85Sum) == 18 && hours(e?.total.p85) == 11)
+    }
+
+    @Test("R70.b a fixed seed and history give pinned numbers") func pinned() {
+        let history = (1...12).map { past("P\($0)", repo: $0 % 2 == 0 ? "acme/shop" : "acme/web", agents: Double($0) / 3, you: Double($0 % 4) / 5) }
+        let cards = [planned("D1", repo: "acme/web"), planned("D2", repo: "acme/shop"), planned("D3", repo: "acme/web", after: ["D1", "D2"])]
+        let e = estimateFeature(FeaturePlan(cards: cards), history: history, calibration: Calibration(), runs: 10_000, seed: 2026)
+        #expect(hours(e?.total.p50) == 5.6)
+        #expect(hours(e?.total.p85) == 7.2)
+        #expect(e?.criticalPath == ["D2", "D3"])
+    }
+
+    @Test("R70.e a dependency cycle still gives an estimate") func cycle() {
+        let e = estimate([planned("D1", after: ["D2"]), planned("D2", after: ["D1"])], [past("A", agents: 2)])
+        #expect(e != nil && hours(e?.total.p50) == 4)
     }
 }
