@@ -217,13 +217,14 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
 
     public mutating func accept(_ id: String, now: Date) { change(id) { d in if d.status == .ready { d.settle(); d.acceptedAt = now } } }
     public mutating func reopen(_ id: String) { change(id) { $0.acceptedAt = nil } }
-    public mutating func complain(_ id: String, _ text: String) {
+    @discardableResult public mutating func complain(_ id: String, _ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         change(id) { d in
             guard !text.isEmpty, d.status == .ready || d.status == .accepted else { return }
             d.acceptedAt = nil
             d.complaint = .init(text: text, cards: Set(d.cards.filter { $0.value.stage != .dropped }.keys))
         }
+        return true
     }
     public mutating func change(_ id: String, _ edit: (inout Deliverable) -> Void) { if let i = deliverables.firstIndex(where: { $0.id == id }) { edit(&deliverables[i]) } }
 }

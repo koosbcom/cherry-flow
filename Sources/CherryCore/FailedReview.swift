@@ -71,6 +71,8 @@ public struct FailedReview: Equatable, Sendable {
         return parts.joined(separator: "\n\n")
     }
 
+    public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? { nil }
+
     public func notes(fixing: Set<Int>, rest: Rest) -> [String] {
         guard fixing.count < findings.count, let start = decision(fixing, rest), start.utf16.count > 700 else { return [] }
         return ["The next reviewer only sees the first 700 characters, so it will not know everything you left out."]

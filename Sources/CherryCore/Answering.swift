@@ -3,7 +3,7 @@ import Foundation
 // Every rule here mirrors how the dispatcher reads a comment, so that the app never sends what it would skip or misread.
 
 /// An open question, as the dispatcher has it.
-public struct AnswerWindow: Equatable, Sendable {
+public struct AnswerWindow: Codable, Equatable, Sendable {
     /// Only comments after this count.
     public var askAt: Date
     public var phaseAt: Date?
@@ -181,4 +181,17 @@ public func outcome(card id: String, sent window: AnswerWindow, dispatcher: Disp
     if s.phase == .stopped { return .stopped }
     guard s.phase == .asking, s.phaseAt == window.phaseAt else { return .pickedUp }
     return s.askAt == window.askAt ? .waiting : .lost
+}
+
+/// An answer on the card that the app follows until the dispatcher picks it up.
+public struct FollowedAnswer: Codable, Equatable, Sendable {
+    public var card: String
+    public var window: AnswerWindow
+    public var title: String
+    public var at: Date
+    public var warned = false
+    public var pickedAt: Date?
+    public var finished = false
+    public init(card: String, window: AnswerWindow, title: String, at: Date) { self.card = card; self.window = window; self.title = title; self.at = at }
+    public mutating func update(_ outcome: Outcome, now: Date) -> String? { nil }
 }
