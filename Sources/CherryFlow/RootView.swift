@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
+        let open = model.featureOpen
         HStack(spacing: 0) {
             Sidebar()
             ZStack(alignment: .trailing) {
@@ -18,30 +19,39 @@ struct RootView: View {
                 }
             }
         }
-        .onAppear { model.openMain = { openWindow(id: "main") } }
-        .foregroundStyle(.white)
-        .background { Backdrop(screen: model.screen) }
         .overlay(alignment: .bottom) {
             VStack(spacing: 10) { AnswersOnTheirWay().frame(maxWidth: 620); notice }.padding(.bottom, 22)
         }
+        // While the flow is open the app behind it recedes and is out of reach: no clicks, no focus, nothing read aloud.
+        .scaleEffect(open && !still ? 0.97 : 1)
+        .opacity(open ? 0 : 1)
+        .accessibilityHidden(open)
+        .disabled(open)
+        .allowsHitTesting(!open)
+        .onAppear { model.openMain = { openWindow(id: "main") } }
+        .foregroundStyle(.white)
+        .overlay {
+            if open {
+                FeatureFlowView()
+                    .accessibilityAddTraits(.isModal)
+                    .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.97, anchor: model.featureFromHero ? UnitPoint(x: 0.3, y: 0.4) : .topTrailing).combined(with: .opacity))
+            }
+        }
+        // One backdrop for the whole window; the flow has its own places for the spheres.
+        .background { Backdrop(place: open ? .feature(review: (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.notice)
-        .overlay { if model.featureOpen { FeatureFlowView().transition(still ? AnyTransition.opacity : AnyTransition.opacity.combined(with: .scale(scale: 0.98))) } }
-        .animation(still ? nil : .cherrySpring, value: model.featureOpen)
+        .animation(Motion.a(Motion.morph, still), value: open)
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
-        .toolbar(model.featureOpen ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
+        .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 
-    /// New Feature… on the trailing edge of every screen, with the drafts beside it when there are some (UI2 §1).
-    /// Its values are read in `body`, so the toolbar follows them. No background of our own: the toolbar is glass already.
+    /// New Feature… on the trailing edge of every screen: one control, with the drafts in its menu when there are some (UI3 C7).
+    /// Untinted: the red belongs to what needs him on the screen. No background of our own: the toolbar is glass already.
     @ToolbarContentBuilder private func featureToolbar(can: Bool, drafts: Int) -> some ToolbarContent {
-        // On macOS `.primaryAction` sits at the leading edge; a flexible spacer first pushes these to the trailing edge.
+        // On macOS `.primaryAction` sits at the leading edge; a flexible spacer first pushes it to the trailing edge.
         if can {
             ToolbarSpacer(.flexible)
-            if drafts > 0 {
-                ToolbarItem { FeatureDraftsMenu() }
-                ToolbarSpacer(.fixed)
-            }
             ToolbarItem { NewFeatureButton() }
         }
     }
@@ -64,7 +74,7 @@ struct RootView: View {
     @ViewBuilder private var notice: some View {
         if let text = model.notice {
             Text(text).padding(.horizontal, 22).padding(.vertical, 13)
-                .glassEffect(.regular, in: .capsule)
+                .surfaceCapsule()
                 .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
     }

@@ -2,27 +2,33 @@ import CherryCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The window toolbar's one prominent action, on every screen (UI2 §1). ⌘N does the same from the File menu.
+/// The window toolbar's way into New feature, on every screen: one control (UI3 C7). A click starts a new feature; when drafts are
+/// in progress its menu lists them. Untinted (UI3 C8): the red belongs to what needs him. ⌘N does the same from the File menu.
 struct NewFeatureButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Button("New Feature…", systemImage: "sparkles") { model.openFeatureFlow() }
-            .labelStyle(.titleAndIcon)
-            .buttonStyle(.glassProminent)
-            .tint(Color.cherry)
-            .help("Describe a feature, answer a few questions, get every card and an estimate (⌘N)")
-    }
-}
-
-/// Beside it, the drafts in progress. Shown only when there are some.
-struct FeatureDraftsMenu: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        let drafts = model.featureDrafts.active
-        Menu(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
-            ForEach(drafts) { d in Button(featureTitle(d)) { model.openFeatureFlow(d.id) } }
+        let drafts = model.featureDrafts.active.sorted { $0.touchedAt > $1.touchedAt }
+        if drafts.isEmpty {
+            Button("New Feature…", systemImage: "sparkles") { model.openFeatureFlow() }
+                .labelStyle(.titleAndIcon)
+                .help("Describe a feature, answer a few questions, get every card and an estimate (⌘N)")
+        } else {
+            Menu {
+                Section(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
+                    ForEach(drafts) { d in
+                        Button { model.openFeatureFlow(d.id) } label: {
+                            Text(featureTitle(d))
+                            Text(draftStatus(d, now: model.now))
+                        }
+                    }
+                }
+            } label: {
+                Label("New Feature…", systemImage: "sparkles").labelStyle(.titleAndIcon)
+            } primaryAction: {
+                model.openFeatureFlow()
+            }
+            .help("Plan a new feature (⌘N). Its menu has the \(drafts.count == 1 ? "draft" : "\(drafts.count) drafts") in progress.")
         }
-        .fixedSize()
     }
 }
 
@@ -74,7 +80,7 @@ struct PaneButton: View {
         Button(action: action) { Text(title).fontWeight(.medium).padding(.horizontal, 14).padding(.vertical, 7) }
             .buttonStyle(SoftButton(radius: 10, base: 0.14))
             .disabled(disabled)
-            .opacity(disabled ? 0.4 : 1)
+            .opacity(disabled ? 0.45 : 1)
     }
 }
 
@@ -99,30 +105,56 @@ struct AttachButton: View {
     }
 }
 
-/// One attached file: its name and size, and a ✕ that takes it off. A plain fill, not glass (it is content).
+/// The one ✕ of every chip: a 24 pt target with a focus ring.
+private struct ChipRemove: View {
+    let label: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24) }
+            .buttonStyle(IconButton(size: 24))
+            .foregroundStyle(.secondary)
+            .help(label)
+            .accessibilityLabel(label)
+    }
+}
+
+/// One attached file: its name and size, and a ✕ that takes it off. A light fill, not glass (it is content). As wide as its text.
 struct FileChip: View {
     let file: FeatureFile
     var unread = false
     let remove: () -> Void
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: unread ? "exclamationmark.triangle.fill" : "doc").font(.system(size: 12)).foregroundStyle(unread ? Color.amber : Color.soft).accessibilityHidden(true)
-            Text(file.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(file.name)
-            Text(fileSize(file.bytes)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Color.soft).fixedSize()
-            Spacer(minLength: 0)
-            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 18, height: 18) }
-                .buttonStyle(.plain).foregroundStyle(Color.soft)
-                .help("Remove \(file.name). No helper is given it from now on.")
-                .accessibilityLabel("Remove \(file.name)")
+        HStack(spacing: 6) {
+            Image(systemName: unread ? "exclamationmark.triangle.fill" : "doc").font(.system(size: 12)).foregroundStyle(unread ? Color.amber : Color.secondary).accessibilityHidden(true)
+            Text(file.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading).help(file.name)
+            Text(fileSize(file.bytes)).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            ChipRemove(label: "Remove \(file.name). No helper is given it from now on.", action: remove)
         }
-        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+        .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
         .background(Color.white.opacity(0.08), in: .capsule)
         .accessibilityElement(children: .contain)
     }
 }
 
-/// "Files" in the deliverable panel and the review's side pane: the chips, the paperclip, why a file was not attached,
-/// and the files a helper could not open, with Try again.
+/// A link found in the description. Its ✕ takes it out of the text.
+struct LinkChip: View {
+    let link: String
+    let remove: () -> Void
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link").font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(link.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
+                .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .leading).help(link)
+            ChipRemove(label: "Remove the link \(link) from the description", action: remove)
+        }
+        .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
+        .background(Color.white.opacity(0.08), in: .capsule)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// The files of a draft, in the header's paperclip popover: the chips, Attach…, why a file was not attached,
+/// and the files a helper could not open, with Try again. In the review, files the planner has not seen can be sent to it.
 struct FeatureFilesBox: View {
     let draft: FeatureDraft
     @Environment(AppModel.self) private var model
@@ -130,29 +162,68 @@ struct FeatureFilesBox: View {
     var body: some View {
         let unread = Set(model.featureUnread[draft.id] ?? [])
         let unreadNames = draft.files.filter { unread.contains($0.id) }.map(\.name)
-        VStack(alignment: .leading, spacing: 8) {
+        let waiting = model.filesWaitingForPlanner(draft)
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Files").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+                Text("Files").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if draft.phase != .created { AttachButton { model.attachToFeature(draft.id, urls: $0) }.controlSize(.small) }
             }
             if draft.files.isEmpty {
-                Text("Drop documents on the window, or attach them. The helper working at that moment reads them.").font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("Drop documents on the window, or attach them. The helper working at that moment reads them.").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(draft.files) { f in FileChip(file: f, unread: unread.contains(f.id)) { model.detachFeatureFile(draft.id, file: f.id) } }
+            FlowLayout(spacing: 6) {
+                ForEach(draft.files) { f in FileChip(file: f, unread: unread.contains(f.id)) { model.detachFeatureFile(draft.id, file: f.id) } }
+            }
             if !unreadNames.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("The helper couldn't open: \(unreadNames.joined(separator: ", "))").font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    Text("The helper couldn't open: \(unreadNames.joined(separator: ", "))").font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Button("Try again") { model.resendUnreadFiles(draft.id) }.buttonStyle(.glass).controlSize(.small)
                         .help("Sends \(unreadNames.count == 1 ? "it" : "them") again with the next turn")
                 }
             }
+            if !waiting.isEmpty, draft.phase == .review {
+                // He attached something without asking for anything: one click sends it with a default request.
+                Button(waiting.count == 1 ? "Ask the planner to use it" : "Ask the planner to use them") { model.askPlannerToUseFiles(draft.id) }
+                    .buttonStyle(.glass)
+                    .disabled(model.featureWork[draft.id] != nil)
+                    .help("Sends \(waiting.map(\.name).joined(separator: ", ")) to the planner, asking it to use the documents where they matter")
+            }
             if let problem = model.featureFileProblems[draft.id] {
-                Text(problem).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
         }
+        .padding(18)
+        .frame(width: 380, alignment: .leading)
     }
+}
+
+/// What the flow's parts share while it is open: the lock card's name, the planner request, the card in the inspector, and the
+/// Create sequence. Kept out of the model because none of it outlives the window.
+@Observable final class FlowUI {
+    var lockName = ""
+    var lockDimmed = false
+    var request = ""
+    /// The card open in the inspector.
+    var editing: String?
+    var unsaved = false
+    var askDiscard = false
+    /// Which side the next question comes from: false after a line was reopened.
+    var forward = true
+    var create: CreateRun?
+    /// Create was pressed and the cards are being made; the button stays until they fly.
+    var creating = false
+    /// Where the "in To Do" pill is, so the cards know where to fly.
+    var pillFrame: CGRect = .zero
+}
+
+/// The cards flying into To Do after Create (UI3 D8).
+struct CreateRun: Equatable {
+    var total: Int
+    var flown: Set<String> = []
+    var landed = 0
+    var closed = false
 }
 
 /// The whole window while a feature is planned (decision 11). Esc keeps the draft.
@@ -160,104 +231,224 @@ struct FeatureFlowView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var lock
+    @Namespace private var header
+    @Namespace private var action
+    @State private var ui = FlowUI()
+    @State private var showFiles = false
+    @State private var dropping = false
 
     var body: some View {
         let d = model.shownFeature
-        VStack(alignment: .leading, spacing: 16) {
-            header(d)
-            ZStack(alignment: .top) {
-                if let d {
-                    // The lock (decision 23): the deliverable panel moves up and pins above the plan, one matched geometry id.
-                    if d.phase == .deliverable && !d.locked {
-                        InterviewStage(draft: d, lock: lock).transition(.opacity)
+        VStack(alignment: .leading, spacing: 14) {
+            headerBar(d)
+            eyebrow(d)
+            if let d { status(d) }
+            // One container for the stage: the deliverable shell morphs into the pinned strip on the lock (decision 23), and the
+            // Create button into the "in To Do" pill. Its spacing stays below every gap between its glass pieces.
+            GlassEffectContainer(spacing: 8) {
+                ZStack(alignment: .top) {
+                    if let d {
+                        if d.phase == .deliverable && !d.locked {
+                            InterviewStage(draft: d, lock: lock).transition(.opacity)
+                        } else {
+                            PlanReviewView(draft: d, lock: lock).transition(.opacity)
+                        }
                     } else {
-                        PlanReviewView(draft: d, lock: lock).transition(.opacity)
+                        FeatureStart().transition(.opacity)
                     }
-                } else {
-                    FeatureStart().transition(.opacity)
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            // Files dropped anywhere on a draft go to the helper working at that moment (the start screen takes its own drops).
-            .dropDestination(for: URL.self) { urls, _ in
-                if let d, d.phase != .created { model.attachToFeature(d.id, urls: urls) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .safeAreaBar(edge: .bottom) { ActionBar(draft: d, ns: action).padding(.top, 12) }
             }
         }
-        .padding(.horizontal, 30).padding(.top, 34).padding(.bottom, 22)
+        .padding(.horizontal, 30).padding(.top, 34).padding(.bottom, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background { Backdrop(screen: model.screen) }
+        .coordinateSpace(.named("flow"))
         .foregroundStyle(.white)
-        .animation(still ? nil : .cherrySpring, value: d?.locked)
-        .animation(still ? nil : .cherrySpring, value: model.featureShown)
+        .environment(ui)
+        // Files dropped anywhere go to the helper working at that moment, or to the start form.
+        .dropDestination(for: URL.self) { urls, _ in
+            dropping = false
+            if let d { if d.phase != .created { model.attachToFeature(d.id, urls: urls) } } else { model.addToStartForm(urls) }
+        }
+        .onDropSessionUpdated { session in
+            switch session.phase {
+            case .entering, .active: dropping = d?.phase != .created
+            default: dropping = false
+            }
+        }
+        .overlay { if dropping { dropOverlay(d) } }
+        .confirmationDialog("Discard changes?", isPresented: $ui.askDiscard) {
+            Button("Discard", role: .destructive) { ui.unsaved = false; ui.editing = nil }
+        } message: { Text("The text you changed in \(ui.editing ?? "this card") is lost.") }
+        .animation(Motion.a(Motion.morph, still), value: d?.locked)
+        .animation(Motion.a(Motion.move, still), value: model.featureShown)
+        .animation(Motion.a(Motion.snap, still), value: dropping)
+        .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
     }
 
-    private func header(_ d: FeatureDraft?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 14) {
+    /// Esc and ✕: skip the Create sequence to its end; close the card editor (asking first if its text changed); else close the flow.
+    private func close() {
+        if ui.create != nil { finishCreate(); return }
+        if ui.editing != nil {
+            if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
+            return
+        }
+        model.closeFeatureFlow()
+    }
+
+    private func finishCreate() {
+        guard var run = ui.create, !run.closed else { return }
+        run.closed = true; run.landed = run.total
+        ui.create = run
+        model.showCreatedFeature()
+    }
+
+    /// One glass capsule: the way out, the phase track and the files (UI3 A1). Buttons on it are plain, the current phase a tinted pill.
+    private func headerBar(_ d: FeatureDraft?) -> some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 6) {
                 // Always the first thing on the left: the way out. Esc does the same. The draft is saved after every change.
-                Button { model.closeFeatureFlow() } label: {
-                    Label("Close", systemImage: "xmark").labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold)).frame(width: 30, height: 30)
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
                 }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .buttonStyle(IconButton(size: 32))
                 .keyboardShortcut(.cancelAction)
-                .help(d == nil ? "Close (Esc)" : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
-                .accessibilityLabel(d == nil ? "Close" : "Close and keep the draft")
-                Text(d.map { $0.deliverable.feature.isEmpty ? "New feature" : $0.deliverable.feature } ?? "New feature")
-                    .font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                .help(d == nil ? "Close (Esc). What you typed is kept." : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
+                .accessibilityLabel(d == nil ? "Close and keep what you typed" : "Close and keep the draft")
                 if let d {
-                    Text(d.project).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.soft)
-                    Text("Draft saved").font(.system(size: 12)).foregroundStyle(Color.soft)
+                    PhaseTrack(draft: d, ns: header)
+                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
                 }
-                Spacer()
-                if d != nil { Button("All drafts") { model.featureShown = nil }.buttonStyle(.glass) }
+                clip(d)
             }
+            .padding(4)
+            .surfaceCapsule()
+        }
+        .animation(Motion.a(Motion.move, still), value: d == nil)
+    }
+
+    /// The paperclip with the number of files; its popover holds them.
+    private func clip(_ d: FeatureDraft?) -> some View {
+        let count = d?.files.count ?? model.featureStartForm.files.count
+        let unread = d.map { !(model.featureUnread[$0.id] ?? []).isEmpty } ?? false
+        return Button { showFiles = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "paperclip").font(.system(size: 14, weight: .semibold))
+                if count > 0 { Text("\(count)").font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(unread ? Color.amber : Color.primary).contentTransition(.numericText(value: Double(count))) }
+            }
+            .padding(.horizontal, 8)
+        }
+        .buttonStyle(IconButton(size: 32))
+        .help(count == 0 ? "Files for the helpers" : count == 1 ? "1 file for the helpers" : "\(count) files for the helpers")
+        .accessibilityLabel(count == 1 ? "1 file" : "\(count) files")
+        .popover(isPresented: $showFiles, arrowEdge: .bottom) {
+            if let d { FeatureFilesBox(draft: d) } else { StartFiles().padding(18).frame(width: 380, alignment: .leading) }
+        }
+        .animation(Motion.a(Motion.snap, still), value: count)
+    }
+
+    /// The feature's name as a 15 pt eyebrow, its project, and a check that shows for a moment after each save (UI3 C10).
+    private func eyebrow(_ d: FeatureDraft?) -> some View {
+        HStack(spacing: 10) {
+            Text(d.map { $0.deliverable.feature.isEmpty ? "New feature" : $0.deliverable.feature } ?? "New feature")
+                .font(.system(size: 15, weight: .semibold))
+                .contentTransition(.interpolate)
+                .accessibilityAddTraits(.isHeader)
             if let d {
-                PhaseTrack(draft: d)
-                if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created { // earlier steps have the checklist or the skeleton
-                    HStack(spacing: 10) {
-                        ProgressView().controlSize(.small)
-                        Text(doing).font(.system(size: 13)).foregroundStyle(Color.soft)
-                    }
-                }
-                if let problem = model.featureProblems[d.id] {
-                    HStack(spacing: 10) {
-                        Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                        if model.featureWork[d.id] == nil { Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass) }
-                    }
-                } else if model.featureStalled(d), d.phase != .deliverable { // e.g. after a restart; the interview shows its own
-                    HStack(spacing: 10) {
-                        Text("No helper is working on this draft right now.").font(.system(size: 13)).foregroundStyle(Color.soft)
-                        Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass)
-                    }
-                }
+                Text(d.project).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                SavedMark(touched: d.touchedAt)
             }
         }
+        .animation(Motion.a(Motion.snap, still), value: d?.deliverable.feature)
+    }
+
+    /// What a helper is doing, what went wrong, or that nobody is working on the draft, with Try again.
+    @ViewBuilder private func status(_ d: FeatureDraft) -> some View {
+        if let doing = model.featureWork[d.id], d.phase == .review || d.phase == .created { // earlier steps have the checklist or the shell
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(doing).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+        }
+        if let problem = model.featureProblems[d.id] {
+            HStack(spacing: 10) {
+                Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if model.featureWork[d.id] == nil { Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass) }
+            }
+        } else if model.featureStalled(d), d.phase != .deliverable { // e.g. after a restart; the interview shows its own
+            HStack(spacing: 10) {
+                Text("No helper is working on this draft right now.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Button("Try again") { model.retryFeature(d.id) }.buttonStyle(.glass)
+            }
+        }
+    }
+
+    private func dropOverlay(_ d: FeatureDraft?) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 28).strokeBorder(Color.live, lineWidth: 2)
+            Text(d.map { $0.locked ? "Drop to give to the planner" : "Drop to give to the interviewer" } ?? "Drop to give to the interviewer")
+                .font(.system(size: 17, weight: .semibold))
+                .padding(.horizontal, 22).padding(.vertical, 12)
+                .surfaceCapsule()
+        }
+        .padding(8)
+        .allowsHitTesting(false)
+        .transition(.opacity)
     }
 }
 
-/// Deliverable → Research → Cards → Check → Review on one glass capsule: a control, so it may be glass (decision 13).
+/// A check beside the project that fades in for 1.5 s after a save, and only then.
+private struct SavedMark: View {
+    let touched: Date
+    @State private var shown = false
+    @State private var hide: Task<Void, Never>?
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
+            .opacity(shown ? 1 : 0)
+            .accessibilityLabel("Draft saved")
+            .accessibilityHidden(!shown)
+            .help("Draft saved")
+            .onChange(of: touched) { _, _ in
+                withAnimation(Motion.snap) { shown = true }
+                hide?.cancel()
+                hide = Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(Motion.snap) { shown = false }
+                }
+            }
+    }
+}
+
+/// Deliverable → Research → Cards → Check → Review inside the header bar. The current phase is a glass pill tinted cherry that
+/// slides from phase to phase; untinted on Review, so Create is the only red there (decision 13, UI3 A1).
 private struct PhaseTrack: View {
     let draft: FeatureDraft
+    let ns: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var still
-    @Namespace private var pill
     private let phases: [(FeaturePhase, String)] = [(.deliverable, "Deliverable"), (.research, "Research"), (.cards, "Cards"), (.check, "Check"), (.review, "Review")]
 
     var body: some View {
         let current = phases.firstIndex { $0.0 == draft.phase } ?? phases.count
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(Array(phases.enumerated()), id: \.offset) { i, p in
-                if i > 0 { Rectangle().fill(i <= current ? Color.white.opacity(0.6) : Color.white.opacity(0.2)).frame(width: 22, height: 1.5) }
+                if i > 0 { Rectangle().fill(Color.white.opacity(i <= current ? 0.6 : 0.2)).frame(width: 14, height: 1.5).accessibilityHidden(true) }
                 Text(p.1).font(.system(size: 13, weight: i == current ? .semibold : .regular))
-                    .foregroundStyle(i <= current ? Color.white : Color.soft)
-                    .padding(.horizontal, 11).padding(.vertical, 5)
-                .background { if i == current { Capsule().fill(Color.white.opacity(0.16)).matchedGeometryEffect(id: "phase", in: pill) } }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(i == current ? .isSelected : [])
+                    .foregroundStyle(i == current ? Color.white : i < current ? Color.primary : Color.secondary)
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background {
+                        if i == current {
+                            Color.clear.surfaceCapsule(tint: draft.phase == .review ? nil : Color.cherry.opacity(0.30), id: "now", in: ns)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(i == current ? .isSelected : [])
             }
         }
-        .padding(4)
-        .glassEffect(.regular, in: .capsule)
-        .animation(still ? nil : .cherrySpring, value: draft.phase)
+        .animation(Motion.a(Motion.morph, still), value: draft.phase)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Phase")
     }
 }
 
@@ -268,124 +459,292 @@ func questionProgress(_ draft: FeatureDraft, _ question: FeatureQuestion) -> Str
     return question.field.map { "\(count) → \(fieldName($0))" } ?? count
 }
 
-/// Pick the project, describe the feature, drop screenshots and links (decision 21). Drafts in progress below.
+/// The one bar of actions at the bottom of the flow (UI3 C1): a floating glass capsule, the secondary action leading, the primary
+/// trailing with ⌘↩. A disabled primary says what is missing.
+private struct ActionBar: View {
+    let draft: FeatureDraft?
+    let ns: Namespace.ID
+    @Environment(AppModel.self) private var model
+    @Environment(FlowUI.self) private var ui
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var reopening = false
+    @State private var confirming = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let d = draft { bar(d) } else { start }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(minHeight: 52)
+        .surfaceCapsule()
+        .frame(maxWidth: 1000)
+        .frame(maxWidth: .infinity)
+        .animation(Motion.a(Motion.morph, still), value: ui.create)
+    }
+
+    private func missing(_ text: String) -> some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    private func primary(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8) }
+            .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!enabled)
+    }
+
+    // MARK: Start
+
+    @ViewBuilder private var start: some View {
+        let form = model.featureStartForm
+        AttachButton { withAccess($0, model.addToStartForm) }.controlSize(.large)
+        Spacer(minLength: 12)
+        if !form.ready { missing(form.project.isEmpty ? "Pick a project first" : "Describe the feature first") }
+        primary("Start the interview", enabled: form.ready) { model.startFeatureFromForm() }
+            .help("Start the interview (⌘↩)")
+    }
+
+    // MARK: A draft
+
+    @ViewBuilder private func bar(_ d: FeatureDraft) -> some View {
+        let working = model.featureWork[d.id] != nil
+        if d.phase == .deliverable && !d.locked {
+            if !working, d.open == nil, model.lockProposals[d.id] != nil {
+                Spacer(minLength: 12)
+                let named = !ui.lockName.trimmingCharacters(in: .whitespaces).isEmpty
+                if !named { missing("Name the feature first") }
+                primary("Lock and plan", enabled: named) { lockAndPlan(d, enough: false) }
+                    .help("Lock the deliverable and plan the cards (⌘↩)")
+            } else {
+                Button("That's enough") { lockAndPlan(d, enough: true) }
+                    .buttonStyle(.glass).controlSize(.large)
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(working || d.deliverable.feature.isEmpty)
+                    .help(working ? "The interviewer is writing; you can stop once it has asked." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
+                Spacer(minLength: 12)
+                if !working, d.open != nil { missing("Pick an answer above, or press its number") }
+            }
+        } else if let plan = d.plan, d.phase == .review || d.phase == .created, !model.featureEstimating(d.id) {
+            if ui.create != nil || (d.phase == .created && !ui.creating) { created(d) } else { review(d, plan, working: working) }
+        } else {
+            if model.canCancelFeatureWork(d.id) {
+                Button("Stop planning") { model.cancelFeatureWork(d.id) }
+                    .buttonStyle(.glass).controlSize(.large)
+                    .help("Stops waiting. The draft is kept; Try again starts this step again.")
+            }
+            missing("You can close this window; Cherry Flow tells you when the plan is ready.")
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The lock card dims, then the deliverable seals into the strip above the plan (UI3 D1).
+    private func lockAndPlan(_ d: FeatureDraft, enough: Bool) {
+        withAnimation(Motion.a(Motion.snap, still)) { ui.lockDimmed = true }
+        Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(Motion.a(Motion.morph, still)) {
+                if enough { model.lockFeature(d.id, enough: true) } else { model.lockFeature(d.id, name: ui.lockName) }
+            }
+            withAnimation(Motion.a(Motion.snap, still)) { ui.lockDimmed = false }
+        }
+    }
+
+    @ViewBuilder private func review(_ d: FeatureDraft, _ plan: FeaturePlan, working: Bool) -> some View {
+        let blocking = blockingProblems(model.planProblems(d))
+        let waiting = model.filesWaitingForPlanner(d)
+        let typed = !ui.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        @Bindable var ui = ui
+        Menu {
+            Button("Back to the deliverable…") { reopening = true }.disabled(working)
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 24, height: 24)
+        }
+        .menuStyle(.button).menuIndicator(.hidden)
+        .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large)
+        .fixedSize()
+        .help("More")
+        .accessibilityLabel("More")
+        .confirmationDialog("Reopen the deliverable? This plan and its estimate are dropped.", isPresented: $reopening) {
+            Button("Reopen the deliverable", role: .destructive) { withAnimation(Motion.a(Motion.morph, still)) { model.backToDeliverable(d.id) } }
+        } message: { Text("Locking it again plans the cards afresh.") }
+        TextField(waiting.isEmpty ? "Ask the planner…" : "Ask the planner… (\(waiting.map(\.name).joined(separator: ", ")) go\(waiting.count == 1 ? "es" : "") with it)", text: $ui.request)
+            .textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .padding(.horizontal, 16).frame(height: 36)
+            .background(Color.black.opacity(0.45), in: .capsule)
+            .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
+            .frame(maxWidth: 460)
+            .disabled(working)
+            .onSubmit {
+                if typed { model.askForPlanChange(d.id, ui.request); ui.request = "" } else if !waiting.isEmpty { model.askPlannerToUseFiles(d.id) }
+            }
+            .help("The planner revises, the check runs again and the estimate updates. Return sends.")
+            .accessibilityLabel("Ask the planner for changes")
+        Spacer(minLength: 8)
+        if !blocking.isEmpty {
+            Button { ui.editing = blocking.first?.card } label: {
+                Text(blocking.count == 1 ? "Fix 1 first" : "Fix \(blocking.count) first").font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
+            }
+                .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
+                .help(blocking.map { ($0.card.map { "\($0): " } ?? "") + $0.message }.joined(separator: "\n"))
+        } else if ui.unsaved {
+            missing("Save or close the card first")
+        } else if working {
+            missing("The planner is working")
+        }
+        let ready = blocking.isEmpty && !ui.unsaved && !working && d.phase == .review
+        Button { if plan.objections.isEmpty { create(d) } else { confirming = true } } label: {
+            Text(ui.creating ? "Creating…" : "Create feature")
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 18).frame(height: 36)
+                .surfaceCapsule(tint: Color.cherry, id: "action", in: ns)
+                .contentShape(.capsule)
+                .opacity(ready ? 1 : 0.45)
+        }
+        .buttonStyle(PlainButton(radius: 18))
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!ready)
+        .help("All cards are created together in To Do, or none is (⌘↩).")
+        .accessibilityHint(!blocking.isEmpty ? "Fix the problems first" : ui.unsaved ? "Save or close the card you are editing first" : "Creates every card in To Do, then the deliverable")
+        .confirmationDialog("The check still objects. Create anyway?", isPresented: $confirming) {
+            Button("Create anyway") { create(d) }
+        } message: {
+            Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".")
+        }
+    }
+
+    /// The pill the Create button became: it counts the cards as they land, with a small pulse each.
+    @ViewBuilder private func created(_ d: FeatureDraft) -> some View {
+        let n = ui.create?.landed ?? (ui.creating ? 0 : d.created.count)
+        Spacer(minLength: 0)
+        Label { Text("\(n) in To Do").contentTransition(.numericText(value: Double(n))) } icon: { Image(systemName: "tray.full") }
+            .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+            .padding(.horizontal, 18).frame(height: 36)
+            .surfaceCapsule(id: "action", in: ns)
+            .phaseAnimator([1.0, 1.06, 1.0], trigger: n) { v, s in v.scaleEffect(still ? 1 : s) } animation: { _ in Motion.snap }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { ui.pillFrame = $0 }
+            .accessibilityLabel("\(n) cards in To Do")
+        Spacer(minLength: 0)
+    }
+
+    /// Create: the button turns into the pill, the cards fly into it a few hundredths apart, then the flow closes on Deliverables.
+    /// Esc skips to the end. Nothing here holds input.
+    private func create(_ d: FeatureDraft) {
+        ui.editing = nil
+        let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
+        ui.creating = true
+        Task {
+            guard await model.createFeature(d.id) else { ui.creating = false; return }
+            withAnimation(Motion.a(Motion.morph, still)) { ui.create = CreateRun(total: refs.count) }
+            try? await Task.sleep(for: .milliseconds(still ? 100 : 300))
+            let step = refs.count > 1 ? min(0.05, 0.3 / Double(refs.count - 1)) : 0
+            for ref in refs {
+                guard ui.create?.closed == false else { return }
+                withAnimation(Motion.a(Motion.land, still)) { ui.create?.flown.insert(ref) }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(still ? 50 : 300))
+                    if ui.create?.closed == false { withAnimation(Motion.snap) { ui.create?.landed += 1 } }
+                }
+                if step > 0 { try? await Task.sleep(for: .seconds(step)) }
+            }
+            try? await Task.sleep(for: .milliseconds(still ? 400 : 900))
+            guard var run = ui.create, !run.closed else { return }
+            run.closed = true; run.landed = run.total
+            ui.create = run
+            model.showCreatedFeature()
+        }
+    }
+}
+
+/// The start form's files and links as chips. On the start sheet and in the paperclip's popover.
+private struct StartFiles: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let form = model.featureStartForm
+        VStack(alignment: .leading, spacing: 8) {
+            if !form.files.isEmpty || !form.links.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(form.files) { f in FileChip(file: f) { model.removeStartFile(f.id) } }
+                    ForEach(form.links, id: \.self) { l in LinkChip(link: l) { model.featureStartForm.text = removingLink(l, from: model.featureStartForm.text) } }
+                }
+            } else {
+                Text("No files yet. Drop documents, screenshots or links on the window, or attach them.").font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            if let problem = model.featureFileProblems[form.id] {
+                Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// Like a quick entry: the project, one text with the focus, the files and links under it (decision 21, UI3 C5). Drafts beside it
+/// when there are some. Everything here lives in the model, so Esc keeps it.
 private struct FeatureStart: View {
     @Environment(AppModel.self) private var model
-    @State private var project = ""
-    @State private var text = ""
-    @State private var attachments: [String] = []
-    /// Made before anything is copied, so the files land in the draft's own folder.
-    @State private var draftID = UUID().uuidString
-    @State private var files: [FeatureFile] = []
-    @State private var started = false
-    @State private var link = ""
-    @State private var dropping = false
+    @FocusState private var writing: Bool
     @State private var removing: FeatureDraft?
 
     var body: some View {
-        let ready = !project.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        HStack(alignment: .top, spacing: 22) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card.")
-                        .font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                    Picker("Project", selection: $project) { ForEach(model.snapshot.projects, id: \.self) { Text($0).tag($0) } }
-                        .frame(maxWidth: 360)
-                    TextEditor(text: $text)
-                        .font(.system(size: 15)).frame(minHeight: 180)
-                        .scrollContentBackground(.hidden).padding(10)
-                        .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 14))
-                        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(dropping ? Color.live : Color.white.opacity(0.3), lineWidth: dropping ? 2 : 1) }
-                        .dropDestination(for: URL.self) { urls, _ in
-                            attachments += urls.filter { !$0.isFileURL }.map(\.absoluteString).filter { !attachments.contains($0) }
-                            add(urls.filter(\.isFileURL))
+        @Bindable var model = model
+        let form = model.featureStartForm
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card.")
+                    .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Picker("Project", selection: $model.featureStartForm.project) { ForEach(model.snapshot.projects, id: \.self) { Text($0).tag($0) } }
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                TextEditor(text: $model.featureStartForm.text)
+                    .font(.system(size: 15)).frame(minHeight: 200)
+                    .scrollContentBackground(.hidden).padding(12)
+                    .focused($writing)
+                    .background(alignment: .topLeading) {
+                        if form.text.isEmpty {
+                            Text("What should it do, for whom, how will you know it works?")
+                                .font(.system(size: 15)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 17).padding(.vertical, 12)
+                                .allowsHitTesting(false)
                         }
-                        .onDropSessionUpdated { session in
-                            switch session.phase {
-                            case .entering, .active: dropping = true
-                            default: dropping = false
-                            }
-                        }
-                        .accessibilityLabel("What the feature should do")
-                    HStack(spacing: 10) {
-                        Text("Drop documents, screenshots or links on the text, attach files, or paste a link below.").font(.system(size: 12)).foregroundStyle(Color.soft)
-                        Spacer(minLength: 8)
-                        AttachButton { withAccess($0, add) }
                     }
-                    ForEach(files) { f in
-                        FileChip(file: f) { model.discardCopy(f); files.removeAll { $0.id == f.id } }
-                    }
-                    if let problem = model.featureFileProblems[draftID] {
-                        Text(problem).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 8) {
-                        TextField("https://…", text: $link)
-                            .textFieldStyle(.plain).padding(.horizontal, 16).frame(height: 36)
-                            .background(Color.black.opacity(0.42), in: .capsule)
-                            .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
-                            .onSubmit(addLink)
-                        PaneButton("Add", disabled: link.trimmingCharacters(in: .whitespaces).isEmpty, action: addLink)
-                    }
-                    ForEach(attachments, id: \.self) { a in
-                        HStack {
-                            Text(a).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button("Remove") { attachments.removeAll { $0 == a } }.buttonStyle(.plain).foregroundStyle(Color.soft)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 10))
-                    }
-                    Button { started = true; model.startFeature(id: draftID, project: project, description: text, attachments: attachments, files: files) } label: {
-                        Text("Start the interview").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(CherryButton())
-                    .disabled(!ready)
-                    .opacity(ready ? 1 : 0.4)
-                    .keyboardShortcut(.return, modifiers: .command)
-                }
-                .padding(28)
-                .frame(maxWidth: 720, alignment: .leading)
+                    .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 14))
+                    .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(writing ? 0.5 : 0.25), lineWidth: 1) }
+                    .accessibilityLabel("What the feature should do")
+                StartFiles()
+                Text("Links in the text go to the interviewer. ⌘↩ starts.").font(.system(size: 13)).foregroundStyle(.secondary)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .contentPanel(24)
-            drafts
+            .padding(24)
+            .frame(maxWidth: 720, alignment: .leading)
+            .surface(26)
+            if !model.featureDrafts.active.isEmpty || !model.featureDrafts.archived.isEmpty { drafts }
         }
-        .onAppear { if project.isEmpty { project = model.project ?? model.snapshot.projects.first ?? "" } }
-        .onDisappear { if !started { files.forEach { model.discardCopy($0) } } } // copies of a draft never started
+        .defaultFocus($writing, true)
+        .onAppear {
+            if model.featureStartForm.project.isEmpty { model.featureStartForm.project = model.project ?? model.snapshot.projects.first ?? "" }
+            writing = true
+        }
         .confirmationDialog("Throw away this draft?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
             Button("Throw away", role: .destructive) { model.removeFeatureDraft(d.id) }
         } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.") }
     }
 
-    /// Copies the files into the draft's folder as they come, so a file that moves later is still there.
-    private func add(_ urls: [URL]) {
-        for url in urls { if let f = model.prepareFeatureFile(url, draft: draftID, have: files) { files.append(f) } }
-    }
-
-    private func addLink() {
-        let l = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !l.isEmpty else { return }
-        if !attachments.contains(l) { attachments.append(l) }
-        link = ""
-    }
-
     private var drafts: some View {
-        let active = model.featureDrafts.active, archived = model.featureDrafts.archived
+        let active = model.featureDrafts.active.sorted { $0.touchedAt > $1.touchedAt }, archived = model.featureDrafts.archived
         return ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text(active.isEmpty ? "No drafts" : "Drafts").font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
+                Text("Drafts").font(.system(size: 15, weight: .semibold)).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
                 ForEach(active) { row($0, archived: false) }
                 if !archived.isEmpty {
-                    Text("Archived after 14 days untouched").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft).padding(.top, 12)
+                    Text("Archived after 14 days untouched").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).padding(.top, 12)
                     ForEach(archived) { row($0, archived: true) }
                 }
                 if let rate = model.recommendationShare {
-                    Text("You took the recommendation \(Int((rate * 100).rounded()))% of the time").font(.system(size: 12)).foregroundStyle(Color.soft).padding(.top, 12)
+                    Text("You took the recommendation \(Int((rate * 100).rounded()))% of the time").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 12)
                 }
             }
             .padding(14)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .frame(width: 300)
     }
 
@@ -393,7 +752,7 @@ private struct FeatureStart: View {
         Button { model.openFeatureFlow(d.id) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(featureTitle(d)).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
-                Text("\(archived ? "Restore · " : "")\(d.phase.rawValue), touched \(age(d.touchedAt, model.now)) ago").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text((archived ? "Restore · " : "") + draftStatus(d, now: model.now)).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 13).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -410,70 +769,86 @@ private struct Flight: Equatable {
     var landed = false
 }
 
-/// The question in the centre, the deliverable taking shape on the right (decision 11).
+/// The question in the centre, the deliverable taking shape on the right (decision 11). Two glass pieces, 20 pt apart.
 private struct InterviewStage: View {
     let draft: FeatureDraft
     let lock: Namespace.ID
     @Environment(AppModel.self) private var model
+    @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
     @Namespace private var flight
     @State private var flying: Flight?
-    @State private var glow: DeliverableField?
+    @State private var glows: [DeliverableField: Int] = [:]
 
     private var working: Bool { model.featureWork[draft.id] != nil }
+    private var proposing: Bool { draft.open == nil && !working && model.lockProposals[draft.id] != nil }
+    /// What the shell shows: a question by its id, the lock card, or the wait. Only this swaps; the shell stays.
+    private var key: String { draft.open?.id ?? (proposing ? "lock" : "wait") }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 22) {
-            VStack(alignment: .leading, spacing: 14) {
-                ZStack(alignment: .top) {
-                    if let q = draft.open {
-                        QuestionCard(question: q, progress: questionProgress(draft, q), flying: flying, flight: flight, send: send)
-                            .id(q.id)
-                            .transition(slide)
-                    } else if !working, model.lockProposals[draft.id] != nil {
-                        LockCard(draft: draft).transition(slide)
-                    } else if working {
-                        SkeletonQuestion(label: "Reading the code…").transition(.opacity)
-                    } else {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(waiting).font(.system(size: 15)).foregroundStyle(.secondary)
-                            if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                                Button("Try again") { model.retryFeature(draft.id) }.buttonStyle(.glass)
-                            }
-                        }
-                        .padding(34).frame(maxWidth: .infinity, alignment: .leading)
-                        .contentPanel(24)
-                        .transition(.opacity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                HStack {
-                    Spacer()
-                    Button("That's enough") { model.lockFeature(draft.id, enough: true) }
-                        .buttonStyle(.glass)
-                        .disabled(working || draft.deliverable.feature.isEmpty)
-                        .help("Locks the deliverable now. Open lines are filled with defaults, marked as such.")
-                }
+        HStack(alignment: .top, spacing: 20) {
+            shell.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working) { field in
+                ui.forward = false // the question it brings back comes from the left
+                withAnimation(Motion.a(Motion.move, still)) { model.reopenFeatureLine(draft.id, field) }
             }
-            .frame(maxWidth: .infinity)
-            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glow: glow, working: working)
-                .frame(width: 360)
+            .frame(width: 360)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         // The answer in flight is drawn above both columns, so neither scroll view clips it.
         .overlay(alignment: .topLeading) {
             if let f = flying {
                 chip(f.text)
                     .matchedGeometryEffect(id: f.landed ? "to" : "from", in: flight, properties: .position, anchor: .center, isSource: false)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
-        .animation(still ? nil : .cherrySpring, value: draft.open?.id)
-        .animation(still ? nil : .cherrySpring, value: model.lockProposals[draft.id] != nil)
     }
 
-    private var waiting: String {
-        model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question."
+    /// One persistent sheet of glass whose height follows its content; only what is on it swaps (UI3 D2).
+    private var shell: some View {
+        UpToHeight {
+            ScrollView {
+                ZStack(alignment: .topLeading) {
+                    content.id(key).transition(slide)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .clipShape(.rect(cornerRadius: 26))
+        .surface(26)
+        .animation(Motion.a(Motion.move, still), value: key)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let q = draft.open {
+            QuestionContent(question: q, progress: questionProgress(draft, q), flying: flying, flight: flight, send: send)
+        } else if proposing {
+            LockContent(draft: draft)
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                if working {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Reading the code…").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                    Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
+                        .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
+                        .font(.system(size: 15)).foregroundStyle(.secondary)
+                    if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
+                        Button("Try again") { model.retryFeature(draft.id) }.buttonStyle(.glass)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private func chip(_ text: String) -> some View {
@@ -484,30 +859,71 @@ private struct InterviewStage: View {
             .frame(maxWidth: 300)
     }
 
+    /// New questions come from the right; one brought back by reopening a line comes from the left.
     private var slide: AnyTransition {
         if still { return .opacity }
-        return .asymmetric(insertion: .offset(x: 56).combined(with: .opacity), removal: .offset(x: -72).combined(with: .opacity))
+        let f = ui.forward
+        return .asymmetric(insertion: .offset(x: f ? 40 : -40).combined(with: .opacity), removal: .offset(x: f ? -56 : 56).combined(with: .opacity))
     }
 
-    /// The choice lights up, then flies into its line with a short glow, then the answer goes to the interviewer.
+    /// The chip pops up on the choice, flies into its line, the answer goes to the interviewer and the line glows (UI3 D3).
+    /// The whole sequence takes under half a second.
     private func send(_ chosen: [String], _ typed: String?, _ shown: String) {
-        guard let field = draft.open?.field, !still else { model.answerFeature(draft.id, chosen: chosen, typed: typed); return }
-        flying = Flight(text: shown, field: field)
+        ui.forward = true
+        let target = draft.open?.field
+        guard let field = target, !still else {
+            withAnimation(Motion.a(Motion.move, still)) { model.answerFeature(draft.id, chosen: chosen, typed: typed) }
+            if let target { glow(target) }
+            return
+        }
+        withAnimation(Motion.snap) { flying = Flight(text: shown, field: field) }
         Task {
-            try? await Task.sleep(for: .milliseconds(220))
-            withAnimation(.cherrySpring) { flying?.landed = true }
-            try? await Task.sleep(for: .milliseconds(420))
-            model.answerFeature(draft.id, chosen: chosen, typed: typed)
-            withAnimation(.easeOut(duration: 0.2)) { flying = nil; glow = field }
-            try? await Task.sleep(for: .milliseconds(700))
-            withAnimation(.easeOut(duration: 0.6)) { glow = nil }
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(Motion.land) { flying?.landed = true }
+            try? await Task.sleep(for: .milliseconds(330))
+            withAnimation(Motion.move) { model.answerFeature(draft.id, chosen: chosen, typed: typed) }
+            withAnimation(Motion.snap) { flying = nil }
+            glow(field)
+        }
+    }
+
+    private func glow(_ field: DeliverableField) {
+        glows[field, default: 0] += 1
+        AccessibilityNotification.Announcement("\(fieldName(field)) filled").post()
+    }
+}
+
+/// An option of a question: a light fill on the glass, a little lighter on hover, lighter still with a hairline when chosen.
+/// The recommended one has the hairline too; nothing else sets it apart (no red, no size).
+private struct OptionStyle: ButtonStyle {
+    let selected: Bool
+    let outlined: Bool
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration, selected: selected, outlined: outlined) }
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool, outlined: Bool
+        @State private var over = false
+        @Environment(\.accessibilityReduceMotion) private var still
+        @Environment(\.colorSchemeContrast) private var contrast
+        var body: some View {
+            configuration.label
+                .contentShape(.rect(cornerRadius: 16))
+                .background(Color.white.opacity(selected ? 0.16 : over ? 0.10 : 0.06), in: .rect(cornerRadius: 16))
+                .overlay {
+                    if selected || outlined { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(contrast == .increased ? 0.6 : selected ? 0.4 : 0.22), lineWidth: 1) }
+                }
+                .focusRing(16)
+                .scaleEffect(configuration.isPressed && !still ? 0.985 : 1)
+                .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
+                .animation(Motion.a(Motion.snap, still), value: over)
+                .onHover { over = $0 }
         }
     }
 }
 
-/// Like a decision: the recommendation first, 1 to 3 alternatives, a free answer, keys 1–4 and ↩ (decision 12).
-/// Every option has the same size and style; the recommendation is told by its badge and reason, not by size or red (anchoring).
-private struct QuestionCard: View {
+/// Like a decision: the recommendation first, 1 to 3 alternatives, then "Something else…"; keys 1–4 pick, 5 writes, ↩ takes the
+/// recommendation (decision 12). Every option has the same size and fill; the recommendation is told by a hairline and a word.
+private struct QuestionContent: View {
     let question: FeatureQuestion
     let progress: String
     let flying: Flight?
@@ -518,97 +934,112 @@ private struct QuestionCard: View {
     @State private var decided: String?
     @State private var typed = ""
     @FocusState private var typing: Bool
+    @FocusState private var focused: Int?
 
     private var options: [FeatureQuestion.Option] { [question.recommended] + question.alternatives.prefix(3) }
     private let own = "\u{0}own"
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(progress).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
-                    Text(question.text).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    Text(question.why).font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if question.multiSelect { Text("Choose all that apply").font(.system(size: 13, weight: .medium)) }
-                }
-                ForEach(Array(options.enumerated()), id: \.offset) { i, o in option(o, index: i) }
-                if question.multiSelect {
-                    Button { sendPicked() } label: {
-                        Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").fontWeight(.semibold).padding(.horizontal, 10).padding(.vertical, 4)
-                    }
-                    .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
-                    .overlay {
-                        if let f = flying, decided != own, !options.contains(where: { $0.label == f.text }) { Color.clear.matchedGeometryEffect(id: "from", in: flight, isSource: true) }
-                    }
-                    .disabled(picked.isEmpty || decided != nil)
-                    .keyboardShortcut(typing ? nil : KeyboardShortcut.defaultAction)
-                }
-                ownAnswer
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(progress).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text(question.text).font(.system(size: 26, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                Text(question.why).font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if question.multiSelect { Text("Choose all that apply").font(.system(size: 13, weight: .medium)) }
             }
-            .padding(.horizontal, 34).padding(.vertical, 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 4)
+            ForEach(Array(options.enumerated()), id: \.offset) { i, o in option(o, index: i) }
+            ownAnswer
+            if question.multiSelect {
+                Button { sendPicked() } label: {
+                    Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").fontWeight(.semibold).foregroundStyle(.white).padding(.horizontal, 10).padding(.vertical, 4)
+                }
+                .buttonStyle(.glassProminent).tint(Color.cherry).controlSize(.large)
+                .overlay {
+                    if let f = flying, decided != own, !options.contains(where: { $0.label == f.text }) { Color.clear.matchedGeometryEffect(id: "from", in: flight, isSource: true) }
+                }
+                .disabled(picked.isEmpty || decided != nil)
+                .keyboardShortcut(typing ? nil : KeyboardShortcut.defaultAction)
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .clipShape(.rect(cornerRadius: 24))
-        .contentPanel(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background { keys }
-        .onAppear { if question.multiSelect { picked = [question.recommended.label] } }
+        .defaultFocus($focused, 0)
+        .onAppear {
+            if question.multiSelect { picked = [question.recommended.label] }
+            AccessibilityNotification.Announcement(question.text).post()
+        }
     }
 
-    /// Keys 1–4 pick (or tick) an option. Off while he types, so digits go into the text.
+    /// Keys 1–4 pick (or tick) an option, 5 goes to "Something else…". Off while he types, so digits go into the text.
+    /// Never in the focus loop.
     @ViewBuilder private var keys: some View {
         if !typing, decided == nil {
             ForEach(Array(options.enumerated()), id: \.offset) { i, o in
                 Button("") { pick(o) }
                     .keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: [])
+                    .focusable(false)
                     .opacity(0).frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
+            Button("") { typing = true }
+                .keyboardShortcut("5", modifiers: [])
+                .focusable(false)
+                .opacity(0).frame(width: 0, height: 0)
+                .accessibilityHidden(true)
         }
+    }
+
+    private func keycap(_ s: String) -> some View {
+        Text(s).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+            .frame(width: 24, height: 24).background(Color.white.opacity(0.14), in: .rect(cornerRadius: 6))
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private func option(_ o: FeatureQuestion.Option, index i: Int) -> some View {
         let recommended = i == 0
         let on = question.multiSelect ? picked.contains(o.label) : decided == o.label
         let label = HStack(alignment: .top, spacing: 12) {
-            Text("\(i + 1)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                .frame(width: 22, height: 22).background(Color.white.opacity(0.14), in: .rect(cornerRadius: 6))
-                .accessibilityHidden(true)
+            keycap("\(i + 1)")
             VStack(alignment: .leading, spacing: 3) {
-                if recommended {
-                    Text("Recommended").font(.system(size: 11, weight: .semibold)).textCase(.uppercase).tracking(0.4)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .overlay { Capsule().strokeBorder(Color.white.opacity(0.55), lineWidth: 1) }
-                        .padding(.bottom, 2)
-                }
                 Text(o.label).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
-                if !o.detail.isEmpty { Text(o.detail).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.leading) }
+                if !o.detail.isEmpty { Text(o.detail).font(.system(size: 13)).foregroundStyle(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(.secondary)).multilineTextAlignment(.leading) }
                 if recommended, let reason = question.checked, !reason.isEmpty { // why it is recommended: what the interviewer found
-                    Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).help(reason)
+                    Text(reason).font(.system(size: 13)).foregroundStyle(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(.secondary)).lineLimit(1).truncationMode(.tail).help(reason)
                 }
             }
-            Spacer(minLength: 0)
-            if question.multiSelect { Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 18)).accessibilityHidden(true) }
+            Spacer(minLength: 8)
+            if recommended {
+                HStack(spacing: 6) {
+                    Text("Recommended").font(.system(size: 13)).foregroundStyle(.secondary)
+                    if !question.multiSelect { Image(systemName: "return").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true) }
+                }
+                .padding(.top, 2)
+            }
+            if question.multiSelect { Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 18)).contentTransition(.symbolEffect(.replace)).accessibilityHidden(true) }
         }
         .foregroundStyle(.primary)
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .leading) {
             // Where the answer starts its flight; the chip itself is drawn by InterviewStage.
             if let f = flying, decided != own, f.text == o.label { Color.clear.frame(width: 120, height: 26).padding(.leading, 18).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
         }
 
-        let button = Button { pick(o) } label: { label }
+        Button { pick(o) } label: { label }
+            .buttonStyle(OptionStyle(selected: on, outlined: recommended))
+            .focused($focused, equals: i)
             .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityHint(recommended ? "Recommended. Return takes it." : "")
             .modifier(Picked(decided: decided != nil, chosen: question.multiSelect ? picked.contains(o.label) : decided == o.label, still: still))
-        button.buttonStyle(SoftButton(radius: 16, base: on ? 0.22 : 0.1))
             .keyboardShortcut(recommended && !typing && decided == nil && !question.multiSelect ? KeyboardShortcut.defaultAction : nil) // ↩ takes the recommendation
     }
 
     private func pick(_ o: FeatureQuestion.Option) {
         guard decided == nil else { return }
         if question.multiSelect {
-            if picked.contains(o.label) { picked.remove(o.label) } else { picked.insert(o.label) }
+            withAnimation(Motion.a(Motion.snap, still)) { if picked.contains(o.label) { picked.remove(o.label) } else { picked.insert(o.label) } }
             return
         }
         decided = o.label
@@ -622,6 +1053,7 @@ private struct QuestionCard: View {
         send(chosen, nil, chosen.count == 1 ? chosen[0] : "\(chosen.count) chosen")
     }
 
+    /// "5  Something else…": a row like the others whose text field takes his own words; Return sends them.
     private var ownAnswer: some View {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         func go() {
@@ -629,21 +1061,28 @@ private struct QuestionCard: View {
             decided = own
             send(question.multiSelect ? options.map(\.label).filter { picked.contains($0) } : [], text, text)
         }
-        return HStack(spacing: 8) {
-            TextField("Or answer in your own words", text: $typed, axis: .vertical)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            keycap("5")
+            TextField("Something else…", text: $typed, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(.plain)
+                .font(.system(size: 15, weight: .semibold))
                 .focused($typing)
-                .padding(.horizontal, 18).padding(.vertical, 11)
-                .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 21))
-                .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
                 .onSubmit(go)
+                .accessibilityLabel("Something else: your own answer. Return sends it.")
                 .overlay(alignment: .leading) {
-                    if let f = flying, decided == own, f.text == text { Color.clear.frame(width: 120, height: 26).padding(.leading, 18).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
+                    if let f = flying, decided == own, f.text == text { Color.clear.frame(width: 120, height: 26).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
                 }
-            Button("Send", action: go).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || decided != nil)
+            if !text.isEmpty, decided == nil { Image(systemName: "return").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true) }
         }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(typing ? 0.16 : 0.06), in: .rect(cornerRadius: 16))
+        .overlay { if typing { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.white.opacity(0.4), lineWidth: 1) } }
+        .contentShape(.rect(cornerRadius: 16))
+        .onTapGesture { typing = true }
         .modifier(Picked(decided: decided != nil, chosen: decided == own, still: still))
+        .animation(Motion.a(Motion.snap, still), value: typing)
     }
 }
 
@@ -655,49 +1094,58 @@ private struct Picked: ViewModifier {
             .brightness(decided && chosen ? 0.12 : 0)
             .opacity(decided && !chosen ? 0.35 : 1)
             .disabled(decided)
-            .animation(still ? nil : .easeOut(duration: 0.2), value: decided)
+            .animation(Motion.a(Motion.snap, still), value: decided)
     }
 }
 
-/// The deliverable as the interview builds it. A filled line can be clicked to reopen it (decision 14).
+/// The deliverable as the interview builds it: a sheet of glass that seals into the strip above the plan on the lock.
+/// A filled line can be clicked to reopen it (decision 14). Its width never changes, so the text only crossfades.
 private struct DeliverablePanel: View {
     let draft: FeatureDraft
     let lock: Namespace.ID
     let flight: Namespace.ID
     let flying: Flight?
-    let glow: DeliverableField?
+    let glows: [DeliverableField: Int]
     let working: Bool
+    let reopen: (DeliverableField) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("The deliverable").font(.system(size: 14, weight: .semibold)).padding(.bottom, 8)
+        UpToHeight { ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.open").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("The deliverable").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                }
+                .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
-                FeatureFilesBox(draft: draft).padding(.horizontal, 10).padding(.top, 12)
                 Text(working ? "Lines can be reopened once the interviewer has written." : "Click a filled line to change it. The interviewer asks again only what it affects.")
-                    .font(.system(size: 12)).foregroundStyle(Color.soft).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+                    .font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 18).padding(.horizontal, 10)
+            .frame(width: 360, alignment: .leading)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .contentPanel(22)
-        .matchedGeometryEffect(id: "deliverable", in: lock) // on the lock it moves up and pins above the plan
+        .scrollBounceBehavior(.basedOnSize) }
+        .frame(width: 360)
+        .clipShape(.rect(cornerRadius: 22))
+        .transition(.opacity)
+        .surface(22, id: "deliverable", in: lock, morph: true) // on the lock it seals into the pinned strip
     }
-
-    @Environment(AppModel.self) private var model
 
     private func line(_ field: DeliverableField) -> some View {
         let value = deliverableLine(draft.deliverable, field)
         let filled = !value.isEmpty
-        return Button { model.reopenFeatureLine(draft.id, field) } label: {
+        return Button { reopen(field) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(fieldName(field)).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
-                    if draft.deliverable.defaulted.contains(field) { Text("default").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.amber) }
+                    Text(fieldName(field)).font(.system(size: 13, weight: .medium)).foregroundStyle(filled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                    if draft.deliverable.defaulted.contains(field) { Text("default").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber) }
                 }
-                Text(filled ? value : "Not settled yet").font(.system(size: 14)).foregroundStyle(filled ? Color.white : Color.soft.opacity(0.7))
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                if filled {
+                    Text(value).font(.system(size: 14)).foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
             }
             .overlay(alignment: .bottomLeading) {
                 if let f = flying, f.field == field { // where the answer lands; InterviewStage draws it
@@ -706,117 +1154,66 @@ private struct DeliverablePanel: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(glow == field ? 0.18 : 0), in: .rect(cornerRadius: 10))
+            // The line lights up when an answer lands in it: up in 0.1 s, held, gone in 0.55 s. Also with Reduce Motion: it is light, not motion.
+            .keyframeAnimator(initialValue: 0.0, trigger: glows[field] ?? 0) { content, light in
+                content.background(Color.white.opacity(light), in: .rect(cornerRadius: 10))
+            } keyframes: { _ in
+                KeyframeTrack {
+                    LinearKeyframe(0.22, duration: 0.1)
+                    LinearKeyframe(0.22, duration: 0.15)
+                    LinearKeyframe(0.0, duration: 0.55)
+                }
+            }
         }
         .buttonStyle(SoftButton(radius: 10))
         .disabled(!filled || working || draft.locked)
+        .animation(Motion.a(Motion.move, still), value: value)
+        .accessibilityLabel(filled ? "\(fieldName(field)): \(value)" : "\(fieldName(field)): not settled yet")
         .accessibilityHint(filled ? "Reopens this line" : "")
     }
 }
 
-/// Nothing material is open: he locks it, renames the feature, or adds one more thing (decisions 15 and 21).
-private struct LockCard: View {
+/// Nothing material is open: he names the feature and locks it from the bar, or adds one more thing (decisions 15 and 21).
+private struct LockContent: View {
     let draft: FeatureDraft
     @Environment(AppModel.self) private var model
-    @State private var name = ""
+    @Environment(FlowUI.self) private var ui
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var more = ""
-    @FocusState private var typingMore: Bool
 
     var body: some View {
+        @Bindable var ui = ui
         let proposal = model.lockProposals[draft.id] ?? draft.deliverable
         VStack(alignment: .leading, spacing: 16) {
-            Text("Lock the deliverable?").font(.system(size: 28, weight: .semibold)).tracking(-0.4)
+            Text("Lock the deliverable?").font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text("The interviewer has nothing material left to ask. Once locked, research starts and a planner writes the cards from it.")
-                .font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !proposal.promise.isEmpty { Text(proposal.promise).font(.system(size: 17, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
-            ForEach(proposal.scenarios, id: \.id) { s in
-                Text("\(s.id)  \(s.text)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(proposal.scenarios, id: \.id) { s in
+                    Text("\(s.id)  \(s.text)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Feature name, on every card's Topic: line").font(.system(size: 13, weight: .medium))
-                TextField("Feature name", text: $name).textFieldStyle(.roundedBorder).frame(maxWidth: 360)
+                Text("Feature name, on every card's Topic: line").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                TextField("Feature name", text: $ui.lockName)
+                    .textFieldStyle(.plain).font(.system(size: 15))
+                    .padding(.horizontal, 14).frame(height: 38)
+                    .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.3)) }
+                    .frame(maxWidth: 360)
             }
-            Button { model.lockFeature(draft.id, name: name) } label: {
-                Text("Lock it and plan the cards").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .buttonStyle(CherryButton())
-            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            .keyboardShortcut(typingMore ? nil : .defaultAction) // Return in "One more thing…" asks, it never locks
-            HStack(spacing: 8) {
-                TextField("One more thing…", text: $more)
-                    .textFieldStyle(.plain).padding(.horizontal, 18).frame(height: 40)
-                    .background(Color.black.opacity(0.42), in: .capsule)
-                    .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
-                    .focused($typingMore)
-                    .onSubmit { model.oneMoreThing(draft.id, more); more = "" }
-                PaneButton("Ask", disabled: more.trimmingCharacters(in: .whitespaces).isEmpty) { model.oneMoreThing(draft.id, more); more = "" }
-            }
+            TextField("One more thing… (Return asks)", text: $more)
+                .textFieldStyle(.plain).font(.system(size: 15))
+                .padding(.horizontal, 16).frame(height: 40)
+                .background(Color.black.opacity(0.45), in: .capsule)
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
+                .onSubmit { guard !more.trimmingCharacters(in: .whitespaces).isEmpty else { return }; model.oneMoreThing(draft.id, more); more = "" }
+                .accessibilityLabel("One more thing for the interviewer")
         }
-        .padding(.horizontal, 34).padding(.vertical, 30)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel(24)
-        .onAppear { name = draft.deliverable.feature }
-    }
-}
-
-/// While the interviewer writes the next question: the shape of a question card, its text redacted, with a light passing over it
-/// (still with Reduce Motion).
-private struct SkeletonQuestion: View {
-    let label: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-            }
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("What should the feature promise to the people who use it?").font(.system(size: 28, weight: .semibold))
-                    Text("Every card is checked against this one sentence, so it is asked first.").font(.system(size: 15))
-                }
-                ForEach(0..<3, id: \.self) { _ in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("An option the interviewer suggests").font(.system(size: 15, weight: .semibold))
-                        Text("A line that says what it means").font(.system(size: 13))
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 16))
-                }
-            }
-            .redacted(reason: .placeholder)
-            .modifier(Shimmer())
-            .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 34).padding(.vertical, 30)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel(24)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A soft light that passes over placeholder content. Off with Reduce Motion.
-private struct Shimmer: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var still
-    @State private var x: CGFloat = -0.5
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if !still {
-                    GeometryReader { g in
-                        LinearGradient(colors: [.clear, .white.opacity(0.16), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: g.size.width * 0.45)
-                            .offset(x: x * g.size.width)
-                    }
-                    .mask { content }
-                    .allowsHitTesting(false)
-                }
-            }
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) { x = 1.1 }
-            }
+        .opacity(ui.lockDimmed ? 0.45 : 1)
+        .animation(Motion.a(Motion.snap, still), value: ui.lockDimmed)
+        .onAppear { if ui.lockName.isEmpty { ui.lockName = draft.deliverable.feature } }
     }
 }
