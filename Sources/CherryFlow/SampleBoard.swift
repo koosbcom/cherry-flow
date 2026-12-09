@@ -129,11 +129,15 @@ enum SampleFeature {
             let desc = "Topic: \(topic)\nRepo: \(repo)\nType: feature\nDepends on: \(depends)\n\n## Goal\n\(title).\n\n## Acceptance criteria\n" + acs.map { "- \($0)" }.joined(separator: "\n")
             return CardDraft(ref: "D\(n)", title: "[\(p)] \(title)", repo: repo, desc: desc, dependsOn: deps.map { "D\($0)" }, scenarios: scenarios, isEndToEnd: e2e, isRollout: rollout, size: size, lookAlikes: ["SMPL0140", "SMPL0147"])
         }
+        // The draft's own scenario ids. Every one is served by a card before the end-to-end card; the first plan leaves the last one off
+        // the end-to-end card, so the check finds it and the fixed plan shows what the check changed.
+        let ids = (draft.deliverable.scenarios.isEmpty ? deliverable(draft).scenarios : draft.deliverable.scenarios).map(\.id)
+        let early = ids.count > 1 ? Array(ids.dropLast()) : ids, late = ids.last.map { [$0] } ?? []
         let cards = [
-            card(1, "Keep the cart on the server", deps: [], scenarios: ["S1", "S2"], acs: ["A unit test saves and reads a cart by account", "The migration adds the carts table"]),
-            card(2, "Load the saved cart at sign-in", deps: [1], scenarios: ["S1", "S2"], size: .small, acs: ["A test signs in on a second session and finds the cart"]),
-            card(3, "Empty carts untouched for 30 days", deps: [1], scenarios: ["S3"], size: .small, acs: ["A test with a clock 31 days ahead finds the cart empty"]),
-            card(4, "End-to-end tests for saved carts", deps: [2, 3], scenarios: fixed ? ["S1", "S2", "S3"] : ["S1", "S2"], e2e: true, acs: ["Every scenario of the deliverable is an end-to-end test that passes in CI"]),
+            card(1, "Keep the cart on the server", deps: [], scenarios: early, acs: ["A unit test saves and reads a cart by account", "The migration adds the carts table"]),
+            card(2, "Load the saved cart at sign-in", deps: [1], scenarios: early, size: .small, acs: ["A test signs in on a second session and finds the cart"]),
+            card(3, "Empty carts untouched for 30 days", deps: [1], scenarios: late, size: .small, acs: ["A test with a clock 31 days ahead finds the cart empty"]),
+            card(4, "End-to-end tests for saved carts", deps: [1, 2, 3], scenarios: fixed ? ids : Array(ids.dropLast()), e2e: true, acs: ["Every scenario of the deliverable is an end-to-end test that passes in CI"]),
             card(5, "Saved carts in production", deps: [4], scenarios: [], rollout: true, size: .small, acs: ["The deploy log shows the release", "The carts table exists in production"]),
         ]
         return FeaturePlan(cards: cards, research: [], checkChanges: [])
