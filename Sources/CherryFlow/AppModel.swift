@@ -27,6 +27,8 @@ final class AppModel {
 
     private(set) var snapshot = BoardSnapshot()
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
+    /// Reviews per finished task by repo, last 14 days (step 7).
+    private(set) var reviewLoad: [RepoReviews] = []
     private(set) var files = Source<DispatcherData>()
     private(set) var trello = Source<[TrelloList]>()
     private(set) var t3 = Source<T3Activity>()
@@ -351,6 +353,8 @@ final class AppModel {
         if failed != reviews { reviews = failed }
         colorIndex = index
         cycles = times
+        let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
+        if load != reviewLoad { reviewLoad = load }
         snapshot = next
         loaded = trello.value != nil
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }

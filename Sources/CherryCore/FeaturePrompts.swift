@@ -656,8 +656,9 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, file
     4. Cycles: no card waits on itself, directly or through others. Name the cycle.
     5. One pull request per card: each card works in one repo and its scope fits one pull request.
     6. Acceptance criteria that need a person: none names Sergio or anyone else, asks for a sign-off, an approval, a review by someone, manual QA or a manual check. Each is a test, log, PR state (such as "PR merged" or "required checks green") or diff.
-    7. Size: no card is too big for one agent run.
-    8. Tests with their code: no card's code is tested only in a later card, and no card holds only tests for other cards' code, the end-to-end card excepted.\(files.isEmpty ? "" : "\n    9. Attached documents: the agents who build the cards cannot open the files Sergio attached. Flag a card that depends on an attached document without summarising it in its `## Context`, and a card that gives a path to one.")
+    7. Size: no card is too big for one agent run, and none has more than 6 acceptance criteria. A card with more is reviewed again and again, because each review finds something new among them; split it.
+    8. Tests with their code: no card's code is tested only in a later card, and no card holds only tests for other cards' code, the end-to-end card excepted.
+    9. Provable where it is reviewed: the reviewer checks a card on the Mac, with the repo's own checks and no live cloud resources. Flag an acceptance criterion that only a deployed service, a live cloud account, a queue's real counts or a hosted CI runner can prove, unless the card is the end-to-end or rollout card.\(files.isEmpty ? "" : "\n    10. Attached documents: the agents who build the cards cannot open the files Sergio attached. Flag a card that depends on an attached document without summarising it in its `## Context`, and a card that gives a path to one.")
 
     Report only problems that affect correctness, not style: a plan that would fail, block or ship something untested. Each finding sends the plan back to the planner, and only two rounds are allowed, so wording and preferences would waste one. Name the card, as `D3`, when a finding is about one card. When the checklist passes, reply with `passed` true and no findings.
 

@@ -187,8 +187,11 @@ public struct DecisionFacts: Equatable, Sendable {
     public var frees: Int
     public var pr: URL?
     public var repo: String?
-    public init(project: String, feature: String? = nil, deliverable: String? = nil, task: String, waitingSince: Date? = nil, frees: Int = 0, pr: URL? = nil, repo: String? = nil) {
+    /// How its reviews went, when it has looped (step 7): the summary, then what it means.
+    public var reviewHistory: String?
+    public init(project: String, feature: String? = nil, deliverable: String? = nil, task: String, waitingSince: Date? = nil, frees: Int = 0, pr: URL? = nil, repo: String? = nil, reviewHistory: String? = nil) {
         self.project = project; self.feature = feature; self.deliverable = deliverable; self.task = task; self.waitingSince = waitingSince; self.frees = frees; self.pr = pr; self.repo = repo
+        self.reviewHistory = reviewHistory
     }
 }
 

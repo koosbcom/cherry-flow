@@ -428,7 +428,9 @@ private struct ReviewChooser: View {
     var body: some View {
         let reply = review.reply(fixing: fixing, rest: rest.wrappedValue)
         VStack(alignment: .leading, spacing: 16) {
-            Text("It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. The builder gets one round. If that fails too, it comes straight back to you.")
+            Text(review.ledger
+                 ? "It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
+                 : "It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. The builder gets one round. If that fails too, it comes straight back to you.")
                 .font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             Text("Tick what the builder should fix").font(.system(size: 14, weight: .semibold))
             ForEach(review.findings) { row($0) }
@@ -442,7 +444,7 @@ private struct ReviewChooser: View {
                     Text(tooLong).font(.system(size: 13)).foregroundStyle(Color.amber)
                 } else {
                 Button { send(reply) } label: {
-                    Text(left.isEmpty ? "Fix all of them" : fixing.count == 1 ? "Fix the ticked one" : "Fix the \(fixing.count) ticked ones")
+                    Text(review.ledger && fixing.isEmpty ? "Move all to follow-ups" : left.isEmpty ? "Fix all of them" : fixing.count == 1 ? "Fix the ticked one" : "Fix the \(fixing.count) ticked ones")
                         .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -457,7 +459,7 @@ private struct ReviewChooser: View {
     private func row(_ f: Finding) -> some View {
         Toggle(isOn: ticked(f.number)) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(f.number). \(f.shown)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                Text("\(review.ledger ? "F" : "")\(f.number). \(f.shown)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 if let again = review.again[f.number] { Text(again).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber) }
             }
             .padding(.leading, 6)
@@ -476,7 +478,9 @@ private struct ReviewChooser: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 480)
-            Text(rest.wrappedValue == .newTask ? "The builder describes them in a comment on the card. The new task is yours to create." : "The next review is told not to fail because of them.")
+            Text(review.ledger
+                 ? (rest.wrappedValue == .newTask ? "The dispatcher lists them on the card as follow-ups when the task finishes." : "They are dropped from this task.")
+                 : rest.wrappedValue == .newTask ? "The builder describes them in a comment on the card. The new task is yours to create." : "The next review is told not to fail because of them.")
                 .font(.system(size: 13)).foregroundStyle(Color.soft)
         }
     }

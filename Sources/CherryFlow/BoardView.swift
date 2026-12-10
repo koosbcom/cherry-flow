@@ -83,6 +83,11 @@ private struct CardView: View {
                     Text(age(task.since, model.now)).monospacedDigit()
                 }
                 .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
+                if let loop = task.loop, loop.looping {
+                    Label("\(loop.reviews) reviews\(loop.drifting ? ", new findings each time" : "")", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(1)
+                        .accessibilityLabel(loop.summary)
+                }
             }
             .padding(.horizontal, 10).padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -164,6 +169,13 @@ struct TaskDetail: View {
                     if let repo = task.repo { Text(repo).foregroundStyle(Color.soft).textSelection(.enabled) }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let loop = task.loop, loop.looping {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(loop.summary).foregroundStyle(Color.amber).fontWeight(.medium)
+                        if let reading = loop.reading { Text(reading).font(.system(size: 13)).foregroundStyle(Color.soft) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago").font(.system(size: 13)).foregroundStyle(Color.soft) }
                 if model.answered(task.id) {
                     Text("Your answer is on its way to the agents.").foregroundStyle(Color.soft)

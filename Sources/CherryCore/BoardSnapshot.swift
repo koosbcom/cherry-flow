@@ -28,6 +28,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var lastActivity: Date?
     public var repo: String?
     public var pr: URL?
+    /// How its reviews went, once it has had one (step 7).
+    public var loop: ReviewLoop? = nil
 }
 
 public struct Column: Equatable, Sendable {
@@ -82,7 +84,8 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
                 phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
-                stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr))
+                stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
+                loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? [])))
         }
     }
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.

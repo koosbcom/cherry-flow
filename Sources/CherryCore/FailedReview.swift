@@ -56,12 +56,16 @@ public struct FailedReview: Equatable, Sendable {
     public var again: [Int: String]
     /// Why no reply can be made from it, or nil.
     public var problem: String?
+    /// The dispatcher keeps a ledger for this task (step 7): findings are numbered F1, F2…, the number is the id,
+    /// and a reply drops the ones not fixed here instead of retelling them.
+    public var ledger = false
     /// What to do with the findings that are not fixed here.
     public enum Rest: Hashable, Sendable { case leaveOut, newTask }
 
     /// The builder never saw this review and cannot read the card, so the reply carries the findings.
     /// The next reviewer sees only the start, so what was decided comes first.
     public func reply(fixing: Set<Int>, rest: Rest) -> String? {
+        if ledger { return problem == nil ? ledgerReply(fixing: fixing, rest: rest) : nil }
         guard problem == nil, let start = decision(fixing, rest) else { return nil }
         let fix = findings.filter { fixing.contains($0.number) }
         var parts = [start]
@@ -77,8 +81,23 @@ public struct FailedReview: Equatable, Sendable {
         return "This reply is \(text.utf16.count.formatted()) characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below."
     }
 
+    /// The dispatcher reads `drop F3, F5` in the answer, shows the whole answer to the next reviewer, and starts the counts over.
+    /// Dropping every finding accepts the commit that was reviewed.
+    private func ledgerReply(fixing: Set<Int>, rest: Rest) -> String {
+        let fix = findings.filter { fixing.contains($0.number) }, left = findings.filter { !fixing.contains($0.number) }
+        func ids(_ f: [Finding]) -> String { f.map { "F\($0.number)" }.joined(separator: ", ") }
+        var parts: [String] = []
+        if !left.isEmpty { parts.append("drop \(ids(left)): " + (rest == .newTask ? "they become follow-up tasks" : "leave them out of this task") + ", and no review may fail because of them.") }
+        if fix.isEmpty { parts.append("Nothing else needs to change on this pull request.") }
+        else {
+            parts.append("Fix \(ids(fix)) in one more round on the same branch, then end with one line per finding: F<n>: FIXED, or F<n>: DISPUTE and why. Stay inside the card's scope and never unlock locked tests.")
+            parts.append("Findings to fix:\n" + fix.map { "F\($0.number). \($0.text)" }.joined(separator: "\n"))
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
     public func notes(fixing: Set<Int>, rest: Rest) -> [String] {
-        guard fixing.count < findings.count, let start = decision(fixing, rest), start.utf16.count > 700 else { return [] }
+        guard !ledger, fixing.count < findings.count, let start = decision(fixing, rest), start.utf16.count > 700 else { return [] }
         return ["The next reviewer only sees the first 700 characters, so it will not know everything you left out."]
     }
 
@@ -97,6 +116,8 @@ public struct FailedReview: Equatable, Sendable {
 private func reportsFailure(_ comment: String) -> Bool {
     let line = comment.prefix { $0 != "\n" }
     return line.hasPrefix("Dispatcher | Verifier: FAIL (send-back ") || line.hasPrefix("Dispatcher | Decider started on: Verifier failed it ")
+        || (line.hasPrefix("Dispatcher | Sergio ask: Round ") && (line.contains(" (drift).") || comment.contains("after a decider round")))
+        || (line.hasPrefix("Dispatcher | Decider started on: Round ") && line.contains("Verifier failed it "))
         || (line.hasPrefix("Dispatcher | Sergio ask: Verifier failed it ") && line.contains(" times, after a decider round."))
 }
 
@@ -106,6 +127,14 @@ private let askLimit = 1460
 /// `full` is the reviewer's complete text from T3, if it could be read.
 public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: String?) -> FailedReview? {
     guard classify(ask: ask.text, pr: nil).kind == .reviewFailed else { return nil }
+    // A ledger ask carries the open findings with their ids. The reviewer's own text is in another format, so it is not used.
+    if ask.text.hasPrefix("Round ") {
+        let found = ledgerFindings(ask.text)
+        var r = FailedReview(findings: found, failures: max(1, comments.filter { reportsFailure($0.text) }.count), again: [:],
+                             problem: found.isEmpty ? "The question has no findings to choose from." : nil)
+        r.ledger = true
+        return r
+    }
     let shown = ask.text.range(of: "Latest findings:").map { ask.text[$0.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
     var text = shown, problem: String?
     // Without the findings in the ask there is nothing to compare with, and the thread in the state is the review that failed.

@@ -9,14 +9,15 @@ public func decisionFacts(_ d: Decision, deliverables: [Deliverable], repo: Stri
     let card = d.card
     let deliverable = card.flatMap { c in c.topic.flatMap { t in deliverables.first { sameName($0.project, c.project) && sameName($0.feature, t) }?.name } }
     return DecisionFacts(project: card?.project ?? "Other", feature: card?.topic, deliverable: deliverable, task: card?.title ?? "",
-                         waitingSince: d.askedAt, frees: d.frees, pr: card?.pr, repo: repo ?? card?.repo)
+                         waitingSince: d.askedAt, frees: d.frees, pr: card?.pr, repo: repo ?? card?.repo,
+                         reviewHistory: card?.loop.flatMap { l in l.looping ? ([l.summary] + [l.reading].compactMap { $0 }).joined(separator: " ") : nil })
 }
 
 func briefPromptBody(_ c: HelperContext, facts: DecisionFacts, options: [String]) -> String {
     let comments = c.comments.sorted { $0.at < $1.at }.suffix(12).map { "- \($0.text.prefix(1500))" }.joined(separator: "\n")
     func given(_ s: String?) -> String? { s.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
     let known = [("Project", facts.project), ("Feature", facts.feature), ("Deliverable", facts.deliverable), ("Task", facts.task),
-                 ("Repo", c.repo), ("Local clone", c.folder), ("Pull request", c.pr?.absoluteString)]
+                 ("Repo", c.repo), ("Local clone", c.folder), ("Pull request", c.pr?.absoluteString), ("Review history", facts.reviewHistory)]
         .compactMap { name, value in given(value).map { "- \(name): \($0)" } }.joined(separator: "\n")
     let material: [(String, String?)] = [("What the task is waiting for", given(c.ask)), ("The card", given(c.desc)), ("The last failed review, complete", given(c.review)),
                                          ("The latest comments on the card", given(comments))]

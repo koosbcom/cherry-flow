@@ -15,6 +15,7 @@ struct OverviewView: View {
                         VStack(spacing: 14) {
                             MedianPane()
                             StuckPane()
+                            ReviewsPane()
                         }
                         .frame(width: max(320, space.size.width * 0.34))
                     }
@@ -215,6 +216,37 @@ private struct MedianPane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .pane()
         .animation(still ? nil : .cherrySpring, value: model.project)
+    }
+}
+
+/// Step 7: how many reviews a finished task needed, by repo. A high number is a reviewer that keeps finding new things.
+private struct ReviewsPane: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let rows = Array(model.reviewLoad.prefix(5))
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Reviews per task").font(.system(size: 17, weight: .semibold))
+                    Spacer()
+                    Text("Last 14 days").font(.system(size: 12)).foregroundStyle(Color.soft)
+                }
+                ForEach(rows, id: \.repo) { r in
+                    HStack {
+                        Text(r.repo).lineLimit(1)
+                        Spacer()
+                        Text(r.reviews.formatted(.number.precision(.fractionLength(1)))).monospacedDigit().foregroundStyle(r.reviews >= 3 ? Color.amber : Color.white)
+                    }
+                    .font(.system(size: 13))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(r.repo): \(r.reviews.formatted(.number.precision(.fractionLength(1)))) reviews per task, from \(r.tasks) tasks")
+                }
+                Text("Above 3 usually means the reviewer keeps finding new things.").font(.system(size: 12)).foregroundStyle(Color.soft)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .pane()
+        }
     }
 }
 
