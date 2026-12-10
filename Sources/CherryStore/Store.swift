@@ -67,6 +67,7 @@ public final class Store {
         CREATE TABLE IF NOT EXISTS card_labels(card INTEGER NOT NULL, label TEXT NOT NULL, PRIMARY KEY(card, label));
         CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY AUTOINCREMENT, card INTEGER NOT NULL, at REAL NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS comments_card ON comments(card, at);
+        CREATE TABLE IF NOT EXISTS project_names(stored TEXT PRIMARY KEY, shown TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, card TEXT NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, detail TEXT NOT NULL);
         """)
     }
@@ -93,8 +94,9 @@ public final class Store {
 
     // MARK: Reads, shaped like Trello's
 
-    public func lists() throws -> Data {
-        let board = boardID
+    /// `shown`: for the app, with renamed businesses under their new names (see `renameProject`). Everyone else gets the titles as kept.
+    public func lists(shown: Bool = false) throws -> Data {
+        let board = boardID, names = shown ? try shownNames() : [:]
         let lists = try db.query("SELECT id, name, pos FROM lists WHERE closed = 0 ORDER BY pos")
         let labels = try labelsByCard()
         var out: [[String: Any]] = []
@@ -103,7 +105,7 @@ public final class Store {
             let cards = try db.query("SELECT seq, short, name, desc, pos, active FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
             out.append(["id": id, "name": l[1].text ?? "", "closed": false, "pos": l[2].real ?? 0, "idBoard": board, "cards": cards.map { c in
                 let seq = c[0].int ?? 0, cf = "CF-\(seq)", tags = labels[seq] ?? []
-                return ["id": cf, "shortLink": c[1].text ?? cf, "name": c[2].text ?? "", "desc": c[3].text ?? "", "idList": id, "pos": c[4].real ?? 0,
+                return ["id": cf, "shortLink": c[1].text ?? cf, "name": showingTitle(c[2].text ?? "", names), "desc": c[3].text ?? "", "idList": id, "pos": c[4].real ?? 0,
                         "shortUrl": "cherryflow://card/\(cf)", "idLabels": tags.map(\.id), "labels": tags.map { ["id": $0.id, "name": $0.name] },
                         "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0))] as [String: Any]
             }])
@@ -111,10 +113,10 @@ public final class Store {
         return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
     }
 
-    public func card(_ idOrAlias: String) throws -> Data {
-        let c = try need(idOrAlias)
+    public func card(_ idOrAlias: String, shown: Bool = false) throws -> Data {
+        let c = try need(idOrAlias), names = shown ? try shownNames() : [:]
         let r = try db.query("SELECT c.name, c.closed, c.list, l.name FROM cards c JOIN lists l ON l.id = c.list WHERE c.seq = ?", [.int(c.seq)])[0]
-        let object: [String: Any] = ["id": c.cf, "name": r[0].text ?? "", "closed": r[1].int == 1, "shortLink": c.short, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
+        let object: [String: Any] = ["id": c.cf, "name": showingTitle(r[0].text ?? "", names), "closed": r[1].int == 1, "shortLink": c.short, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
@@ -200,8 +202,8 @@ public final class Store {
     }
 
     /// Inside a transaction the caller holds. Returns the new CF id.
-    private func insertCard(list: String, name: String, desc: String, by: Author) throws -> String {
-        let t = stamp()
+    private func insertCard(list: String, name raw: String, desc: String, by: Author) throws -> String {
+        let t = stamp(), name = storingTitle(raw, try shownNames())
         try db.run("INSERT INTO cards(list, name, desc, pos, created, active) VALUES (?, ?, ?, ?, ?, ?)", [.text(list), .text(name), .text(desc), .real(try top(of: list)), .real(t), .real(t)])
         let seq = db.lastID, made = "CF-\(seq)"
         try db.run("UPDATE cards SET short = ? WHERE seq = ?", [.text(made), .int(seq)])
@@ -229,16 +231,40 @@ public final class Store {
 
     // MARK: Renaming and deleting projects and features (step 5)
 
-    /// Every card whose title names the project gets the new name, Done and Discarded too, in one transaction. Only the user.
-    /// A rename isn't activity: the card's last activity stays, so old Done cards don't come back on the board.
-    /// `businesses` are the dispatcher's (see `dispatcherBusinesses`); nil refuses, since nobody can tell what the dispatcher would lose.
-    public func renameProject(_ from: String, to: String, by: Author, businesses: Set<String>?) throws -> [String] {
+    /// Renamed businesses: the project in their titles, which the dispatcher takes cards by, and the name the app shows.
+    func shownNames() throws -> [String: String] {
+        Dictionary(try db.query("SELECT stored, shown FROM project_names").map { ($0[0].text ?? "", $0[1].text ?? "") }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Only the user. A project the dispatcher works on (`businesses`, see `dispatcherBusinesses`) keeps its titles, so the dispatcher
+    /// and agents go on as before; the app is shown the new name, and cards created under it get the old title. Any other project:
+    /// every card whose title names it gets the new name, Done and Discarded too, in one transaction. A rename isn't activity:
+    /// last activity stays, so old Done cards don't come back on the board. Returns the cards of the project. Nil businesses refuse.
+    public func renameProject(_ from: String, to raw: String, by: Author, businesses: Set<String>?) throws -> [String] {
         guard by == .user else { throw StoreError.notAllowed("Only Sergio can rename a project, from the app.") }
-        if let why = projectRenameProblem(from: from, to: to, businesses: businesses) { throw StoreError.notAllowed(why) }
+        let shown = try shownNames()
+        if let why = projectRenameProblem(from: from, to: raw, businesses: businesses, shown: shown) { throw StoreError.notAllowed(why) }
+        let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored = shown.first { sameName($0.value, from) }?.key ?? from
+        let all = try db.query("SELECT seq, name FROM cards ORDER BY seq").compactMap { r in r[0].int.map { ($0, r[1].text ?? "") } }
+        let mine = all.filter { renamedTitle($0.1, from: stored, to: stored) != nil }
+
+        if let businesses, dispatcherBusiness(project: stored, businesses: businesses) != nil {
+            let others = Set(all.map { parseTitle($0.1).project }).filter { !sameName($0, stored) }
+            if others.contains(where: { sameName($0, to) }) { throw StoreError.notAllowed("\(to) is a project already, and the dispatcher's \(stored) cards can't join it. Choose another name.") }
+            let key = shown.keys.first { sameName($0, stored) } ?? stored
+            try db.transaction {
+                if sameName(to, stored) { try db.run("DELETE FROM project_names WHERE stored = ?", [.text(key)]) }
+                else { try db.run("INSERT OR REPLACE INTO project_names(stored, shown) VALUES (?, ?)", [.text(key), .text(to)]) }
+                try log("project", "project name", by, sameName(to, stored) ? "\(key) shown as itself again" : "\(key) shown as \(to)")
+            }
+            return mine.map { "CF-\($0.0)" }
+        }
+
         var changed: [String] = []
         try db.transaction {
-            for r in try db.query("SELECT seq, name FROM cards ORDER BY seq") {
-                guard let seq = r[0].int, let name = r[1].text, let next = renamedTitle(name, from: from, to: to), next != name else { continue }
+            for (seq, name) in mine {
+                guard let next = renamedTitle(name, from: stored, to: to), next != name else { continue }
                 try db.run("UPDATE cards SET name = ? WHERE seq = ?", [.text(next), .int(seq)])
                 try log("CF-\(seq)", "name", by, next)
                 changed.append("CF-\(seq)")

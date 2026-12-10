@@ -221,7 +221,6 @@ final class AppModel {
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
-        businesses = (try? Data(contentsOf: config)).flatMap(dispatcherBusinesses)
         struct Board: Decodable { var boardId: String }
         if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard { triedBoard = id; openBook(id) }
         filesStamp = stamp
@@ -1091,8 +1090,6 @@ final class AppModel {
         var feature: String? { switch self { case .renameFeature(_, let f), .deleteFeature(_, let f): f; default: nil } }
     }
     var groupEdit: GroupEdit?
-    /// The dispatcher's businesses, for project renames. Nil until its config.json is read.
-    @ObservationIgnored private var businesses: Set<String>?
     private(set) var groupBusy = false
     /// Cards this session discarded, so a board read from before the discard doesn't bring a deleted project back.
     @ObservationIgnored private var justDiscarded: Set<String> = []
@@ -1117,7 +1114,8 @@ final class AppModel {
     /// Why this name can't be used, or nil. Checked again by CherryAgent.
     func renameProblem(_ e: GroupEdit, to name: String) -> String? {
         if let f = e.feature { return groupNameProblem(name, .feature) ?? book.renameProblem(feature: f, in: e.project, to: name) }
-        return projectRenameProblem(from: e.project, to: name, businesses: sample ? [] : businesses) ?? book.renameProblem(project: e.project, to: name)
+        // The dispatcher's businesses are CherryAgent's to check: it knows them and the names they are shown under.
+        return projectRenameProblem(from: e.project, to: name, businesses: []) ?? book.renameProblem(project: e.project, to: name)
     }
 
     /// Renames every card of the project, Done too, then the deliverables, colors and drafts that name it. Nil when done, else why not.

@@ -118,15 +118,37 @@ public func dispatcherBusiness(project: String, businesses: Set<String>) -> Stri
     return businesses.first { n == $0 || n == $0 + "s" }
 }
 
-/// Why a project can't be renamed to this, or nil. Without the dispatcher's businesses nobody can tell, so it is refused.
-public func projectRenameProblem(from: String, to: String, businesses: Set<String>?) -> String? {
+/// Why a project can't be renamed to this, or nil. `shown` maps a renamed business's title name to the name the app shows
+/// (CherryAgent keeps the title, so the dispatcher still takes its cards). No rename may move cards into or out of a business,
+/// and two projects can't end up with one name if one of them is a business. Without the businesses nobody can tell: refused.
+public func projectRenameProblem(from: String, to: String, businesses: Set<String>?, shown: [String: String] = [:]) -> String? {
     if sameName(from, "Other") { return "Other holds the cards with no project, so it has no name to change." }
     if let why = groupNameProblem(to, .project) { return why }
     guard let businesses else { return "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute." }
-    let was = dispatcherBusiness(project: from, businesses: businesses), will = dispatcherBusiness(project: to, businesses: businesses)
-    guard was != will else { return nil }
-    if was != nil { return "The dispatcher only works on cards titled [\(from.trimmingCharacters(in: .whitespaces))], so it would stop working on these. Rename the business in the dispatcher first." }
-    return "The dispatcher works on every card titled [\(to.trimmingCharacters(in: .whitespaces))], so it would start on these cards. Add them to the dispatcher on purpose instead."
+    let name = to.trimmingCharacters(in: .whitespaces)
+    let stored = shown.first { sameName($0.value, from) }?.key ?? from
+    if let other = shown.first(where: { !sameName($0.key, stored) && sameName($0.value, name) }) {
+        return "\(name) is what the dispatcher's \(other.key) cards are called now. Choose another name."
+    }
+    let mine = dispatcherBusiness(project: stored, businesses: businesses), theirs = dispatcherBusiness(project: name, businesses: businesses)
+    if let mine {
+        if let theirs, theirs != mine { return "\(name) is another of the dispatcher's businesses. Choose another name." }
+        return nil
+    }
+    if theirs != nil { return "The dispatcher works on every card titled [\(name)], so it would start on these cards. Add them to the dispatcher on purpose instead." }
+    return nil
+}
+
+/// A title as the app sees it: a renamed business shows its new name.
+public func showingTitle(_ raw: String, _ shown: [String: String]) -> String {
+    for (stored, name) in shown { if let t = renamedTitle(raw, from: stored, to: name) { return t } }
+    return raw
+}
+
+/// A title as CherryAgent keeps it: a card created under a business's new name gets the title the dispatcher takes.
+public func storingTitle(_ raw: String, _ shown: [String: String]) -> String {
+    for (stored, name) in shown { if let t = renamedTitle(raw, from: name, to: stored) { return t } }
+    return raw
 }
 
 /// The cards deleting a project or feature discards: every one not Done and not already dropped, running ones too.

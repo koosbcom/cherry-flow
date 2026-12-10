@@ -92,14 +92,16 @@ public final class Router: @unchecked Sendable {
             return taken
         }
         if route("GET", "health") != nil { return try ok(["ok": true]) }
-        if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists()) }
-        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id)) }
+        // The app sees renamed businesses under their new names; the dispatcher and agents see the titles they take cards by.
+        let app = r.headers["x-cherry-client"] == cherryFlowStoreMarker
+        if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists(shown: app)) }
+        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app)) }
         if let id = route("PUT", "1/cards/*")?.first {
             let a = try author(), list = field("idList"), desc = form["desc"] ?? r.query["desc"]
             guard list != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList or desc.") }
             if let list { try store.move(id, toList: list, by: a) }
             if let desc { try store.setDesc(id, desc, by: a) }
-            return HTTPResponse(status: 200, body: try store.card(id))
+            return HTTPResponse(status: 200, body: try store.card(id, shown: app))
         }
         if let id = route("POST", "1/cards/*/actions/comments")?.first {
             let a = try author()

@@ -132,17 +132,32 @@ private func fc(_ id: String, _ project: String, _ feature: String?, _ stage: Ca
         #expect(dropped.map { $0.cards.map(\.id) } == [[], ["CF-2"], ["CF-1"]])
     }
 
-    @Test("R88 a rename never moves cards into or out of a dispatcher business; a change of case is fine") func dispatcherPrefixes() {
+    @Test("R88 a dispatcher business can take a new name; no rename may move cards into or out of one") func dispatcherPrefixes() {
         let config = Data(#"{"wip":{"garden":7,"Bakery":3},"repos":{}}"#.utf8)
         let b = dispatcherBusinesses(config: config)
         #expect(b == ["garden", "bakery"])
         #expect(dispatcherBusinesses(config: Data(#"{"repos":{}}"#.utf8)) == nil)
-        #expect(projectRenameProblem(from: "Garden", to: "Yard", businesses: b) != nil)
+        #expect(dispatcherBusiness(project: "Gardens", businesses: ["garden"]) == "garden")
+        // A business renamed: CherryAgent keeps its title for the dispatcher and shows the new name to the app.
+        #expect(projectRenameProblem(from: "Garden", to: "Yard", businesses: b) == nil)
+        #expect(projectRenameProblem(from: "Yard", to: "Patio", businesses: b, shown: ["Garden": "Yard"]) == nil)
+        #expect(projectRenameProblem(from: "Yard", to: "garden", businesses: b, shown: ["Garden": "Yard"]) == nil) // back to its own name
+        #expect(projectRenameProblem(from: "Garden", to: "Bakery", businesses: b) != nil) // two businesses can't share a name
+        #expect(projectRenameProblem(from: "Yard", to: "Bakery", businesses: b, shown: ["Garden": "Yard"]) != nil)
+        // Other projects still can't become a business, nor take a business's new name.
         #expect(projectRenameProblem(from: "Shop", to: "bakery", businesses: b) != nil)
-        #expect(projectRenameProblem(from: "Gardens", to: "Garden", businesses: b) == nil)
-        #expect(projectRenameProblem(from: "garden", to: "Garden", businesses: b) == nil)
+        #expect(projectRenameProblem(from: "Shop", to: "yard", businesses: b, shown: ["Garden": "Yard"]) != nil)
         #expect(projectRenameProblem(from: "Shop", to: "Store", businesses: b) == nil)
         #expect(projectRenameProblem(from: "Shop", to: "Store", businesses: nil) != nil)
         #expect(projectRenameProblem(from: "Other", to: "Store", businesses: b) != nil)
+    }
+
+    @Test("R89 titles between the stored and the shown name of a renamed business") func shownTitles() {
+        let shown = ["Garden": "Yard"]
+        #expect(showingTitle("[Garden] Water · to do", shown) == "[Yard] Water · to do")
+        #expect(showingTitle("[Shop] Cart", shown) == "[Shop] Cart")
+        #expect(storingTitle("[yard] Water", shown) == "[Garden] Water")
+        #expect(storingTitle("[Garden] Water", shown) == "[Garden] Water")
+        #expect(storingTitle("Plain", shown) == "Plain")
     }
 }

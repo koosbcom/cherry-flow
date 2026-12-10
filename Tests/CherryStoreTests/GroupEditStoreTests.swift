@@ -96,4 +96,55 @@ private func post(_ path: String, author: String?, _ json: String) -> HTTPReques
         #expect(try list(s, "CF-3") == "Discarded")
         #expect(router.handle(post("agent/discard", author: "user", #"{"cards":["CF-77"]}"#)).status == 404)
     }
+
+    /// A business the dispatcher takes by title. Invented name: Garden.
+    private func gardenBoard() throws -> Store {
+        let s = try board()
+        _ = try s.createCard(list: "l-todo", name: "[Garden] Water", desc: "Topic: Beds", by: .dispatcher) // CF-6
+        _ = try s.createCard(list: "l-done", name: "[Garden] Dig", desc: "", by: .dispatcher)              // CF-7
+        return s
+    }
+    private func names(_ s: Store, shown: Bool) throws -> [String] {
+        let all = try JSONSerialization.jsonObject(with: s.lists(shown: shown)) as? [[String: Any]] ?? []
+        return all.flatMap { ($0["cards"] as? [[String: Any]]) ?? [] }.compactMap { $0["name"] as? String }.filter { $0.contains("Garden") || $0.contains("Yard") || $0.contains("Patio") }.sorted()
+    }
+
+    @Test("R89 renaming a business keeps its titles for the dispatcher and agents, and shows the new name to the app") func businessRename() throws {
+        let s = try gardenBoard()
+        #expect(try s.renameProject("Garden", to: "Yard", by: .user, businesses: ["garden"]) == ["CF-6", "CF-7"])
+        #expect(try names(s, shown: false) == ["[Garden] Dig", "[Garden] Water"])
+        #expect(try names(s, shown: true) == ["[Yard] Dig", "[Yard] Water"])
+        #expect((try JSONSerialization.jsonObject(with: s.card("CF-6", shown: true)) as? [String: Any])?["name"] as? String == "[Yard] Water")
+        #expect(try name(s, "CF-6") == "[Garden] Water")
+        // Again, then back to its own name.
+        _ = try s.renameProject("Yard", to: "Patio", by: .user, businesses: ["garden"])
+        #expect(try names(s, shown: true) == ["[Patio] Dig", "[Patio] Water"])
+        _ = try s.renameProject("Patio", to: "Garden", by: .user, businesses: ["garden"])
+        #expect(try names(s, shown: true) == ["[Garden] Dig", "[Garden] Water"])
+    }
+
+    @Test("R89 a card created under the new name, by anyone, is stored under the business's title") func businessCreate() throws {
+        let s = try gardenBoard()
+        _ = try s.renameProject("Garden", to: "Yard", by: .user, businesses: ["garden"])
+        _ = try s.createCard(list: "l-todo", name: "[Yard] Prune", desc: "", by: .user)
+        let made = try s.createFeature([NewFeatureCard(ref: "D1", title: "[Yard] Fence", desc: "Repo: acme/garden\nDepends on: none\n\n## Goal\nx\n## Acceptance criteria\n- a test passes", list: .toDo)], by: .user)
+        #expect(try name(s, "CF-8") == "[Garden] Prune")
+        #expect(try name(s, made["D1"] ?? "") == "[Garden] Fence")
+    }
+
+    @Test("R89 a business's new name can't be another project's, and no project can take it") func businessRefused() throws {
+        let s = try gardenBoard()
+        #expect(throws: StoreError.self) { try s.renameProject("Garden", to: "Shop", by: .user, businesses: ["garden"]) }
+        _ = try s.renameProject("Garden", to: "Yard", by: .user, businesses: ["garden"])
+        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "Yard", by: .user, businesses: ["garden"]) }
+        #expect(try names(s, shown: true) == ["[Yard] Dig", "[Yard] Water"])
+    }
+
+    @Test("R89 the app sees the new name; the dispatcher, which sends no client header, the old one") func businessRoutes() throws {
+        let s = try gardenBoard(), router = Router(store: s, dispatcher: { DispatcherData() }, businesses: { ["garden"] })
+        #expect(router.handle(post("agent/projects/rename", author: "user", #"{"from":"Garden","to":"Yard"}"#)).status == 200)
+        func board(_ headers: [String: String]) -> String { String(decoding: router.handle(HTTPRequest(method: "GET", path: "1/boards/b1/lists", headers: headers)).body, as: UTF8.self) }
+        #expect(board(["x-cherry-client": cherryFlowStoreMarker]).contains("[Yard] Water"))
+        #expect(board([:]).contains("[Garden] Water") && !board([:]).contains("[Yard]"))
+    }
 }
