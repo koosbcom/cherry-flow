@@ -72,11 +72,26 @@ public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
 /// What an answer does here when nobody passes its text to an agent.
 public func answerReach(_ window: AnswerWindow) -> String? {
     switch window.resumeTo {
-    case "ci": "Any answer sends this back to the checks. The builder will not get your text."
+    case "ci": "This sends the card back to the checks. Once the dispatcher has it, Cherry Flow gives your text to the builder as an override."
     case "waiting": "Any answer makes this keep waiting. The builder will not get your text."
     case "starting": "Here the dispatcher only understands the word retry."
     default: nil
     }
+}
+
+/// For a typed answer on a question that resumes to the checks: the override that carries its text to the builder, since the
+/// dispatcher passes such an answer's text to nobody. Nil for a button, a bare retry, or a question whose answer already reaches one.
+public func overrideAfter(_ text: String, typed: Bool, window: AnswerWindow) -> String? {
+    let said = trimmed(text)
+    guard typed, window.resumeTo == "ci", window.questions == 0, !said.isEmpty,
+          !["retry", "re-run", "rerun", "check again", "go"].contains(said.lowercased()) else { return nil }
+    return "override: " + said
+}
+
+/// Why an override would not be read now, or nil. The dispatcher reads one only while the card is building, in ci or verifying.
+public func overrideProblem(card id: String, dispatcher: DispatcherData) -> String? {
+    guard let s = dispatcher.cards[id] else { return "The dispatcher is not following this card any more." }
+    return [.building, .ci, .verifying].contains(s.phase) ? nil : "The card is not with the builder or the checks now, so the dispatcher would not read it."
 }
 
 extension Decision {
@@ -192,6 +207,8 @@ public struct FollowedAnswer: Codable, Equatable, Sendable {
     public var warned = false
     public var pickedAt: Date?
     public var finished = false
+    /// An override to post once the dispatcher has picked the answer up (see `overrideAfter`).
+    public var followUp: String?
     public init(card: String, window: AnswerWindow, title: String, at: Date) { self.card = card; self.window = window; self.title = title; self.at = at }
     /// What to tell the user, at most once per outcome. Waiting past 3 minutes warns once and keeps following.
     public mutating func update(_ outcome: Outcome, now: Date) -> String? {

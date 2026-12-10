@@ -863,7 +863,9 @@ final class AppModel {
         switch result {
         case .sent(let window):
             if folder == from {
-                sent[item.id] = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
+                var followed = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
+                followed.followUp = overrideAfter(item.text, typed: item.typed, window: window)
+                sent[item.id] = followed
                 comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
             }
             say("Answer sent. The dispatcher reads it within a minute.")
@@ -899,11 +901,33 @@ final class AppModel {
             var f = s
             let message = f.update(outcome(card: id, sent: s.window, dispatcher: data), now: now)
             if f == s { continue }
-            if f.pickedAt != nil { sent[id] = f; hurryTrello(); say("The dispatcher got your answer.") }
+            if f.pickedAt != nil {
+                sent[id] = f; hurryTrello(); say("The dispatcher got your answer.")
+                if let text = f.followUp { Task { await sendOverride(id, text, title: s.title) } }
+            }
             else if f.finished { sent[id] = nil } // lost or stopped: it can be answered again
             else { sent[id] = f } // warned, still followed
             if let message { troubles.append(AnswerTrouble(title: s.title, message: message, card: id)) }
         }
+    }
+
+    /// Carries a typed answer's text to the builder after the dispatcher resumed the card to the checks, which pass it to nobody.
+    private func sendOverride(_ card: String, _ text: String, title: String) async {
+        guard let data = files.value else { overrideFailed(card, text, title, "The dispatcher's files could not be read."); return }
+        if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
+        do {
+            let t = try await trelloAccess()
+            let r = await Web.load(t.writer.comment(card: card, text: text))
+            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { "The comment was refused (error \($0))." } ?? "The comment could not be sent."); return }
+            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+            say("Your text went to the builder as an override.")
+        } catch { overrideFailed(card, text, title, "\(error).") }
+    }
+
+    private func overrideFailed(_ card: String, _ text: String, _ title: String, _ why: String) {
+        if onCherry { commentDrafts[card] = text } else { copy(text) }
+        let where_ = onCherry ? "It is in the card's comment box, ready to send." : "It is on the clipboard."
+        troubles.append(AnswerTrouble(title: title, message: "Your text did not reach the builder. \(why) \(where_)", card: card))
     }
 
     private func hurryTrello() { if !schedule.backingOff { nextTrello = .distantPast } }
