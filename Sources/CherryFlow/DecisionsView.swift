@@ -100,6 +100,7 @@ private struct DecisionCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var picked: String?
+    @State private var sentText: String?
 
     private var id: String { decision.card?.id ?? "" }
     private var onItsWay: Bool { model.answered(id) }
@@ -120,7 +121,7 @@ private struct DecisionCard: View {
                 } else if window != nil, let problem = model.reviews[id]?.problem { notes([problem]) }
                 if let r = recommended {
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { pick(r) } label: { OptionLabel(option: r, heading: "Recommended", big: true) }
+                        Button { pick(r) } label: { OptionLabel(option: r, heading: "Recommended", big: true, leadsTo: leads(r)) }
                             .buttonStyle(CherryButton())
                             .modifier(Choice(decided: onItsWay, chosen: picked == r.label, still: still))
                         if let window, case .copyAndOpen(let text) = r.action { notes(answerNotes(text, window, kind: decision.kind)) }
@@ -129,7 +130,7 @@ private struct DecisionCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(recommended != nil || review != nil ? "Or choose another way" : window == nil ? "What you can do" : "No recommendation was given").font(.system(size: 14, weight: .semibold))
                     ForEach(Array(decision.alternatives.filter(decision.offers).enumerated()), id: \.offset) { _, o in
-                        Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false) }
+                        Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false, leadsTo: leads(o)) }
                             .buttonStyle(SoftButton(radius: 16, base: 0.1))
                             .modifier(Choice(decided: onItsWay, chosen: picked == o.label, still: still))
                     }
@@ -142,40 +143,54 @@ private struct DecisionCard: View {
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
         .pane(24)
+        .task(id: model.choiceKey(decision)) { model.briefAround(decision) }
     }
+
+    private var talk: HelperTalk? { model.talks[model.choiceKey(decision)] }
+    /// Who wrote the question, from how the ask starts.
+    private var asker: Speaker { speaker(whoAsked(decision.ask?.text ?? "")) }
+    /// The agent's own words: the question, then the reason, as it wrote them.
+    private var original: String { decision.reason.isEmpty ? decision.question : decision.question + "\n\n" + decision.reason }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let c = decision.card {
-                HStack(spacing: 10) {
-                    Text(c.project).font(.system(size: 13, weight: .semibold))
-                    if let topic = c.topic { TopicTag(project: c.project, topic: topic) }
-                    Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
-                }
+                Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
+                    .accessibilityHint("Opens the task")
             }
-            Text(decision.question).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if !decision.reason.isEmpty, review == nil {
-                Text(decision.reason).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: 680, alignment: .leading)
-            }
-            if decision.frees > 0 { Text(decision.frees == 1 ? "1 task waits for this" : "\(decision.frees) tasks wait for this").font(.system(size: 13, weight: .medium)) }
+            BriefCard(brief: talk?.brief, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText)
         }
     }
+
+    private func leads(_ option: DecisionOption) -> String? { leadsTo(option.label, in: talk?.brief) }
 
     private let own = "\u{0}own"
     private var recommended: DecisionOption? { decision.recommended.flatMap { decision.offers($0) ? $0 : nil } }
     private func pick(_ option: DecisionOption) { picked = option.label; model.choose(option, for: decision) }
 
-    private func ownAnswer(_ window: AnswerWindow) -> some View {
+    @ViewBuilder private func ownAnswer(_ window: AnswerWindow) -> some View {
+        if onItsWay, picked == own, let sentText {
+            MessageRow(speaker: .you, detail: "to the \(asker.name.lowercased())", spoken: sentText) {
+                Text(sentText).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            answerField(window)
+        }
+    }
+
+    private func answerField(_ window: AnswerWindow) -> some View {
         let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let problem = text.isEmpty ? nil : answerProblem(text, window)
         func send() {
             guard !text.isEmpty, problem == nil else { return }
             picked = own
+            sentText = text
             model.answer(text, typed: true, to: decision)
         }
         return VStack(alignment: .leading, spacing: 8) {
+            Text("Your answer").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Write your own answer to the agents", text: draft)
+                TextField("Your answer to the \(asker.name.lowercased())", text: draft)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 18).frame(height: 42)
                     .background(Color.black.opacity(0.42), in: .capsule)
@@ -191,6 +206,16 @@ private struct DecisionCard: View {
 
     private func notes(_ lines: [String]) -> some View {
         ForEach(lines, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+    }
+}
+
+/// The speaker for whoever wrote the question.
+private func speaker(_ asker: Asker) -> Speaker {
+    switch asker {
+    case .builder: return .builder
+    case .verifier: return .verifier
+    case .decider: return .decider
+    case .dispatcher: return .dispatcher
     }
 }
 
@@ -218,7 +243,7 @@ private struct HelperPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Ask about this").font(.system(size: 14, weight: .semibold))
-                Text("A separate helper reads the card and the code. Nothing you write here is posted or reaches the builder.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(talk.turns.enumerated()), id: \.offset) { _, t in turn(t) }
             if talk.working {
@@ -228,7 +253,7 @@ private struct HelperPanel: View {
                 }
             }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass) } } }
+            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
         }
         .padding(18)
@@ -237,29 +262,54 @@ private struct HelperPanel: View {
     }
 
     private func turn(_ t: HelperTalk.Turn) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t.question).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            if let answer = t.answer { Text(styled(answer)).font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+        VStack(alignment: .leading, spacing: 10) {
+            MessageRow(speaker: .you, detail: "to the helper", spoken: t.question) {
+                Text(t.question).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            }
+            if t.blocks != nil || t.answer != nil { HelperAnswer(turn: t) }
+        }
+    }
+
+    /// Writing the brief or an answer. Nothing else is asked meanwhile.
+    private var busy: Bool { talk.working || talk.briefing }
+
+    private var field: some View {
+        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        func ask() { if !text.isEmpty, !busy { model.askHelper(text, about: decision) } }
+        return HStack(spacing: 8) {
+            TextField(talk.turns.isEmpty ? "Or ask the helper your own question" : "Ask the helper something else", text: draft)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 18).frame(height: 38)
+                .background(Color.black.opacity(0.42), in: .capsule)
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
+                .onSubmit(ask)
+            Button("Ask", action: ask).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || busy)
+        }
+    }
+}
+
+/// One answer of the helper: its blocks when they came in the catalog's shape, else its text.
+private struct HelperAnswer: View {
+    let turn: HelperTalk.Turn
+
+    private var spoken: String {
+        if let blocks = turn.blocks { return blocks.flatMap(\.texts).joined(separator: ". ") }
+        return turn.answer ?? ""
+    }
+
+    var body: some View {
+        MessageRow(speaker: .helper, detail: "only you see this", spoken: spoken) {
+            if let blocks = turn.blocks {
+                ExplainBlocksView(blocks: blocks)
+            } else {
+                Text(styled(turn.answer ?? "")).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     /// Bold and code, with the line breaks kept.
     private func styled(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
-    }
-
-    private var field: some View {
-        let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        func ask() { if !text.isEmpty, !talk.working { model.askHelper(text, about: decision) } }
-        return HStack(spacing: 8) {
-            TextField(talk.turns.isEmpty ? "Or ask your own question" : "Ask something else", text: draft)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 18).frame(height: 38)
-                .background(Color.black.opacity(0.42), in: .capsule)
-                .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
-                .onSubmit(ask)
-            Button("Ask", action: ask).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || talk.working)
-        }
     }
 }
 
@@ -525,11 +575,14 @@ private struct Countdown: View {
 
 private struct OptionLabel: View {
     let option: DecisionOption, heading: String?, big: Bool
+    /// What the brief says this choice leads to, as a second line under the detail.
+    var leadsTo: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let heading { Text(heading).font(.system(size: 13, weight: .medium)) }
             Text(option.label).font(.system(size: big ? 20 : 15, weight: .semibold)).multilineTextAlignment(.leading)
             Text(option.detail).font(.system(size: big ? 14 : 13)).multilineTextAlignment(.leading)
+            if let leadsTo { Text("Then: \(leadsTo)").font(.system(size: big ? 14 : 13)).opacity(0.85).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, big ? 22 : 18).padding(.vertical, big ? 16 : 12)

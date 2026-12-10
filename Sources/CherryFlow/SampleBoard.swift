@@ -152,3 +152,49 @@ enum SampleFeature {
         return FeaturePlan(cards: cards, research: [], checkChanges: [])
     }
 }
+
+/// Canned briefs and helper answers, so `--sample` shows the Decisions screen without T3. Invented and plain.
+enum SampleTalk {
+    /// What each choice on the sample board leads to, by label.
+    private static let leads: [String: String] = [
+        "round per line.": "Each line is rounded, so totals match the invoices sent last year.",
+        "check again": "The dispatcher waits another hour. With no required check it asks you again.",
+        "try again": "The builder starts from where it stopped. Nothing it did is lost.",
+        "start it again": "A new builder thread starts. Look in T3 first for an old one.",
+        "review and merge on github": "You read the pull request and merge it. The card moves to Done.",
+        "look at the pull request": "Opens the pull request, so you can read the change first.",
+        "open the card": "Opens the card with every comment the agents wrote.",
+    ]
+
+    static func brief(_ decision: Decision, options: [String]) -> DecisionBrief {
+        let task = decision.card?.title ?? "this task"
+        let notes = options.map { OptionNote(label: $0, leadsTo: leads[$0.lowercased()] ?? "The dispatcher passes this on and the task goes on.") }
+        switch decision.kind {
+        case .question:
+            return DecisionBrief(context: "Invoices show the tax for each order.", problem: "The builder found two ways to round the tax and both are in use. It stopped so the totals do not change by mistake.",
+                                 ask: "Round the tax per line or once per invoice?", options: notes,
+                                 blocks: [.steps([Step("Tax is worked out for each line", .done), Step("Pick how to round it", .now), Step("The builder finishes the invoice view", .next)]),
+                                          .compare([OptionCompare(name: options.first ?? "Round per line", leadsTo: "Totals match last year's invoices.", good: ["No change for customers"], bad: ["Totals can be off by one cent"], recommended: true),
+                                                    OptionCompare(name: "Round per invoice", leadsTo: "Totals are exact, but differ from old invoices.", good: ["Exact totals"], bad: ["Old and new invoices disagree"])])])
+        case .checkAgain:
+            return DecisionBrief(context: "\(task) is built and waits for its checks.", problem: "The repo has no required check, so the checks never turn green. The dispatcher waited an hour for nothing.",
+                                 ask: "Wait again, or change the repo first?", options: notes,
+                                 blocks: [.fact(label: "Required checks", value: "none", source: "the branch rules on GitHub"),
+                                          .steps([Step("The pull request is open", .done), Step("Waiting for a required check", .blocked), Step("The review starts", .next)])])
+        case .merge:
+            return DecisionBrief(context: "\(task) passed its review.", problem: "Nothing is blocked. It waits for you to merge.", ask: "Merge it?", options: notes,
+                                 blocks: [.checklist([Check("The review passed", .pass), Check("All checks are green", .pass), Check("Tried by hand", .unknown)])])
+        default:
+            return DecisionBrief(context: "\(task) is part of the sample board.", problem: "The agent stopped and needs a word from you to go on.", ask: decision.question, options: notes,
+                                 blocks: [.steps([Step("The agent worked on it", .done), Step("It stopped", .blocked), Step("Your answer lets it go on", .next)])])
+        }
+    }
+
+    static func answer(_ question: String) -> HelperTalk.Turn {
+        let text = "This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here."
+        let blocks: [ExplainBlock] = [.verdict(.neutral, "This is the sample board, so no helper was started."),
+                                      .note("On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these."),
+                                      .sources(checked: ["The card"], assumed: ["The code, which a sample board does not have"])]
+        return HelperTalk.Turn(question: question, answer: text, blocks: blocks)
+    }
+}
