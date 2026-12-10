@@ -30,10 +30,17 @@ public func optionLabels(_ d: Decision) -> [String] {
     return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.label)
 }
 
-/// What the brief says this choice leads to, matched by its label whatever the case. Nil when it says nothing.
+/// A label for matching: lower case, single spaces, no trailing period.
+private func looseLabel(_ s: String) -> String {
+    var words = s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    while words.hasSuffix(".") { words.removeLast() }
+    return words.trimmingCharacters(in: .whitespaces)
+}
+
+/// What the brief says this choice leads to, matched by its label whatever the case, spacing or trailing period. Nil when it says nothing.
 public func leadsTo(_ label: String, in brief: DecisionBrief?) -> String? {
-    let want = label.trimmingCharacters(in: .whitespaces).lowercased()
-    guard let note = brief?.options.first(where: { $0.label.trimmingCharacters(in: .whitespaces).lowercased() == want }) else { return nil }
+    let want = looseLabel(label)
+    guard let note = brief?.options.first(where: { looseLabel($0.label) == want }) else { return nil }
     let text = note.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines)
     return text.isEmpty ? nil : text
 }
@@ -52,9 +59,29 @@ public func hasSaid(_ talk: HelperTalk) -> Bool {
     return talk.brief != nil || talk.briefText != nil
 }
 
-// Stubs until built.
-public func shouldBrief(canAsk: Bool, talk: HelperTalk?, hasThread: Bool, starting: Bool) -> Bool { false }
-public func mayAsk(_ talk: HelperTalk?, briefStarting: Bool) -> Bool { false }
-public func fixToSend(_ talk: HelperTalk, sentHere: Bool) -> (problems: [String], brief: Bool)? { nil }
-public func shouldFollow(_ talk: HelperTalk?, hasThread: Bool, followed: Bool) -> Bool { false }
-public func answerTarget(_ asker: Asker) -> String { "" }
+
+/// Whether to start a decision's brief: once per decision, only when nothing has started its thread. His question started first wins,
+/// and a brief that failed is not tried again (he can still ask).
+public func shouldBrief(canAsk: Bool, talk: HelperTalk?, hasThread: Bool, starting: Bool) -> Bool {
+    canAsk && talk == nil && !hasThread && !starting
+}
+
+/// Whether he can ask now. A question waits while a brief is starting or being written, or an answer is on its way.
+public func mayAsk(_ talk: HelperTalk?, briefStarting: Bool) -> Bool {
+    !briefStarting && !(talk?.working ?? false) && !(talk?.briefing ?? false)
+}
+
+/// The fix to send now, or nil. `sentHere` is true once this run of the app sent one; the thread's own count covers a restart.
+public func fixToSend(_ talk: HelperTalk, sentHere: Bool) -> (problems: [String], brief: Bool)? {
+    sentHere ? nil : fixDue(talk)
+}
+
+/// Whether to read a thread again: after a restart (nothing read yet), or after reading it gave up. Never two readers at once.
+public func shouldFollow(_ talk: HelperTalk?, hasThread: Bool, followed: Bool) -> Bool {
+    hasThread && !followed && (talk == nil || talk?.problem != nil)
+}
+
+/// Who gets his own answer, for the answer box. A decider passes it on to the agents that wait.
+public func answerTarget(_ asker: Asker) -> String {
+    asker == .decider ? "the agents" : "the \(asker.rawValue)"
+}
