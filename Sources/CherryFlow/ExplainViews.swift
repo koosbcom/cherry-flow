@@ -310,7 +310,7 @@ private struct OptionCard: View {
         .padding(14)
         .background(Ink.other, in: shape)
         .overlay {
-            shape.strokeBorder(option.recommended ? Color.cherry : Ink.border(contrast), lineWidth: option.recommended ? 2 : 1).allowsHitTesting(false)
+            shape.strokeBorder(option.recommended ? Color.cherry : Ink.border(contrast), lineWidth: 2).allowsHitTesting(false)
         }
         .accessibilityElement(children: .combine)
     }
@@ -357,6 +357,7 @@ private struct StepsBlock: View {
 private struct StepRow: View {
     let step: Step
     let last: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         Text(step.text)
             .font(.system(size: 14, weight: step.state == .now ? .semibold : .regular))
@@ -379,7 +380,7 @@ private struct StepRow: View {
                 .foregroundStyle(step.state.color)
                 .frame(width: 20, height: 18)
             if !last {
-                Rectangle().fill(Color.white.opacity(0.22)).frame(width: 2)
+                Rectangle().fill(Color.white.opacity(contrast == .increased ? 0.5 : 0.22)).frame(width: 2)
             }
         }
         .frame(width: 20)
@@ -412,6 +413,8 @@ private struct DiffBlock: View {
     let file: String
     let lines: [DiffLine]
     @Environment(\.colorSchemeContrast) private var contrast
+    /// The block's visible width, so short lines' tints still reach its right edge.
+    @State private var width: CGFloat = 0
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12)
@@ -430,8 +433,10 @@ private struct DiffBlock: View {
                     }
                 }
                 .padding(.vertical, 6)
+                .frame(minWidth: width, alignment: .leading)
                 .textSelection(.enabled)
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in proxy.size.width } action: { w in width = w }
             .scrollIndicators(.automatic)
             .background(Ink.code, in: shape)
             .clipShape(shape)
@@ -531,12 +536,12 @@ private struct SourceList: View {
                 Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(color).accessibilityHidden(true)
                 Text(title).font(.system(size: 12, weight: .semibold))
             }
-            .accessibilityAddTraits(.isHeader)
             ForEach(Array(items.enumerated()), id: \.offset) { _, s in
                 Text(s).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(items.joined(separator: ", "))")
     }
 }
 
@@ -550,6 +555,7 @@ struct FactsStrip: View {
     var body: some View {
         FlowLayout(spacing: 6) {
             Chip(symbol: nil, text: facts.project, strong: true)
+                .accessibilityLabel("Project \(facts.project)")
             if let feature = facts.feature, !feature.isEmpty {
                 TopicTag(project: facts.project, topic: feature)
                     .accessibilityLabel("Feature \(feature)")
@@ -596,12 +602,14 @@ private struct PRChip: View {
         let last = url.lastPathComponent
         return Int(last) == nil ? nil : last
     }
+    private var title: String { number.map { "PR #\($0)" } ?? "Pull request" }
+    private var spoken: String { number.map { "Pull request \($0)" } ?? "Pull request" }
 
     var body: some View {
         Button { model.open(url) } label: {
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.pull").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
-                Text(number.map { "PR #\($0)" } ?? "Pull request").font(.system(size: 12, weight: .medium)).underline()
+                Text(title).font(.system(size: 12, weight: .medium)).underline()
                 Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
             }
             .foregroundStyle(Color.cherryLight)
@@ -609,7 +617,7 @@ private struct PRChip: View {
             .background(Ink.other, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(PlainButton())
-        .accessibilityLabel(number.map { "Pull request \($0)" } ?? "Pull request")
+        .accessibilityLabel(spoken)
         .accessibilityHint("Opens it in the browser")
         .accessibilityAddTraits(.isLink)
         .help(url.absoluteString)
@@ -657,7 +665,11 @@ struct BriefCard: View {
             if !brief.context.isEmpty {
                 Text(brief.context).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            BigTitle(text: brief.problem)
+            if !brief.problem.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                BigTitle(text: brief.problem)
+            } else if !firstLine.isEmpty {
+                BigTitle(text: firstLine)
+            }
             if !brief.ask.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "questionmark.circle.fill").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.cherryLight).accessibilityHidden(true)
@@ -675,7 +687,7 @@ struct BriefCard: View {
 
     private var unexplained: some View {
         VStack(alignment: .leading, spacing: 12) {
-            BigTitle(text: firstLine)
+            if !firstLine.isEmpty { BigTitle(text: firstLine) }
             if !rest.isEmpty {
                 Text(rest).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled).frame(maxWidth: 680, alignment: .leading)
             }
@@ -695,7 +707,7 @@ struct BriefCard: View {
     }
 
     private var originalWords: some View {
-        DisclosureGroup("In the \(speaker.name.lowercased())\u{2019}s words", isExpanded: $showOriginal) {
+        DisclosureGroup(wordsTitle, isExpanded: $showOriginal) {
             Text(original)
                 .font(.system(size: 14)).lineSpacing(3)
                 .foregroundStyle(Color.soft)
@@ -708,8 +720,10 @@ struct BriefCard: View {
         .animation(Motion.a(Motion.snap, still), value: showOriginal)
     }
 
+    private var wordsTitle: String { speaker == .you ? "In your words" : "In the \(speaker.name.lowercased())\u{2019}s words" }
+
     private var lines: [Substring] { original.split(separator: "\n", omittingEmptySubsequences: true) }
-    private var firstLine: String { lines.first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? original }
+    private var firstLine: String { lines.first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "" }
     private var rest: String { lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
