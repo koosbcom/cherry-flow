@@ -503,7 +503,7 @@ final class AppModel {
     /// Reads the thread every few seconds until the helper is done, the brief included. When the reply could not be read as blocks,
     /// asks for one fix in the same thread and keeps reading; never a second one.
     private func followTalk(_ decision: Decision, atLeast turns: Int) async {
-        let key = choiceKey(decision)
+        let key = choiceKey(decision), labels = optionLabels(of: decision)
         guard let thread = helperThreads.thread(decision) else { return }
         // A question sent while the thread is being read raises what the running reader waits for.
         let had = wantTurns[thread]
@@ -518,7 +518,7 @@ final class AppModel {
             if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
                 if let p = t3Problem(status: r.status) { problem = p }
-                else if let talk = await Task.detached(operation: { decodeTalk(data) }).value { // part B: pass options
+                else if let talk = await Task.detached(operation: { decodeTalk(data, options: labels) }).value {
                     let want = wantTurns[thread] ?? (turns, begun)
                     let busy = talk.working || talk.briefing
                     // A question or fix that was just sent may not be in the thread yet, and its run may not be listed yet.
