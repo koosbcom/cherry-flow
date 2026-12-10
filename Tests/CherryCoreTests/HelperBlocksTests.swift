@@ -96,9 +96,28 @@ private let question = helperFollowUp("Why per line?")
         // A fix right after the brief replaces the brief.
         let b = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", "Brief again.")], runs: ["completed", "completed"])))
         #expect(b.turns.isEmpty && b.briefText == "Brief again." && b.fixesAsked == 1 && b.problem == nil)
-        // While the fix of a question runs, that question waits.
+    }
+
+    @Test("R99.b the old reply stays while a fix runs, and when the fix fails") func fixKeeps() throws {
+        let bad = reply(mixedBlocks)
+        let fixAsk = fixRequest(["block 2 has the unknown type \"chart\""], brief: false)
+        let before = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", bad)], runs: ["completed"]))).turns
+        #expect(before.first?.blocks == [.verdict(.good, "Per line is safer.")] && before.first?.problems.isEmpty == false)
         let w = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", bad), ("user_message", fixAsk), ("assistant_message", "Let me look.")], runs: ["completed", "running"])))
-        #expect(w.working && !w.briefing && w.fixesAsked == 1 && w.turns == [.init(question: "Why per line?")])
+        #expect(w.working && !w.briefing && w.fixesAsked == 1 && w.turns == before && w.problem == nil)
+        for run in ["failed", "interrupted", "cancelled", "error", "completed"] {
+            let f = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", bad), ("user_message", fixAsk)], runs: ["completed", run])))
+            #expect(f.turns == before && f.problem == nil && !f.working && f.fixesAsked == 1, "\(run)")
+        }
+        // The same for the brief.
+        let briefFix = fixRequest(["no ask"], brief: true)
+        let brief = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief.")], runs: ["completed"]), options: ["Per line"]))
+        let bw = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", briefFix), ("assistant_message", "Let me look.")], runs: ["completed", "running"]), options: ["Per line"]))
+        #expect(bw.briefing && !bw.working && bw.briefText == "Brief." && bw.brief == brief.brief && bw.briefProblems == brief.briefProblems && bw.problem == nil)
+        for run in ["failed", "interrupted", "cancelled", "error", "completed"] {
+            let bf = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", briefFix)], runs: ["completed", run]), options: ["Per line"]))
+            #expect(bf.briefText == "Brief." && bf.briefProblems == brief.briefProblems && bf.problem == nil && !bf.briefing, "\(run)")
+        }
     }
 
     @Test("R100 the fix request names the problems and the shape") func fixRequestShape() throws {
