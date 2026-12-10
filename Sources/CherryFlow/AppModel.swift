@@ -432,7 +432,10 @@ final class AppModel {
                 guard let helper, let context = helperContext(decision, helper), let repo = repo(of: decision), let card = decision.card else { throw Problem(description: "The dispatcher folder could not be read") }
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision))
-                let said = try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0) ?? [] }
+                // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
+                let said: String
+                do { said = try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0) ?? [] } }
+                catch { said = try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil) ?? [] } }
                 guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                 helperThreads.set(decision, thread: thread)
                 saveTalks()

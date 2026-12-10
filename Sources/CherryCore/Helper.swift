@@ -72,6 +72,14 @@ let replyShape = "Reply with one JSON object {\"blocks\": [...]} between a line 
 public func helperStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String) -> [String]? {
     setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) question", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", promptFile] }
 }
+/// Arguments for the thread that starts with a brief: a small model at low effort, since a brief retells the card and should take
+/// seconds, not minutes (Sergio, 2026-12-10). `effort: nil` leaves the setting out, for a T3 that refuses it. Follow-up questions go
+/// to the same thread. Nil if the dispatcher has no T3 project for this repo.
+public func briefStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String, effort: String? = "low") -> [String]? {
+    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) brief", "--provider", "claudeAgent", "--model", "claude-haiku-5-5"]
+        + (effort.map { ["--effort", $0] } ?? []) + ["--prompt-file", promptFile] }
+}
+
 public func helperSend(_ setup: HelperSetup, thread: String, promptFile: String) -> [String] { [setup.t3ctl, "send", "--thread", thread, "--prompt-file", promptFile] }
 public func startedThread(_ output: String) -> String? { output.firstMatch(of: /(?m)^thread\s+(\S+)/).map { String($0.1) } }
 
