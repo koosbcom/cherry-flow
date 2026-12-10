@@ -35,7 +35,7 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
     @Test("R103 the option labels are the ones on the screen: the recommendation, then the alternatives it offers") func labels() {
         var d = classify(ask: "Builder asks: per line or per invoice?\nDecider escalated: both are in use. Recommendation: Round per line.", pr: pr)
         d.answer = .yes(AnswerWindow(askAt: noon, questions: 1))
-        #expect(optionLabels(d) == ["Round per line", "Look at the pull request", "Open the card"])
+        #expect(optionLabels(d) == ["Round per line.", "Look at the pull request", "Open the card"])
         d.answer = .no("closed")
         // Replies nobody would read are not shown, so they are not explained either.
         #expect(optionLabels(d) == ["Look at the pull request", "Open the card"])

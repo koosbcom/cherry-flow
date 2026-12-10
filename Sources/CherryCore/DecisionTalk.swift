@@ -1,11 +1,53 @@
 import Foundation
 
-// The Decisions screen's own rules (part D of step 6). Stubs until built.
+// The Decisions screen's own rules (step 6, part D): who wrote a question, which decisions get a brief written ahead, the labels a
+// brief explains, and when the app asks a helper for its one fix.
 
+/// Who wrote the question on a card. Shown as the speaker of the agent's own words.
 public enum Asker: String, CaseIterable, Sendable { case builder, verifier, decider, dispatcher }
-public func whoAsked(_ ask: String) -> Asker { .dispatcher }
-public func toBrief(_ queue: [String], current: String?) -> [String] { [] }
-public func optionLabels(_ d: Decision) -> [String] { [] }
-public func leadsTo(_ label: String, in brief: DecisionBrief?) -> String? { nil }
-public func fixDue(_ talk: HelperTalk) -> (problems: [String], brief: Bool)? { nil }
-public func hasSaid(_ talk: HelperTalk) -> Bool { false }
+
+/// The agent named at the start of the ask. Anything else, including what the dispatcher reports about an agent, is the dispatcher's.
+/// A builder's question stays the builder's when a decider passed it on.
+public func whoAsked(_ ask: String) -> Asker {
+    var start = ask.trimmingCharacters(in: .whitespacesAndNewlines)[...]
+    if let m = start.prefixMatch(of: /Stopped after \d+ blocks\.\s+/) { start = start[m.range.upperBound...] }
+    if start.hasPrefix("Builder asks:") || start.hasPrefix("Builder is blocked") { return .builder }
+    if start.hasPrefix("Verifier asks:") { return .verifier }
+    if start.hasPrefix("Decider escalated:") || start.hasPrefix("the decider escalated") { return .decider }
+    return .dispatcher
+}
+
+/// The decisions whose brief is written now: the one on screen and the next in the queue, never more.
+/// When the current one is not in the queue, the screen shows the first.
+public func toBrief(_ queue: [String], current: String?) -> [String] {
+    let at = current.flatMap { queue.firstIndex(of: $0) } ?? 0
+    return Array(queue.dropFirst(at).prefix(2))
+}
+
+/// The choices as the screen shows them: the recommendation, then the alternatives it offers.
+public func optionLabels(_ d: Decision) -> [String] {
+    let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
+    return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.label)
+}
+
+/// What the brief says this choice leads to, matched by its label whatever the case. Nil when it says nothing.
+public func leadsTo(_ label: String, in brief: DecisionBrief?) -> String? {
+    let want = label.trimmingCharacters(in: .whitespaces).lowercased()
+    guard let note = brief?.options.first(where: { $0.label.trimmingCharacters(in: .whitespaces).lowercased() == want }) else { return nil }
+    let text = note.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : text
+}
+
+/// The problems to send in the thread's one fix request, once the run is over: the brief's while he has asked nothing, else the
+/// last answer's. Nil when there is nothing to fix or a fix was asked already.
+public func fixDue(_ talk: HelperTalk) -> (problems: [String], brief: Bool)? {
+    guard !talk.working, !talk.briefing, talk.fixesAsked == 0 else { return nil }
+    if let last = talk.turns.last { return last.problems.isEmpty || (last.answer == nil && last.blocks == nil) ? nil : (last.problems, false) }
+    return talk.briefProblems.isEmpty ? nil : (talk.briefProblems, true)
+}
+
+/// Whether the thread has said what it was asked for: the brief while he has asked nothing, else the answer to his last question.
+public func hasSaid(_ talk: HelperTalk) -> Bool {
+    if let last = talk.turns.last { return last.answer != nil || last.blocks != nil }
+    return talk.brief != nil || talk.briefText != nil
+}
