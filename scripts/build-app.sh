@@ -13,8 +13,10 @@ fi
 # Assembled in a temporary folder, because signing fails in folders that iCloud syncs.
 WORK="$(mktemp -d)"
 APP="$WORK/Cherry Flow.app"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
+# The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
+cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,6 +26,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>app.cherryflow.mac</string>
 <key>CFBundleExecutable</key><string>CherryFlow</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -37,6 +40,7 @@ rm -rf "$HOME/Applications/Cherry Flow.app"
 mv "$APP" "$HOME/Applications/"
 rmdir "$WORK"
 APP="$HOME/Applications/Cherry Flow.app"
+touch "$APP" # so Finder and the Dock pick up a new icon
 echo "Built Cherry Flow.app in ~/Applications"
 case "${1:-}" in
   --open) open "$APP" ;;
