@@ -49,7 +49,7 @@ public func parseCouldNotRead(_ text: String) -> [String] {
 }
 
 /// The text between the reply markers, without a ```json fence around it.
-private func replyJSON(_ text: String) throws -> String {
+func replyJSON(_ text: String) throws -> String {
     var body = try replyBody(text)
     if body.hasPrefix("```") { body = body.drop { $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines) }
     if body.hasSuffix("```") { body = String(body.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines) }
