@@ -134,3 +134,62 @@ private let question = helperFollowUp("Why per line?")
         #expect(slopProblems(f).isEmpty && slopProblems(b).isEmpty && !f.contains("\u{2014}") && !f.contains("\u{2013}"))
     }
 }
+
+private let goodTurn: [ExplainBlock] = [.verdict(.good, "Per line is safer."), .sources(checked: ["cart.swift"], assumed: ["tax rules"])]
+
+@Suite struct HelperBlocksReviewTests {
+    @Test("R97.e a message that only mentions the brief marker is a question") func mentionsMarker() throws {
+        let q = helperFollowUp("What does \(briefMarker) mean?")
+        let t = try #require(decodeTalk(try snapshot([("user_message", q), ("assistant_message", "A heading.")], runs: ["completed"])))
+        #expect(t.turns == [.init(question: "What does \(briefMarker) mean?", answer: "A heading.")] && t.briefText == nil)
+        let first = helperPrompt(HelperContext(title: "T", link: "L", desc: "It says \(briefMarker) here", ask: "A", repo: "r", folder: nil, pr: nil, comments: [], review: nil), question: "Why?")
+        let f = try #require(decodeTalk(try snapshot([("user_message", first), ("assistant_message", reply(goodBlocks))], runs: ["completed"])))
+        #expect(f.turns.count == 1 && f.turns.first?.question == "Why?" && f.turns.first?.blocks == goodTurn && f.briefText == nil)
+    }
+
+    @Test("R97.f the reply with markers wins over a later note, and a json fence is fine") func lastReply() throws {
+        let text = reply(goodBlocks)
+        let t = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", text), ("assistant_message", "Done.")], runs: ["completed"])))
+        #expect(t.turns.first?.blocks == goodTurn && t.turns.first?.answer == text && t.turns.first?.problems.isEmpty == true)
+        let fenced = reply("```json\n\(goodBlocks)\n```")
+        let g = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", fenced)], runs: ["completed"])))
+        #expect(g.turns.first?.blocks == goodTurn && g.turns.first?.problems.isEmpty == true)
+    }
+
+    @Test("R99.c a failed fix never replaces its turn, even after a new question") func failedFixLater() throws {
+        let bad = reply(mixedBlocks), fixAsk = fixRequest(["block 2 is unknown"], brief: false)
+        let t = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", bad), ("user_message", fixAsk), ("assistant_message", "Let me look."),
+                                                      ("user_message", helperFollowUp("And?")), ("assistant_message", "A2")], runs: ["completed", "failed", "completed"])))
+        #expect(t.turns.count == 2 && t.turns[0].answer == bad && t.turns[0].blocks == [.verdict(.good, "Per line is safer.")] && t.turns[1].answer == "A2" && t.problem == nil)
+        // A completed fix without the reply markers does not replace it either.
+        let plain = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", bad), ("user_message", fixAsk), ("assistant_message", "Sorry, here it is in words.")], runs: ["completed", "completed"])))
+        #expect(plain.turns[0].answer == bad && plain.problem == nil)
+    }
+
+    @Test("R99.d a fix after a second question fixes that one, and two fixes both count") func fixTargets() throws {
+        let bad = reply(mixedBlocks), good = reply(goodBlocks), fixAsk = fixRequest(["block 2 is unknown"], brief: false)
+        let t = try #require(decodeTalk(try snapshot([("user_message", helperFollowUp("First?")), ("assistant_message", "One."), ("user_message", question), ("assistant_message", bad),
+                                                      ("user_message", fixAsk), ("assistant_message", bad), ("user_message", fixAsk), ("assistant_message", good)], runs: ["completed", "completed", "completed", "completed"])))
+        #expect(t.fixesAsked == 2 && t.turns.count == 2 && t.turns[0] == .init(question: "First?", answer: "One."))
+        #expect(t.turns[1] == .init(question: "Why per line?", answer: good, blocks: goodTurn))
+    }
+
+    @Test("R99.e a fix of the brief fixes the brief, even after a question") func briefFixLate() throws {
+        let t = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", question), ("assistant_message", "Because."),
+                                                      ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", reply(#"{"context":"c"}"#))], runs: ["completed", "completed", "completed"])))
+        #expect(t.turns == [.init(question: "Why per line?", answer: "Because.")] && t.briefText == reply(#"{"context":"c"}"#) && t.fixesAsked == 1)
+        let w = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", question), ("assistant_message", "Because."),
+                                                      ("user_message", fixRequest(["no ask"], brief: true))], runs: ["completed", "completed", "running"])))
+        #expect(w.briefing && !w.working && w.briefText == "Brief." && w.turns.first?.answer == "Because.")
+    }
+
+    @Test("R98.c a queued run whose message has not shown up keeps the brief") func queuedEarly() throws {
+        let t = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief.")], runs: ["completed", "queued"])))
+        #expect(t.briefText == "Brief." && t.problem == nil)
+    }
+
+    @Test("R98.d a brief that ends with no reply says so") func briefNoReply() throws {
+        let t = try #require(decodeTalk(try snapshot([("user_message", briefAsk)], runs: ["completed"])))
+        #expect(t.problem == "The helper gave no explanation. Ask again, or look at it in T3." && t.briefText == nil)
+    }
+}
