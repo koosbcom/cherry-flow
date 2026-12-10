@@ -94,8 +94,8 @@ private let question = helperFollowUp("Why per line?")
         #expect(t.turns[0] == .init(question: "First?", answer: "One."))
         #expect(t.turns[1] == .init(question: "Why per line?", answer: good, blocks: [.verdict(.good, "Per line is safer."), .sources(checked: ["cart.swift"], assumed: ["tax rules"])]))
         // A fix right after the brief replaces the brief.
-        let b = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", "Brief again.")], runs: ["completed", "completed"])))
-        #expect(b.turns.isEmpty && b.briefText == "Brief again." && b.fixesAsked == 1 && b.problem == nil)
+        let b = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", reply("{}"))], runs: ["completed", "completed"])))
+        #expect(b.turns.isEmpty && b.briefText == reply("{}") && b.fixesAsked == 1 && b.problem == nil)
     }
 
     @Test("R99.b the old reply stays while a fix runs, and when the fix fails") func fixKeeps() throws {

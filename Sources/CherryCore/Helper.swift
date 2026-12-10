@@ -103,35 +103,33 @@ public struct HelperTalk: Equatable, Sendable {
 }
 
 /// The conversation in a T3 thread: each question, and the last thing said to it once the run is over. The brief turn and fix
-/// requests are not shown as turns: the brief goes to `brief`, and a fix's reply replaces the reply it fixes.
+/// requests are not shown as turns: the brief goes to `brief`, and a fix's reply replaces the reply it fixes. The n-th message he
+/// sent is matched to the n-th run.
 public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     guard let t = T3Snapshot(data) else { return nil }
     enum Target { case brief, turn(Int) }
     enum Kind { case brief, turn(Int), fix(Target?) }
     var talk = HelperTalk()
-    var said: [(kind: Kind, reply: String?)] = []
+    var said: [(kind: Kind, replies: [String])] = []
     var shown: Target?
     for m in t.messages {
-        if m.user {
-            if m.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(fixMarker) {
-                talk.fixesAsked += 1
-                said.append((.fix(shown), nil))
-            } else if m.text.contains(briefMarker) {
-                shown = .brief
-                said.append((.brief, nil))
-            } else {
-                let question = m.text.range(of: marker, options: .backwards).map { m.text[$0.upperBound...] } ?? m.text[...]
-                talk.turns.append(.init(question: question.trimmingCharacters(in: .whitespacesAndNewlines)))
-                shown = .turn(talk.turns.count - 1)
-                said.append((.turn(talk.turns.count - 1), nil))
-            }
-        } else if !said.isEmpty { said[said.count - 1].reply = m.text }
+        let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !m.user {
+            if !said.isEmpty { said[said.count - 1].replies.append(m.text) }
+        } else if text.hasPrefix(fixMarker) {
+            talk.fixesAsked += 1
+            said.append((.fix(text.contains(briefShape) ? .brief : shown), []))
+        } else if text.hasPrefix(briefMarker) {
+            shown = .brief
+            said.append((.brief, []))
+        } else {
+            let question = m.text.range(of: marker, options: .backwards).map { m.text[$0.upperBound...] } ?? m.text[...]
+            talk.turns.append(.init(question: question.trimmingCharacters(in: .whitespacesAndNewlines)))
+            shown = .turn(talk.turns.count - 1)
+            said.append((.turn(talk.turns.count - 1), []))
+        }
     }
-    guard let last = said.last else { return talk }
-    func isFix(_ k: Kind) -> Bool { if case .fix = k { return true }; return false }
-    func target(_ k: Kind) -> Target? {
-        switch k { case .brief: .brief; case .turn(let i): .turn(i); case .fix(let t): t }
-    }
+    guard !said.isEmpty else { return talk }
     func put(_ reply: String?, on target: Target?) {
         switch target {
         case .brief:
@@ -143,34 +141,53 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
         case nil: break
         }
     }
-    for (n, s) in said.enumerated() where n < said.count - 1 { if s.reply != nil || !isFix(s.kind) { put(s.reply, on: target(s.kind)) } }
-    let aim = target(last.kind)
-    let aboutBrief: Bool = { if case .brief = aim { return true }; return false }()
-    let stopped = aboutBrief ? "The helper stopped before it explained this." : nil
-    // A fix is only a polish: while it runs, or when it fails or says nothing, the reply it fixes stays and no problem is shown.
-    let fixing = isFix(last.kind)
-    switch t.runs.last {
-    case "queued", "preparing", "starting", "running", "waiting":
-        if !fixing { put(nil, on: aim) }
-        if aboutBrief { talk.briefing = true } else { talk.working = true }
-    case "failed", "interrupted", "cancelled", "error":
-        if !fixing {
-            put(nil, on: aim)
-            talk.problem = stopped ?? "The helper stopped before it answered. Ask again, or look at it in T3."
+    let busy: Set<String> = ["queued", "preparing", "starting", "running", "waiting"], broke: Set<String> = ["failed", "interrupted", "cancelled", "error"]
+    for (n, s) in said.enumerated() {
+        let status = n < t.runs.count ? t.runs[n] : ""
+        let reply = s.replies.last { hasReplyMarkers($0) } ?? s.replies.last
+        let newest = n == said.count - 1
+        switch s.kind {
+        case .fix(let target):
+            // A fix is only a polish: until a finished reply in the catalog's shape arrives, the reply it fixes stays and no problem is shown.
+            if newest && busy.contains(status) { if case .brief = target { talk.briefing = true } else { talk.working = true } }
+            if !busy.contains(status) && !broke.contains(status), let reply, hasReplyMarkers(reply) { put(reply, on: target) }
+        case .brief, .turn:
+            let target: Target = { if case .turn(let i) = s.kind { return .turn(i) }; return .brief }()
+            let aboutBrief: Bool = { if case .brief = target { return true }; return false }()
+            if !newest { put(reply, on: target); continue }
+            if busy.contains(status) {
+                put(nil, on: target)
+                if aboutBrief { talk.briefing = true } else { talk.working = true }
+            } else if broke.contains(status) {
+                put(nil, on: target)
+                talk.problem = aboutBrief ? "The helper stopped before it explained this." : "The helper stopped before it answered. Ask again, or look at it in T3."
+            } else {
+                put(reply, on: target)
+                if reply == nil { talk.problem = aboutBrief ? "The helper gave no explanation. Ask again, or look at it in T3." : "The helper gave no answer. Ask again, or look at it in T3." }
+            }
         }
-    default:
-        if last.reply != nil || !fixing { put(last.reply, on: aim) }
-        if last.reply == nil && !fixing { talk.problem = stopped ?? "The helper gave no answer. Ask again, or look at it in T3." }
+    }
+    // A newer run whose message has not shown up yet. A question waits for it as before; the brief and fixed replies stay.
+    if t.runs.count > said.count, let status = t.runs.last, busy.contains(status) || broke.contains(status) {
+        let lastIsTurn: Int? = { if case .turn(let i) = said[said.count - 1].kind { return i }; return nil }()
+        if let i = lastIsTurn { put(nil, on: .turn(i)); talk.problem = nil }
+        if busy.contains(status) { talk.working = true } else { talk.problem = "The helper stopped before it answered. Ask again, or look at it in T3." }
     }
     return talk
 }
 
+private func hasReplyMarkers(_ text: String) -> Bool {
+    text.split(separator: "\n", omittingEmptySubsequences: false).contains { $0.trimmingCharacters(in: .whitespaces) == replyStart }
+}
+
+/// Names the brief's shape in a fix request, and tells a fix of the brief from a fix of an answer.
+let briefShape = "the brief shape you were given at the start"
+
 /// The blocks in one answer. Nil blocks with no problems for a reply from before blocks, which has no reply markers.
 func answerBlocks(_ reply: String) -> (blocks: [ExplainBlock]?, problems: [String]) {
-    let lines = reply.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-    guard lines.contains(replyStart) else { return (nil, []) }
+    guard hasReplyMarkers(reply) else { return (nil, []) }
     let body: String
-    do { body = try replyBody(reply) } catch { return (nil, [(error as? ReplyProblem)?.message ?? "the reply markers could not be read"]) }
+    do { body = try replyJSON(reply) } catch { return (nil, [(error as? ReplyProblem)?.message ?? "the reply markers could not be read"]) }
     guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return (nil, ["the text between the markers is not valid JSON\(jsonPlace(body))"]) }
     guard let object = value as? [String: Any], object["blocks"] != nil else { return (nil, ["send one JSON object {\"blocks\": [...]}"]) }
     let (blocks, problems) = explainBlocks(from: object["blocks"])
@@ -201,7 +218,7 @@ public struct HelperThreads: Codable, Equatable, Sendable {
 /// The message that asks a helper to send its last reply again, fixed. Its turn is not shown.
 func fixRequestBody(_ problems: [String], brief: Bool) -> String {
     let list = problems.prefix(8).map { "- " + $0.split(whereSeparator: \.isNewline).joined(separator: " ") }.joined(separator: "\n")
-    let shape = brief ? "the brief shape you were given at the start" : "{\"blocks\": [...]}"
+    let shape = brief ? briefShape : "{\"blocks\": [...]}"
     return """
     \(fixMarker)
     \(readOnly)
