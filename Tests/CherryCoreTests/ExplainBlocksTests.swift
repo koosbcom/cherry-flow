@@ -51,4 +51,26 @@ import Testing
         #expect(rules.contains("Sergio") && !rules.contains("\u{2014}")) // the dash appears only in the bad example
         #expect(explainCatalog.contains("\"type\":\"verdict\""))
     }
+
+    @Test("R106 one label matcher for brief, screen and answers; a trailing period doesn't count") func choices() {
+        #expect(sameChoice("Round per line.", "round  per line"))
+        #expect(!sameChoice("Round per line", "Round per invoice"))
+        let r = parseBrief("=== REPLY ===\n{\"context\":\"c\",\"problem\":\"p\",\"ask\":\"a?\",\"options\":[{\"label\":\"Round per line\",\"leadsTo\":\"Totals match.\"}]}\n=== END ===", options: ["Round per line."])
+        #expect(r.brief?.options.map(\.label) == ["Round per line."] && r.problems.isEmpty)
+        #expect(leadsTo("round per line", in: r.brief) == "Totals match.")
+    }
+
+    @Test("R106 JSON and markers never reach the screen") func shown() {
+        #expect(shownText("Plain old answer.") == "Plain old answer.")
+        #expect(shownText("I read it.\n=== REPLY ===\n{bad\n=== END ===") == "I read it.")
+        #expect(!shownText("=== REPLY ===\n{bad\n=== END ===").contains("REPLY"))
+    }
+
+    @Test("R106 follow-ups carry the answer rules; an answer in another shape is named") func followUps() {
+        #expect(helperFollowUp("Why?").contains("verdict") && helperFollowUp("Why?").contains("120 words"))
+        let r = decodeTalkAnswer("=== REPLY ===\n{\"context\":\"c\",\"blocks\":[{\"type\":\"note\",\"text\":\"n\"}]}\n=== END ===")
+        #expect(r.blocks != nil && r.problems.contains { $0.contains("context") })
+    }
 }
+
+private func decodeTalkAnswer(_ reply: String) -> (blocks: [ExplainBlock]?, problems: [String]) { answerBlocks(reply) }

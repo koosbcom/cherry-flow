@@ -80,7 +80,7 @@ public let explainCatalog = """
 Blocks you may use, as JSON objects with a "type" field. Use the fewest that make the point; one block is often enough.
 - {"type":"verdict","tone":"good|warn|bad|neutral","text":"the bottom line in one sentence"}
 - {"type":"note","text":"up to three short sentences, for what fits no other block"}
-- {"type":"compare","options":[{"name":"the choice, as the screen names it","leadsTo":"what happens next if he picks it","good":["..."],"bad":["..."],"recommended":true}]}
+- {"type":"compare","options":[{"name":"a short name for the choice; in a brief, a label from the screen","leadsTo":"what happens next if he picks it","good":["..."],"bad":["..."],"recommended":true}]}
 - {"type":"steps","steps":[{"text":"...","state":"done|now|next|blocked"}]}  for what happened and what comes next
 - {"type":"checklist","items":[{"text":"...","state":"pass|fail|unknown"}]}  for review findings or checks
 - {"type":"diff","file":"path/in/repo","lines":[{"kind":"add|remove|context","text":"one line of code"}]}  at most \(ExplainLimits.diffLines) lines
@@ -213,6 +213,24 @@ public struct DecisionBrief: Equatable, Sendable {
     public init(context: String, problem: String, ask: String, options: [OptionNote] = [], blocks: [ExplainBlock] = []) {
         self.context = context; self.problem = problem; self.ask = ask; self.options = options; self.blocks = blocks
     }
+}
+
+/// Whether two choice labels mean the same button: case, repeated spaces and a trailing period don't count.
+/// The one matcher for labels, used by the brief, the screen and the helper's answers.
+public func sameChoice(_ a: String, _ b: String) -> Bool {
+    func loose(_ s: String) -> String {
+        var w = s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        while w.hasSuffix(".") { w.removeLast() }
+        return w.trimmingCharacters(in: .whitespaces)
+    }
+    return loose(a) == loose(b)
+}
+
+/// What a reader can take from a helper's reply when its JSON can't be shown: the prose before the reply markers. Nil when none.
+public func readablePart(_ reply: String) -> String? {
+    let lines = reply.split(separator: "\n", omittingEmptySubsequences: false)
+    let before = lines.prefix { $0.trimmingCharacters(in: .whitespaces) != replyStart }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    return before.isEmpty ? nil : before
 }
 
 /// Starts the user message that asks for a brief, so a thread's brief turn can be told from his own questions.

@@ -30,17 +30,9 @@ public func optionLabels(_ d: Decision) -> [String] {
     return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.label)
 }
 
-/// A label for matching: lower case, single spaces, no trailing period.
-private func looseLabel(_ s: String) -> String {
-    var words = s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    while words.hasSuffix(".") { words.removeLast() }
-    return words.trimmingCharacters(in: .whitespaces)
-}
-
 /// What the brief says this choice leads to, matched by its label whatever the case, spacing or trailing period. Nil when it says nothing.
 public func leadsTo(_ label: String, in brief: DecisionBrief?) -> String? {
-    let want = looseLabel(label)
-    guard let note = brief?.options.first(where: { looseLabel($0.label) == want }) else { return nil }
+    guard let note = brief?.options.first(where: { sameChoice($0.label, label) }) else { return nil }
     let text = note.leadsTo.trimmingCharacters(in: .whitespacesAndNewlines)
     return text.isEmpty ? nil : text
 }

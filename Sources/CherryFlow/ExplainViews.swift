@@ -429,7 +429,7 @@ private struct DiffBlock: View {
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
-                        DiffRow(line: l)
+                        DiffRow(line: l, minWidth: width)
                     }
                 }
                 .padding(.vertical, 6)
@@ -470,6 +470,8 @@ private struct DiffRow: View {
         }
     }
 
+    var minWidth: CGFloat = 0
+
     var body: some View {
         HStack(spacing: 0) {
             Text(mark)
@@ -481,7 +483,7 @@ private struct DiffRow: View {
         }
         .font(.system(size: 12.5, design: .monospaced))
         .padding(.vertical, 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: minWidth, maxWidth: .infinity, alignment: .leading)
         .background(fill)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(word): \(line.text)")
@@ -644,6 +646,8 @@ struct BriefCard: View {
     var working = false
     /// The brief's reply text, shown when it could not be read as a brief.
     var fallback: String? = nil
+    /// Why there is no brief, when writing it failed. Shown under the agent's words.
+    var failed: String? = nil
 
     @State private var showOriginal = false
     @Environment(\.accessibilityReduceMotion) private var still
@@ -702,6 +706,8 @@ struct BriefCard: View {
                 MessageRow(speaker: .helper, spoken: fallback) {
                     Text(fallback)
                 }
+            } else if let failed {
+                Text(failed).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -722,7 +728,7 @@ struct BriefCard: View {
 
     private var wordsTitle: String { speaker == .you ? "In your words" : "In the \(speaker.name.lowercased())\u{2019}s words" }
 
-    private var lines: [Substring] { original.split(separator: "\n", omittingEmptySubsequences: true) }
+    private var lines: [Substring] { original.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) }
     private var firstLine: String { lines.first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "" }
     private var rest: String { lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
 }

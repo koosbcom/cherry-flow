@@ -158,7 +158,7 @@ enum SampleTalk {
     /// What each choice on the sample board leads to, by label.
     private static let leads: [String: String] = [
         "round per line.": "Each line is rounded, so totals match the invoices sent last year.",
-        "check again": "The dispatcher waits another hour. With no required check it asks you again.",
+        "check again": "It goes back to the checks. With no required check it asks you again.",
         "try again": "The builder starts from where it stopped. Nothing it did is lost.",
         "start it again": "A new builder thread starts. Look in T3 first for an old one.",
         "review and merge on github": "You read the pull request and merge it. The card moves to Done.",
@@ -175,9 +175,9 @@ enum SampleTalk {
                                  ask: "Round the tax per line or once per invoice?", options: notes,
                                  blocks: [.steps([Step("Tax is worked out for each line", .done), Step("Pick how to round it", .now), Step("The builder finishes the invoice view", .next)]),
                                           .compare([OptionCompare(name: options.first ?? "Round per line", leadsTo: "Totals match last year's invoices.", good: ["No change for customers"], bad: ["Totals can be off by one cent"], recommended: true),
-                                                    OptionCompare(name: "Round per invoice", leadsTo: "Totals are exact, but differ from old invoices.", good: ["Exact totals"], bad: ["Old and new invoices disagree"])])])
+                                                    OptionCompare(name: options.dropFirst().first ?? "Look at the pull request", leadsTo: "You read the change first and decide after.", good: ["You see the code"], bad: ["The task waits longer"])])])
         case .checkAgain:
-            return DecisionBrief(context: "\(task) is built and waits for its checks.", problem: "The repo has no required check, so the checks never turn green. The dispatcher waited an hour for nothing.",
+            return DecisionBrief(context: "\(task) is built and waits for its checks.", problem: "The repo has no required check, so the checks never turn green. So the dispatcher waits for something that never comes.",
                                  ask: "Wait again, or change the repo first?", options: notes,
                                  blocks: [.fact(label: "Required checks", value: "none", source: "the branch rules on GitHub"),
                                           .steps([Step("The pull request is open", .done), Step("Waiting for a required check", .blocked), Step("The review starts", .next)])])

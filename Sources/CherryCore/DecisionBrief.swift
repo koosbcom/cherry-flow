@@ -49,7 +49,7 @@ func briefPromptBody(_ c: HelperContext, facts: DecisionFacts, options: [String]
     \(explainCatalog)
 
     An example of the shape and the tone:
-    {"context": "Lets gardeners set watering times", "problem": "The repo has no required check, so the dispatcher waited 60 minutes for a result that never comes.", "ask": "Should it look at the checks again?", "options": [{"label": "Check again", "leadsTo": "Same question in 60 minutes, because no check will ever run."}], "blocks": [{"type": "steps", "steps": [{"text": "Builder pushed the branch", "state": "done"}, {"text": "Waiting for required checks", "state": "blocked"}]}]}
+    {"context": "Lets gardeners set watering times", "problem": "The repo has no required check, so the checks the dispatcher waits for never come.", "ask": "Should it look at the checks again?", "options": [{"label": "Check again", "leadsTo": "The same question comes back, because no check will ever run."}], "blocks": [{"type": "steps", "steps": [{"text": "Builder pushed the branch", "state": "done"}, {"text": "Waiting for required checks", "state": "blocked"}]}]}
 
     Task: \(c.title) (\(c.link))
 
@@ -71,10 +71,7 @@ func parseBriefBody(_ reply: String, options: [String]) -> (brief: DecisionBrief
     let context = field("context", 120), problem = field("problem", 320), ask = field("ask", 200)
 
     /// The screen's label for a label the helper wrote: case, outer and repeated spaces don't count.
-    func screen(_ label: String) -> String? {
-        let squeeze = { (s: String) in s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        return options.first { sameName(squeeze($0), squeeze(label)) }
-    }
+    func screen(_ label: String) -> String? { options.first { sameChoice($0, label) } }
     var notes: [OptionNote] = []
     if let raw = o["options"] {
         if let list = raw as? [Any] {

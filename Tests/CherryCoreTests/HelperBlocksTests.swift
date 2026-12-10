@@ -93,9 +93,15 @@ private let question = helperFollowUp("Why per line?")
         #expect(t.fixesAsked == 1 && t.turns.count == 2 && t.briefText == "Brief.")
         #expect(t.turns[0] == .init(question: "First?", answer: "One."))
         #expect(t.turns[1] == .init(question: "Why per line?", answer: good, blocks: [.verdict(.good, "Per line is safer."), .sources(checked: ["cart.swift"], assumed: ["tax rules"])]))
-        // A fix right after the brief replaces the brief.
-        let b = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", reply("{}"))], runs: ["completed", "completed"])))
-        #expect(b.turns.isEmpty && b.briefText == reply("{}") && b.fixesAsked == 1 && b.problem == nil)
+        // A fix right after the brief replaces the brief, when it reads as a brief.
+        let fixed = reply(#"{"context":"c","problem":"p","ask":"a?"}"#)
+        let b = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", fixed)], runs: ["completed", "completed"])))
+        #expect(b.turns.isEmpty && b.briefText == fixed && b.brief?.ask == "a?" && b.fixesAsked == 1 && b.problem == nil)
+        // A fix that reads worse than what it fixes is not taken.
+        let worse = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", fixed), ("user_message", fixRequest(["slop"], brief: true)), ("assistant_message", reply("{}"))], runs: ["completed", "completed"])))
+        #expect(worse.briefText == fixed && worse.brief?.ask == "a?")
+        let worseTurn = try #require(decodeTalk(try snapshot([("user_message", question), ("assistant_message", good), ("user_message", fixAsk), ("assistant_message", reply("{\"blocks\": 3}"))], runs: ["completed", "completed"])))
+        #expect(worseTurn.turns.first?.answer == good)
     }
 
     @Test("R99.b the old reply stays while a fix runs, and when the fix fails") func fixKeeps() throws {
@@ -176,8 +182,8 @@ private let goodTurn: [ExplainBlock] = [.verdict(.good, "Per line is safer."), .
 
     @Test("R99.e a fix of the brief fixes the brief, even after a question") func briefFixLate() throws {
         let t = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", question), ("assistant_message", "Because."),
-                                                      ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", reply(#"{"context":"c"}"#))], runs: ["completed", "completed", "completed"])))
-        #expect(t.turns == [.init(question: "Why per line?", answer: "Because.")] && t.briefText == reply(#"{"context":"c"}"#) && t.fixesAsked == 1)
+                                                      ("user_message", fixRequest(["no ask"], brief: true)), ("assistant_message", reply(#"{"context":"c","problem":"p","ask":"a?"}"#))], runs: ["completed", "completed", "completed"])))
+        #expect(t.turns == [.init(question: "Why per line?", answer: "Because.")] && t.briefText == reply(#"{"context":"c","problem":"p","ask":"a?"}"#) && t.fixesAsked == 1)
         let w = try #require(decodeTalk(try snapshot([("user_message", briefAsk), ("assistant_message", "Brief."), ("user_message", question), ("assistant_message", "Because."),
                                                       ("user_message", fixRequest(["no ask"], brief: true))], runs: ["completed", "completed", "running"])))
         #expect(w.briefing && !w.working && w.briefText == "Brief." && w.turns.first?.answer == "Because.")

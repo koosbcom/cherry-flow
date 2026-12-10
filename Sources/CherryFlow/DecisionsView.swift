@@ -163,7 +163,8 @@ private struct DecisionCard: View {
                 Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
                     .accessibilityHint("Opens the task")
             }
-            BriefCard(brief: talk?.brief, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText)
+            BriefCard(brief: talk?.brief, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText.map(shownText),
+                      failed: talk?.brief == nil && talk?.briefing == false ? talk?.problem.map { "No explanation: \($0)" } : nil)
         }
     }
 
@@ -300,7 +301,7 @@ private struct HelperAnswer: View {
 
     private var spoken: String {
         if let blocks = turn.blocks { return blocks.flatMap(\.texts).joined(separator: ". ") }
-        return turn.answer ?? ""
+        return turn.answer.map(shownText) ?? ""
     }
 
     var body: some View {
@@ -308,7 +309,7 @@ private struct HelperAnswer: View {
             if let blocks = turn.blocks {
                 ExplainBlocksView(blocks: blocks)
             } else {
-                Text(styled(turn.answer ?? "")).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                Text(styled(turn.answer.map(shownText) ?? "")).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

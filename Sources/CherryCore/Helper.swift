@@ -60,7 +60,10 @@ public func helperPrompt(_ c: HelperContext, question: String) -> String {
     """
 }
 
-public func helperFollowUp(_ question: String) -> String { "\(readOnly) The other rules still hold too. \(replyShape)\n\n\(marker)\n\(question)" }
+public func helperFollowUp(_ question: String) -> String { "\(readOnly) The other rules still hold too. \(answerRules) \(replyShape)\n\n\(marker)\n\(question)" }
+
+/// How to answer a question, repeated in every follow-up: a thread that began with a brief never saw the first question's rules.
+let answerRules = "Answer the question in the first block, with a verdict when there is a bottom line. Prefer one visual block to notes. About 120 words in all, a sources block for what you checked and what you assume, in the language of the question, written plainly."
 
 /// How a helper's answer is shaped, so the app can draw it.
 let replyShape = "Reply with one JSON object {\"blocks\": [...]} between a line `\(replyStart)` and a line `\(replyEnd)`."
@@ -141,6 +144,13 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
         case nil: break
         }
     }
+    func better(_ reply: String, for target: Target?) -> Bool {
+        switch target {
+        case .brief: return parseBrief(reply, options: options).brief != nil
+        case .turn: return answerBlocks(reply).blocks != nil
+        case nil: return false
+        }
+    }
     let busy: Set<String> = ["queued", "preparing", "starting", "running", "waiting"], broke: Set<String> = ["failed", "interrupted", "cancelled", "error"]
     for (n, s) in said.enumerated() {
         let status = n < t.runs.count ? t.runs[n] : ""
@@ -150,7 +160,8 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
         case .fix(let target):
             // A fix is only a polish: until a finished reply in the catalog's shape arrives, the reply it fixes stays and no problem is shown.
             if newest && busy.contains(status) { if case .brief = target { talk.briefing = true } else { talk.working = true } }
-            if !busy.contains(status) && !broke.contains(status), let reply, hasReplyMarkers(reply) { put(reply, on: target) }
+            // and a fix reply that reads worse than what it fixes is not taken either.
+            if !busy.contains(status) && !broke.contains(status), let reply, hasReplyMarkers(reply), better(reply, for: target) { put(reply, on: target) }
         case .brief, .turn:
             let target: Target = { if case .turn(let i) = s.kind { return .turn(i) }; return .brief }()
             let aboutBrief: Bool = { if case .brief = target { return true }; return false }()
@@ -176,6 +187,13 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     return talk
 }
 
+/// The text the screen may show for a reply: the whole of an old reply without markers; for one with markers, only the prose
+/// before them, or a short note when there is none. JSON and marker lines never reach the screen.
+public func shownText(_ reply: String) -> String {
+    guard hasReplyMarkers(reply) else { return reply }
+    return readablePart(reply) ?? "The helper's reply could not be shown. Ask again, or look at it in T3."
+}
+
 private func hasReplyMarkers(_ text: String) -> Bool {
     text.split(separator: "\n", omittingEmptySubsequences: false).contains { $0.trimmingCharacters(in: .whitespaces) == replyStart }
 }
@@ -190,7 +208,9 @@ func answerBlocks(_ reply: String) -> (blocks: [ExplainBlock]?, problems: [Strin
     do { body = try replyJSON(reply) } catch { return (nil, [(error as? ReplyProblem)?.message ?? "the reply markers could not be read"]) }
     guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return (nil, ["the text between the markers is not valid JSON\(jsonPlace(body))"]) }
     guard let object = value as? [String: Any], object["blocks"] != nil else { return (nil, ["send one JSON object {\"blocks\": [...]}"]) }
-    let (blocks, problems) = explainBlocks(from: object["blocks"])
+    var (blocks, problems) = explainBlocks(from: object["blocks"])
+    let extra = object.keys.filter { $0 != "blocks" }.sorted()
+    if !extra.isEmpty { problems.append("an answer is only {\"blocks\": [...]}; leave out " + extra.map { "\"\($0)\"" }.joined(separator: ", ")) }
     if blocks.isEmpty { return (nil, problems.isEmpty ? ["there are no blocks"] : problems) }
     return (blocks, problems)
 }
