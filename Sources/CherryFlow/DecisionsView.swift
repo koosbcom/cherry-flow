@@ -143,12 +143,17 @@ private struct DecisionCard: View {
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
         .pane(24)
-        .task(id: model.choiceKey(decision)) { model.briefAround(decision) }
+        .task(id: model.briefKey(decision)) {
+            // Only for a card he stays on: arrowing past one cancels this.
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { model.briefAround(decision) }
+        }
     }
 
     private var talk: HelperTalk? { model.talks[model.choiceKey(decision)] }
     /// Who wrote the question, from how the ask starts.
-    private var asker: Speaker { speaker(whoAsked(decision.ask?.text ?? "")) }
+    private var askedBy: Asker { whoAsked(decision.ask?.text ?? "") }
+    private var asker: Speaker { speaker(askedBy) }
     /// The agent's own words: the question, then the reason, as it wrote them.
     private var original: String { decision.reason.isEmpty ? decision.question : decision.question + "\n\n" + decision.reason }
 
@@ -170,7 +175,7 @@ private struct DecisionCard: View {
 
     @ViewBuilder private func ownAnswer(_ window: AnswerWindow) -> some View {
         if onItsWay, picked == own, let sentText {
-            MessageRow(speaker: .you, detail: "to the \(asker.name.lowercased())", spoken: sentText) {
+            MessageRow(speaker: .you, detail: "to \(answerTarget(askedBy))", spoken: sentText) {
                 Text(sentText).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -190,7 +195,7 @@ private struct DecisionCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("Your answer").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Your answer to the \(asker.name.lowercased())", text: draft)
+                TextField("Your answer to \(answerTarget(askedBy))", text: draft)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 18).frame(height: 42)
                     .background(Color.black.opacity(0.42), in: .capsule)
@@ -252,6 +257,7 @@ private struct HelperPanel: View {
                     Text("The helper is looking into it. This can take a minute or two.").font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
             }
+            if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field

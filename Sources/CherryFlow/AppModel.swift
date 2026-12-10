@@ -103,6 +103,7 @@ final class AppModel {
     @ObservationIgnored private var following: Set<String> = [] // conversations being read again and again
     @ObservationIgnored private var briefsStarting: Set<String> = [] // decisions whose brief thread is being started, see `choiceKey`
     @ObservationIgnored private var fixesSent: Set<String> = [] // threads that were asked for their one fix
+    @ObservationIgnored private var wantTurns: [String: (count: Int, since: Date)] = [:] // by thread: how many questions its reader waits for, and since when
     @ObservationIgnored private var verdicts: [String: String] = [:] // complete reviews by T3 thread
     @ObservationIgnored private var verdictsTried: [String: Date] = [:]
     @ObservationIgnored private var trelloBegun = Date.distantPast
@@ -400,6 +401,12 @@ final class AppModel {
                              comments: comments[card.id] ?? [], review: files.value?.cards[card.id]?.verifier.flatMap { verdicts[$0] })
     }
 
+    /// Changes when the decisions to brief change: the one on screen, or the next one in the queue.
+    func briefKey(_ decision: Decision) -> String {
+        let queue = decisions
+        return toBrief(queue.compactMap { $0.card?.id }, current: decision.card?.id).compactMap { id in queue.first { $0.card?.id == id }.map(choiceKey) }.joined(separator: " ")
+    }
+
     /// Briefs the decision on screen and the next one in the queue, never more.
     func briefAround(_ decision: Decision) {
         let queue = decisions
@@ -411,7 +418,8 @@ final class AppModel {
     /// Starts the decision's helper thread with a brief: the decision retold, written as its first turn. Once per decision.
     func brief(_ decision: Decision) {
         let key = choiceKey(decision)
-        guard canAsk(decision), talks[key] == nil, sample || helperThreads.thread(decision) == nil, briefsStarting.insert(key).inserted else { return }
+        guard shouldBrief(canAsk: canAsk(decision), talk: talks[key], hasThread: !sample && helperThreads.thread(decision) != nil, starting: briefsStarting.contains(key)) else { return }
+        briefsStarting.insert(key)
         talks[key] = HelperTalk(briefing: true)
         Task {
             defer { briefsStarting.remove(key) }
@@ -442,7 +450,7 @@ final class AppModel {
     /// Starts or continues the conversation about this decision. It never touches the card or the builder.
     func askHelper(_ question: String, about decision: Decision) {
         let key = choiceKey(decision), before = talks[key] ?? HelperTalk()
-        guard canAsk(decision), !before.working, !before.briefing, !briefsStarting.contains(key) else { return }
+        guard canAsk(decision), mayAsk(talks[key], briefStarting: briefsStarting.contains(key)) else { return }
         talkDrafts[key] = nil
         var asking = before
         asking.turns.append(.init(question: question))
@@ -481,16 +489,27 @@ final class AppModel {
     }
 
     /// For a conversation from before a restart.
+    /// Also reads a thread again whose reading gave up. Until it is read, nothing else is asked, so no question is lost.
     func openTalk(_ decision: Decision) async {
-        if !sample, talks[choiceKey(decision)] == nil, helperThreads.thread(decision) != nil { await followTalk(decision, atLeast: 0) }
+        let key = choiceKey(decision)
+        guard !sample, let thread = helperThreads.thread(decision), shouldFollow(talks[key], hasThread: true, followed: following.contains(thread)) else { return }
+        var reading = talks[key] ?? HelperTalk()
+        reading.working = true
+        reading.problem = nil
+        talks[key] = reading
+        await followTalk(decision, atLeast: 0)
     }
 
     /// Reads the thread every few seconds until the helper is done, the brief included. When the reply could not be read as blocks,
     /// asks for one fix in the same thread and keeps reading; never a second one.
     private func followTalk(_ decision: Decision, atLeast turns: Int) async {
         let key = choiceKey(decision)
-        guard let thread = helperThreads.thread(decision), following.insert(thread).inserted else { return }
-        defer { following.remove(thread) }
+        guard let thread = helperThreads.thread(decision) else { return }
+        // A question sent while the thread is being read raises what the running reader waits for.
+        let had = wantTurns[thread]
+        if had == nil || turns > had!.count { wantTurns[thread] = (max(turns, had?.count ?? 0), Date()) }
+        guard following.insert(thread).inserted else { return }
+        defer { following.remove(thread); wantTurns[thread] = nil }
         var misses = 0, fixes = 0
         var begun = Date()
         while helperThreads.thread(decision) == thread {
@@ -500,23 +519,26 @@ final class AppModel {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
                 if let p = t3Problem(status: r.status) { problem = p }
                 else if let talk = await Task.detached(operation: { decodeTalk(data) }).value { // part B: pass options
+                    let want = wantTurns[thread] ?? (turns, begun)
                     let busy = talk.working || talk.briefing
                     // A question or fix that was just sent may not be in the thread yet, and its run may not be listed yet.
                     // After a fix the old reply is still there, so it waits for the run.
-                    let early = !busy && (!hasSaid(talk) || fixes > 0) && Date().timeIntervalSince(begun) < 30
-                    if talk.turns.count < turns || talk.fixesAsked < fixes { misses += 1; problem = "The question is not in the thread yet" }
+                    let early = !busy && (!hasSaid(talk) || fixes > 0) && Date().timeIntervalSince(max(begun, want.since)) < 30
+                    if talk.turns.count < want.count || talk.fixesAsked < fixes { misses += 1; problem = "The question is not in the thread yet" }
                     else if !early {
                         misses = 0
-                        if !busy, fixes == 0, let due = fixDue(talk), fixesSent.insert(thread).inserted, let helper, let node = Node.find(dispatcher: folder),
-                           (try? await node.run(prompt: fixRequest(due.problems, brief: due.brief), { helperSend(helper, thread: thread, promptFile: $0) })) != nil {
-                            // Shown as still working until the fixed reply is in.
-                            var fixing = talk
-                            if due.brief { fixing.briefing = true } else { fixing.working = true }
-                            talks[key] = fixing
-                            fixes = talk.fixesAsked + 1
-                            begun = Date()
-                            try? await Task.sleep(for: .seconds(3))
-                            continue
+                        if let due = fixToSend(talk, sentHere: fixesSent.contains(thread)), let helper, let node = Node.find(dispatcher: folder) {
+                            fixesSent.insert(thread)
+                            if (try? await node.run(prompt: fixRequest(due.problems, brief: due.brief), { helperSend(helper, thread: thread, promptFile: $0) })) != nil {
+                                // Shown as still working until the fixed reply is in.
+                                var fixing = talk
+                                if due.brief { fixing.briefing = true } else { fixing.working = true }
+                                talks[key] = fixing
+                                fixes = talk.fixesAsked + 1
+                                begun = Date()
+                                try? await Task.sleep(for: .seconds(3))
+                                continue
+                            }
                         }
                         talks[key] = talk
                         if !busy { return }
