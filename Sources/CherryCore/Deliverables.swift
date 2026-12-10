@@ -280,7 +280,61 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
     public private(set) var deliverables: [Deliverable] = []
     /// Set by hand, by card id. "" means none.
     public private(set) var features: [String: String] = [:]
+    /// Deleted projects, left out of the sidebar while only Done and Discarded cards remain.
+    public private(set) var hiddenProjects: Set<String> = []
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case deliverables, features, hiddenProjects }
+    /// Files saved before step 5 have no hidden projects.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deliverables = try c.decode([Deliverable].self, forKey: .deliverables)
+        features = try c.decode([String: String].self, forKey: .features)
+        hiddenProjects = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenProjects) ?? []
+    }
+
+    // Renaming and deleting (step 5). The cards themselves change in the store; these keep the book in step.
+
+    /// Why the project can't be renamed: both would have a deliverable for one feature.
+    public func renameProblem(project from: String, to: String) -> String? {
+        for a in deliverables where same(a.project, from) {
+            if deliverables.contains(where: { $0.id != a.id && same($0.project, to) && !same($0.project, from) && same($0.feature, a.feature) }) {
+                return "\(to) already has a deliverable for \(a.feature), and so has \(from). Delete one of them first."
+            }
+        }
+        return nil
+    }
+    public mutating func renameProject(_ from: String, to: String) {
+        let to = to.trimmingCharacters(in: .whitespaces)
+        for i in deliverables.indices where same(deliverables[i].project, from) { deliverables[i].project = to }
+        hiddenProjects = Set(hiddenProjects.filter { !same($0, from) && !same($0, to) })
+    }
+
+    /// Why the feature can't be renamed: both would have a deliverable.
+    public func renameProblem(feature from: String, in project: String, to: String) -> String? {
+        let mine = deliverables.contains { same($0.project, project) && same($0.feature, from) }
+        let theirs = deliverables.contains { same($0.project, project) && same($0.feature, to) && !same($0.feature, from) }
+        return mine && theirs ? "\(to) already has a deliverable, and so has \(from). Delete one of them first." : nil
+    }
+    /// `cards` are those whose feature the book sets from now on (see `featureRenameSplit`).
+    public mutating func renameFeature(_ from: String, in project: String, to: String, cards: [String]) {
+        let to = to.trimmingCharacters(in: .whitespaces)
+        for i in deliverables.indices where same(deliverables[i].project, project) && same(deliverables[i].feature, from) { deliverables[i].feature = to }
+        for id in cards { features[id] = to }
+    }
+
+    /// Deliverables not yet accepted go; accepted ones stay as history, as Done cards do.
+    public mutating func dropFeature(_ feature: String, in project: String) {
+        deliverables.removeAll { same($0.project, project) && same($0.feature, feature) && $0.acceptedAt == nil }
+    }
+    public mutating func dropProject(_ project: String) {
+        deliverables.removeAll { same($0.project, project) && $0.acceptedAt == nil }
+        hiddenProjects = Set(hiddenProjects.filter { !same($0, project) }).union([project])
+    }
+    /// A deleted project that has open cards again shows again.
+    public mutating func unhide(openProjects: Set<String>) {
+        hiddenProjects = hiddenProjects.filter { h in !openProjects.contains { same($0, h) } }
+    }
 
     /// Nil goes back to what Trello says.
     public mutating func setFeature(_ feature: String?, card: String) { features[card] = feature?.trimmingCharacters(in: .whitespacesAndNewlines) }

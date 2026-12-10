@@ -37,6 +37,7 @@ struct BoardView: View {
         }
         .buttonStyle(SoftButton(radius: 15, base: on ? 0.95 : 0.09))
         .accessibilityAddTraits(on ? .isSelected : [])
+        .contextMenu { GroupEditMenu(project: t.project, feature: t.name) }
     }
 }
 

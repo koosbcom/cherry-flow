@@ -227,6 +227,64 @@ public final class Store {
         try db.run("INSERT INTO changes(at, card, kind, author, detail) VALUES (?, ?, ?, ?, ?)", [.real(stamp()), .text(card), .text(kind), .text(by.raw), .text(detail)])
     }
 
+    // MARK: Renaming and deleting projects and features (step 5)
+
+    /// Every card whose title names the project gets the new name, Done and Discarded too, in one transaction. Only the user.
+    /// A rename isn't activity: the card's last activity stays, so old Done cards don't come back on the board.
+    /// `businesses` are the dispatcher's (see `dispatcherBusinesses`); nil refuses, since nobody can tell what the dispatcher would lose.
+    public func renameProject(_ from: String, to: String, by: Author, businesses: Set<String>?) throws -> [String] {
+        guard by == .user else { throw StoreError.notAllowed("Only Sergio can rename a project, from the app.") }
+        if let why = projectRenameProblem(from: from, to: to, businesses: businesses) { throw StoreError.notAllowed(why) }
+        var changed: [String] = []
+        try db.transaction {
+            for r in try db.query("SELECT seq, name FROM cards ORDER BY seq") {
+                guard let seq = r[0].int, let name = r[1].text, let next = renamedTitle(name, from: from, to: to), next != name else { continue }
+                try db.run("UPDATE cards SET name = ? WHERE seq = ?", [.text(next), .int(seq)])
+                try log("CF-\(seq)", "name", by, next)
+                changed.append("CF-\(seq)")
+            }
+        }
+        return changed
+    }
+
+    /// The `Topic:` line of each card named, when it names `from`. The app names the cards, because a feature can also
+    /// be set by hand, which only the app knows. Only the user; all or nothing; last activity stays, as for a project.
+    public func renameTopic(cards: [String], from: String, to: String, by: Author) throws -> [String] {
+        guard by == .user else { throw StoreError.notAllowed("Only Sergio can rename a feature, from the app.") }
+        if let why = groupNameProblem(to, .feature) { throw StoreError.notAllowed(why) }
+        var changed: [String] = []
+        try db.transaction {
+            for id in cards {
+                let c = try need(id)
+                guard let desc = try db.query("SELECT desc FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text,
+                      let next = renamedTopic(desc, from: from, to: to), next != desc else { continue }
+                try db.run("UPDATE cards SET desc = ? WHERE seq = ?", [.text(next), .int(c.seq)])
+                try log(c.cf, "description", by, next)
+                changed.append(c.cf)
+            }
+        }
+        return changed
+    }
+
+    /// Moves every card named to Discarded, running ones too, in one transaction. Cards in Done or Discarded stay where they are.
+    /// One unknown card refuses all of it. Only the user: it deletes a project or a feature.
+    public func discard(_ cards: [String], by: Author) throws -> [String] {
+        guard by == .user else { throw StoreError.notAllowed("Only Sergio can delete a project or a feature, from the app.") }
+        let dropped = try listID(.discarded), done = try? listID(.done)
+        var moved: [String] = []
+        try db.transaction {
+            for id in cards {
+                let c = try need(id)
+                let list = try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text
+                guard list != dropped, list != done, !moved.contains(c.cf) else { continue }
+                try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(dropped), .real(try top(of: dropped)), .real(stamp()), .int(c.seq)])
+                try log(c.cf, "move", by, "to Discarded")
+                moved.append(c.cf)
+            }
+        }
+        return moved
+    }
+
     // MARK: What agents may do
 
     /// Agents create in To Do or Backlog only. To Do needs a card the dispatcher can work from.

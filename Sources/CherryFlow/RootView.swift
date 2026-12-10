@@ -43,6 +43,7 @@ struct RootView: View {
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(Motion.a(Motion.morph, still), value: open)
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
+        .sheet(item: Binding(get: { model.groupEdit }, set: { model.groupEdit = $0 })) { GroupEditSheet(edit: $0).environment(model).preferredColorScheme(.dark) }
         .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 
@@ -109,7 +110,7 @@ private struct Sidebar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Projects").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft).padding(.leading, 10).padding(.bottom, 4)
                 projectRow("All projects", nil)
-                ForEach(model.snapshot.projects, id: \.self) { projectRow($0, $0) }
+                ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
@@ -171,6 +172,7 @@ private struct Sidebar: View {
         .buttonStyle(SoftButton(radius: 10))
         .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
+        .contextMenu { if let value { GroupEditMenu(project: value) } }
     }
 
     private var pill: some View { RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.17)) }

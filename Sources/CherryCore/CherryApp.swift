@@ -52,6 +52,21 @@ public struct CherryWriter: Sendable {
         return r
     }
 
+    /// Step 5: renaming and deleting projects and features. Each is one transaction in CherryAgent.
+    public func renameProject(from: String, to: String) -> URLRequest { json("/agent/projects/rename", ["from": from, "to": to]) }
+    public func renameTopic(cards: [String], from: String, to: String) -> URLRequest {
+        struct Body: Encodable { var cards: [String]; var from: String; var to: String }
+        return json("/agent/topics/rename", Body(cards: cards, from: from, to: to))
+    }
+    public func discard(cards: [String]) -> URLRequest { json("/agent/discard", ["cards": cards]) }
+
+    private func json(_ path: String, _ body: some Encodable) -> URLRequest {
+        var r = request("POST", path, [], form: nil)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONEncoder().encode(body)
+        return r
+    }
+
     private func request(_ method: String, _ path: String, _ query: [(String, String)], form: [String: String]?) -> URLRequest {
         var c = URLComponents()
         c.scheme = "http"; c.host = agentHost; c.path = path

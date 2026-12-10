@@ -55,8 +55,12 @@ private struct BadRequest: Error { var message: String }
 public final class Router: @unchecked Sendable {
     let store: Store
     let dispatcher: () -> DispatcherData?
+    /// The dispatcher's businesses, from its config.json, for project renames. Nil when it can't be read.
+    let businesses: () -> Set<String>?
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?) { self.store = store; self.dispatcher = dispatcher }
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }) {
+        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses
+    }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
         do { return try route(r) }
@@ -132,6 +136,22 @@ public final class Router: @unchecked Sendable {
                 if let card = cards.first(where: { why.hasPrefix($0.ref + ": ") }) { body["card"] = card.ref }
                 return HTTPResponse(status: 403, body: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]))
             }
+        }
+        // Step 5: renaming and deleting projects and features, by the user from the app.
+        if route("POST", "agent/projects/rename") != nil {
+            struct Rename: Decodable { var from: String; var to: String }
+            let a = try author(), body = try decode(Rename.self, r.body)
+            return try ok(["changed": try store.renameProject(body.from, to: body.to, by: a, businesses: businesses())])
+        }
+        if route("POST", "agent/topics/rename") != nil {
+            struct Rename: Decodable { var cards: [String]; var from: String; var to: String }
+            let a = try author(), body = try decode(Rename.self, r.body)
+            return try ok(["changed": try store.renameTopic(cards: body.cards, from: body.from, to: body.to, by: a)])
+        }
+        if route("POST", "agent/discard") != nil {
+            struct Discard: Decodable { var cards: [String] }
+            let a = try author(), body = try decode(Discard.self, r.body)
+            return try ok(["moved": try store.discard(body.cards, by: a)])
         }
         if route("POST", "agent/answer") != nil {
             struct Answer: Decodable { var card: String; var agent: String }

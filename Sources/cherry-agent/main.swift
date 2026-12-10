@@ -28,11 +28,13 @@ case "serve":
     let store = open()
     let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
     func backUp() { do { if let file = try store.backup(into: backups, now: Date()) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") } }
-    let router = Router(store: store) {
+    let router = Router(store: store, dispatcher: {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
         return DispatcherData(cards: cards, readiness: readiness)
-    }
+    }, businesses: {
+        (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
+    })
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")

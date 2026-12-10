@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import CherryCore
 
@@ -103,5 +106,43 @@ private func fc(_ id: String, _ project: String, _ feature: String?, _ stage: Ca
         #expect(c.color(project: "Store", topic: "Search") == search)
         c.rename(topic: "Search", to: "Find", project: "Store")
         #expect(c.color(project: "Store", topic: "Find") == search)
+    }
+
+    @Test("R80 R81 R83 the app's requests reach CherryAgent's routes as the user") func requests() throws {
+        let w = CherryWriter()
+        for (r, path) in [(w.renameProject(from: "Shop", to: "Store"), "/agent/projects/rename"),
+                          (w.renameTopic(cards: ["CF-1"], from: "Gift", to: "Vouchers"), "/agent/topics/rename"),
+                          (w.discard(cards: ["CF-1", "CF-2"]), "/agent/discard")] {
+            let routed = try #require(agentRoute(r))
+            #expect(routed.method == "POST" && routed.target == path)
+            #expect(routed.headers["X-Cherry-Author"] == "user" && routed.headers["Content-Type"] == "application/json")
+        }
+        let body = try JSONSerialization.jsonObject(with: try #require(agentRoute(w.discard(cards: ["CF-1"]))).body) as? [String: [String]]
+        #expect(body == ["cards": ["CF-1"]])
+    }
+
+    @Test("R87 the app's board agrees with CherryAgent right after a change, before the next read") func localBoard() {
+        let t = Date(timeIntervalSince1970: 0)
+        let lists = [TrelloList(name: "Ready", cards: [TrelloCard(id: "CF-1", shortLink: "CF-1", name: "[Shop] A", desc: "Topic: Gift", lastActivity: t)]),
+                     TrelloList(name: "Done", cards: [TrelloCard(id: "CF-2", shortLink: "CF-2", name: "[Shop] B", lastActivity: t)]),
+                     TrelloList(name: "Discarded", cards: [])]
+        let renamed = editingCards(lists) { c in if let n = renamedTitle(c.name, from: "Shop", to: "Store") { c.name = n } }
+        #expect(renamed.flatMap(\.cards).map(\.name) == ["[Store] A", "[Store] B"])
+        let dropped = discarding(lists, cards: ["CF-1", "CF-2"])
+        #expect(dropped.map { $0.cards.map(\.id) } == [[], ["CF-2"], ["CF-1"]])
+    }
+
+    @Test("R88 a rename never moves cards into or out of a dispatcher business; a change of case is fine") func dispatcherPrefixes() {
+        let config = Data(#"{"wip":{"garden":7,"Bakery":3},"repos":{}}"#.utf8)
+        let b = dispatcherBusinesses(config: config)
+        #expect(b == ["garden", "bakery"])
+        #expect(dispatcherBusinesses(config: Data(#"{"repos":{}}"#.utf8)) == nil)
+        #expect(projectRenameProblem(from: "Garden", to: "Yard", businesses: b) != nil)
+        #expect(projectRenameProblem(from: "Shop", to: "bakery", businesses: b) != nil)
+        #expect(projectRenameProblem(from: "Gardens", to: "Garden", businesses: b) == nil)
+        #expect(projectRenameProblem(from: "garden", to: "Garden", businesses: b) == nil)
+        #expect(projectRenameProblem(from: "Shop", to: "Store", businesses: b) == nil)
+        #expect(projectRenameProblem(from: "Shop", to: "Store", businesses: nil) != nil)
+        #expect(projectRenameProblem(from: "Other", to: "Store", businesses: b) != nil)
     }
 }

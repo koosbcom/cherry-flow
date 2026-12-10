@@ -79,8 +79,8 @@ private struct DeliverableDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 10) {
-                    Text(d.project).font(.system(size: 13, weight: .semibold))
-                    TopicTag(project: d.project, topic: d.feature)
+                    Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
+                    TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
                     Spacer()
                     Button("Edit", action: edit).buttonStyle(.glass).disabled(!model.canEditDeliverables)
                     Button("Delete") { removing = true }.buttonStyle(.glass)

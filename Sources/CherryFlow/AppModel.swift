@@ -221,6 +221,7 @@ final class AppModel {
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
+        businesses = (try? Data(contentsOf: config)).flatMap(dispatcherBusinesses)
         struct Board: Decodable { var boardId: String }
         if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard { triedBoard = id; openBook(id) }
         filesStamp = stamp
@@ -521,6 +522,7 @@ final class AppModel {
     private func followDeliverables() {
         guard let cards = trustedBoard, let data = files.value else { return }
         if cards != boardCards { boardCards = cards }
+        unhideProjects(cards)
         var ready: [Deliverable] = []
         edit { ready = $0.look(cards, dispatcher: data) }
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
@@ -1069,6 +1071,154 @@ final class AppModel {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
+    }
+
+    // MARK: Renaming and deleting projects and features (step 5)
+
+    /// What the rename or delete sheet shows. Only on Cherry Flow, where CherryAgent can change the cards.
+    enum GroupEdit: Identifiable, Equatable {
+        case renameProject(String), deleteProject(String)
+        case renameFeature(project: String, feature: String), deleteFeature(project: String, feature: String)
+        var id: String {
+            switch self {
+            case .renameProject(let p): "rp\n\(p)"
+            case .deleteProject(let p): "dp\n\(p)"
+            case .renameFeature(let p, let f): "rf\n\(p)\n\(f)"
+            case .deleteFeature(let p, let f): "df\n\(p)\n\(f)"
+            }
+        }
+        var project: String { switch self { case .renameProject(let p), .deleteProject(let p), .renameFeature(let p, _), .deleteFeature(let p, _): p } }
+        var feature: String? { switch self { case .renameFeature(_, let f), .deleteFeature(_, let f): f; default: nil } }
+    }
+    var groupEdit: GroupEdit?
+    /// The dispatcher's businesses, for project renames. Nil until its config.json is read.
+    @ObservationIgnored private var businesses: Set<String>?
+    private(set) var groupBusy = false
+    /// Cards this session discarded, so a board read from before the discard doesn't bring a deleted project back.
+    @ObservationIgnored private var justDiscarded: Set<String> = []
+
+    /// Other holds cards with no project: it has no name to change and no cards of its own to delete.
+    func canEditGroup(project: String) -> Bool { onCherry && !sameName(project, "Other") }
+    func canEditGroup(feature: String) -> Bool { onCherry && !feature.isEmpty }
+
+    /// The sidebar's projects: a deleted one stays out while it has only Done and Discarded cards.
+    var sidebarProjects: [String] { snapshot.projects.filter { p in !book.hiddenProjects.contains { sameName($0, p) } } }
+
+    /// What the sheet tells him before he confirms.
+    struct GroupCounts: Equatable { var all = 0, open = 0, running = 0, deliverables = 0 }
+    func groupCounts(_ e: GroupEdit) -> GroupCounts {
+        let mine = boardCards.filter { c in sameName(c.project, e.project) && (e.feature.map { f in c.feature.map { sameName($0, f) } == true } ?? true) }
+        let open = Set(cardsToDiscard(mine, project: e.project, feature: e.feature).map(\.id))
+        let running = snapshot.tasks.filter { open.contains($0.id) && ($0.running || [.building, .verifying].contains($0.list)) }.count
+        let deliverables = book.deliverables.filter { d in sameName(d.project, e.project) && (e.feature.map { sameName(d.feature, $0) } ?? true) && d.acceptedAt == nil }.count
+        return GroupCounts(all: mine.count, open: open.count, running: running, deliverables: deliverables)
+    }
+
+    /// Why this name can't be used, or nil. Checked again by CherryAgent.
+    func renameProblem(_ e: GroupEdit, to name: String) -> String? {
+        if let f = e.feature { return groupNameProblem(name, .feature) ?? book.renameProblem(feature: f, in: e.project, to: name) }
+        return projectRenameProblem(from: e.project, to: name, businesses: sample ? [] : businesses) ?? book.renameProblem(project: e.project, to: name)
+    }
+
+    /// Renames every card of the project, Done too, then the deliverables, colors and drafts that name it. Nil when done, else why not.
+    func renameProject(_ from: String, to raw: String) async -> String? {
+        let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canEditGroup(project: from) else { return "Projects can be renamed on Cherry Flow only." }
+        guard !groupBusy else { return "Something is being changed already." }
+        if let why = renameProblem(.renameProject(from), to: to) { return why }
+        guard sample || bookBoard != nil else { return "The board has not been read yet." }
+        groupBusy = true
+        defer { groupBusy = false }
+        if !sample {
+            let r = await Web.load(CherryWriter().renameProject(from: from, to: to))
+            guard r.status == 200 else { return "Not renamed. \(agentError(r))" }
+        }
+        trello.value = trello.value.map { editingCards($0) { c in if let n = renamedTitle(c.name, from: from, to: to) { c.name = n } } }
+        edit { $0.renameProject(from, to: to) }
+        colors.rename(project: from, to: to)
+        if !sample { saveColors() }
+        for d in featureDrafts.active + featureDrafts.archived where sameName(d.project, from) { changeFeature(d.id) { $0.project = to } }
+        if let p = project, sameName(p, from) { project = to }
+        rebuild()
+        followDeliverables()
+        say(sample ? "Sample board: \(from) would be called \(to)" : "\(from) is now \(to)")
+        hurryTrello()
+        return nil
+    }
+
+    /// Rewrites the `Topic:` line of every card of the feature, Done too; a feature set by hand or from a label is renamed in the book.
+    func renameFeature(_ from: String, in project: String, to raw: String) async -> String? {
+        let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canEditGroup(feature: from) else { return "Features can be renamed on Cherry Flow only." }
+        guard !groupBusy else { return "Something is being changed already." }
+        if let why = renameProblem(.renameFeature(project: project, feature: from), to: to) { return why }
+        guard let board = trustedBoard else { return "The board has not been read yet." }
+        let cards = board.of(project: project, feature: from)
+        let descs = Dictionary(cards.map { ($0.id, trelloCard($0.id)?.desc ?? "") }, uniquingKeysWith: { a, _ in a })
+        let split = featureRenameSplit(cards, descs: descs, handSet: book.features, from: from)
+        groupBusy = true
+        defer { groupBusy = false }
+        if !sample, !split.store.isEmpty {
+            let r = await Web.load(CherryWriter().renameTopic(cards: split.store, from: from, to: to))
+            guard r.status == 200 else { return "Not renamed. \(agentError(r))" }
+        }
+        let rewritten = Set(split.store)
+        trello.value = trello.value.map { editingCards($0) { c in if rewritten.contains(c.id), let d = renamedTopic(c.desc, from: from, to: to) { c.desc = d } } }
+        edit { $0.renameFeature(from, in: project, to: to, cards: split.book) }
+        colors.rename(topic: from, to: to, project: project)
+        if !sample { saveColors() }
+        if topic == from { topic = to }
+        rebuild()
+        followDeliverables()
+        say(sample ? "Sample board: \(from) would be called \(to)" : "\(from) is now \(to)")
+        hurryTrello()
+        return nil
+    }
+
+    /// Discards every open card of the project, running ones too; Done cards and accepted deliverables stay.
+    func deleteProject(_ project: String) async -> String? {
+        guard canEditGroup(project: project) else { return "Projects can be deleted on Cherry Flow only." }
+        return await discardGroup(.deleteProject(project)) {
+            $0.dropProject(project)
+            if let p = self.project, sameName(p, project) { self.project = nil; self.topic = nil }
+        }
+    }
+
+    func deleteFeature(_ feature: String, in project: String) async -> String? {
+        guard canEditGroup(feature: feature) else { return "Features can be deleted on Cherry Flow only." }
+        return await discardGroup(.deleteFeature(project: project, feature: feature)) {
+            $0.dropFeature(feature, in: project)
+            if self.topic == feature { self.topic = nil }
+        }
+    }
+
+    private func discardGroup(_ e: GroupEdit, book change: (inout DeliverableBook) -> Void) async -> String? {
+        guard !groupBusy else { return "Something is being changed already." }
+        guard let board = trustedBoard else { return "The board has not been read yet." }
+        let ids = cardsToDiscard(board, project: e.project, feature: e.feature).map(\.id)
+        groupBusy = true
+        defer { groupBusy = false }
+        if !sample, !ids.isEmpty {
+            let r = await Web.load(CherryWriter().discard(cards: ids))
+            guard r.status == 200 else { return "Not deleted. \(agentError(r))" }
+            justDiscarded.formUnion(ids)
+        }
+        trello.value = trello.value.map { discarding($0, cards: Set(ids)) }
+        edit(change)
+        rebuild()
+        followDeliverables()
+        let what = e.feature ?? e.project, n = ids.count == 1 ? "1 card" : "\(ids.count) cards"
+        say(sample ? "Sample board: \(what) would be deleted, \(n) discarded" : ids.isEmpty ? "\(what) deleted" : "\(what) deleted: \(n) moved to Discarded")
+        hurryTrello()
+        return nil
+    }
+
+    /// A deleted project with open cards again (one created later, or moved back from Discarded) shows again.
+    private func unhideProjects(_ cards: [FeatureCard]) {
+        justDiscarded.subtract(cards.filter { $0.seen.stage == .dropped }.map(\.id))
+        guard !book.hiddenProjects.isEmpty else { return }
+        let open = Set(cards.filter { ![.done, .dropped].contains($0.seen.stage) && !justDiscarded.contains($0.id) }.map(\.project))
+        edit { $0.unhide(openProjects: open) }
     }
 
     // MARK: New feature

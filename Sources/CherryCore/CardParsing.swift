@@ -59,4 +59,108 @@ public struct TopicColors: Codable, Equatable, Sendable {
         while slots.last == "" { slots.removeLast() }
         assigned[project] = slots
     }
+
+    /// The project's colors go with it. Into a project that has its own, they stay its own.
+    public mutating func rename(project from: String, to: String) {
+        guard from != to, let slots = assigned.removeValue(forKey: from) else { return }
+        if assigned[to] == nil { assigned[to] = slots }
+    }
+
+    /// The topic keeps its color. Into a topic that has one, that one stays.
+    public mutating func rename(topic from: String, to: String, project: String) {
+        guard from != to, var slots = assigned[project], let i = slots.firstIndex(of: from) else { return }
+        slots[i] = slots.contains(to) ? "" : to
+        assigned[project] = slots
+    }
+}
+
+// MARK: Renaming and deleting projects and features (step 5)
+
+/// Same name as people mean it: case and outer spaces don't count.
+public func sameName(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespaces).lowercased() == b.trimmingCharacters(in: .whitespaces).lowercased() }
+
+/// `[Shop] Keep the cart` with Shop renamed, everything else as it was. Nil when the title names another project or none.
+public func renamedTitle(_ raw: String, from: String, to: String) -> String? {
+    guard let m = raw.firstMatch(of: /^\s*(\[([^\]\n]+)\])/), sameName(String(m.output.2), from) else { return nil }
+    return raw.replacingCharacters(in: m.output.1.startIndex..<m.output.1.endIndex, with: "[\(to.trimmingCharacters(in: .whitespaces))]")
+}
+
+/// The description with its `Topic:` line naming `to`. Nil when that line names another feature or there is none.
+public func renamedTopic(_ desc: String, from: String, to: String) -> String? {
+    guard let m = desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/), sameName(String(m.output.1), from) else { return nil }
+    return desc.replacingCharacters(in: m.output.1.startIndex..<m.output.1.endIndex, with: to.trimmingCharacters(in: .whitespaces))
+}
+
+public enum GroupKind: Sendable { case project, feature }
+
+/// Why a project or feature can't take this name, or nil.
+public func groupNameProblem(_ name: String, _ kind: GroupKind) -> String? {
+    let n = name.trimmingCharacters(in: .whitespacesAndNewlines), most = kind == .project ? 60 : 80
+    if n.isEmpty { return "Give it a name." }
+    if n.contains(where: \.isNewline) { return "A name takes one line." }
+    if n.count > most { return "A name takes at most \(most) characters." }
+    if kind == .project, n.contains("[") || n.contains("]") { return "A project name can't hold [ or ]." }
+    if kind == .project, sameName(n, "Other") { return "Other is where cards with no project go, so no project can be called that." }
+    return nil
+}
+
+/// The dispatcher's businesses: the keys of `wip` in its `config.json`. Its `businessOf` takes a card only when the title's project
+/// is one of them (case ignored, also with an s), so a rename must not move cards in or out of one. Nil when that can't be read.
+public func dispatcherBusinesses(config: Data) -> Set<String>? {
+    struct C: Decodable { var wip: [String: Int]? }
+    guard let c = try? JSONDecoder().decode(C.self, from: config), let wip = c.wip else { return nil }
+    return Set(wip.keys.map { $0.lowercased() })
+}
+
+/// Which of the dispatcher's businesses takes cards of this project, or nil.
+public func dispatcherBusiness(project: String, businesses: Set<String>) -> String? {
+    let n = project.trimmingCharacters(in: .whitespaces).lowercased()
+    return businesses.first { n == $0 || n == $0 + "s" }
+}
+
+/// Why a project can't be renamed to this, or nil. Without the dispatcher's businesses nobody can tell, so it is refused.
+public func projectRenameProblem(from: String, to: String, businesses: Set<String>?) -> String? {
+    if sameName(from, "Other") { return "Other holds the cards with no project, so it has no name to change." }
+    if let why = groupNameProblem(to, .project) { return why }
+    guard let businesses else { return "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute." }
+    let was = dispatcherBusiness(project: from, businesses: businesses), will = dispatcherBusiness(project: to, businesses: businesses)
+    guard was != will else { return nil }
+    if was != nil { return "The dispatcher only works on cards titled [\(from.trimmingCharacters(in: .whitespaces))], so it would stop working on these. Rename the business in the dispatcher first." }
+    return "The dispatcher works on every card titled [\(to.trimmingCharacters(in: .whitespaces))], so it would start on these cards. Add them to the dispatcher on purpose instead."
+}
+
+/// The cards deleting a project or feature discards: every one not Done and not already dropped, running ones too.
+public func cardsToDiscard(_ cards: [FeatureCard], project: String, feature: String?) -> [FeatureCard] {
+    cards.filter { c in
+        sameName(c.project, project) && (feature.map { f in c.feature.map { sameName($0, f) } == true } ?? true) && ![.done, .dropped].contains(c.seen.stage)
+    }
+}
+
+/// For renaming a feature: the cards whose `Topic:` line names it, which the store rewrites, and the cards whose feature
+/// the book must set, because it was set by hand or comes from a label or the title. A card can be in both.
+public func featureRenameSplit(_ cards: [FeatureCard], descs: [String: String], handSet: [String: String], from: String) -> (store: [String], book: [String]) {
+    var store: [String] = [], book: [String] = []
+    for c in cards {
+        let named = renamedTopic(descs[c.id] ?? "", from: from, to: from) != nil
+        if named { store.append(c.id) }
+        if handSet[c.id] != nil || !named { book.append(c.id) }
+    }
+    return (store, book)
+}
+
+/// The board as CherryAgent has just changed it, so the app agrees with it before the next read: each card changed in place.
+public func editingCards(_ lists: [TrelloList], _ change: (inout TrelloCard) -> Void) -> [TrelloList] {
+    lists.map { l in var l = l; for i in l.cards.indices { change(&l.cards[i]) }; return l }
+}
+
+/// The board with these cards moved to the top of Discarded. Cards in Done stay, as CherryAgent leaves them. Unchanged without a Discarded list.
+public func discarding(_ lists: [TrelloList], cards ids: Set<String>) -> [TrelloList] {
+    guard let target = lists.firstIndex(where: { ListKind(listName: $0.name) == .discarded }) else { return lists }
+    var out = lists, taken: [TrelloCard] = []
+    for i in out.indices where i != target && ListKind(listName: out[i].name) != .done {
+        taken += out[i].cards.filter { ids.contains($0.id) }
+        out[i].cards.removeAll { ids.contains($0.id) }
+    }
+    out[target].cards.insert(contentsOf: taken, at: 0)
+    return out
 }

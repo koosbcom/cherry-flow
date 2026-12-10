@@ -42,7 +42,7 @@ private func post(_ path: String, author: String?, _ json: String) -> HTTPReques
 @Suite struct GroupEditStoreTests {
     @Test("R80 renaming a project rewrites every card of it, Done too, without making old cards look active") func renameProject() throws {
         let s = try board(), before = try active(s, "CF-2")
-        let changed = try s.renameProject("Shop", to: "Store", by: .user)
+        let changed = try s.renameProject("Shop", to: "Store", by: .user, businesses: [])
         #expect(changed == ["CF-1", "CF-2", "CF-4", "CF-5"])
         #expect(try name(s, "CF-1") == "[Store] Cart" && name(s, "CF-2") == "[Store] Old work · done" && name(s, "CF-3") == "[Blog] Post")
         #expect(try active(s, "CF-2") == before)
@@ -51,9 +51,11 @@ private func post(_ path: String, author: String?, _ json: String) -> HTTPReques
 
     @Test("R80 R82 only the user renames, to a valid name, and Other can't be renamed") func renameRefused() throws {
         let s = try board()
-        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "Store", by: .agent("Root")) }
-        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "St]ore", by: .user) }
-        #expect(throws: StoreError.self) { try s.renameProject("Other", to: "Store", by: .user) }
+        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "Store", by: .agent("Root"), businesses: []) }
+        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "St]ore", by: .user, businesses: []) }
+        #expect(throws: StoreError.self) { try s.renameProject("Other", to: "Store", by: .user, businesses: []) }
+        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "Garden", by: .user, businesses: ["garden"]) }
+        #expect(throws: StoreError.self) { try s.renameProject("Shop", to: "Store", by: .user, businesses: nil) }
         #expect(try name(s, "CF-1") == "[Shop] Cart")
     }
 
@@ -82,7 +84,7 @@ private func post(_ path: String, author: String?, _ json: String) -> HTTPReques
     }
 
     @Test("R80 R81 R83 the routes need the user as author") func routes() throws {
-        let s = try board(), router = Router(store: s, dispatcher: { DispatcherData() })
+        let s = try board(), router = Router(store: s, dispatcher: { DispatcherData() }, businesses: { ["garden"] })
         #expect(router.handle(post("agent/projects/rename", author: nil, #"{"from":"Shop","to":"Store"}"#)).status == 400)
         #expect(router.handle(post("agent/projects/rename", author: "dispatcher", #"{"from":"Shop","to":"Store"}"#)).status == 403)
         let r = router.handle(post("agent/projects/rename", author: "user", #"{"from":"Shop","to":"Store"}"#))
