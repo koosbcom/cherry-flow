@@ -69,4 +69,53 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
         #expect(!hasSaid(HelperTalk(turns: [.init(question: "Why?")], brief: DecisionBrief(context: "c", problem: "p", ask: "a"))))
         #expect(hasSaid(HelperTalk(turns: [.init(question: "Why?", answer: "Because.")])))
     }
+
+    @Test("R103 a label matches without its trailing period or extra spaces") func leadsLoose() {
+        let brief = DecisionBrief(context: "c", problem: "p", ask: "a", options: [OptionNote(label: "Round  per line", leadsTo: "Totals match.")])
+        #expect(leadsTo("Round per line.", in: brief) == "Totals match.")
+        #expect(leadsTo("round per line", in: brief) == "Totals match.")
+        #expect(leadsTo("Round per invoice", in: brief) == nil)
+        let dotted = DecisionBrief(context: "c", problem: "p", ask: "a", options: [OptionNote(label: "Round per line.", leadsTo: "Totals match.")])
+        #expect(leadsTo("Round per line", in: dotted) == "Totals match.")
+    }
+
+    @Test("R102 one brief per decision; a question started first, or a brief starting, wins") func oneBrief() {
+        #expect(shouldBrief(canAsk: true, talk: nil, hasThread: false, starting: false))
+        #expect(!shouldBrief(canAsk: false, talk: nil, hasThread: false, starting: false))
+        #expect(!shouldBrief(canAsk: true, talk: nil, hasThread: true, starting: false)) // briefed before, or asked before a restart
+        #expect(!shouldBrief(canAsk: true, talk: nil, hasThread: false, starting: true))
+        #expect(!shouldBrief(canAsk: true, talk: HelperTalk(turns: [.init(question: "Why?")], working: true), hasThread: false, starting: false)) // his question is starting the thread
+        #expect(!shouldBrief(canAsk: true, talk: HelperTalk(problem: "The helper could not explain this"), hasThread: false, starting: false)) // never twice
+        // And his question waits while a brief is starting or being written.
+        #expect(mayAsk(HelperTalk(), briefStarting: false))
+        #expect(mayAsk(nil, briefStarting: false))
+        #expect(!mayAsk(nil, briefStarting: true))
+        #expect(!mayAsk(HelperTalk(briefing: true), briefStarting: false))
+        #expect(!mayAsk(HelperTalk(working: true), briefStarting: false))
+    }
+
+    @Test("R104 one fix per thread, also after a restart") func oneFix() {
+        let bad = ["block 1 has no \"type\""]
+        let talk = HelperTalk(turns: [.init(question: "Why?", answer: "x", problems: bad)])
+        #expect(fixToSend(talk, sentHere: false)! == (bad, false))
+        #expect(fixToSend(talk, sentHere: true) == nil) // sent in this run of the app, not yet in the thread
+        var restarted = talk
+        restarted.fixesAsked = 1 // the thread holds one from before the restart
+        #expect(fixToSend(restarted, sentHere: false) == nil)
+    }
+
+    @Test("R105 a thread is followed again after a restart or after reading it gave up, never twice at once") func followAgain() {
+        #expect(shouldFollow(nil, hasThread: true, followed: false))
+        #expect(shouldFollow(HelperTalk(problem: "The answer could not be read. T3 is not running."), hasThread: true, followed: false))
+        #expect(!shouldFollow(HelperTalk(problem: "x"), hasThread: true, followed: true))
+        #expect(!shouldFollow(nil, hasThread: false, followed: false))
+        #expect(!shouldFollow(HelperTalk(turns: [.init(question: "Why?", answer: "Because.")]), hasThread: true, followed: false))
+    }
+
+    @Test("R101 his own answer goes to whoever asked; a decider's escalation goes to the agents") func target() {
+        #expect(answerTarget(.builder) == "the builder")
+        #expect(answerTarget(.verifier) == "the verifier")
+        #expect(answerTarget(.dispatcher) == "the dispatcher")
+        #expect(answerTarget(.decider) == "the agents")
+    }
 }

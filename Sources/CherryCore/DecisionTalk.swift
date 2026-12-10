@@ -51,3 +51,10 @@ public func hasSaid(_ talk: HelperTalk) -> Bool {
     if let last = talk.turns.last { return last.answer != nil || last.blocks != nil }
     return talk.brief != nil || talk.briefText != nil
 }
+
+// Stubs until built.
+public func shouldBrief(canAsk: Bool, talk: HelperTalk?, hasThread: Bool, starting: Bool) -> Bool { false }
+public func mayAsk(_ talk: HelperTalk?, briefStarting: Bool) -> Bool { false }
+public func fixToSend(_ talk: HelperTalk, sentHere: Bool) -> (problems: [String], brief: Bool)? { nil }
+public func shouldFollow(_ talk: HelperTalk?, hasThread: Bool, followed: Bool) -> Bool { false }
+public func answerTarget(_ asker: Asker) -> String { "" }
