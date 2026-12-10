@@ -147,16 +147,20 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     let aim = target(last.kind)
     let aboutBrief: Bool = { if case .brief = aim { return true }; return false }()
     let stopped = aboutBrief ? "The helper stopped before it explained this." : nil
+    // A fix is only a polish: while it runs, or when it fails or says nothing, the reply it fixes stays and no problem is shown.
+    let fixing = isFix(last.kind)
     switch t.runs.last {
     case "queued", "preparing", "starting", "running", "waiting":
-        put(nil, on: aim)
+        if !fixing { put(nil, on: aim) }
         if aboutBrief { talk.briefing = true } else { talk.working = true }
     case "failed", "interrupted", "cancelled", "error":
-        put(nil, on: aim)
-        talk.problem = stopped ?? "The helper stopped before it answered. Ask again, or look at it in T3."
+        if !fixing {
+            put(nil, on: aim)
+            talk.problem = stopped ?? "The helper stopped before it answered. Ask again, or look at it in T3."
+        }
     default:
-        if last.reply != nil || !isFix(last.kind) { put(last.reply, on: aim) }
-        if last.reply == nil { talk.problem = stopped ?? "The helper gave no answer. Ask again, or look at it in T3." }
+        if last.reply != nil || !fixing { put(last.reply, on: aim) }
+        if last.reply == nil && !fixing { talk.problem = stopped ?? "The helper gave no answer. Ask again, or look at it in T3." }
     }
     return talk
 }
