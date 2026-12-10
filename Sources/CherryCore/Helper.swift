@@ -64,13 +64,31 @@ public func startedThread(_ output: String) -> String? { output.firstMatch(of: /
 public struct HelperTalk: Equatable, Sendable {
     public struct Turn: Equatable, Sendable {
         public var question: String
+        /// The reply as the helper wrote it. When `blocks` is nil the screen shows this text.
         public var answer: String?
-        public init(question: String, answer: String? = nil) { self.question = question; self.answer = answer }
+        /// The reply's blocks, when it came in the catalog's shape (see ExplainBlocks).
+        public var blocks: [ExplainBlock]?
+        /// What was wrong with a reply that should have been blocks, for the one fix the app asks for.
+        public var problems: [String]
+        public init(question: String, answer: String? = nil, blocks: [ExplainBlock]? = nil, problems: [String] = []) {
+            self.question = question; self.answer = answer; self.blocks = blocks; self.problems = problems
+        }
     }
     public var turns: [Turn]
     public var working: Bool
     public var problem: String?
-    public init(turns: [Turn] = [], working: Bool = false, problem: String? = nil) { self.turns = turns; self.working = working; self.problem = problem }
+    /// The decision retold, from the thread's first turn. Nil until it is written, or for a thread from before briefs.
+    public var brief: DecisionBrief?
+    /// The brief's reply text and what was wrong with it, when it could not be read as a brief.
+    public var briefText: String?
+    public var briefProblems: [String]
+    /// True while the brief is being written.
+    public var briefing: Bool
+    /// How many fix requests the thread holds, so the app asks for one only.
+    public var fixesAsked: Int
+    public init(turns: [Turn] = [], working: Bool = false, problem: String? = nil, brief: DecisionBrief? = nil, briefText: String? = nil, briefProblems: [String] = [], briefing: Bool = false, fixesAsked: Int = 0) {
+        self.turns = turns; self.working = working; self.problem = problem; self.brief = brief; self.briefText = briefText; self.briefProblems = briefProblems; self.briefing = briefing; self.fixesAsked = fixesAsked
+    }
 }
 
 /// The conversation in a T3 thread: each question, and the last thing said to it once the run is over.
@@ -112,3 +130,6 @@ public struct HelperThreads: Codable, Equatable, Sendable {
         return gone.values.map(\.thread).sorted()
     }
 }
+
+// Part B: stub until built.
+func fixRequestBody(_ problems: [String], brief: Bool) -> String { fixMarker }

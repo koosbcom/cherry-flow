@@ -80,7 +80,7 @@ private func readReply(_ text: String, expecting: Set<String>) throws -> Feature
 
 /// The text between the last `=== REPLY ===` line that has an `=== END ===` line after it, and that line.
 /// Markers count only as whole lines, so one quoted inside a JSON string or mentioned in prose is not taken for one.
-private func replyBody(_ text: String) throws -> String {
+func replyBody(_ text: String) throws -> String {
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
     let starts = lines.indices.filter { lines[$0] == replyStart }
     guard !starts.isEmpty else {
@@ -96,7 +96,7 @@ private func replyBody(_ text: String) throws -> String {
 
 /// Where the JSON first goes wrong, as " near line 2, column 9: `tru}`", or "" when that cannot be found.
 /// JSONSerialization on Linux often reports only "unexpected end of file", so the text is scanned here.
-private func jsonPlace(_ body: String) -> String {
+func jsonPlace(_ body: String) -> String {
     let bytes = Array(body.utf8)
     guard let offset = firstJSONError(bytes) else { return "" }
     let before = bytes[..<offset]
