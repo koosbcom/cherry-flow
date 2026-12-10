@@ -81,11 +81,14 @@ public func classify(ask: String, pr: URL?) -> Decision {
         return Decision(kind: .access, question: "The builder needs access", reason: String(start), recommended: reply("I added it, check again", "The builder continues.", "The access is there now. Check again and continue."), alternatives: others)
     }
     // Step 7: on repos with a ledger the ask starts with the round's progress, such as "Round 3: F1–F2 fixed, F3 new (drift)."
-    if start.hasPrefix("Round "), start.contains("Verifier failed it") || start.contains("the reviewer raised new ones") {
-        let ids = ledgerFindings(String(start)).map { "F\($0.number)" }
-        let drift = start.contains("the reviewer raised new ones")
+    if start.hasPrefix("Round "), start.contains("Verifier failed it") || start.contains("the reviewer raised new ones") || start.contains("The builder disputes ") {
+        var ids = ledgerFindings(String(start)).map { "F\($0.number)" }
+        // Asks from before 7b name the disputed ids inline only: "The builder disputes F1, F2 and pushed nothing".
+        if ids.isEmpty, let m = start.firstMatch(of: /The builder disputes ((?:F\d+(?:, )?)+)/) { ids = m.1.matches(of: /F\d+/).map { String($0.output) } }
+        let dispute = start.contains("The builder disputes ")
+        let drift = start.contains("the reviewer raised new ones") || dispute
         let follow = ids.isEmpty ? nil : reply("Move \(ids.count == 1 ? "it" : "them") to follow-ups", "Drops \(ids.joined(separator: ", ")). Nothing is left open, so the reviewed commit counts as passed.", "drop \(ids.joined(separator: ", ")): they become follow-up tasks, and no review may fail because of them.")
-        return Decision(kind: .reviewFailed, question: drift ? "The reviewer keeps finding new things. Move them to follow-ups?" : "It keeps failing review. What should change?",
+        return Decision(kind: .reviewFailed, question: dispute ? "The builder says these findings are wrong. Move them to follow-ups?" : drift ? "The reviewer keeps finding new things. Move them to follow-ups?" : "It keeps failing review. What should change?",
                         reason: String(start), recommended: drift ? follow : nil, alternatives: (drift ? [] : [follow].compactMap { $0 }) + others)
     }
     if starts("Verifier failed it") {

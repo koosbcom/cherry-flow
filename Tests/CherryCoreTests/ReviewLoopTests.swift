@@ -116,3 +116,14 @@ Reply with what to do; "drop F<n> ..." makes findings follow-ups.
         #expect(r.findings.map(\.number) == [1]); #expect(r.failures == 2); #expect(r.problem == nil)
     }
 }
+
+@Suite struct DisputeAskTests {
+    @Test("7b a dispute ask offers to drop the disputed findings, with or without the list") func dispute() throws {
+        let old = classify(ask: "Round 1: F1–F3 disputed. The builder disputes F1, F2, F3 and pushed nothing (head 1193c00). Rule on each disputed finding.", pr: nil)
+        #expect(old.kind == .reviewFailed); #expect(old.question == "The builder says these findings are wrong. Move them to follow-ups?")
+        #expect(old.recommended?.action == .copyAndOpen("drop F1, F2, F3: they become follow-up tasks, and no review may fail because of them."))
+        let ask = "Round 1: F1–F2 disputed. The builder disputes F1, F2 and pushed nothing (head 1193c00). Rule on each disputed finding.\nDisputed findings:\nF1. `a.py:1` weak -> x\n   Builder: needs a locked test changed\nF2. `b.py:2` loose -> y\n   Builder: locked\nReply \"drop F1 F2\" to make them follow-ups, or say what the builder must fix."
+        let r = try #require(failedReview(ask: TrelloComment(at: noon, text: ask), comments: [], full: nil))
+        #expect(r.findings.map(\.number) == [1, 2]); #expect(r.findings.first?.text.contains("Builder: needs a locked test changed") == true)
+    }
+}
