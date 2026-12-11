@@ -59,14 +59,14 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
 
     @Test("M4 a fallback list longer than 3 is refused") func longFallback() {
         var s = AppSettings()
-        s.models.fallback["planner"] = [sonnet, sol, neon]
+        s.models.fallback["planner"] = [sol, neon, pick("otherai", "o-1")]
         #expect(modelSettingsProblems(s, projects: [:], known: nil).isEmpty)
-        s.models.fallback["planner"] = [sonnet, sol, neon, pick("claudeAgent", "haiku")]
+        s.models.fallback["planner"] = [sol, neon, pick("otherai", "o-1"), pick("fourthai", "f-1")]
         let problems = modelSettingsProblems(s, projects: [:], known: nil)
         #expect(problems.count == 1 && problems[0].contains("planner") && problems[0].contains("3"))
     }
 
-    @Test("M5 unknown models and providers are refused only when the list is known; aliases resolve first") func unknown() {
+    @Test("M5 unknown models are refused only on providers the list names; aliases resolve first") func unknown() {
         var s = AppSettings()
         s.models[.planner] = pick("claudeAgent", "fable")
         #expect(modelSettingsProblems(s, projects: [:], known: known).isEmpty)
@@ -77,8 +77,8 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         s.models[.planner] = opus
         var r = RepoSettings(); r.models = ["decider": pick("mystery", "m-1")]
         s.repos["acme/garden"] = r
-        let provider = modelSettingsProblems(s, projects: [:], known: known)
-        #expect(provider.count == 1 && provider[0].contains("mystery"))
+        // A provider the list does not name may only be signed out in T3: not refused.
+        #expect(modelSettingsProblems(s, projects: [:], known: known).isEmpty)
         // A project's override and a fallback are checked too.
         s.repos = [:]
         var p = ProjectStep9(); p.models = ["researcher": pick("codex", "gpt-0")]
@@ -157,7 +157,7 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         #expect(o.businessModels == ["garden": ["builder": ResolvedPick(provider: "codex", model: "gpt-6.2-sol", effort: "medium")]])
         #expect(o.fallback == ["builder": [ResolvedPick(provider: "codex", model: "gpt-6.2-sol"), ResolvedPick(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "high")]])
         #expect(o.models == ["decider": ResolvedPick(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")])
-        #expect(o.fallbackWaitMinutes == 25)
+        #expect(o.fallbackWaitMinutes == nil) // the dispatcher's wait is not the app's cool-down
         // Nothing at all: a small file.
         let bare = dispatcherOverrides(settings: AppSettings(), projects: [:], vaultFolders: [:]) { _ in nil }
         #expect(bare.repos.isEmpty && bare.businessModels.isEmpty && bare.fallback.isEmpty && bare.models == nil && bare.wip.isEmpty && bare.graphify.isEmpty)
@@ -279,5 +279,137 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         let lines = "note: 3 models\nprovider=claudeAgent  model=claude-opus-5-5  name=Opus\nprovider: codex model: gpt-6.2-sol\nprovider antigravity model gemini-4-neon\n"
         #expect(parseModelList(lines) == ["claudeAgent": ["claude-opus-5-5"], "codex": ["gpt-6.2-sol"], "antigravity": ["gemini-4-neon"]])
         for bad in ["", "error: unknown command models", "[]", "{}", "{\"x\":1}", "usage: t3ctl <command>"] { #expect(parseModelList(bad) == nil, "\(bad)") }
+    }
+}
+
+// Review of part 2 (an independent reviewer's findings, 2026-12-11).
+@Suite struct ModelRoutingReviewTests {
+    private func at(_ m: Double) -> Date { noon.addingTimeInterval(m * 60) }
+
+    @Test("M16 one role coming back never strands another on the fallback") func sharedDepletion() {
+        var q = QuotaRouter(); let band = QuotaBand()
+        q.markDepleted("claudeAgent", until: at(60))
+        #expect(q.route(.planner, chain: [opus, sol], band: band, now: at(1)) == sol)
+        #expect(q.route(.question, chain: [opus, sol], band: band, now: at(1)) == sol)
+        #expect(q.route(.planner, chain: [opus, sol], band: band, now: at(61)) == opus)
+        #expect(q.route(.question, chain: [opus, sol], band: band, now: at(62)) == opus)
+        // A chain that runs out on its first pick leaves it at once, and so does a role already on that provider.
+        var r = QuotaRouter()
+        r.markDepleted("claudeAgent", until: at(30))
+        #expect(r.route(.brief, chain: [opus, sol], band: band, now: at(0)) == sol)
+        #expect(r.route(.digest, chain: [sol, opus], band: band, now: at(1)) == sol)
+        r.markDepleted("codex", until: at(500))
+        #expect(r.route(.digest, chain: [sol, opus], band: band, now: at(40)) == opus)
+        #expect(r.route(.brief, chain: [opus, sol], band: band, now: at(41)) == opus)
+    }
+
+    @Test("M17 each chain keeps its own state: another project's chain for the same role changes nothing") func perChain() {
+        let band = QuotaBand()
+        func run(interleaved: Bool) -> [ModelPick?] {
+            var q = QuotaRouter()
+            return (0..<60).map { m in
+                let a = q.route(.planner, chain: [opus, sol], left: ["claudeAgent": m.isMultiple(of: 2) ? 0.19 : 0.31, "codex": 0.9], band: band, now: at(Double(m)))
+                if interleaved { _ = q.route(.planner, chain: [neon], band: band, now: at(Double(m))) }
+                return a
+            }
+        }
+        let alone = run(interleaved: false)
+        #expect(run(interleaved: true) == alone)
+        #expect(zip(alone, alone.dropFirst()).filter { $0 != $1 }.count <= 3) // at most one switch per cool-down
+    }
+
+    @Test("M18 always a pick of the chain, and never a spent one while a live one is there") func invariant() {
+        let ps = [opus, sol, neon, sonnet]
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<300 {
+            var q = QuotaRouter(); var band = QuotaBand(); band.coolDownMinutes = Int.random(in: 0...3, using: &rng)
+            var now = 0.0
+            for _ in 0..<40 {
+                let chain = Array(ps.shuffled(using: &rng).prefix(Int.random(in: 0...3, using: &rng)))
+                now += Double.random(in: -5...20, using: &rng) // the clock may go backwards
+                if Bool.random(using: &rng) { q.markDepleted(ps.randomElement(using: &rng)!.provider, until: at(now + Double.random(in: -10...30, using: &rng))) }
+                var left: [String: Double] = [:]
+                for p in ["claudeAgent", "codex", "antigravity"] where Bool.random(using: &rng) { left[p] = Double.random(in: 0...1, using: &rng) }
+                let r = q.route(.question, chain: chain, left: left, band: band, now: at(now))
+                guard let r else { #expect(chain.isEmpty); continue }
+                #expect(chain.contains(r))
+                if q.depleted(r.provider, now: at(now)) { #expect(!chain.contains { !q.depleted($0.provider, now: at(now)) }) }
+            }
+        }
+    }
+
+    @Test("M19 a repo's builder with a project's verifier on one provider is refused, and the other way round") func repoTimesProject() {
+        var s = AppSettings()
+        s.models[.builder] = sol; s.models[.verifier] = neon
+        var r = RepoSettings(); r.models = ["builder": opus]; s.repos["acme/garden"] = r
+        var p = ProjectStep9(); p.models = ["verifier": sonnet]
+        #expect(modelSettingsProblems(s, projects: ["Garden": p], known: nil).contains { $0.contains("acme/garden") && $0.contains("Garden") })
+        var s2 = AppSettings()
+        var r2 = RepoSettings(); r2.models = ["verifier": sol]; s2.repos["acme/garden"] = r2
+        var p2 = ProjectStep9(); p2.models = ["builder": pick("codex", "gpt-6.2-sol")]
+        #expect(!modelSettingsProblems(s2, projects: ["Garden": p2], known: nil).isEmpty)
+    }
+
+    @Test("M20 context, token, size, turn and time limits are not quota") func notQuota() {
+        for m in ["Error: prompt is too long: context limit exceeded", "maximum token limit exceeded", "Request size limit exceeded", "turn limit reached",
+                  "file size limit exceeded", "time limit reached", "thread 4290 not found", "an accurate limit"] {
+            #expect(!isQuotaProblem(m), "\(m)")
+        }
+        for m in ["You've hit your limit · resets 5pm", "Out of credits", "RESOURCE EXHAUSTED"] { #expect(isQuotaProblem(m), "\(m)") }
+    }
+
+    @Test("M21 a fallback on a provider the chain already uses is refused") func sameProvider() {
+        var s = AppSettings()
+        s.models.fallback["planner"] = [sonnet] // the planner is on Opus, also claudeAgent
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).contains { $0.contains("planner") && $0.contains("claudeAgent") })
+        s.models.fallback["planner"] = [sol, pick("codex", "gpt-6.1")]
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).contains { $0.contains("codex") })
+        s.models.fallback["planner"] = [sol]
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).isEmpty)
+        var p = ProjectStep9(); p.models = ["planner": pick("codex", "gpt-6.2-sol")]
+        #expect(modelSettingsProblems(s, projects: ["Garden": p], known: nil).contains { $0.contains("Garden") })
+    }
+
+    @Test("M22 only models set in Settings are checked, and only on providers the list names") func onlyChosen() {
+        let partial: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "claude-sonnet-5-5"], "codex": ["gpt-6.2-sol"]]
+        #expect(modelSettingsProblems(AppSettings(), projects: [:], known: partial).isEmpty) // the brief's default Haiku is not checked
+        #expect(modelSettingsProblems(AppSettings(), projects: [:], known: ["codex": ["gpt-6.2-sol"]]).isEmpty)
+        var s = AppSettings(); s.models[.brief] = pick("claudeAgent", "haiku", .medium)
+        #expect(modelSettingsProblems(s, projects: [:], known: partial).count == 1)
+        var e = ProjectStep9(); e.models = [:]
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": e], known: partial).isEmpty)
+        var n = AppSettings(); n.quota.down = .nan
+        #expect(modelSettingsProblems(n, projects: [:], known: nil).count == 1)
+    }
+
+    @Test("M23 two projects of one business: graphify off wins, the one set gives WIP and models, and a disagreement is refused") func oneBusiness() {
+        var garden = ProjectStep9(); garden.graphify = false; garden.models = ["builder": sol]
+        var gardens = ProjectStep9(); gardens.graphify = true; gardens.wip = 2
+        let businesses: Set<String> = ["garden"]
+        let of = { (p: String) in dispatcherBusiness(project: p, businesses: businesses) }
+        let o = dispatcherOverrides(settings: AppSettings(), projects: ["Garden": garden, "Gardens": gardens], vaultFolders: [:], businessOf: of)
+        #expect(o.graphify == ["garden": false] && o.wip == ["garden": 2] && o.businessModels == ["garden": ["builder": ResolvedPick(provider: "codex", model: "gpt-6.2-sol")]])
+        let flipped = dispatcherOverrides(settings: AppSettings(), projects: ["Garden": gardens, "Gardens": garden], vaultFolders: [:], businessOf: of)
+        #expect(flipped.graphify == ["garden": false])
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": garden, "Gardens": gardens], known: nil, businessOf: of).isEmpty)
+        gardens.wip = 2; garden.wip = 3; gardens.models = ["builder": neon]
+        let problems = modelSettingsProblems(AppSettings(), projects: ["Garden": garden, "Gardens": gardens], known: nil, businessOf: of)
+        #expect(problems.contains { $0.contains("Garden and Gardens both feed the garden dispatcher business") && $0.contains("WIP") })
+        #expect(problems.contains { $0.contains("builder") })
+        // Without the businesses, nothing to compare.
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": garden, "Gardens": gardens], known: nil).isEmpty)
+    }
+
+    @Test("M24 Settings' defaults start every helper exactly as before step 9") func defaultsUnchanged() {
+        let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "gp", folder: nil)])
+        var q = QuotaRouter(); let s = AppSettings()
+        func p(_ role: ModelRole) -> ModelPick? { q.route(role, chain: modelChain(role, settings: s, project: ProjectStep9(), repo: "acme/garden"), band: s.quota, now: noon) }
+        for role in FeatureRole.allCases {
+            #expect(featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p", pick: p(role.modelRole)) == featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p"))
+        }
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.question)) == helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil))
+        #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: p(.newTask)) == taskStart(setup, repo: "acme/garden", promptFile: "/p"))
     }
 }
