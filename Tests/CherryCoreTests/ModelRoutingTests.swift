@@ -488,3 +488,12 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         #expect(plain.vaults == ["garden": "/v/g"] && plain.graphify.isEmpty)
     }
 }
+
+@Test("A clash that is config.json's own does not block saving Settings; one Settings makes does")
+func configOwnClashDoesNotBlock() {
+    let cp = ["acme/x": ["builder": ModelPick(provider: "codex", model: "gpt-6.2-sol"), "verifier": ModelPick(provider: "codex", model: "gpt-6.2-sol")]]
+    #expect(modelSettingsProblems(AppSettings(), projects: [:], known: nil, configPicks: cp).isEmpty)
+    var s = AppSettings(); s.models[.builder] = ModelPick(provider: "antigravity", model: "gemini-4-neon")
+    let ok = ["acme/y": ["builder": ModelPick(provider: "antigravity", model: "gemini-4-neon"), "verifier": ModelPick(provider: "antigravity", model: "gemini-4-neon")]]
+    #expect(!modelSettingsProblems(s, projects: [:], known: nil, configPicks: ok).isEmpty)
+}

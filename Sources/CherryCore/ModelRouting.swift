@@ -126,6 +126,9 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
             }
             let b = pick(.builder), v = pick(.verifier)
             guard let b, let v, b.provider == v.provider else { continue }
+            // Only a clash Settings makes: when both come from config.json, saving here changes nothing about it.
+            let fromSettings = [ModelRole.builder, .verifier].contains { modelPick($0, settings: settings, project: project?.1, repo: repo) != nil }
+            guard fromSettings else { continue }
             let scope = switch (repo, project?.0) {
             case (nil, nil): "the global models"
             case (let r?, nil): r
