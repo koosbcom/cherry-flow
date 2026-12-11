@@ -25,7 +25,7 @@ public struct FeatureIdea: Codable, Equatable, Sendable, Identifiable {
 public struct FeatureIdeaError: Error, Equatable, Sendable {
     public var message: String
     public var invalid: Bool
-    init(message: String, invalid: Bool = false) { self.message = message; self.invalid = invalid }
+    public init(message: String, invalid: Bool = false) { self.message = message; self.invalid = invalid }
 }
 
 /// The inbox: every idea sent, imported or not, oldest first.
@@ -67,12 +67,16 @@ public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureD
     return titles
 }
 
-/// The ids of the drafts in every `feature-drafts-*.json` in `folder`. Files kept aside as unreadable, or that can't be read, add none.
-public func featureDraftIDs(in folder: URL) -> Set<String> {
-    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+/// The ids of the drafts in every board's `feature-drafts-*.json` in `folder`, or nil when one of them can't be read or understood:
+/// then nobody can tell whether an idea was drafted already, so it waits. Files already kept aside as `.unreadable-` are not
+/// boards' drafts any more and are skipped. A missing folder holds no drafts.
+public func featureDraftIDs(in folder: URL) -> Set<String>? {
+    let files = FileManager.default
+    guard files.fileExists(atPath: folder.path) else { return [] }
+    guard let names = try? files.contentsOfDirectory(atPath: folder.path) else { return nil }
     var ids: Set<String> = []
     for name in names where name.hasPrefix("feature-drafts-") && name.hasSuffix(".json") && !name.contains(".unreadable-") {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)), let book = try? JSONDecoder().decode(FeatureDrafts.self, from: data) else { continue }
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)), let book = try? JSONDecoder().decode(FeatureDrafts.self, from: data) else { return nil }
         ids.formUnion(book.drafts.keys)
     }
     return ids

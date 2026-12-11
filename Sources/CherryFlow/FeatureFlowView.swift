@@ -846,7 +846,8 @@ private struct InterviewStage: View {
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             shell.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working) { field in
+            // Nothing can be reopened before the interviewer's first reply: a follow-up then would miss the first prompt (CF-211).
+            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working || !draft.interviewStarted) { field in
                 ui.forward = false // the question it brings back comes from the left
                 withAnimation(Motion.a(Motion.move, still)) { model.reopenFeatureLine(draft.id, field) }
             }
@@ -897,7 +898,7 @@ private struct InterviewStage: View {
                     Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
                         .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    if draft.project.isEmpty && !draft.interviewStarted {
+                    if !draft.interviewStarted && model.knownProject(draft.project) == nil {
                         IdeaProjectPicker(draft: draft) // CF-211: an iPad idea sent without a project
                     } else {
                         Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
@@ -1295,7 +1296,8 @@ private struct IdeaProjectPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("This idea came from your iPad without a project. Pick the project, then the interviewer starts.")
+            Text(draft.project.isEmpty ? "This idea came from your iPad without a project. Pick the project, then the interviewer starts."
+                 : "This draft names \(draft.project), which is not a project on this board. Pick the project, then the interviewer starts.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Picker("Project", selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
                 .pickerStyle(.menu)

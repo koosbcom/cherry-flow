@@ -1633,7 +1633,7 @@ final class AppModel {
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
     func reopenFeatureLine(_ id: String, _ field: DeliverableField) {
-        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil, d.interviewStarted else { return }
         var cleared: DeliverableField?
         changeFeature(id) { cleared = $0.reopen(field: field, now: Date()) }
         guard cleared != nil, let next = featureDraft(id) else { return }
@@ -2002,9 +2002,15 @@ final class AppModel {
     /// A draft from an iPad idea sent without a project (CF-211): he picks one, the draft takes that project's stage defaults like
     /// one started here, and the interview starts.
     func pickFeatureProject(_ id: String, project: String) {
-        guard let d = featureDraft(id), d.project.isEmpty, !d.interviewStarted, !project.isEmpty else { return }
+        guard let d = featureDraft(id), !d.interviewStarted, let project = knownProject(project) else { return }
         changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) }
         retryFeature(id)
+    }
+
+    /// The board's own spelling of a project, ignoring case and accents, or nil when the loaded board has no such project.
+    func knownProject(_ name: String) -> String? {
+        guard !name.isEmpty else { return nil }
+        return projectsWithAdded.first { $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
     }
 
     /// Starts again from where a draft stopped: a failed helper, or a restart of the app.
@@ -2013,7 +2019,14 @@ final class AppModel {
         switch d.phase {
         case .deliverable:
             if !d.interviewStarted {
-                guard !d.project.isEmpty else { return } // an iPad idea sent without a project: the flow asks for one (pickFeatureProject)
+                // The project as the loaded board spells it, with its stage defaults; an iPad idea may name none, or one the board
+                // doesn't have, and then the flow asks for one (pickFeatureProject).
+                guard let project = knownProject(d.project) else { return }
+                if project != d.project || d.deliverable.stages == nil {
+                    changeFeature(id) { $0.project = project; if $0.deliverable.stages == nil { $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) } }
+                    retryFeature(id)
+                    return
+                }
                 // An iPad idea may come with no text: its title is then what the interviewer starts from.
                 let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
                 interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget),

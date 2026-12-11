@@ -90,7 +90,7 @@ import Testing
         #expect(box.ideas.filter { !$0.imported }.isEmpty)
     }
 
-    @Test("CF-211 featureDraftIDs reads every board's drafts file and skips unreadable ones")
+    @Test("CF-211 featureDraftIDs reads every board's drafts file, skips files kept aside, and gives no answer when one can't be read")
     func draftIDsAcrossBoards() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -101,6 +101,9 @@ import Testing
         try saveFeatureDrafts(b, to: featureDraftsFile(folder: dir, board: "Home"))
         try Data("nonsense".utf8).write(to: dir.appendingPathComponent("feature-drafts-Old.unreadable-1.json"))
         #expect(featureDraftIDs(in: dir) == ["one", "two"])
+        // A board's file that can't be understood: nobody can tell what it holds, so there is no answer and the ideas wait.
+        try Data("half a write".utf8).write(to: featureDraftsFile(folder: dir, board: "Home"))
+        #expect(featureDraftIDs(in: dir) == nil)
     }
 
     @Test("CF-211 an imported draft's interview has not started, whatever its title, files or renames")
