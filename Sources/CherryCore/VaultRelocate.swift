@@ -48,9 +48,27 @@ public func cloudService(_ url: URL, home: URL) -> String? {
     return nil
 }
 
-/// `owner/name` of a GitHub remote URL (https or ssh), else nil.
+/// Host (lower-cased) and path of a remote URL: `scheme://[user@]host[:port]/path` or scp-like `[user@]host:path`. Nil for a local path.
+func remoteParts(_ url: String) -> (host: String, path: String)? {
+    let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    if u.contains("://") {
+        guard let c = URLComponents(string: u), let h = c.host, !h.isEmpty else { return nil }
+        return (h.lowercased(), c.path)
+    }
+    guard let colon = u.firstIndex(of: ":") else { return nil }
+    let before = u[..<colon]
+    guard !before.isEmpty, !before.contains("/"), let host = before.split(separator: "@").last, !host.isEmpty else { return nil }
+    return (host.lowercased(), String(u[u.index(after: colon)...]))
+}
+
+/// `owner/name` of a GitHub remote URL (https, ssh or scp-like, any user or port), else nil. Only github.com's own hosts count.
 public func githubRepo(fromRemote url: String) -> String? {
-    url.trimmingCharacters(in: .whitespacesAndNewlines).firstMatch(of: /github\.com[:\/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/).map { String($0.1) }
+    guard let (host, path) = remoteParts(url), ["github.com", "www.github.com", "ssh.github.com"].contains(host) else { return nil }
+    var p = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    if p.hasSuffix(".git") { p.removeLast(4) }
+    let parts = p.split(separator: "/", omittingEmptySubsequences: false)
+    let ok = parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-._".contains($0)) } }
+    return ok ? p : nil
 }
 
 /// `origin`'s URL in a repo folder, "" when it has none.

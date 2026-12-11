@@ -71,12 +71,16 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     public var requiredChecks: [String]?
     /// Repos inside a folder that holds several (each also detected).
     public var children: [DetectedRepo]
+    /// GitHub's plan can't require checks on this private repo: CI runs but isn't enforced, and no "add a required check" card helps.
+    public var planLimited: Bool = false
+    /// The base branch has a commit here (a repo with no commit yet has nothing to push).
+    public var baseHasCommits: Bool = true
     public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
                 stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
-                children: [DetectedRepo] = []) {
+                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true) {
         self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
         self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
-        self.requiredChecks = requiredChecks; self.children = children
+        self.requiredChecks = requiredChecks; self.children = children; self.planLimited = planLimited; self.baseHasCommits = baseHasCommits
     }
 }
 
@@ -88,6 +92,8 @@ public struct ExistingProject: Codable, Equatable, Sendable {
     public var business: String?             // a config.json business, or one added before
     public var repos: [String] = []          // repos config.json or an earlier Add project… already serves for it
     public var t3Projects: [String: String] = [:] // folder → T3 project id already in T3
+    /// Repos in the picked folders that another business already has ("owner/name" → business).
+    public var takenRepos: [String: String] = [:]
     public init() {}
 }
 
@@ -107,10 +113,13 @@ public struct SheetRepo: Codable, Equatable, Sendable {
     public var worktree: String?
     public var repoRules: String
     public var verifierRules: String
+    /// GitHub's plan can't require checks on this (private) repo: no required check, CI not required.
+    public var planLimited: Bool = false
     public init(folder: String, github: String, createRemote: Bool, baseBranch: String, requireCi: Bool, needsRequiredCheck: Bool,
-                t3Project: String? = nil, worktree: String? = nil, repoRules: String = "", verifierRules: String = "") {
+                t3Project: String? = nil, worktree: String? = nil, repoRules: String = "", verifierRules: String = "", planLimited: Bool = false) {
         self.folder = folder; self.github = github; self.createRemote = createRemote; self.baseBranch = baseBranch; self.requireCi = requireCi
         self.needsRequiredCheck = needsRequiredCheck; self.t3Project = t3Project; self.worktree = worktree; self.repoRules = repoRules; self.verifierRules = verifierRules
+        self.planLimited = planLimited
     }
 }
 
@@ -130,34 +139,62 @@ public struct ProjectSheet: Codable, Equatable, Sendable {
 
 /// Plain-English problems that block locking (empty name, a business clash, a repo another project uses, no repo…).
 /// `otherBusinesses`: other projects' businesses; `otherRepos`: "owner/name" → the project that uses it; `detected`: what the
-/// picked folders said (a folder that is not a repo, a dirty tree that setup would push).
+/// picked folders said (a folder that is not a repo, an origin elsewhere, a repo with no commit to push).
 public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, otherRepos: [String: String], detected: [DetectedRepo] = []) -> [String] {
     var problems: [String] = []
     func add(_ p: String) { if !problems.contains(p) { problems.append(p) } }
     if let p = groupNameProblem(sheet.name, .project) { add(p) }
-    let business = sheet.business.trimmingCharacters(in: .whitespaces).lowercased()
+    let business = normalizedBusiness(sheet.business), name = normalizedBusiness(sheet.name)
+    let isNew = sheet.existing.business.map(normalizedBusiness) != business
     if business.isEmpty { add("Give it a business.") }
-    else if otherBusinesses.contains(where: { let o = $0.lowercased(); return o == business || o + "s" == business || business + "s" == o }) {
-        add("Another project already uses the business \"\(sheet.business)\".")
+    else if isNew {
+        if otherBusinesses.contains(where: { let o = normalizedBusiness($0); return o == business || o + "s" == business || business + "s" == o }) {
+            add("Another project already uses the business \"\(sheet.business)\".")
+        } else if name != business && name != business + "s" {
+            add("The business must be the project name: the dispatcher finds cards by [\(sheet.name.trimmingCharacters(in: .whitespaces))].")
+        }
     }
-    if sheet.wip < 1 { add("WIP must be at least 1.") }
+    if isNew, !(1...5).contains(sheet.wip) { add("WIP must be 1 to 5.") } else if sheet.wip < 1 { add("WIP must be at least 1.") }
     let all = detected.flatMap { [$0] + $0.children }
-    for d in detected where !d.isGit && d.children.isEmpty { add("\(URL(fileURLWithPath: d.folder).lastPathComponent) is not a git repo.") }
+    for d in detected where !d.isGit && d.children.isEmpty { add("\(shortName(d.folder)) is not a git repo.") }
     if sheet.repos.isEmpty { add("Pick a folder with at least one git repo.") }
     let others = Dictionary(otherRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+    let taken = Dictionary(sheet.existing.takenRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+    let mine = Set(sheet.existing.repos.map { $0.lowercased() })
     var seen: Set<String> = []
     for r in sheet.repos {
-        let key = r.github.lowercased(), d = all.first { $0.folder == r.folder }
-        if d?.isGit == false { add("\(URL(fileURLWithPath: r.folder).lastPathComponent) is not a git repo.") }
-        if let p = others[key], !sheet.existing.repos.contains(where: { $0.lowercased() == key }) { add("\(r.github) is already used by \(p).") }
+        let key = r.github.lowercased(), d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
+        if d?.isGit == false { add("\(n) is not a git repo.") }
+        if let p = others[key], !mine.contains(key) { add("\(r.github) is already used by \(p).") }
+        else if let b = taken[key] { add("\(r.github) is already used by \(b).") }
+        if let o = d?.otherRemote { add("\(n): origin points elsewhere: \(remoteParts(o)?.host ?? o).") }
         if r.createRemote, !isGitHubRepoName(r.github) { add("\"\(r.github)\" is not a GitHub repo name: use owner/name with letters, digits, - . or _.") }
-        if r.createRemote, d?.dirty == true {
-            add("\(URL(fileURLWithPath: r.folder).lastPathComponent) has uncommitted changes and setup pushes it to GitHub: commit or stash first.")
-        }
+        if r.createRemote, d?.baseHasCommits == false { add("\(n) has no commits on \(r.baseBranch) yet: commit first.") }
         if !seen.insert(key).inserted { add("Two repos are both \(key).") }
     }
     return problems
 }
+
+/// Things to know before locking that don't block it: uncommitted work setup won't push, CI the plan can't enforce.
+public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo]) -> [String] {
+    let all = detected.flatMap { [$0] + $0.children }
+    var notes: [String] = []
+    for r in sheet.repos {
+        let d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
+        if r.createRemote, d?.dirty == true { notes.append("\(n) has uncommitted changes; only commits are pushed.") }
+        if r.planLimited || d?.planLimited == true {
+            notes.append("\(n): GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.")
+        }
+    }
+    return notes
+}
+
+/// A business key as the dispatcher compares it: trimmed, inner spaces collapsed, lower-cased.
+public func normalizedBusiness(_ s: String) -> String {
+    s.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+}
+
+private func shortName(_ folder: String) -> String { URL(fileURLWithPath: folder).lastPathComponent }
 
 /// "owner/name" GitHub accepts: an owner of letters, digits and single inner hyphens (up to 39), a name of letters, digits, - . _ (up to 100, not . or ..).
 func isGitHubRepoName(_ s: String) -> Bool {
@@ -169,20 +206,24 @@ func isGitHubRepoName(_ s: String) -> Bool {
 }
 
 /// The first sheet from detection and what exists (part 1). One repo per git repo picked or found one level down (a plain folder
-/// gives none: `sheetProblems` names it). A repo without a GitHub origin gets `<owner>/<folder name>` to create. CI is required when
-/// GitHub requires checks; a required check is asked for when GitHub says there is none, or the repo is new. `worktree` stays nil,
-/// as on every repo config.json serves today: threads make their own worktree.
-public func draftSheet(name: String, detected: [DetectedRepo], existing: ExistingProject, owner: String?) -> ProjectSheet {
-    var sheet = ProjectSheet(name: name, business: existing.business ?? name.trimmingCharacters(in: .whitespaces).lowercased())
+/// gives none: `sheetProblems` names it). A repo without a GitHub remote gets `<owner>/<folder name>` to create. CI is required when
+/// GitHub requires checks; a required check is asked for when GitHub says there is none, or the repo is new, unless the plan can't
+/// require one (`ownerPlanLimited` for new repos: see `ownerPlanLimited(owner:runner:)`). `worktree` stays nil, as on every repo
+/// config.json serves today: threads make their own worktree.
+public func draftSheet(name: String, detected: [DetectedRepo], existing: ExistingProject, owner: String?, ownerPlanLimited: Bool = false) -> ProjectSheet {
+    var sheet = ProjectSheet(name: name, business: existing.business ?? normalizedBusiness(name))
     sheet.vaultOwner = owner
     sheet.existing = existing
+    func t3(_ folder: String) -> String? {
+        existing.t3Projects[folder] ?? existing.t3Projects.first { $0.key.lowercased() == folder.lowercased() }?.value
+    }
     let repos = detected.flatMap { d in d.isGit ? [(d, nil as String?)] : d.children.filter(\.isGit).map { ($0, d.folder as String?) } }
     sheet.repos = repos.map { d, parent in
-        let slug = URL(fileURLWithPath: d.folder).lastPathComponent.lowercased().replacingOccurrences(of: " ", with: "-")
-        let create = d.github == nil
+        let slug = shortName(d.folder).lowercased().replacingOccurrences(of: " ", with: "-")
+        let create = d.github == nil, limited = d.planLimited || (create && ownerPlanLimited)
         return SheetRepo(folder: d.folder, github: d.github ?? (owner.map { "\($0)/\(slug)" } ?? slug), createRemote: create, baseBranch: d.baseBranch,
-                         requireCi: !(d.requiredChecks ?? []).isEmpty, needsRequiredCheck: create || d.requiredChecks == [],
-                         t3Project: existing.t3Projects[d.folder] ?? parent.flatMap { existing.t3Projects[$0] }, worktree: nil)
+                         requireCi: !limited && !(d.requiredChecks ?? []).isEmpty, needsRequiredCheck: !limited && (create || d.requiredChecks == []),
+                         t3Project: t3(d.folder) ?? parent.flatMap(t3), worktree: nil, planLimited: limited)
     }
     return sheet
 }

@@ -5,17 +5,21 @@ import Testing
 // Step 10, part 1: Add project… detects what the picked folders say (real git in temp folders), asks GitHub for required checks
 // (gh answered by the test), finds what already exists for the name, drafts the sheet and lists what blocks locking it.
 
-/// Runs git for real; answers `gh api <path>` from `answers` (path → result) and records the paths asked.
+/// Runs git for real; answers gh from `answers`: `gh api … <path>` by its path, any other gh command by its words joined with
+/// spaces. Records what was asked; anything else fails as offline.
 private final class Gh: CommandRunner, @unchecked Sendable {
-    var answers: [String: CommandResult] = [:]; var asked: [String] = []
+    var answers: [String: CommandResult] = [:]; var asked: [String] = []; var full: [[String]] = []; var failStatus = false
     func run(_ args: [String], in dir: URL) -> CommandResult {
-        if args.prefix(2) == ["gh", "api"] {
-            let path = args[2]; asked.append(path)
-            return answers[path] ?? CommandResult(status: 1, out: "", err: "error connecting to api.github.com")
+        if failStatus, args.prefix(2) == ["git", "status"] { return CommandResult(status: 128, out: "", err: "fatal: index file corrupt") }
+        if args.first == "gh" {
+            let key = args.prefix(2) == ["gh", "api"] ? args.last! : args.dropFirst().joined(separator: " ")
+            asked.append(key); full.append(args)
+            return answers[key] ?? CommandResult(status: 1, out: "", err: "error connecting to api.github.com")
         }
         return ProcessRunner().run(args, in: dir)
     }
 }
+private func view(_ repo: String) -> String { "repo view \(repo) --json defaultBranchRef -q .defaultBranchRef.name" }
 
 private func ok(_ json: String) -> CommandResult { CommandResult(status: 0, out: json, err: "") }
 private func notFound(_ message: String) -> CommandResult {
@@ -93,14 +97,14 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(!r.hasAgentsFile && !r.hasPrivacyCheck && r.ciFiles.isEmpty)
     }
 
-    @Test("a non-GitHub origin is shown, not used; no commit yet still reads the branch; no remote asks gh nothing")
+    @Test("a non-GitHub origin is shown, not used; no commit yet still reads the branch; no GitHub remote asks gh nothing")
     func otherRemote() throws {
         let d = try temp("detect"), gh = Gh()
         git("init", "-q", "-b", "trunk", in: d)
         git("remote", "add", "origin", "git@gitlab.example.com:team/tool.git", in: d)
         let r = detectFolder(d, runner: gh)
         #expect(r.isGit && r.github == nil && r.otherRemote == "git@gitlab.example.com:team/tool.git")
-        #expect(r.baseBranch == "trunk")
+        #expect(r.baseBranch == "trunk" && !r.baseHasCommits)
         #expect(r.requiredChecks == nil && gh.asked.isEmpty)
     }
 
@@ -158,20 +162,21 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         let gh = Gh()
         gh.answers["repos/acme/app/rules/branches/main"] = ok(rules)
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = ok(protection)
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == ["build", "lint", "test", "e2e"])
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .known(["build", "lint", "test", "e2e"]))
+        #expect(gh.full.first == ["gh", "api", "--paginate", "--slurp", "repos/acme/app/rules/branches/main"])
     }
 
-    @Test("no rules and an unprotected branch: known none; required checks off, or protection not on the plan, is known none too")
+    @Test("no rules and an unprotected branch: known none; required checks off is known none too; a plan without protection says so")
     func checksNone() {
         let gh = Gh()
         gh.answers["repos/acme/app/rules/branches/main"] = ok("[]\n")
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = notFound("Branch not protected")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .known([]))
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = notFound("Required status checks not enabled")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .known([]))
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] =
             CommandResult(status: 1, out: "", err: "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .planLimited)
     }
 
     @Test("classic protection alone counts")
@@ -179,20 +184,20 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         let gh = Gh()
         gh.answers["repos/acme/app/rules/branches/main"] = ok("[]")
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = ok(#"{"contexts":["ci"],"checks":[]}"#)
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == ["ci"])
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .known(["ci"]))
     }
 
     @Test("gh failing otherwise (offline, not signed in, no access, garbage) is not known")
     func checksUnknown() {
         let gh = Gh()
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == nil)
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
         gh.answers["repos/acme/app/rules/branches/main"] = notFound("Not Found")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == nil)
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
         gh.answers["repos/acme/app/rules/branches/main"] = ok("[]")
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = CommandResult(status: 1, out: "", err: "gh auth login required\n")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == nil)
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = ok("<html>")
-        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == nil)
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
     }
 
     // MARK: parseT3Projects
@@ -228,7 +233,7 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(e.cards == 4 && e.vaultFolder == "/v/Storefront" && e.vaultRepo == "acme/storefront-vault")
         #expect(e.business == "storefront")
         #expect(e.repos == ["acme/api", "acme/web"])
-        #expect(e.t3Projects == ["~/dev/shop": "t1"])
+        #expect(e.t3Projects == ["/Users/me/dev/shop": "t1"])
     }
 
     @Test("what exists: a business and repos an earlier Add project… added; nothing for a new name")
@@ -288,8 +293,8 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
 
     @Test("names: empty, with brackets")
     func names() {
-        #expect(sheetProblems(sheet([r("acme/web")], name: "  "), otherBusinesses: [], otherRepos: [:]) == ["Give it a name."])
-        #expect(sheetProblems(sheet([r("acme/web")], name: "[Shop]"), otherBusinesses: [], otherRepos: [:]) == ["A project name can't hold [ or ]."])
+        #expect(sheetProblems(sheet([r("acme/web")], name: "  "), otherBusinesses: [], otherRepos: [:]).first == "Give it a name.")
+        #expect(sheetProblems(sheet([r("acme/web")], name: "[Shop]"), otherBusinesses: [], otherRepos: [:]).first == "A project name can't hold [ or ].")
     }
 
     @Test("a business that is another project's, also with an s either way, case ignored")
@@ -323,19 +328,255 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
                 == ["\"\(name)\" is not a GitHub repo name: use owner/name with letters, digits, - . or _."])
     }
 
-    @Test("WIP below 1")
+    @Test("WIP 1 to 5 for a new business; an existing one keeps its own, at least 1")
     func wip() {
         var s = sheet([r("acme/web")]); s.wip = 0
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == ["WIP must be 1 to 5."])
+        s.wip = 6
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == ["WIP must be 1 to 5."])
+        s.existing.business = "shop"; s.wip = 7
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == [])
+        s.wip = 0
         #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == ["WIP must be at least 1."])
     }
 
-    @Test("a dirty working tree blocks only when setup will push it")
+    @Test("a dirty working tree is a note, not a problem, and only when setup pushes it")
     func dirty() {
         let det = [DetectedRepo(folder: "/d/new", isGit: true, dirty: true)]
-        #expect(sheetProblems(sheet([r("acme/new", create: true)]), otherBusinesses: [], otherRepos: [:], detected: det)
-                == ["new has uncommitted changes and setup pushes it to GitHub: commit or stash first."])
-        let kids = [DetectedRepo(folder: "/d", children: det)]
-        #expect(sheetProblems(sheet([r("acme/new", create: true)]), otherBusinesses: [], otherRepos: [:], detected: kids).count == 1)
-        #expect(sheetProblems(sheet([r("acme/new")]), otherBusinesses: [], otherRepos: [:], detected: det) == [])
+        #expect(sheetProblems(sheet([r("acme/new", create: true)]), otherBusinesses: [], otherRepos: [:], detected: det) == [])
+        #expect(sheetNotes(sheet([r("acme/new", create: true)]), detected: det) == ["new has uncommitted changes; only commits are pushed."])
+        #expect(sheetNotes(sheet([r("acme/new", create: true)]), detected: [DetectedRepo(folder: "/d", children: det)]).count == 1)
+        #expect(sheetNotes(sheet([r("acme/new")]), detected: det) == [])
+    }
+
+    // MARK: Review fixes
+
+    @Test("GitHub remotes by host: github.com, www. and ssh., any user or port; never a lookalike host or a path that mentions it",
+          arguments: [
+        ("git@github.com:o/r.git", "o/r"), ("ssh://git@github.com/o/r", "o/r"), ("ssh://git@github.com:22/o/r.git", "o/r"),
+        ("https://github.com/o/r", "o/r"), ("https://github.com/o/r.git", "o/r"), ("https://github.com/o/r/", "o/r"), ("https://github.com/o/r.git/", "o/r"),
+        ("https://token@github.com/o/r.git", "o/r"), ("https://x:ghp_SECRET@github.com/o/r", "o/r"), ("https://GitHub.com/o/r", "o/r"),
+        ("git@ssh.github.com:o/r.git", "o/r"), ("https://www.github.com/o/r", "o/r"), ("ssh://git@ssh.github.com:443/o/r.git", "o/r"),
+        ("git@github.example.com:o/r.git", nil), ("https://github.example.com/o/r", nil), ("https://notgithub.com/o/r", nil),
+        ("git@mygithub.com:o/r.git", nil), ("https://gitlab.com/group/github.com/r", nil), ("https://github.com/o/r/x", nil), ("/srv/github.com/o/r", nil),
+    ] as [(String, String?)])
+    func hosts(url: String, repo: String?) {
+        #expect(CherryCore.githubRepo(fromRemote: url) == repo)
+    }
+
+    @Test("a non-GitHub origin is stored without its user or password")
+    func secretsStripped() throws {
+        let d = try temp("secret")
+        try repo(d, origin: "https://x:glpat_SECRET@gitlab.com/o/r.git")
+        let r = detectFolder(d, runner: Gh())
+        #expect(r.github == nil && r.otherRemote == "https://gitlab.com/o/r.git")
+        #expect(withoutUserinfo("git@gitlab.com:o/r.git") == "git@gitlab.com:o/r.git")
+        let p = sheetProblems(draftSheet(name: "X", detected: [r], existing: ExistingProject(), owner: "me"), otherBusinesses: [], otherRepos: [:], detected: [r])
+        #expect(p == ["\(d.lastPathComponent): origin points elsewhere: gitlab.com."])
+    }
+
+    @Test("any GitHub remote is used, not only origin; an origin elsewhere is a problem; insteadOf is followed")
+    func otherRemoteNames() throws {
+        let i = try temp("io")
+        try repo(i, origin: "gh:o/r")
+        git("config", "url.git@github.com:.insteadOf", "gh:", in: i)
+        #expect(detectFolder(i, runner: Gh()).github == "o/r")
+        let e = try temp("up")
+        try repo(e, origin: "git@gitlab.com:me/r.git")
+        git("remote", "add", "upstream", "git@github.com:o/r.git", in: e)
+        let r = detectFolder(e, runner: Gh())
+        #expect(r.github == "o/r" && r.otherRemote == "git@gitlab.com:me/r.git")
+        let s = draftSheet(name: "X", detected: [r], existing: ExistingProject(), owner: "me")
+        #expect(s.repos.map(\.createRemote) == [false] && s.repos[0].github == "o/r")
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:], detected: [r]) == ["\(e.lastPathComponent): origin points elsewhere: gitlab.com."])
+        let f = try temp("noorigin")
+        try repo(f)
+        git("remote", "add", "github", "git@github.com:o/r.git", in: f)
+        let rf = detectFolder(f, runner: Gh())
+        #expect(rf.github == "o/r" && rf.otherRemote == nil)
+        #expect(draftSheet(name: "X", detected: [rf], existing: ExistingProject(), owner: "me").repos.map(\.createRemote) == [false])
+    }
+
+    @Test("base branch: GitHub's default first, only a branch git can find; detached HEAD; no commit yet is a problem for a new repo")
+    func bases() throws {
+        let d = try temp("det")
+        try repo(d, branch: "master")
+        git("checkout", "-q", git("rev-parse", "HEAD", in: d).out.trimmingCharacters(in: .whitespacesAndNewlines), in: d)
+        #expect(detectFolder(d, runner: Gh()).baseBranch == "master")
+
+        let e = try temp("nocommit")
+        git("init", "-q", "-b", "trunk", in: e)
+        let re = detectFolder(e, runner: Gh())
+        #expect(re.baseBranch == "trunk" && !re.baseHasCommits)
+        let s = draftSheet(name: "X", detected: [re], existing: ExistingProject(), owner: "me")
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:], detected: [re]) == ["\(e.lastPathComponent) has no commits on trunk yet: commit first."])
+
+        // On a feature branch with no origin/HEAD: main, which exists, not the branch he is on.
+        let f = try temp("feat")
+        try repo(f, origin: "git@github.com:o/r.git")
+        git("checkout", "-q", "-b", "feature/x", in: f)
+        let gh = Gh()
+        gh.answers["repos/o/r/rules/branches/main"] = ok(#"[[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}]]"#)
+        let rf = detectFolder(f, runner: gh)
+        #expect(rf.baseBranch == "main" && rf.requiredChecks == ["build"])
+        #expect(!gh.asked.contains { $0.contains("feature") })
+        let sf = draftSheet(name: "X", detected: [rf], existing: ExistingProject(), owner: "o")
+        #expect(sf.repos[0].requireCi && !sf.repos[0].needsRequiredCheck)
+
+        // GitHub's default wins over a stale origin/HEAD; a default git can't find is passed over.
+        git("branch", "-q", "develop", in: f)
+        git("update-ref", "refs/remotes/origin/main", "HEAD", in: f)
+        git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", in: f)
+        gh.answers[view("o/r")] = ok("develop\n")
+        #expect(detectFolder(f, runner: gh).baseBranch == "develop")
+        gh.answers[view("o/r")] = ok("release\n")
+        #expect(detectFolder(f, runner: gh).baseBranch == "main")
+    }
+
+    @Test("a failed git status counts as not clean")
+    func statusFails() throws {
+        let d = try temp("status")
+        try repo(d)
+        let gh = Gh(); gh.failStatus = true
+        #expect(detectFolder(d, runner: gh).dirty)
+    }
+
+    @Test("children: a symlink to a repo and another worktree of it are the same repo; files are skipped; a subfolder of a repo is not one")
+    func kids() throws {
+        let root = try temp("kids")
+        try repo(root.appendingPathComponent("app"))
+        try "loose".write(to: root.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("app-link"), withDestinationURL: root.appendingPathComponent("app"))
+        git("worktree", "add", "-q", "-b", "wt", root.appendingPathComponent("app-wt").path, in: root.appendingPathComponent("app"))
+        let r = detectFolder(root, runner: Gh())
+        #expect(r.children.map { URL(fileURLWithPath: $0.folder).lastPathComponent } == ["app"])
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("app/src"), withIntermediateDirectories: true)
+        #expect(!detectFolder(root.appendingPathComponent("app/src"), runner: Gh()).isGit)
+    }
+
+    @Test("untracked files only: a note; the business is the name")
+    func untrackedOnly() throws {
+        let d = try temp("cf")
+        try repo(d)
+        try write("x", "Claude outputs/a.md", in: d)
+        let r = detectFolder(d, runner: Gh())
+        let s = draftSheet(name: "Cherry Flow", detected: [r], existing: ExistingProject(), owner: "me")
+        #expect(r.dirty && s.business == "cherry flow")
+        #expect(sheetProblems(s, otherBusinesses: ["fleet", "garden", "bakery"], otherRepos: [:], detected: [r]) == [])
+        #expect(sheetNotes(s, detected: [r]) == ["\(d.lastPathComponent) has uncommitted changes; only commits are pushed."])
+    }
+
+    @Test("required checks: rulesets stand when classic protection can't be read; required workflows count; pages; the branch encoded")
+    func checksMore() {
+        let gh = Gh()
+        gh.answers["repos/o/r/rules/branches/main"] = ok(#"[[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"build"}]}}],[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"lint"}]}}]]"#)
+        gh.answers["repos/o/r/branches/main/protection/required_status_checks"] =
+            CommandResult(status: 1, out: #"{"message":"Must have admin rights to Repository.","status":"403"}"#, err: "gh: Must have admin rights to Repository. (HTTP 403)")
+        #expect(requiredChecks(repo: "o/r", branch: "main", runner: gh) == .known(["build", "lint"]))
+        gh.answers["repos/o/r/branches/main/protection/required_status_checks"] = notFound("Not Found")
+        #expect(requiredChecks(repo: "o/r", branch: "main", runner: gh) == .known(["build", "lint"]))
+        gh.answers["repos/o/r/rules/branches/main"] = ok(#"[{"type":"workflows","parameters":{"workflows":[{"path":".github/workflows/ci.yml","repository_id":1}]}}]"#)
+        gh.answers["repos/o/r/branches/main/protection/required_status_checks"] = notFound("Branch not protected")
+        #expect(requiredChecks(repo: "o/r", branch: "main", runner: gh) == .known([".github/workflows/ci.yml"]))
+        gh.answers["repos/o/r/rules/branches/main"] = ok("[]")
+        gh.answers["repos/o/r/branches/main/protection/required_status_checks"] =
+            CommandResult(status: 1, out: #"{"message":"Not Found","documentation_url":"x Branch not protected"}"#, err: "")
+        #expect(requiredChecks(repo: "o/r", branch: "main", runner: gh) == .unknown)
+        gh.answers["repos/o/r/rules/branches/main"] = ok(#"{"message":"ok"}"#)
+        #expect(requiredChecks(repo: "o/r", branch: "main", runner: gh) == .unknown)
+        let g2 = Gh()
+        _ = requiredChecks(repo: "o/r", branch: "fix?x#1", runner: g2)
+        #expect(g2.asked == ["repos/o/r/rules/branches/fix%3Fx%231"])
+    }
+
+    @Test("a plan that can't require checks: no CI required, no required-check card, a note; also for new repos of a Free owner")
+    func planLimited() throws {
+        let d = try temp("plan")
+        try repo(d, origin: "git@github.com:me/app.git")
+        let gh = Gh()
+        gh.answers["repos/me/app/rules/branches/main"] = ok("[[]]")
+        gh.answers["repos/me/app/branches/main/protection/required_status_checks"] =
+            CommandResult(status: 1, out: #"{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}"#, err: "")
+        let r = detectFolder(d, runner: gh)
+        #expect(r.planLimited && r.requiredChecks == [])
+        let s = draftSheet(name: "App", detected: [r], existing: ExistingProject(), owner: "me")
+        #expect(!s.repos[0].requireCi && !s.repos[0].needsRequiredCheck && s.repos[0].planLimited)
+        #expect(sheetNotes(s, detected: [r]) == ["\(d.lastPathComponent): GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced."])
+
+        gh.answers["user"] = ok(#"{"login":"Me","plan":{"name":"free"}}"#)
+        gh.answers["orgs/acme"] = ok(#"{"login":"acme","plan":{"name":"team"}}"#)
+        #expect(ownerPlanLimited(owner: "me", runner: gh) == true)
+        #expect(ownerPlanLimited(owner: "acme", runner: gh) == false)
+        #expect(ownerPlanLimited(owner: "someone", runner: gh) == nil)
+        let new = DetectedRepo(folder: "/d/new", isGit: true)
+        let limited = draftSheet(name: "New", detected: [new], existing: ExistingProject(), owner: "me", ownerPlanLimited: true)
+        #expect(!limited.repos[0].needsRequiredCheck && limited.repos[0].planLimited)
+        #expect(draftSheet(name: "New", detected: [new], existing: ExistingProject(), owner: "me").repos[0].needsRequiredCheck)
+    }
+
+    @Test("what exists: only repos of this business; another business's repo in a picked folder is taken; T3 roots of child folders")
+    func existingTaken() {
+        let home = URL(fileURLWithPath: "/Users/me")
+        let config = Data(#"""
+        {"wip": {"fleet": 2},
+         "repos": {"acme/web": {"localPath": "~/dev/acme/web", "t3Project": "t1", "business": "fleet"},
+                   "me/cf": {"localPath": "~/Documents/dev/cherry-flow", "t3Project": "t9", "business": "fleet"}}}
+        """#.utf8)
+        let t3 = [(id: "t1", title: "Web", root: "/Users/me/dev/acme/web"), (id: "t9", title: "CF", root: "/Users/me/Documents/dev/cherry-flow")]
+        let e = existingProject(name: "Cherry", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+                                folders: ["/Users/me/dev/acme/"], home: home, ignoresCase: { _ in false })
+        #expect(e.repos == [] && e.business == nil && e.takenRepos == ["acme/web": "fleet"])
+        #expect(e.t3Projects == ["/Users/me/dev/acme/web": "t1"])
+        var s = ProjectSheet(name: "Cherry", business: "cherry"); s.existing = e
+        s.repos = [SheetRepo(folder: "/Users/me/dev/acme/web", github: "acme/web", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
+        #expect(sheetProblems(s, otherBusinesses: ["fleet"], otherRepos: ["acme/web": "Fleet"]) == ["acme/web is already used by Fleet."])
+        #expect(sheetProblems(s, otherBusinesses: ["fleet"], otherRepos: [:]) == ["acme/web is already used by fleet."])
+        let d = draftSheet(name: "Cherry", detected: [DetectedRepo(folder: "/Users/me/dev/acme", children: [DetectedRepo(folder: "/Users/me/dev/acme/web", github: "acme/web", isGit: true)])],
+                           existing: e, owner: "me")
+        #expect(d.repos.first?.t3Project == "t1")
+
+        let caseless = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+                                       folders: ["~/Documents/dev/Cherry-Flow"], home: home, ignoresCase: { _ in true })
+        #expect(caseless.t3Projects == ["/Users/me/Documents/dev/Cherry-Flow": "t9"] && caseless.takenRepos == ["me/cf": "fleet"])
+        let sensitive = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+                                        folders: ["~/Documents/dev/Cherry-Flow"], home: home, ignoresCase: { _ in false })
+        #expect(sensitive.t3Projects.isEmpty && sensitive.takenRepos.isEmpty)
+        let tilde = existingProject(name: "X", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+                                    folders: ["~/Documents/dev/cherry-flow/"], home: home, ignoresCase: { _ in false })
+        let dd = draftSheet(name: "X", detected: [DetectedRepo(folder: "/Users/me/Documents/dev/cherry-flow", isGit: true)], existing: tilde, owner: "me")
+        #expect(dd.repos[0].t3Project == "t9")
+    }
+
+    @Test("what exists: a repo another project added in a picked folder is taken; real paths through symlinks")
+    func existingAddedElsewhere() throws {
+        var other = ProjectStep9()
+        other.added = AddedProject(business: "garden", wip: 2, repos: ["acme/garden": AddedRepo(business: "garden", t3Project: "g", localPath: "/x/garden",
+            baseBranch: "main", requireCi: false, builder: ResolvedPick(provider: "a", model: "m"), verifier: ResolvedPick(provider: "b", model: "n"))])
+        let e = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Garden": other], t3Projects: [], folders: ["/x"])
+        #expect(e.takenRepos == ["acme/garden": "garden"] && e.repos.isEmpty)
+        let root = try temp("real"), target = root.appendingPathComponent("real")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: target)
+        let viaLink = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: [:],
+                                      t3Projects: [(id: "t", title: "T", root: target.path)], folders: [root.appendingPathComponent("link").path])
+        #expect(viaLink.t3Projects == [root.appendingPathComponent("link").path: "t"])
+    }
+
+    @Test("the business is the project name (spaces collapsed, case ignored, or with a final s), unless it already exists")
+    func businessIsName() {
+        let one = [SheetRepo(folder: "/d/w", github: "a/w", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
+        var s = ProjectSheet(name: "Cherry Flow", business: "cf"); s.repos = one
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == ["The business must be the project name: the dispatcher finds cards by [Cherry Flow]."])
+        s.existing.business = "cf"
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == [])
+        s.existing.business = nil; s.business = " Cherry   FLOW "
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == [])
+        s.business = "cherry flow"; s.wip = 9
+        #expect(sheetProblems(s, otherBusinesses: [], otherRepos: [:]) == ["WIP must be 1 to 5."])
+        s.wip = 2; s.business = "gardens"; s.name = "Gardens"
+        #expect(sheetProblems(s, otherBusinesses: ["garden"], otherRepos: [:]) == ["Another project already uses the business \"gardens\"."])
+        s.business = "cherry  flow"; s.name = "Cherry  Flow"
+        #expect(sheetProblems(s, otherBusinesses: ["Cherry Flow"], otherRepos: [:]) == ["Another project already uses the business \"cherry  flow\"."])
+        #expect(draftSheet(name: " Cherry  Flow ", detected: [], existing: ExistingProject(), owner: nil).business == "cherry flow")
     }
 }
