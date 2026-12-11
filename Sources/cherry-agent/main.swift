@@ -27,7 +27,11 @@ case "serve":
     let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
     let store = open()
     let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
-    func backUp() { do { if let file = try store.backup(into: backups, now: Date()) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") } }
+    // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
+    func backUp() {
+        let keep = backupsKept(settings: support.appendingPathComponent("settings.json"))
+        do { if let file = try store.backup(into: backups, now: Date(), keep: keep) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") }
+    }
     let router = Router(store: store, dispatcher: {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
