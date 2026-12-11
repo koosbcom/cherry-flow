@@ -903,6 +903,7 @@ final class AppModel {
     private func show(_ kind: CherryCore.Alert.Kind, _ card: String?) {
         project = nil
         openTask = nil
+        addingProject = false // step 10: Add project… gives way to what was clicked; its draft is kept
         switch kind {
         case .decision: pickedGroup = nil; pickedDecision = card; screen = .decisions
         case .stuck: topic = nil; openTask = card; screen = .board
@@ -1455,6 +1456,7 @@ final class AppModel {
         featureShown = id
         if let id { notifier?.remove(["plan-\(id)"]) }
         openTask = nil // its Esc would compete with the flow's
+        addingProject = false // step 10: one full-window flow at a time; the Add project… draft is kept
         featureOpen = true
         showWindow()
     }

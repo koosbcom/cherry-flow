@@ -598,11 +598,22 @@ private struct ProjectsTab: View {
         let projects = model.knownProjects
         let shown: String? = projects.contains(picked) ? Optional(picked) : projects.first
         HStack(spacing: 0) {
-            List(projects, id: \.self, selection: Binding<String?>(get: { shown }, set: { picked = $0 ?? "" })) { p in
-                Text(p)
+            VStack(spacing: 0) {
+                List(projects, id: \.self, selection: Binding<String?>(get: { shown }, set: { picked = $0 ?? "" })) { p in
+                    Text(p)
+                }
+                .accessibilityLabel("Projects")
+                // Step 10: Add project… opens in the main window.
+                HStack {
+                    Button { openAddProject(model) } label: { Image(systemName: "plus").frame(width: 22, height: 22) }
+                        .buttonStyle(.borderless)
+                        .help("Add project… (⇧⌘N)")
+                        .accessibilityLabel("Add project")
+                    Spacer()
+                }
+                .padding(6)
             }
             .frame(width: 180)
-            .accessibilityLabel("Projects")
             Divider()
             if let shown {
                 ProjectForm(project: shown).id(shown)
@@ -631,6 +642,7 @@ private struct ProjectForm: View {
             ProjectDispatcherSection(project: project, business: business)
             ProjectModelsSection(project: project, business: business)
             UrgencySection(project: project)
+            if model.step9(project).added?.building == true { StopBuildingSection(project: project) }
         }
         .formStyle(.grouped)
         .onDisappear { model.settingsProblems = [] }
@@ -865,6 +877,29 @@ private struct ProjectDispatcherSection: View {
             OptionalCount(title: "Cards at once (WIP)", value: model.step9(project).wip, range: 1...20, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
                 .disabled(!business)
             Caption(text: business ? "Applies to new cards." : notBusiness)
+        }
+    }
+}
+
+/// Step 10: a project Add project… registered can leave the dispatcher; its cards, vault and repos stay.
+private struct StopBuildingSection: View {
+    let project: String
+    @Environment(AppModel.self) private var model
+    @State private var asking = false
+
+    var body: some View {
+        Section("Building") {
+            Button("Stop building…", role: .destructive) { asking = true }
+                .disabled(model.sample)
+                .help(model.sample ? "Sample board: nothing is registered for real" : "Takes its business and repos out of the dispatcher")
+                .accessibilityLabel("Stop building \(project)")
+            Caption(text: "Agents stop taking new \(project) cards: its business and repos leave the dispatcher. Cards, vault and repos stay.")
+        }
+        .confirmationDialog("Stop building \(project)?", isPresented: $asking) {
+            Button("Stop building", role: .destructive) { model.stopBuilding(project) }
+            Button("Keep building", role: .cancel) {}
+        } message: {
+            Text("Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.")
         }
     }
 }

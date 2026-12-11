@@ -103,6 +103,7 @@ private struct GoCommands: Commands {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.rawValue) {
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
+                    model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
                     model.openTask = nil
                     model.showWindow() // it may be closed while the menu bar item keeps the app running
@@ -118,6 +119,8 @@ private struct GoCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
+            Button("Add Project…") { openAddProject(model) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
 }
