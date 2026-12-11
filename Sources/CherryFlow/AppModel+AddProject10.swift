@@ -79,16 +79,10 @@ extension AppModel {
         } else {
             let runner = setupRunner
             detected = await Task.detached {
-                paths.map { path -> DetectedRepo in
-                    var d = detectFolder(path, runner: runner)
-                    func checks(_ r: inout DetectedRepo) { if let gh = r.github { r.requiredChecks = requiredChecks(repo: gh, branch: r.baseBranch, runner: runner) } }
-                    checks(&d)
-                    for i in d.children.indices { checks(&d.children[i]) }
-                    return d
-                }
+                paths.map { detectFolder(URL(fileURLWithPath: $0, isDirectory: true), runner: runner) } // also reads required checks
             }.value
         }
-        let existing = sample ? ExistingProject() : await existingProject(name: name, folders: paths)
+        let existing = sample ? ExistingProject() : await existingHere(name: name, folders: detected.map(\.folder))
         let owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
         draft.detected = detected
         draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner)
@@ -446,75 +440,21 @@ extension AppModel {
         }
     }
 
-    // MARK: TEMP until part 1 — the merge deletes this block and uses part 1's ProjectDetect.swift.
-
-    /// TEMP until part 1: what exists for the name.
-    fileprivate func existingProject(name: String, folders: [String]) async -> ExistingProject {
-        var e = ExistingProject()
-        e.cards = snapshot.tasks.filter { $0.project == name }.count
+    /// What already exists for the name (upgrade in place): the board, the vault and T3 here, worked out by `existingProject`.
+    fileprivate func existingHere(name: String, folders: [String]) async -> ExistingProject {
         let vault = vaultFolder(name)
-        if FileManager.default.fileExists(atPath: vault.path) { e.vaultFolder = vault.path }
-        e.vaultRepo = vaultStatus.first { $0.project == name }?.repo
-        e.business = projectBusiness()(name) ?? step9(name).added?.business
-        let served = Set(taskRepos)
-        e.repos = Array(Set(snapshot.tasks.filter { $0.project == name }.compactMap(\.repo)).intersection(served)).sorted()
+        var t3: [(id: String, title: String, root: String)] = []
         if let t3ctl = t3ctlPath {
             let runner = setupRunner
             let out = await Task.detached { runner.run(["node", t3ctl, "projects"], in: FileManager.default.temporaryDirectory) }.value
-            for p in parseT3Projects(out.out) {
-                for f in folders where p.workspaceRoot.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == f.trimmingCharacters(in: CharacterSet(charactersIn: "/")) { e.t3Projects[f] = p.id }
-            }
+            t3 = parseT3Projects(out.out)
         }
+        let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
+        var e = existingProject(name: name, cards: snapshot.tasks.filter { $0.project.caseInsensitiveCompare(name) == .orderedSame }.count,
+                                vaultFolder: FileManager.default.fileExists(atPath: vault.path) ? vault.path : nil,
+                                vaultRepo: vaultStatus.first { $0.project == name }?.repo,
+                                configData: config, added: step9ByProject, t3Projects: t3, folders: folders)
+        if e.business == nil { e.business = projectBusiness()(name) }
         return e
     }
-}
-
-/// TEMP until part 1: `t3ctl projects` lines, `<id>  <title>  <workspaceRoot>`.
-fileprivate func parseT3Projects(_ output: String) -> [(id: String, title: String, workspaceRoot: String)] {
-    output.split(whereSeparator: \.isNewline).compactMap { line in
-        let f = line.components(separatedBy: "  ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return f.count >= 3 ? (f[0], f[1..<(f.count - 1)].joined(separator: "  "), f[f.count - 1]) : nil
-    }
-}
-
-/// TEMP until part 1: one folder's git facts (no stack detection).
-fileprivate func detectFolder(_ folder: String, runner: any CommandRunner) -> DetectedRepo {
-    let dir = URL(fileURLWithPath: folder, isDirectory: true), files = FileManager.default
-    func git(_ args: String...) -> String? {
-        let r = runner.run(["git"] + args, in: dir)
-        let s = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-        return r.status == 0 && !s.isEmpty ? s : nil
-    }
-    func has(_ p: String) -> Bool { files.fileExists(atPath: dir.appendingPathComponent(p).path) }
-    var d = DetectedRepo(folder: folder)
-    d.isGit = has(".git")
-    d.hasAgentsFile = has("AGENTS.md") || has("CLAUDE.md")
-    d.hasPrivacyCheck = has("scripts/check-private.sh")
-    d.ciFiles = ((try? files.contentsOfDirectory(atPath: dir.appendingPathComponent(".github/workflows").path)) ?? [])
-        .filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.sorted().map { ".github/workflows/" + $0 }
-    guard d.isGit else {
-        let subs = ((try? files.contentsOfDirectory(atPath: folder)) ?? []).sorted()
-            .filter { files.fileExists(atPath: dir.appendingPathComponent($0).appendingPathComponent(".git").path) }
-        d.children = subs.map { detectFolder(dir.appendingPathComponent($0).path, runner: runner) }
-        return d
-    }
-    if let url = git("remote", "get-url", "origin") {
-        if let r = url.range(of: "github.com") {
-            var rest = String(url[r.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: ":/"))
-            if rest.hasSuffix(".git") { rest.removeLast(4) }
-            d.github = rest.split(separator: "/").count == 2 ? rest : nil
-        } else { d.otherRemote = url }
-    }
-    d.baseBranch = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD").map { $0.hasPrefix("origin/") ? String($0.dropFirst(7)) : $0 }
-        ?? git("branch", "--show-current") ?? "main"
-    d.dirty = git("status", "--porcelain") != nil
-    return d
-}
-
-/// TEMP until part 1: the base branch's required checks from classic protection (404: none). Nil when gh could not tell.
-fileprivate func requiredChecks(repo: String, branch: String, runner: any CommandRunner) -> [String]? {
-    let r = runner.run(["gh", "api", "repos/\(repo)/branches/\(branch)/protection/required_status_checks"], in: FileManager.default.temporaryDirectory)
-    if r.status != 0 { return (r.err + r.out).contains("404") || (r.err + r.out).contains("Not Found") || (r.err + r.out).contains("not protected") ? [] : nil }
-    struct C: Decodable { var contexts: [String]? }
-    return (try? JSONDecoder().decode(C.self, from: Data(r.out.utf8)))?.contexts ?? []
 }

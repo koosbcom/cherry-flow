@@ -85,15 +85,6 @@ private func samePath(_ a: String, _ b: String) -> Bool {
     return norm(a) == norm(b)
 }
 
-// TEMP until part 1: part 1's `parseT3Projects` replaces this at the merge. `t3ctl projects` prints `<id>  <title>  <workspaceRoot>`,
-// fields split by two or more spaces (a title may hold single spaces).
-private func t3ProjectRows(_ output: String) -> [(id: String, title: String, root: String)] {
-    output.split(whereSeparator: \.isNewline).compactMap { line in
-        let fields = line.components(separatedBy: "  ").map(trimmed).filter { !$0.isEmpty }
-        guard fields.count >= 3 else { return nil }
-        return (fields[0], fields[1..<(fields.count - 1)].joined(separator: "  "), fields[fields.count - 1])
-    }
-}
 
 /// `t3 project add <folder>` (skipped when T3 already has it), then the id whose workspace root is the folder, from
 /// `node <t3ctl> projects`. Without `t3`, he adds the folder in T3 himself.
@@ -102,7 +93,7 @@ public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any
     func lookup() -> String? {
         let r = runner.run(["node", t3ctl, "projects"], in: dir)
         guard r.status == 0 else { return nil }
-        return t3ProjectRows(r.out).first { samePath($0.root, folder) }?.id
+        return parseT3Projects(r.out).first { samePath($0.root, folder) }?.id
     }
     if let id = lookup() { return (id, "T3 already has this folder as project \(id).") }
     guard let t3 else { throw SetupFailure("Add the folder in T3 (Add project in its sidebar), then Retry") }
