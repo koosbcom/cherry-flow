@@ -69,6 +69,7 @@ public func graphifyPinned(config: Data?) -> String {
     return config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.graphify?.version ?? graphifyPin
 }
 
+#if os(macOS) || os(Linux)
 /// Runs a program directly, never asking for input. Nil when it did not finish within `timeout`: it is then stopped, killed a second
 /// later if it ignores that, with the process group it leads. Status 127 when it could not be started. Output still held open by a
 /// child it left behind is not waited for past two seconds.
@@ -112,6 +113,7 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
     o.stop(oh); e.stop(eh)
     return CommandResult(status: p.terminationStatus, out: o.text, err: e.text)
 }
+#endif
 
 /// The first `x.y.z` in what a tool printed.
 public func firstVersion(_ text: String) -> String? {
