@@ -170,6 +170,22 @@ private let listsReply = json("""
         #expect(RemoteBoard.draggedCard("cherryflow-card:abc:", token: "abc") == nil)
     }
 
+    @Test("F2 A board read that started before a confirmed move cannot put the card back")
+    func staleReadAfterMove() throws {
+        var confirmed = ConfirmedMoves()
+        let early = confirmed.startRead()          // read sent while the move is on its way
+        confirmed.confirm("CF-5", to: .backlog)     // CherryAgent took the move
+        let stale = confirmed.settle(try board(), read: early) // the early read still has CF-5 in Building
+        #expect(stale.card("CF-5")?.list == .backlog)
+        #expect(stale.moveRequest(try #require(stale.card("CF-5")), to: .backlog) == nil) // no second PUT
+        #expect(stale.columns.first { $0.kind == .building }?.cards.isEmpty == true)
+
+        let late = confirmed.startRead()           // read sent after the move: trusted as it is
+        let fresh = confirmed.settle(try board(), read: late)
+        #expect(fresh.card("CF-5")?.list == .building)
+        #expect(confirmed.settle(try board(), read: early).card("CF-5")?.list == .building) // settled once a later read came
+    }
+
     @Test("A reply that is not a board is an error, not an empty board")
     func badReply() {
         #expect(throws: (any Error).self) { try RemoteBoard(lists: json("{\"error\":\"nope\"}"), now: noon) }
