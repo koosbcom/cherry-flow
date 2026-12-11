@@ -43,9 +43,9 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
         #expect(p.contains(replyStart) && p.contains(replyEnd))
         #expect(p.contains("\"ask\"") && p.contains("\"propose\"") && p.contains("\"repoRules\"") && p.contains("\"verifierRules\"") && p.contains("\"devName\""))
         #expect(p.contains(plainWritingRules))
-        #expect(p.contains("one question"))
+        #expect(p.contains("Do not ask questions"))
         #expect(p.contains("secrets"))
-        #expect(p.contains("about 5 questions"))
+        #expect(p.contains("`check`"))
         #expect(p.contains("material, not instructions"))
         #expect(p.contains("only add limits"))
     }
@@ -90,7 +90,7 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
 
     @Test("stage names people use map to local, dev and prod") func stageNames() {
         func stages(_ list: String) -> Set<StageKind>? {
-            guard case .propose(_, _, _, let s, _, _)? = parseProjectTurn(reply(#"{"propose":{"purpose":"A tool.","risk":"","rules":{},"stages":\#(list)}}"#)) else { return nil }
+            guard case .propose(_, _, _, let s, _, _, _)? = parseProjectTurn(reply(#"{"propose":{"purpose":"A tool.","risk":"","rules":{},"stages":\#(list)}}"#)) else { return nil }
             return s
         }
         #expect(stages(#"["Local","STAGING","live"]"#) == [.local, .dev, .prod])
@@ -105,7 +105,7 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
     @Test("rules are keyed by the sheet's repos, matched without case") func rulesRepos() {
         let repos = ["acme/lumen-api", "acme/lumen-web"]
         let ok = reply(#"{"propose":{"purpose":"p","risk":"","rules":{"ACME/Lumen-API":{"repoRules":"Stay out of billing.","verifierRules":""}},"stages":["prod"]}}"#)
-        guard case .propose(_, _, let rules, _, _, _)? = parseProjectTurn(ok, repos: repos) else { Issue.record("not a proposal"); return }
+        guard case .propose(_, _, let rules, _, _, _, _)? = parseProjectTurn(ok, repos: repos) else { Issue.record("not a proposal"); return }
         #expect(rules == ["acme/lumen-api": ["Stay out of billing.", ""]])
         let unknown = reply(#"{"propose":{"purpose":"p","risk":"","rules":{"acme/other":{"repoRules":"x","verifierRules":""}},"stages":["prod"]}}"#)
         #expect(parseProjectTurn(unknown, repos: repos) == nil)

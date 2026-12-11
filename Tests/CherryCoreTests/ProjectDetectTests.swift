@@ -260,9 +260,9 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(s.name == "Big Shop" && s.business == "big shop" && s.wip == 2)
         #expect(s.vaultOwner == "acme" && s.stages == [.prod] && s.existing == existing)
         #expect(s.repos == [
-            SheetRepo(folder: "/d/shop/web", github: "acme/web", createRemote: false, baseBranch: "trunk", requireCi: true, needsRequiredCheck: false, t3Project: "t1"),
-            SheetRepo(folder: "/d/shop/My Api", github: "acme/my-api", createRemote: true, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t1"),
-            SheetRepo(folder: "/d/tool", github: "acme/tool", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t2"),
+            SheetRepo(folder: "/d/shop/web", github: "acme/web", createRemote: false, baseBranch: "trunk", requireCi: true, needsRequiredCheck: false, t3Project: "t1", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
+            SheetRepo(folder: "/d/shop/My Api", github: "acme/my-api", createRemote: true, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t1", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
+            SheetRepo(folder: "/d/tool", github: "acme/tool", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t2", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
         ])
         #expect(s.repos.allSatisfy { $0.worktree == nil })
     }

@@ -21,7 +21,7 @@ private enum AddStage: Int, CaseIterable {
     var title: String {
         switch self {
         case .folders: "Folders"
-        case .interview: "Interview"
+        case .interview: "Draft"
         case .sheet: "Sheet"
         case .setup: "Setup"
         }
@@ -366,11 +366,11 @@ private struct InterviewCard: View {
                     Working()
                     Text(busy).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                 }
-                Text(draft.sheet == nil ? "Cherry Flow reads the folders, then the interviewer asks what they don't say." : "The interviewer is writing.")
+                Text(draft.sheet == nil ? "Cherry Flow reads the folders, then drafts the sheet." : "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.")
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if draft.sheet != nil {
-                Text("Nothing left to ask").font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                Text("Check the sheet on the right and change what you want. Locking it plans the setup; nothing runs before you press Run.")
+                Text("Drafted: check it").font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                Text("The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.")
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("The folders have not been read yet.").font(.system(size: 15)).foregroundStyle(.secondary)
@@ -564,6 +564,7 @@ private struct SheetPanel: View {
 
     /// Never block locking: uncommitted changes, plan limits, and drafted rules that would loosen a safety rule.
     private var notes: [String] {
+        model.projectWarnings.filter { $0.hasPrefix("Check: ") } +
         sheetNotes(sheet, detected: detected, waiting: waitingBuildable(model.snapshot.tasks, sheet: sheet)) + sheet.repos.flatMap { r in
             ruleWarnings(r.repoRules + "\n" + r.verifierRules).map { "\(r.github): \($0)" }
         }
@@ -921,7 +922,7 @@ private struct AddProjectActionBar: View {
             let name = model.projectStartForm.name.trimmingCharacters(in: .whitespaces), folders = model.projectStartForm.folders
             Task { await model.startAddProject(name: name, folders: folders) }
         }
-        .help("Reads the folders, then the interviewer asks what they don't say (⌘↩)")
+        .help("Reads the folders and drafts the sheet for you to check (⌘↩)")
     }
 
     // MARK: Interview and sheet

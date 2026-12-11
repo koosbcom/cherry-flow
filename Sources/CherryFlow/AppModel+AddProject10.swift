@@ -232,7 +232,7 @@ extension AppModel {
             case .ask(let q):
                 let shown = (try? JSONEncoder().encode(q)).map { String(decoding: $0, as: UTF8.self) } ?? q.question
                 changeProjectDraft { if !$0.locked { $0.asked.append(shown) } }
-            case .propose(let purpose, let risk, let rules, let stages, let devName, let prodName):
+            case .propose(let purpose, let risk, let rules, let stages, let devName, let prodName, let checks):
                 changeProjectDraft { d in
                     // After Lock the sheet is his; before, only fields he has not edited take the proposal.
                     guard !d.locked, var s = d.sheet else { return }
@@ -250,7 +250,7 @@ extension AppModel {
                     }
                     d.sheet = s
                 }
-                projectWarnings = (projectDraft?.sheet?.repos ?? []).flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
+                projectWarnings = checks.map { "Check: " + $0 } + (projectDraft?.sheet?.repos ?? []).flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
                 if let t = projectDraft?.thread, !sample { settleHelper(t) }
             }
             releaseProject(token)

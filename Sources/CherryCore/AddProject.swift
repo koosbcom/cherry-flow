@@ -238,9 +238,53 @@ public func draftSheet(name: String, detected: [DetectedRepo], existing: Existin
         let create = d.github == nil, limited = d.planLimited || (create && ownerPlanLimited)
         return SheetRepo(folder: d.folder, github: d.github ?? (owner.map { "\($0)/\(slug)" } ?? slug), createRemote: create, baseBranch: d.baseBranch,
                          requireCi: !limited && !(d.requiredChecks ?? []).isEmpty, needsRequiredCheck: !limited && (create || d.requiredChecks == []),
-                         t3Project: t3(d.folder) ?? parent.flatMap(t3), worktree: nil, planLimited: limited)
+                         t3Project: t3(d.folder) ?? parent.flatMap(t3), worktree: nil,
+                         repoRules: defaultRepoRules, verifierRules: defaultVerifierRules, planLimited: limited)
     }
+    // Filled now so he only checks and changes; the interviewer's draft replaces whatever he has not edited.
+    sheet.purpose = defaultPurpose(detected)
+    sheet.risk = defaultRisk(sheet)
     return sheet
+}
+
+/// Rules every new repo starts with: only limits, never a loosening. The interviewer's draft may add to them.
+public let defaultRepoRules = """
+- Work only in this repo; don't touch other projects' folders or repos.
+- Never read, print or commit secrets (.env files, keys, tokens).
+- Don't change CI, branch protection, deploy or cloud settings unless the card asks for it.
+"""
+public let defaultVerifierRules = """
+- Run the repo's build and tests; any failure is a FAIL.
+- The diff stays within the card's scope and adds no secrets.
+"""
+
+/// The first prose paragraph of a README (no headings, badges, code or HTML), as a starting purpose.
+public func defaultPurpose(_ detected: [DetectedRepo]) -> String {
+    let all = detected.flatMap { [$0] + $0.children }
+    for d in all {
+        guard let ex = d.excerpts, let start = ex.range(of: ":\n") , ex.hasPrefix("README") else { continue }
+        let body = ex[start.upperBound...].components(separatedBy: "\n\n").first { p in
+            let t = p.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !t.isEmpty && !t.hasPrefix("#") && !t.hasPrefix("[!") && !t.hasPrefix("![") && !t.hasPrefix("<") && !t.hasPrefix("```") && !t.hasPrefix("|")
+                && t.count >= 20 && !t.hasSuffix(":")
+        }
+        if let body { return String(body.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(600)) }
+    }
+    return ""
+}
+
+/// What detection can already say could go wrong, one line each.
+public func defaultRisk(_ sheet: ProjectSheet) -> String {
+    var lines: [String] = []
+    for r in sheet.repos {
+        if r.createRemote { lines.append("\(r.github) is new on GitHub: its first push sends the whole history, so private words must not be in it.") }
+        if r.planLimited { lines.append("\(r.github): GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.") }
+        else if r.needsRequiredCheck { lines.append("\(r.github) has no required check on \(r.baseBranch) yet: until one exists, CI can't hold a PR back.") }
+    }
+    if !sheet.existing.repos.isEmpty || sheet.existing.cards > 0 {
+        lines.append("It already has cards or repos on the board: registering it can make waiting cards buildable.")
+    }
+    return lines.map { "- " + $0 }.joined(separator: "\n")
 }
 
 // MARK: - Setup checklist (part 2)
@@ -337,7 +381,7 @@ public struct ProjectQuestion: Codable, Equatable, Sendable {
 public enum ProjectInterviewTurn: Equatable, Sendable {
     case ask(ProjectQuestion)
     /// Ready to lock: purpose, risk, rules per repo ("owner/name" → (repoRules, verifierRules)), stages and names it proposes.
-    case propose(purpose: String, risk: String, rules: [String: [String]], stages: Set<StageKind>, devName: String?, prodName: String?)
+    case propose(purpose: String, risk: String, rules: [String: [String]], stages: Set<StageKind>, devName: String?, prodName: String?, checks: [String] = [])
 }
 
 /// The interviewer's first prompt: detection, what exists, what to ask and the reply format (part 3).
