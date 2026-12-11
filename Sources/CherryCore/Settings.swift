@@ -158,6 +158,8 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var fallback: [String: [ResolvedPick]] = [:]
     /// Replaces config.json's `fallback.waitMinutes` (from `QuotaBand.coolDownMinutes`).
     public var fallbackWaitMinutes: Int?
+    /// Global builder/verifier/decider picks (resolved ids), under businessModels and repos. Nil (left out) when none is set.
+    public var models: [String: ResolvedPick]?
     public init() {}
 }
 
@@ -180,29 +182,7 @@ public struct RepoOverride: Codable, Equatable, Sendable {
     public init() {}
 }
 
-// MARK: - Part 2 (models): stubs, filled by the models part.
-
-/// Alias → full id for the provider ("opus" → "claude-opus-5-5"). An id that is not an alias comes back unchanged.
-public func resolveModelID(_ pick: ModelPick) -> String { pick.model }
-
-/// The pick for a role, most specific first: repo override (dispatcher roles), else project override, else global, else nil.
-/// Nil for a dispatcher role means config.json keeps its own.
-public func modelPick(_ role: ModelRole, settings: AppSettings, project: ProjectStep9?, repo: String?) -> ModelPick? {
-    settings.models[role]
-}
-
-/// The t3ctl arguments that choose the model for a role: `--provider p --model id [--effort e]`.
-public func modelArguments(_ pick: ModelPick, effort: Bool = true) -> [String] {
-    ["--provider", pick.provider, "--model", resolveModelID(pick)] + (effort ? (pick.effort.map { ["--effort", $0.rawValue] } ?? []) : [])
-}
-
-/// Problems with a settings change, in plain words (unknown model, reviewer on the author's provider, fallback over 3…).
-public func modelSettingsProblems(_ settings: AppSettings, projects: [String: ProjectStep9], known: [String: [String]]?) -> [String] { [] }
-
-/// The overrides file from Cherry Flow's settings. `businessOf` maps a project name to its dispatcher business (or nil).
-public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String], businessOf: (String) -> String?) -> DispatcherOverrides {
-    DispatcherOverrides()
-}
+// MARK: - Part 2 (models): in ModelRouting.swift.
 
 // MARK: - Part 1 (vaults): stubs, filled by the vault part.
 

@@ -445,8 +445,9 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 // MARK: - Interviewer
 
 /// The first message of the interviewer's thread.
+/// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
-                              stages: [StageChoice]? = nil) -> String {
+                              stages: [StageChoice]? = nil, budget: Int? = nil) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
@@ -464,7 +465,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - Ask only about the deliverable, the lines of the panel he sees: the promise (what he will be able to do), 2 to 5 acceptance scenarios written "I open X, do Y, I see Z", \(whereItRuns), what is out of scope, the steps to try it, and the link where he tries it. Name the line each question fills in `field`. Leave the tech stack and the task breakdown to the planner: they follow from the code.
     - \(whereRule)
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
-    - Budget: aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one. Past the budget, propose the lock; he can still keep going.
+    - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
     - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
     - Write in plain English and keep it short.
 
@@ -487,8 +488,9 @@ public func interviewerPrompt(project: String, description: String, attachments:
 }
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
-public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft) -> String {
-    let asked = draft.asked.count, budget = (draft.size ?? .medium).questionBudget
+/// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
+public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft, budget: Int? = nil) -> String {
+    let asked = draft.asked.count, budget = budget ?? (draft.size ?? .medium).questionBudget
     let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
     if let answer {
@@ -731,9 +733,10 @@ public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], ans
 // MARK: - Starting a thread
 
 /// Arguments for `node` to start a helper thread. Interview and planning need judgment, so they run on Opus;
-/// research and the check run on Sonnet (decision 20). Nil if the dispatcher has no T3 project for this repo.
-public func featureStart(_ setup: HelperSetup, role: FeatureRole, repo: String, title: String, promptFile: String) -> [String]? {
+/// research and the check run on Sonnet (decision 20). `pick` is the model Settings chose for the role (step 9); nil keeps those.
+/// Nil if the dispatcher has no T3 project for this repo.
+public func featureStart(_ setup: HelperSetup, role: FeatureRole, repo: String, title: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
     let model = role == .interviewer || role == .planner ? "claude-opus-5-5" : "claude-sonnet-5-5"
-    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow feature \(title) \(role.rawValue)",
-                                    "--provider", "claudeAgent", "--model", model, "--prompt-file", promptFile] }
+    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow feature \(title) \(role.rawValue)"]
+        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", model]) + ["--prompt-file", promptFile] }
 }
