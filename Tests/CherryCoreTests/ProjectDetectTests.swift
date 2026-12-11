@@ -161,13 +161,16 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == ["build", "lint", "test", "e2e"])
     }
 
-    @Test("no rules and an unprotected branch: known none; required checks off is known none too")
+    @Test("no rules and an unprotected branch: known none; required checks off, or protection not on the plan, is known none too")
     func checksNone() {
         let gh = Gh()
         gh.answers["repos/acme/app/rules/branches/main"] = ok("[]\n")
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = notFound("Branch not protected")
         #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
         gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] = notFound("Required status checks not enabled")
+        #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
+        gh.answers["repos/acme/app/branches/main/protection/required_status_checks"] =
+            CommandResult(status: 1, out: "", err: "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)\n")
         #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == [])
     }
 
