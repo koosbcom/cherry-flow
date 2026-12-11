@@ -64,7 +64,7 @@ func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: Proj
 }
 
 /// Puts `Base: <branch>` right after the `Repo:` line, or takes it away (nil). Only a feature-branch Base is ever touched.
-func settingBase(_ desc: String, to branch: String?) -> String {
+public func settingBase(_ desc: String, to branch: String?) -> String {
     var lines = desc.components(separatedBy: "\n").filter { $0.firstMatch(of: /^Base:\s*feature\//) == nil }
     if let branch, let i = lines.firstIndex(where: { $0.hasPrefix("Repo:") }) { lines.insert("Base: \(branch)", at: i + 1) }
     return lines.joined(separator: "\n")

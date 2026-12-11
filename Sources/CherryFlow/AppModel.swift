@@ -49,6 +49,12 @@ final class AppModel {
     var pickedDecision: String?
     var pickedDeliverable: String?
     private(set) var book = DeliverableBook()
+    /// Step 8: per project, default stages and environments (projects.json).
+    private(set) var projectBook = ProjectBook()
+    /// Step 8: each project's vault, its repo and what waits to be written.
+    private(set) var vaultStatus: [VaultProjectStatus] = []
+    /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
+    var repoOffer: RepoOffer?
     private(set) var boardCards: [FeatureCard] = []
     private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -110,6 +116,9 @@ final class AppModel {
     @ObservationIgnored private var verdictsTried: [String: Date] = [:]
     @ObservationIgnored private var trelloBegun = Date.distantPast
     @ObservationIgnored private var watcher = Watcher()
+    @ObservationIgnored private var vaultSync: VaultSync?
+    @ObservationIgnored private var vaultBusy = false
+    @ObservationIgnored private var digesting: Set<String> = []
     @ObservationIgnored private var notifier: Notifier?
     @ObservationIgnored private var faults: [DispatcherFault] = []
     @ObservationIgnored private var awakeSince = Date()
@@ -165,6 +174,7 @@ final class AppModel {
             sent = Dictionary(old.filter { !$0.finished && Date().timeIntervalSince($0.at) < 86_400 }.map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
         }
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
+        startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameVisible() }
@@ -190,6 +200,7 @@ final class AppModel {
         if await readReviews() { rebuild() }
         endTalks()
         followDeliverables()
+        syncVaults()
         watch()
         lastTick = Date()
     }
@@ -638,6 +649,7 @@ final class AppModel {
         edit { ready = $0.look(cards, dispatcher: data) }
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
         for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
+        for d in book.deliverables where d.needsRestart { restartStages(d.id) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
             else if d.status == .ready, !d.finishTried, d.url == nil || d.steps.isEmpty { askToFinish(d.id) }
@@ -665,10 +677,14 @@ final class AppModel {
         return saved
     }
     func removeDeliverable(_ id: String) { edit { $0.remove(id) }; notifier?.remove(["deliverable-\(id)"]) }
-    func accept(_ id: String) { edit { $0.accept(id, now: Date()) }; notifier?.remove(["deliverable-\(id)"]); recordCalibration(id) }
+    func accept(_ id: String) {
+        if book.deliverables.first(where: { $0.id == id })?.awaiting != nil { approveStage(id); return }
+        edit { $0.accept(id, now: Date()) }; notifier?.remove(["deliverable-\(id)"]); recordCalibration(id)
+    }
     func reopen(_ id: String) { edit { $0.reopen(id) }; followDeliverables() }
     func confirmSuggestions(_ id: String) { edit { $0.change(id) { $0.suggested = [] } } }
     func complain(_ id: String, _ text: String) {
+        if book.deliverables.first(where: { $0.id == id })?.awaiting != nil { rejectStage(id, text); return }
         var saved = false
         edit { saved = $0.complain(id, text) }
         guard saved else {
@@ -779,6 +795,7 @@ final class AppModel {
             }
         } }
         if kind == .fix ? fix == nil && d.complaint != nil : found == DeliverableSuggestion() { jobProblems[id] = kind == .fix ? "The helper did not write a card." : "The helper found no link and no steps." }
+        if kind == .fix, let fix, !d.stages.isEmpty { createStageFix(id, fix) }
     }
 
     private func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
@@ -980,6 +997,7 @@ final class AppModel {
                 sent[item.id] = followed
                 comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
             }
+            vaultAnswer(card: item.id, title: item.title, text: item.text)
             say("Answer sent. The dispatcher reads it within a minute.")
         case .notSent(let why): giveBack(item, "This answer was not sent. \(why)")
         case .unsure(let why): giveBack(item, why)
@@ -1542,9 +1560,10 @@ final class AppModel {
         guard canPlanFeatures, !text.isEmpty, !project.isEmpty else { return }
         var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date())
         d.files = files
+        d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files)
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages)
         interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
@@ -1612,6 +1631,7 @@ final class AppModel {
         var applied = false
         changeFeature(id) { applied = $0.apply(reply, revision: revision, now: Date()) }
         if applied, case .proposeLock(let p) = reply { lockProposals[id] = p }
+        if applied, case .plan = reply { addStageCards(id) }
         return applied
     }
     @ObservationIgnored private var askedAt: [String: Int] = [:] // the draft's revision when the last turn was sent
@@ -1630,6 +1650,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         editFeatureDrafts { $0.save(d) }
+        vaultAdd(lockEvent(project: d.project, feature: d.deliverable.feature, draft: d.id, at: now))
         planFeature(id)
     }
 
@@ -1806,11 +1827,16 @@ final class AppModel {
             let rolloutCard = d.plan?.cards.first(where: \.isRollout)
             let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
             let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
-            let deliverable = Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
+            let stageCards = Dictionary((d.plan?.cards ?? []).compactMap { c in c.stage.flatMap { k in d.created[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
+            let deliverable = d.deliverable.stages == nil
+                ? Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
+                : Deliverable(draft: d.deliverable, project: d.project, rollout: nil, estimate: d.estimate, at: Date(), stageCards: stageCards, settings: projectBook.projects[d.project])
             guard save(deliverable) else {
                 featureProblems[id] = "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again."
                 return
             }
+            let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
+            vaultAdd(featureCreatedEvent(deliverable, cards: made, index: vaultIndex(d.project), at: Date()))
         }
         featureProblems[id] = nil
         guard !(featureOpen && featureShown == id) else { return }
@@ -2083,5 +2109,270 @@ final class AppModel {
         let events = files.value?.events ?? []
         if let took = d.elapsed(now: d.acceptedAt ?? now, events: events) { return landed(actual: took.total, estimate: e) }
         return d.estimateLine(now: now, events: events)
+    }
+}
+
+// MARK: - Step 8: project vaults and staged deliverables
+
+/// "Create private repo <owner>/<project>-vault?", asked once per project.
+struct RepoOffer: Identifiable, Equatable {
+    var project: String
+    var owner: String
+    var id: String { project }
+}
+
+#if os(macOS)
+/// Reads and writes inside NSFileCoordinator, so iCloud and Obsidian see each change whole.
+struct CoordinatedVaultFiles: VaultFileSystem {
+    let plain = LocalVaultFiles()
+    func read(_ url: URL) throws -> VaultFile? {
+        var out: VaultFile?, failure: Error?, coordination: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordination) { u in
+            do { out = try plain.read(u) } catch { failure = error }
+        }
+        if let e = coordination ?? failure { throw e }
+        return out
+    }
+    func replace(_ url: URL, with text: String, expecting: VaultFile?) throws -> Bool {
+        var done = false, failure: Error?, coordination: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { u in
+            do { done = try plain.replace(u, with: text, expecting: expecting) } catch { failure = error }
+        }
+        if let e = coordination ?? failure { throw e }
+        return done
+    }
+    func createFolder(_ url: URL) throws { try plain.createFolder(url) }
+}
+#endif
+
+extension AppModel {
+    static var vaultRoot: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Cherry Flow Vaults", isDirectory: true) }
+    private var projectsFile: URL { AppModel.support.appendingPathComponent("projects.json") }
+
+    /// GUI apps get a short PATH; git and gh live in Homebrew's folders.
+    private static var toolRunner: ProcessRunner {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        return ProcessRunner(environment: env)
+    }
+
+    fileprivate func startVaults() {
+        if let data = try? Data(contentsOf: projectsFile), let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
+        #if os(macOS)
+        let files: any VaultFileSystem = CoordinatedVaultFiles()
+        #else
+        let files: any VaultFileSystem = LocalVaultFiles()
+        #endif
+        let sync = VaultSync(root: AppModel.vaultRoot, file: AppModel.support.appendingPathComponent("vault-sync.json"), fs: files, runner: AppModel.toolRunner)
+        vaultSync = sync
+        // At quit: one last push, given a few seconds.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            let done = DispatchSemaphore(value: 0)
+            Task.detached { _ = await sync.drain(now: Date(), jitter: 0); _ = await sync.push(now: Date(), force: true); done.signal() }
+            _ = done.wait(timeout: .now() + 8)
+        }
+    }
+
+    func setProjectSettings(_ project: String, _ settings: ProjectSettings) {
+        projectBook.projects[project] = settings
+        guard !sample else { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(projectBook).write(to: projectsFile, options: .atomic)
+    }
+    func projectSettings(_ project: String) -> ProjectSettings { projectBook.projects[project] ?? ProjectSettings(stages: [.prod]) }
+    /// Every project the board knows, for Settings.
+    var knownProjects: [String] { Array(Set(snapshot.tasks.map(\.project)).union(projectBook.projects.keys)).filter { $0 != "Other" }.sorted() }
+
+    /// Off the main actor: new events from the board, then write, commit and (every 5 minutes) push.
+    fileprivate func syncVaults() {
+        guard !sample, let sync = vaultSync, !vaultBusy, let lists = trello.value, let data = files.value, canEditDeliverables else { return }
+        vaultBusy = true
+        let inputs = vaultInputs(lists, data)
+        let features = Dictionary(grouping: book.deliverables, by: \.project).mapValues { ds in ds.map { VaultIndexFeature(name: $0.feature, status: $0.stageLine ?? $0.status.rawValue) } }
+        Task {
+            await sync.observe(inputs, features: features, now: Date())
+            _ = await sync.drain(now: Date(), jitter: Double.random(in: 0...0.5))
+            _ = await sync.push(now: Date())
+            let status = await sync.status(), digests = await sync.takeDigests(), asked = await sync.state.askedRepo
+            if status != vaultStatus { vaultStatus = status }
+            vaultBusy = false
+            offerRepo(status, asked: asked)
+            for card in digests { startDigest(card) }
+        }
+    }
+
+    private func vaultInputs(_ lists: [TrelloList], _ data: DispatcherData) -> [VaultCardInput] {
+        let events = Dictionary(grouping: data.events, by: \.card)
+        let features = Dictionary(boardCards.map { ($0.id, $0.feature) }, uniquingKeysWith: { a, _ in a })
+        return lists.flatMap { l in
+            l.cards.compactMap { c -> VaultCardInput? in
+                let (project, title) = parseTitle(c.name)
+                guard !project.isEmpty, project != "Other" else { return nil }
+                let state = data.cards[c.id]
+                let mine = ((events[c.id] ?? []) + (c.shortLink == c.id ? [] : events[c.shortLink] ?? [])).sorted { $0.at < $1.at }.map { PhaseEvent(at: $0.at, card: c.id, to: $0.to) }
+                return VaultCardInput(id: c.id, project: project, title: title, feature: features[c.id] ?? nil, repo: repoLine(c.desc), pr: state?.pr?.absoluteString,
+                                      phase: state?.phase, list: ListKind(listName: l.name), created: nil, started: state?.startedAt, done: state?.doneAt,
+                                      head: state?.head, ledger: state?.ledger ?? [], events: mine)
+            }
+        }
+    }
+
+    fileprivate func vaultAdd(_ event: VaultEvent) {
+        guard !sample, let sync = vaultSync else { return }
+        Task { await sync.add(event) }
+    }
+
+    fileprivate func vaultIndex(_ project: String) -> [VaultIndexFeature] {
+        book.deliverables.filter { $0.project == project }.map { VaultIndexFeature(name: $0.feature, status: $0.stageLine ?? $0.status.rawValue) }
+    }
+
+    fileprivate func vaultAnswer(card: String, title: String, text: String) {
+        let project = snapshot.tasks.first { $0.id == card }?.project ?? parseTitle(title).project
+        vaultAdd(answerEvent(project: project, card: card, option: text.split(whereSeparator: \.isNewline).first.map(String.init), text: text,
+                             at: Date(), seq: Int(Date().timeIntervalSince1970)))
+    }
+
+    private func offerRepo(_ status: [VaultProjectStatus], asked: Set<String>) {
+        guard repoOffer == nil, let s = status.first(where: { $0.repo == nil && !asked.contains($0.project) && FileManager.default.fileExists(atPath: $0.folder.appendingPathComponent(".git").path) }) else { return }
+        let repos = snapshot.tasks.filter { $0.project == s.project }.compactMap(\.repo)
+        repoOffer = RepoOffer(project: s.project, owner: vaultOwner(repos: repos, override: projectBook.projects[s.project]?.vaultOwner) ?? "")
+    }
+
+    /// His answer to "Create private repo?". No: the vault stays local and Settings can offer it again.
+    func answerRepoOffer(create: Bool, owner: String) {
+        guard let offer = repoOffer, let sync = vaultSync else { repoOffer = nil; return }
+        repoOffer = nil
+        let owner = owner.trimmingCharacters(in: .whitespaces)
+        Task {
+            guard create, !owner.isEmpty else { await sync.markAsked(offer.project); return }
+            if let why = await sync.createRepo(project: offer.project, owner: owner) {
+                say("The repo was not created, so the \(offer.project) vault stays on this Mac. GitHub said: \(why)")
+            } else {
+                say("Created the private repo \(owner)/\(vaultRepoName(project: offer.project)). The vault is pushed every 5 minutes.")
+            }
+            vaultStatus = await sync.status()
+        }
+    }
+    /// From Settings: the offer again, for a vault with no repo.
+    func offerRepoAgain(_ project: String) {
+        let repos = snapshot.tasks.filter { $0.project == project }.compactMap(\.repo)
+        repoOffer = RepoOffer(project: project, owner: vaultOwner(repos: repos, override: projectBook.projects[project]?.vaultOwner) ?? "")
+    }
+
+    /// R165: a short digest by Haiku, once per card done. A failure leaves the facts.
+    private func startDigest(_ card: String) {
+        guard let helper, let node = Node.find(dispatcher: folder), let c = trelloCard(card), digesting.insert(card).inserted,
+              let repo = repoLine(c.desc), helper.repos[repo] != nil else { return }
+        let (project, title) = parseTitle(c.name)
+        let facts = VaultCardFacts(id: card, project: project, title: title, feature: boardCards.first { $0.id == card }?.feature ?? nil, repo: repo,
+                                   pr: files.value?.cards[card]?.pr?.absoluteString, phase: "done", created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false)
+        let prompt = digestPrompt(facts: facts, cardText: c.desc)
+        Task {
+            defer { digesting.remove(card) }
+            guard let said = try? await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0) ?? [] }),
+                  let thread = startedThread(said) else { return }
+            if let text = try? await answer(in: thread), !text.isEmpty {
+                vaultAdd(VaultEvent(id: "\(card)/digest", project: project, message: "\(card): digest", changes: [.digest(card: card, text: digestText(text))], at: Date()))
+            }
+            settleHelper(thread)
+        }
+    }
+
+    // MARK: Stages
+
+    /// After the planner's cards: the stage and promote cards, from Cherry Flow's templates.
+    fileprivate func addStageCards(_ id: String) {
+        let settings = featureDraft(id).flatMap { projectBook.projects[$0.project] }
+        changeFeature(id) { d in
+            guard let p = d.plan, d.deliverable.stages != nil else { return }
+            d.plan = withStages(p, deliverable: d.deliverable, project: d.project, settings: settings)
+        }
+    }
+
+    /// The note the stage agent left on its card, which the dispatcher posts as `Builder | …`.
+    private func stageNote(_ card: String) -> String {
+        let all = (comments[card] ?? []) + (details[card]?.comments ?? [])
+        return all.filter { $0.text.contains("Pinned:") || $0.text.contains("Link:") }.max { $0.at < $1.at }?.text ?? ""
+    }
+
+    private func postComment(_ card: String, _ text: String) async -> Bool {
+        if sample { return true }
+        do {
+            let t = try await trelloAccess()
+            let r = await Web.load(t.writer.comment(card: card, text: text))
+            guard r.status == 200 else { say("Not sent to \(card): \(r.status.map { "error \($0)" } ?? "no answer")."); return false }
+            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+            hurryTrello()
+            return true
+        } catch { say("Not sent to \(card): \(error)."); return false }
+    }
+
+    /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.
+    fileprivate func approveStage(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
+        let note = stageNote(card), pins = pinsIn(note), link = stageLinkIn(note)
+        Task {
+            guard await postComment(card, stageApprovalAnswer(pins: pins)) else { return }
+            edit { $0.approveStage(id, pins: pins, link: link, now: Date()) }
+            notifier?.remove(["deliverable-\(id)"])
+            guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: pins.joined(separator: ", "), round: stage.round, at: Date(), cards: after.cardOrder))
+            if after.acceptedAt != nil { recordCalibration(id) }
+            say(after.acceptedAt != nil ? "\(after.name) accepted." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
+        }
+    }
+
+    /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
+    fileprivate func rejectStage(_ id: String, _ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
+        Task {
+            guard await postComment(card, stageRejectAnswer(text)) else { copy(text); return }
+            var saved = false
+            edit { saved = $0.rejectStage(id, text: text, now: Date()) }
+            guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
+            notifier?.remove(["deliverable-\(id)"])
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: text, round: stage.round, at: Date(), cards: after.cardOrder))
+            askForFix(id)
+        }
+    }
+
+    /// On Cherry Flow the fix card is created at once in To Do, on the feature branch when there is a local stage.
+    fileprivate func createStageFix(_ id: String, _ fix: String) {
+        guard onCherry, let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        let lines = fix.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let title = lines.first?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { return }
+        var desc = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if desc.range(of: "(?m)^Topic:", options: .regularExpression) == nil { desc = "Topic: \(d.feature)\n" + desc }
+        if d.stages.contains(where: { $0.kind == .local && $0.decided != .skipped }) { desc = settingBase(desc, to: featureBranch(d.feature)) }
+        Task { _ = await createTask(title: title, desc: desc, in: .toDo) }
+    }
+
+    /// R173: the fix is done, so the old stage cards go and every chosen stage starts again on fresh cards.
+    fileprivate func restartStages(_ id: String) {
+        guard onCherry, !sample, let d = book.deliverables.first(where: { $0.id == id }), let c = d.complaint, !starting.contains("restart-\(id)") else { return }
+        guard let fix = d.cardOrder.first(where: { !c.cards.contains($0) }) else { return }
+        starting.insert("restart-\(id)")
+        let repos = Array(Set(d.cardOrder.compactMap { card in snapshot.tasks.first { $0.id == card }?.repo })).sorted()
+        let main = repos.max { a, b in
+            let ca = snapshot.tasks.filter { $0.repo == a && d.cardOrder.contains($0.id) }.count, cb = snapshot.tasks.filter { $0.repo == b && d.cardOrder.contains($0.id) }.count
+            return ca != cb ? ca < cb : a > b
+        } ?? ""
+        let cards = restartCards(d, fix: fix, project: d.project, settings: projectBook.projects[d.project], repos: repos, main: main)
+        let stale = d.staleStageCards
+        Task {
+            defer { starting.remove("restart-\(id)") }
+            if !stale.isEmpty { _ = await Web.load(CherryWriter().discard(cards: stale)) }
+            let r = await Web.load(CherryWriter().createFeature(cards: cards.map { NewFeatureCard(ref: $0.ref, title: $0.title, desc: $0.desc, list: .toDo) }))
+            guard r.status == 200, case .created(let ids) = decodeFeatureCreation(r.data) else { jobProblems[id] = "The stages could not start again: \(agentError(r))"; return }
+            let byKind = Dictionary(cards.compactMap { c in c.stage.flatMap { k in ids[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
+            edit { $0.restartStages(id, cards: byKind) }
+            if let after = book.deliverables.first(where: { $0.id == id }) {
+                vaultAdd(VaultEvent(id: "stage/\(id)/restart/\(after.stages.first?.round ?? 2)", project: after.project, message: "\(after.feature): stages restarted after a fix",
+                                    changes: [.feature(featureFacts(after, cards: after.cardOrder))], at: Date()))
+            }
+            say("The fix is done: \(d.feature) starts again from its first stage.")
+            hurryTrello()
+        }
     }
 }

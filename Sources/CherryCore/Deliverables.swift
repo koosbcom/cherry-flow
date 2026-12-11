@@ -227,6 +227,9 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
 
     // MARK: Stages (step 8)
 
+    /// The feature's cards, oldest id first, for its vault note.
+    public var cardOrder: [String] { cards.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
     /// The stage waiting for his approval: the first undecided one, its card asking him, every stage before it approved or skipped.
     public var awaiting: Stage? {
         for s in stages {
