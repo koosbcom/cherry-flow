@@ -349,7 +349,9 @@ public final class AgentServer: @unchecked Sendable {
             // Only the remote listener names a device, so no route ever sees one a client made up.
             request.headers["x-cherry-device"] = nil
             onRequest?(request)
-            AgentServer.write(router.handle(request).encoded(), to: client, until: deadline)
+            let reply = router.handle(request)
+            // The limit is on the client's I/O, not on our own routing: a slow write must not lose a reply that already changed the store.
+            AgentServer.write(reply.encoded(), to: client, until: Date().addingTimeInterval(ioLimit))
         }
     }
 
@@ -370,7 +372,7 @@ public final class AgentServer: @unchecked Sendable {
             let (reply, device) = RemoteListener.respond(request, router: router, devices: devices)
             // Method and path only: never a header, so never the token.
             log("remote \(device) \(request.method) \(request.path) \(reply.status)")
-            AgentServer.write(reply.encoded(), to: client, until: deadline)
+            AgentServer.write(reply.encoded(), to: client, until: Date().addingTimeInterval(ioLimit))
         }
     }
 

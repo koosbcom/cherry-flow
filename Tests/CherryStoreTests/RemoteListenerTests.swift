@@ -337,7 +337,13 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         defer { running.stop() }
         let port = try #require(running.server.remotePort)
         let slow = socket(AF_INET, streamType, 0)
-        defer { _ = sysClose(slow) }
+        let stop = Output(), exited = DispatchSemaphore(value: 0)
+        defer {
+            // Stop the trickle before its socket closes, so it never sends on a closed or reused descriptor.
+            stop.append(Data([1]))
+            exited.wait()
+            _ = sysClose(slow)
+        }
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = in_port_t(UInt16(port).bigEndian)
@@ -346,7 +352,8 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         try #require(ok == 0)
         let trickle = Thread {
             // One byte every 200 ms for 6 s: each read alone is quick, so only a limit on the whole request stops it.
-            for _ in 0..<30 { var b: UInt8 = 88; if send(slow, &b, 1, 0) <= 0 { break }; usleep(200_000) }
+            for _ in 0..<30 where stop.text.isEmpty { var b: UInt8 = 88; if send(slow, &b, 1, 0) <= 0 { break }; usleep(200_000) }
+            exited.signal()
         }
         let start = Array("GET /health HTTP/1.1\r\nX-Slow: ".utf8)
         _ = start.withUnsafeBytes { send(slow, $0.baseAddress, $0.count, 0) }
@@ -365,6 +372,21 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         #expect(r.headers == ["x-cherry-device": "Test iPad", "x-cherry-author": "user"])
         let lower = HTTPRequest(method: "GET", path: "/health", headers: ["authorization": "Bearer \(token)", "X-Cherry-Device": "other", "x-Cherry-Author": "dispatcher"])
         #expect(try #require(RemoteListener.authorize(lower, devices: devices)).headers == ["x-cherry-device": "Test iPad", "x-cherry-author": "user"])
+    }
+
+    @Test("R11 routing that outlasts the I/O limit still sends its reply") func slowRouting() throws {
+        let folder = try tempFolder(), store = try filled(), path = folder.appendingPathComponent("a.sock").path
+        let before = try store.changes(since: .distantPast).count
+        let server = try AgentServer(socket: path, router: Router(store: store, dispatcher: { nil }, devices: Devices(folder: folder)))
+        server.ioLimit = 1
+        server.onRequest = { _ in usleep(1_500_000) }
+        let running = try Running { _ in server }
+        defer { running.stop() }
+        let body = Data("text=slow%20but%20sent".utf8)
+        let (status, _) = try unix(path, raw("POST", "/1/cards/CF-1/actions/comments", headers: ["X-Cherry-Author": "user", "Content-Type": "application/x-www-form-urlencoded"], body: body))
+        #expect(status == 200)
+        let rows = try store.changes(since: .distantPast).dropFirst(before)
+        #expect(rows.map(\.kind) == ["comment"] && rows.first?.detail == "slow but sent")
     }
 
     @Test("R6 without a remote port there is no TCP listener") func off() throws {
