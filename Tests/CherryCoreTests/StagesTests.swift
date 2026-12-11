@@ -45,7 +45,7 @@ private func bookOf(_ d: Deliverable) -> DeliverableBook {
 
     @Test("R171 a stage card that asks him makes it Ready, worded for that stage") func readyPerStage() {
         var book = bookOf(staged())
-        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-12": .resting, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-12": .resting, "CF-13": .resting]), dispatcher: DispatcherData())
         var d = book.deliverables[0]
         #expect(d.status == .ready)
         #expect(d.stageLine == "Ready to try locally")
@@ -53,15 +53,15 @@ private func bookOf(_ d: Deliverable) -> DeliverableBook {
         book.approveStage(d.id, pins: ["acme/storefront@abc1234"], link: "http://localhost:3000", now: noon)
         d = book.deliverables[0]
         #expect(d.stages[0].decided == .approved && d.stages[0].pins == ["acme/storefront@abc1234"] && d.acceptedAt == nil)
-        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), dispatcher: DispatcherData())
         #expect(book.deliverables[0].stageLine == "Ready on staging")
     }
 
     @Test("R171 approving the last chosen stage accepts the deliverable") func lastAccepts() {
         var book = bookOf(staged(skipDev: true))
-        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-13": .resting]), dispatcher: DispatcherData())
         book.approveStage(book.deliverables[0].id, pins: ["acme/storefront@abc1234"], link: nil, now: noon)
-        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-13": .needsYou]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-13": .needsYou]), dispatcher: DispatcherData())
         #expect(book.deliverables[0].stageLine == "Ready in production")
         book.approveStage(book.deliverables[0].id, pins: ["acme/storefront@abc1234"], link: nil, now: noon.addingTimeInterval(60))
         #expect(book.deliverables[0].status == .accepted && book.deliverables[0].acceptedAt == noon.addingTimeInterval(60))
@@ -69,7 +69,7 @@ private func bookOf(_ d: Deliverable) -> DeliverableBook {
 
     @Test("R172 nothing is approved unless a stage is waiting for him") func approveOnlyWhenAsked() {
         var book = bookOf(staged())
-        _ = book.look(board(["CF-9": .moving, "CF-10": .resting, "CF-12": .resting, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .moving, "CF-10": .resting, "CF-12": .resting, "CF-13": .resting]), dispatcher: DispatcherData())
         book.approveStage(book.deliverables[0].id, pins: [], link: nil, now: noon)
         #expect(book.deliverables[0].stages.allSatisfy { $0.decided == nil })
     }
@@ -77,16 +77,16 @@ private func bookOf(_ d: Deliverable) -> DeliverableBook {
     @Test("R173 a rejection waits for a fix card; once it is done every stage starts again in a new round") func rejectRestart() {
         var book = bookOf(staged())
         let id = book.deliverables[0].id
-        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-12": .resting, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .needsYou, "CF-12": .resting, "CF-13": .resting]), dispatcher: DispatcherData())
         book.approveStage(id, pins: ["acme/storefront@abc1234"], link: nil, now: noon)
-        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), dispatcher: DispatcherData())
         book.rejectStage(id, text: "The cart is empty on staging", now: noon)
         var d = book.deliverables[0]
         #expect(d.stages[1].decided == .rejected && d.stages[1].reason == "The cart is empty on staging")
         #expect(d.complaint?.text == "The cart is empty on staging" && d.status == .inProgress && !d.needsRestart)
-        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting, "CF-20": .moving]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting, "CF-20": .moving]), dispatcher: DispatcherData())
         #expect(!book.deliverables[0].needsRestart)
-        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting, "CF-20": .done]), DispatcherData())
+        _ = book.look(board(["CF-9": .done, "CF-10": .done, "CF-12": .needsYou, "CF-13": .resting, "CF-20": .done]), dispatcher: DispatcherData())
         #expect(book.deliverables[0].needsRestart)
         #expect(book.deliverables[0].staleStageCards == ["CF-12", "CF-13"])
         book.restartStages(id, cards: [.local: "CF-21", .dev: "CF-22", .prod: "CF-23"])

@@ -46,10 +46,12 @@ public struct DeliverableDraft: Codable, Equatable, Sendable {
     public var link: String
     /// Lines filled with a default after "That's enough", shown as defaults until he edits them.
     public var defaulted: Set<DeliverableField>
+    /// Step 8: local, dev and prod, each on or off with why it was dropped. Nil for drafts started before step 8, which keep `runsIn`.
+    public var stages: [StageChoice]?
     public init(feature: String = "", name: String = "", promise: String = "", scenarios: [AcceptanceScenario] = [], runsIn: RunsIn? = nil,
-                outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = []) {
+                outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = [], stages: [StageChoice]? = nil) {
         self.feature = feature; self.name = name; self.promise = promise; self.scenarios = scenarios; self.runsIn = runsIn
-        self.outOfScope = outOfScope; self.steps = steps; self.link = link; self.defaulted = defaulted
+        self.outOfScope = outOfScope; self.steps = steps; self.link = link; self.defaulted = defaulted; self.stages = stages
     }
 }
 
@@ -106,11 +108,17 @@ public struct CardDraft: Codable, Equatable, Identifiable, Sendable {
     public var size: FeatureSize
     /// Ids of finished cards the planner judged most like this one, best first.
     public var lookAlikes: [String]
+    /// Step 8: a stage card Cherry Flow added, or nil.
+    public var stage: StageKind?
+    /// Step 8: the feature branch a promote card opens into its repo's base, or nil.
+    public var promotes: String?
     public var id: String { ref }
     public init(ref: String, title: String, repo: String, desc: String, dependsOn: [String] = [], scenarios: [String] = [],
-                isEndToEnd: Bool = false, isRollout: Bool = false, size: FeatureSize = .medium, lookAlikes: [String] = []) {
+                isEndToEnd: Bool = false, isRollout: Bool = false, size: FeatureSize = .medium, lookAlikes: [String] = [],
+                stage: StageKind? = nil, promotes: String? = nil) {
         self.ref = ref; self.title = title; self.repo = repo; self.desc = desc; self.dependsOn = dependsOn; self.scenarios = scenarios
         self.isEndToEnd = isEndToEnd; self.isRollout = isRollout; self.size = size; self.lookAlikes = lookAlikes
+        self.stage = stage; self.promotes = promotes
     }
 }
 

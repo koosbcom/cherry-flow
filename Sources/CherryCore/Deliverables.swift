@@ -112,6 +112,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var outOfScope: [String] = []
     public var estimate: FeatureEstimate?
     public var plannedAt: Date?
+    /// Step 8: the chosen stages in order, local, dev, prod. Empty for deliverables with a single rollout card.
+    public var stages: [Stage] = []
+    /// Stages of earlier rounds, voided when a fix restarted them.
+    public var history: [Stage] = []
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -127,9 +131,21 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         suggested = Set(draft.defaulted.compactMap { f in [DeliverableField.steps: "steps", .link: "link"][f] })
     }
 
+    /// Step 8: from a locked draft with stages, and the stage cards created for it.
+    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date,
+                stageCards: [StageKind: String], settings: ProjectSettings?) {
+        self.init(draft: draft, project: project, rollout: rollout ?? (draft.stages?.last(where: \.on)).flatMap { stageCards[$0.kind] }, estimate: estimate, at: at)
+        let defaults = defaultStageChoices(settings)
+        stages = (draft.stages ?? []).map { c in
+            let env = c.kind == .local ? nil : c.environment ?? defaults.first { $0.kind == c.kind }?.environment
+            return c.on ? Stage(kind: c.kind, environment: env, card: stageCards[c.kind]) : Stage(kind: c.kind, environment: env, decided: .skipped, reason: c.reason)
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, project, feature, name, promise, steps, link, rollout, suggested, cards, complaint, acceptedAt, job, finishTried, announced, settled
         case scenarios, runsIn, outOfScope, estimate, plannedAt
+        case stages, history
     }
     /// Files written before step 4 have none of its fields.
     public init(from decoder: any Decoder) throws {
@@ -147,6 +163,8 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         outOfScope = try c.decodeIfPresent([String].self, forKey: .outOfScope) ?? []
         estimate = try c.decodeIfPresent(FeatureEstimate.self, forKey: .estimate)
         plannedAt = try c.decodeIfPresent(Date.self, forKey: .plannedAt)
+        stages = try c.decodeIfPresent([Stage].self, forKey: .stages) ?? []
+        history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
     }
 
     /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:
@@ -198,11 +216,57 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var status: DeliverableStatus {
         if acceptedAt != nil { return .accepted }
         if awaitsFix { return .inProgress }
+        if !stages.isEmpty { return stagedStatus }
         let all = counted, open = all.filter { $0.value.stage != .done }
         if !all.isEmpty, open.isEmpty { return rolledOut ? .ready : .inProgress }
         if open.values.contains(where: { $0.stage == .needsYou }), !open.values.contains(where: { $0.stage == .moving }) { return .waitingForYou }
         if !all.values.contains(where: \.started) { return .planned }
         if open.count == 1, let rollout, open[rollout] != nil { return .rollingOut }
+        return .inProgress
+    }
+
+    // MARK: Stages (step 8)
+
+    /// The stage waiting for his approval: the first undecided one, its card asking him, every stage before it approved or skipped.
+    public var awaiting: Stage? {
+        for s in stages {
+            if s.decided == .approved || s.decided == .skipped { continue }
+            guard s.decided == nil, let card = s.card, counted[card]?.stage == .needsYou else { return nil }
+            return s
+        }
+        return nil
+    }
+
+    /// "Ready to try locally", "Ready on staging", "Ready in production", while a stage waits for him.
+    public var stageLine: String? {
+        guard let s = awaiting else { return nil }
+        switch s.kind {
+        case .local: return "Ready to try locally"
+        case .dev: return "Ready on \(s.environment ?? "dev")"
+        case .prod: return "Ready in \(s.environment ?? "production")"
+        }
+    }
+
+    /// He rejected a stage and the fix cards that joined since are all done: the stages start again (R173).
+    public var needsRestart: Bool {
+        guard let c = complaint, stages.contains(where: { $0.decided == .rejected }) else { return false }
+        let fixes = counted.filter { !c.cards.contains($0.key) }
+        return !fixes.isEmpty && fixes.values.allSatisfy { $0.stage == .done }
+    }
+
+    /// Stage cards of this round that are not done, to discard when the stages start again.
+    public var staleStageCards: [String] {
+        stages.compactMap(\.card).filter { counted[$0].map { $0.stage != .done } ?? false }.sorted()
+    }
+
+    private var stagedStatus: DeliverableStatus {
+        if needsRestart { return .inProgress }
+        if awaiting != nil { return .ready }
+        let open = counted.filter { $0.value.stage != .done }
+        if open.values.contains(where: { $0.stage == .needsYou }), !open.values.contains(where: { $0.stage == .moving }) { return .waitingForYou }
+        if !counted.values.contains(where: \.started) { return .planned }
+        let stageCards = Set(stages.compactMap(\.card))
+        if !open.isEmpty, open.keys.allSatisfy(stageCards.contains) { return .rollingOut }
         return .inProgress
     }
 
@@ -216,13 +280,14 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         func cards(_ n: Int) -> String { n == 1 ? "1 new card" : "\(n) new cards" }
-        if case .test(let env) = runsIn { found.append("Runs in \(env)") }
+        if stages.isEmpty, case .test(let env) = runsIn { found.append("Runs in \(env)") }
+        for s in stages where s.decided == .skipped { found.append("\(s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()) skipped: \(s.reason ?? "not chosen")") }
         if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
         if awaitsFix { found.append("Waiting for a fix card with the feature \(feature)") }
         else if grown > 0, status != .ready { found.append("\(cards(grown)) since it was ready") }
         if self.cards.isEmpty { found.append("No card has the feature \(feature) yet") }
-        else if rollout == nil { found.append("Choose the \(place) rollout card, or it can never be ready") }
-        else if rollout.flatMap({ counted[$0] }) == nil { found.append("The rollout card was dropped or has another feature. Choose another one") }
+        else if stages.isEmpty, rollout == nil { found.append("Choose the \(place) rollout card, or it can never be ready") }
+        else if stages.isEmpty, rollout.flatMap({ counted[$0] }) == nil { found.append("The rollout card was dropped or has another feature. Choose another one") }
         return found
     }
 
@@ -366,6 +431,42 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
             }
         }
         return found
+    }
+
+    /// He approves the stage waiting for him, with what it ran. The last chosen stage accepts the deliverable.
+    public mutating func approveStage(_ id: String, pins: [String], link: String?, now: Date) {
+        change(id) { d in
+            guard let kind = d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }) else { return }
+            d.stages[i].decided = .approved; d.stages[i].pins = pins; d.stages[i].link = link; d.stages[i].at = now
+            d.announced = false
+            if !d.stages[(i + 1)...].contains(where: { $0.decided == nil }) { d.settle(); d.acceptedAt = now }
+        }
+    }
+
+    /// He rejects the stage waiting for him. Its words become the complaint the fix-card helper works from.
+    @discardableResult public mutating func rejectStage(_ id: String, text: String, now: Date) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var saved = false
+        change(id) { d in
+            guard !text.isEmpty, let kind = d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }) else { return }
+            d.stages[i].decided = .rejected; d.stages[i].reason = text; d.stages[i].at = now
+            d.complaint = .init(text: text, cards: Set(d.cards.filter { $0.value.stage != .dropped }.keys))
+            d.announced = false; d.acceptedAt = nil
+            saved = true
+        }
+        return saved
+    }
+
+    /// After a fix: earlier approvals and the rejection are void, and every chosen stage starts again on its new card.
+    public mutating func restartStages(_ id: String, cards: [StageKind: String]) {
+        change(id) { d in
+            d.history += d.stages.filter { $0.decided == .approved || $0.decided == .rejected }.map { var s = $0; s.decided = .void; return s }
+            d.stages = d.stages.map { s in
+                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, card: cards[s.kind], round: s.round + 1)
+            }
+            if let last = d.stages.last(where: { $0.decided != .skipped })?.card { d.rollout = last }
+            d.complaint = nil; d.announced = false; d.acceptedAt = nil
+        }
     }
 
     public mutating func accept(_ id: String, now: Date) { change(id) { d in if d.status == .ready { d.settle(); d.acceptedAt = now } } }

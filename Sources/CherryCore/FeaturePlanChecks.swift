@@ -35,7 +35,7 @@ public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, projec
         }
     }
     problems += cycles(plan).map { PlanProblem(card: $0.first, message: "Dependency cycle: " + $0.joined(separator: " → ")) }
-    problems += shapeProblems(plan, scenarios: deliverable.scenarios.map(\.id))
+    problems += shapeProblems(plan, scenarios: deliverable.scenarios.map(\.id), stages: deliverable.stages)
     return problems
 }
 
@@ -158,7 +158,7 @@ func mayNeedAPerson(_ line: String) -> Bool {
 // MARK: The whole plan
 
 /// Scenario coverage, one end-to-end card that waits for every card but the rollout, one rollout card that waits for everything.
-func shapeProblems(_ plan: FeaturePlan, scenarios: [String]) -> [PlanProblem] {
+func shapeProblems(_ plan: FeaturePlan, scenarios: [String], stages: [StageChoice]? = nil) -> [PlanProblem] {
     var out: [PlanProblem] = []
     let known = Set(scenarios)
     for c in plan.cards {
@@ -172,11 +172,18 @@ func shapeProblems(_ plan: FeaturePlan, scenarios: [String]) -> [PlanProblem] {
     if e2e.count != 1 {
         out.append(PlanProblem(card: nil, message: "The plan needs exactly one end-to-end card; it has \(e2e.count)" + (e2e.isEmpty ? "." : ": " + e2e.map(\.ref).joined(separator: ", ") + ".")))
     }
-    if rollouts.count != 1 {
+    if let stages {
+        // Step 8: Cherry Flow adds the stage cards; the planner writes none, and exactly one per chosen stage is there.
+        for r in rollouts where r.stage == nil { out.append(PlanProblem(card: r.ref, message: "Cherry Flow adds the stage cards for this feature; \(r.ref) should not be a rollout card.")) }
+        for kind in stages.filter(\.on).map(\.kind) {
+            let n = plan.cards.filter { $0.stage == kind }.count
+            if n != 1 { out.append(PlanProblem(card: nil, message: "The plan needs one stage card for \(kind.rawValue); it has \(n).")) }
+        }
+    } else if rollouts.count != 1 {
         out.append(PlanProblem(card: nil, message: "The plan needs exactly one rollout card; it has \(rollouts.count)" + (rollouts.isEmpty ? "." : ": " + rollouts.map(\.ref).joined(separator: ", ") + ".")))
     }
     let graph = plannedGraph(plan)
-    if let r = rollouts.first, rollouts.count == 1 {
+    if stages == nil, let r = rollouts.first, rollouts.count == 1 {
         let missing = Set(graph.keys).subtracting(reach(r.ref, graph)).subtracting([r.ref]).sorted(by: refOrder)
         if !missing.isEmpty { out.append(PlanProblem(card: r.ref, message: "The rollout card must come after every other card; it does not wait for " + missing.joined(separator: ", ") + ".")) }
         for c in plan.cards where c.ref != r.ref && c.dependsOn.contains(r.ref) {
@@ -188,7 +195,7 @@ func shapeProblems(_ plan: FeaturePlan, scenarios: [String]) -> [PlanProblem] {
         let missing = scenarios.filter { !e.scenarios.contains($0) }
         if !missing.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card does not cover " + missing.joined(separator: ", ") + ".")) }
         let direct = Set(e.dependsOn)
-        let notWaited = plan.cards.filter { !$0.isRollout && $0.ref != e.ref && !direct.contains($0.ref) }.map(\.ref)
+        let notWaited = plan.cards.filter { !$0.isRollout && $0.stage == nil && $0.promotes == nil && $0.ref != e.ref && !direct.contains($0.ref) }.map(\.ref)
         if !notWaited.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card must depend on every other card but the rollout; it does not depend on " + notWaited.joined(separator: ", ") + ".")) }
     }
     return out

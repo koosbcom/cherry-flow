@@ -31,7 +31,7 @@ private let repos: Set<String> = ["acme/api", "acme/web"]
         #expect(local.ref == "D4" && local.dependsOn == ["D3"])
         let promotes = p.cards.filter { $0.promotes != nil }
         #expect(promotes.map(\.repo) == ["acme/api", "acme/web"] && promotes.allSatisfy { $0.dependsOn == [local.ref] })
-        #expect(promotes.allSatisfy { $0.desc.contains("\nBase: main\n") && $0.promotes == "feature/saved-cart" })
+        #expect(promotes.allSatisfy { $0.desc.contains("\nPromote: feature/saved-cart\n") && !$0.desc.contains("Base:") && $0.promotes == "feature/saved-cart" })
         let dev = try #require(p.cards.first { $0.stage == .dev }), prod = try #require(p.cards.first { $0.stage == .prod })
         #expect(Set(dev.dependsOn) == Set(promotes.map(\.ref)) && prod.dependsOn == [dev.ref])
         #expect(local.title == "[Storefront] Saved cart: local stage")
@@ -61,12 +61,14 @@ private let repos: Set<String> = ["acme/api", "acme/web"]
     @Test("R175 the stages line: an answer names stages; dropping a default needs a reason") func interview() throws {
         var f = FeatureDraft(id: "f1", project: "Storefront", description: "Keep the cart", attachments: [], at: noon)
         f.deliverable.stages = defaultStageChoices(settings)
-        #expect(!f.setStage(.dev, on: false, reason: "  ", now: noon))
-        #expect(f.setStage(.dev, on: false, reason: "No staging data for carts", now: noon))
-        #expect(f.deliverable.stages?.first { $0.kind == .dev } == StageChoice(kind: .dev, on: false, reason: "No staging data for carts"))
-        #expect(f.setStage(.dev, on: true, reason: nil, now: noon))
-        #expect(stageChoices(from: "local and production", settings: settings, typedReason: "Staging is down this week").map(\.on) == [true, false, true])
-        #expect(stageChoices(from: "staging, prod", settings: settings, typedReason: nil)[0].reason == "Dropped in the interview: staging, prod")
+        let blank = f.setStage(.dev, on: false, reason: "  ", now: noon), why = f.setStage(.dev, on: false, reason: "No staging data for carts", now: noon)
+        #expect(!blank && why)
+        let dev = try #require(f.deliverable.stages?.first { $0.kind == .dev })
+        #expect(!dev.on && dev.reason == "No staging data for carts" && dev.environment == "staging")
+        let back = f.setStage(.dev, on: true, reason: nil, now: noon)
+        #expect(back)
+        #expect(stageChoices(from: "local and production", current: defaultStageChoices(settings), typedReason: "Staging is down this week").map(\.on) == [true, false, true])
+        #expect(stageChoices(from: "staging, prod", current: defaultStageChoices(settings), typedReason: nil)[0].reason == "Dropped in the interview: staging, prod")
         #expect(deliverableText(f.deliverable).contains("Stages: local, dev (staging), prod (production)"))
     }
 

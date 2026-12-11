@@ -172,7 +172,7 @@ private func question(_ o: Obj) throws -> FeatureQuestion {
 private func lockedDeliverable(_ o: Obj) throws -> DeliverableDraft {
     let place = try o.text("runsIn", max: 120)
     let runsIn: RunsIn
-    if ["production", "prod"].contains(place.lowercased()) { runsIn = .production }
+    if ["production", "prod", "stages"].contains(place.lowercased()) { runsIn = .production }
     else if place.lowercased().hasPrefix("test:"), case let env = place.dropFirst(5).trimmingCharacters(in: .whitespaces), !env.isEmpty { runsIn = .test(env) }
     else { throw ReplyProblem("`\(o.key("runsIn"))` must be \"production\" or \"test: <environment name>\"; it is \"\(place)\".") }
     var ids = Set<String>()
@@ -409,12 +409,13 @@ func deliverableText(_ d: DeliverableDraft) -> String {
         value.isEmpty ? "(open)" : value + (d.defaulted.contains(field) ? " (a default, not confirmed)" : "")
     }
     let runs = d.runsIn.map { $0 == .production ? "production" : place($0) } ?? ""
+    let whereLine = d.stages.map { "Stages: \(stagesText($0))" } ?? "Runs in: \(line(.runsIn, runs))"
     return """
     Feature: \(d.feature.isEmpty ? "(open)" : d.feature)
     Name: \(line(.name, d.name))
     Promise: \(line(.promise, d.promise))
     Scenarios: \(line(.scenarios, d.scenarios.map { "\n- \($0.id): \($0.text)" }.joined()))
-    Runs in: \(line(.runsIn, runs))
+    \(whereLine)
     Out of scope: \(line(.outOfScope, d.outOfScope.map { "\n- \($0)" }.joined()))
     Steps to try it: \(line(.steps, d.steps))
     Link: \(line(.link, d.link))
@@ -444,8 +445,14 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 // MARK: - Interviewer
 
 /// The first message of the interviewer's thread.
-public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = []) -> String {
-    """
+public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
+                              stages: [StageChoice]? = nil) -> String {
+    let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
+        : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
+    let whereRule = stages == nil
+        ? "For where it runs, label the options exactly \"production\" or the bare name of the environment, such as \"staging\", with no prefix: Cherry Flow fills the line from the label he picks."
+        : "Ask about the stages only when this feature calls for a change from the defaults, with field `runsIn` and options labelled as stage lists, such as \"local, staging, production\". If he drops a stage, his typed words become the reason. In `proposeLock`, write `runsIn` as \"stages\": Cherry Flow keeps the stages he chose."
+    return """
     Sergio wants a new feature in the project \(project). Interview him to settle the deliverable: what he will be able to do when it is done, and how he will check it. A planner writes the cards later from what you settle, so you do not plan the work.
 
     How the interview goes
@@ -454,8 +461,8 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - Put your recommendation first, with 1 to 3 alternatives, each a short label he can pick with one key. Set `multiSelect` when the choices combine.
     - Say in one line why you ask, in `why`.
     - Before you ask, look at the code read-only: the repos, their specs and their history. Say what you checked in `checked`. Never ask what the code answers; use what you found as your recommendation instead. His questions are few, and each one spent on something the code settles is one less for what only he knows.
-    - Ask only about the deliverable, the lines of the panel he sees: the promise (what he will be able to do), 2 to 5 acceptance scenarios written "I open X, do Y, I see Z", where it runs (production or a test environment he names), what is out of scope, the steps to try it, and the link where he tries it. Name the line each question fills in `field`. Leave the tech stack and the task breakdown to the planner: they follow from the code.
-    - For where it runs, label the options exactly "production" or the bare name of the environment, such as "staging", with no prefix: Cherry Flow fills the line from the label he picks.
+    - Ask only about the deliverable, the lines of the panel he sees: the promise (what he will be able to do), 2 to 5 acceptance scenarios written "I open X, do Y, I see Z", \(whereItRuns), what is out of scope, the steps to try it, and the link where he tries it. Name the line each question fills in `field`. Leave the tech stack and the task breakdown to the planner: they follow from the code.
+    - \(whereRule)
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one. Past the budget, propose the lock; he can still keep going.
     - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
@@ -543,6 +550,12 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = []) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
+    let rolloutRule = deliverable.stages.map { stages in
+        let local = stages.contains { $0.kind == .local && $0.on }
+        return "- Write no rollout card: Cherry Flow adds one stage card per stage Sergio chose (\(stagesText(stages))) after your cards, each waiting for his approval" + (local
+            ? ", and one promote card per repo. With a local stage every card you write opens its pull request against the branch `\(featureBranch(feature))`, not the base branch, and Cherry Flow adds its `Base:` line; the end-to-end card runs there too. Nothing reaches a base branch before he approves the feature on his Mac."
+            : ".")
+    } ?? "- Exactly one rollout card comes last: it ships the feature to \(target), depends on the end-to-end card and through it on everything else, and nothing depends on it."
     let name = project.isEmpty ? history.first?.project ?? "<project>" : project
     let notes = research.map { "- \($0.text) (\($0.source ?? "no source"))" }.joined(separator: "\n")
     let past = history.prefix(300).map { c in
@@ -557,7 +570,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Tests ship with the code they test, in the same card. A card whose tests live in a later card would merge untested, and a card of tests alone would fail until other branches merge.
     - Every scenario is served by at least one card other than the end-to-end card: some card builds what the scenario needs, and lists the scenario in its `scenarios`.
     - Exactly one end-to-end card turns every scenario into end-to-end tests, and its `scenarios` lists every scenario id. It depends directly on every other card except the rollout, even the ones it reaches through others: each one is in its `dependsOn` and on its `Depends on:` line. Cherry Flow checks this edge by edge, because the end-to-end card can only pass once every one of them is merged.
-    - Exactly one rollout card comes last: it ships the feature to \(target), depends on the end-to-end card and through it on everything else, and nothing depends on it.
+    \(rolloutRule)
     - Apart from the end-to-end card, make a card depend only on what it needs merged first. Cards that do not need each other run side by side, which is how the feature finishes sooner.
 
     Every card
@@ -637,7 +650,7 @@ public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles:
 /// The plan as the refuter reads it: each card's facts, then its text.
 private func planText(_ plan: FeaturePlan) -> String {
     plan.cards.map { c in
-        let flags = [c.isEndToEnd ? "end-to-end card" : nil, c.isRollout ? "rollout card" : nil].compactMap { $0 }
+        let flags = [c.isEndToEnd ? "end-to-end card" : nil, c.isRollout ? "rollout card" : nil, c.stage.map { "\($0.rawValue) stage card" }, c.promotes.map { "promote card for \($0)" }].compactMap { $0 }
         let facts = ["repo \(c.repo)", "depends on \(c.dependsOn.isEmpty ? "nothing" : c.dependsOn.joined(separator: ", "))",
                      "scenarios \(c.scenarios.isEmpty ? "none" : c.scenarios.joined(separator: ", "))", "size \(c.size.rawValue)"] + flags
         return "\(c.ref) · \(c.title)\n\(facts.joined(separator: " · "))\n\(c.desc)"
@@ -652,7 +665,7 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, file
     Go through this checklist:
     1. Scenario coverage: every scenario of the deliverable is served by at least one card other than the end-to-end card, through its acceptance criteria and its scenario list, and the end-to-end card lists every scenario id and tests it.
     2. The end-to-end card: there is exactly one; it turns every scenario into end-to-end tests and depends directly on every other card except the rollout, each named in its depends-on list and its `Depends on:` line, even the ones it reaches through others.
-    3. Rollout last: there is exactly one rollout card, shipping to \(place(deliverable.runsIn)); it depends on every other card, directly or through others, and nothing depends on it.
+    3. \(deliverable.stages == nil ? "Rollout last: there is exactly one rollout card, shipping to \(place(deliverable.runsIn)); it depends on every other card, directly or through others, and nothing depends on it." : "Stages last: Cherry Flow added the stage cards (and any promote cards) from a fixed template; check only that they come after every other card and that no card of the planner's ships the feature itself.")
     4. Cycles: no card waits on itself, directly or through others. Name the cycle.
     5. One pull request per card: each card works in one repo and its scope fits one pull request.
     6. Acceptance criteria that need a person: none names Sergio or anyone else, asks for a sign-off, an approval, a review by someone, manual QA or a manual check. Each is a test, log, PR state (such as "PR merged" or "required checks green") or diff.

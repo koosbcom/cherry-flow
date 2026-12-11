@@ -114,7 +114,10 @@ extension FeatureDraft {
         guard !items.isEmpty else { return false }
         if answers.contains(where: { $0.question == a.question }) { guard let field = q.field, reopened.contains(field) else { return false } }
         if let field = q.field {
-            if field == .runsIn { deliverable.runsIn = place(chosen: chosen, typed: typed, question: q) } else { fill(field, items) }
+            if field == .runsIn, let current = deliverable.stages {
+                deliverable.stages = stageChoices(from: (chosen.isEmpty ? typed : chosen).joined(separator: ", "), current: current,
+                                                  typedReason: chosen.isEmpty || typed.isEmpty ? nil : typed.joined(separator: " "))
+            } else if field == .runsIn { deliverable.runsIn = place(chosen: chosen, typed: typed, question: q) } else { fill(field, items) }
             deliverable.defaulted.remove(field)
             reopened.remove(field)
         }
@@ -202,7 +205,7 @@ extension FeatureDraft {
             case .name: deliverable.name = proposed.name
             case .promise: deliverable.promise = proposed.promise
             case .scenarios: deliverable.scenarios = proposed.scenarios
-            case .runsIn: deliverable.runsIn = proposed.runsIn
+            case .runsIn: if deliverable.stages == nil { deliverable.runsIn = proposed.runsIn } // stages change only by his answers
             case .outOfScope: deliverable.outOfScope = proposed.outOfScope
             case .steps: deliverable.steps = proposed.steps
             case .link: deliverable.link = proposed.link
@@ -234,7 +237,7 @@ extension FeatureDraft {
         case .name: return !d.name.isEmpty
         case .promise: return !d.promise.isEmpty
         case .scenarios: return !d.scenarios.isEmpty
-        case .runsIn: return d.runsIn != nil
+        case .runsIn: return d.runsIn != nil || d.stages != nil
         case .outOfScope: return !d.outOfScope.isEmpty
         case .steps: return !d.steps.isEmpty
         case .link: return !d.link.isEmpty
