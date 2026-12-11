@@ -117,6 +117,11 @@ extension View {
 private struct SettingsProblems: View {
     @Environment(AppModel.self) private var model
     var body: some View {
+        if let kept = model.settingsFileProblem {
+            Section {
+                Label(kept, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
         if !model.settingsProblems.isEmpty {
             Section("Not saved") {
                 ForEach(model.settingsProblems, id: \.self) { p in
