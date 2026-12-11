@@ -32,6 +32,8 @@ final class RemoteBoardModel {
     private var refreshAgain = false
     /// Bumped by each comment read and each comment sent, per card; a read whose number is no longer current is dropped.
     private var commentReads: [String: Int] = [:]
+    /// Confirmed moves that a board read sent before them must not undo.
+    private var confirmed = ConfirmedMoves()
 
     init(agent: @escaping @MainActor () -> RemoteAgent?) { self.agent = agent }
 
@@ -55,11 +57,12 @@ final class RemoteBoardModel {
 
     private func readBoard() async {
         guard let agent = agent() else { problem = "Couldn't reach your Mac"; return }
+        let read = confirmed.startRead()
         let r = await Self.send(agent, RemoteBoard.boardRequest)
         switch r.status {
         case 200?:
             if let b = try? RemoteBoard(lists: r.data, now: Date()) {
-                board = b; lastUpdated = Date(); problem = nil
+                board = confirmed.settle(b, read: read); lastUpdated = Date(); problem = nil
             } else { problem = "Your Mac sent a board this iPad could not read" }
         case 401?: problem = "Your Mac no longer accepts this iPad. Pair it again."
         case nil: problem = "Couldn't reach your Mac"
@@ -100,7 +103,10 @@ final class RemoteBoardModel {
         busyCards.insert(card.id)
         Task {
             let r = await Self.send(agent, request)
-            if r.status == 200 { self.board?.applyMove(card.id, to: kind) }
+            if r.status == 200 {
+                confirmed.confirm(card.id, to: kind)
+                self.board?.applyMove(card.id, to: kind)
+            }
             busyCards.remove(card.id)
             say(RemoteBoard.moveMessage(status: r.status, data: r.data, to: kind), card: card.id)
             if r.status == 200 { await refresh() }
@@ -133,6 +139,8 @@ final class RemoteBoardModel {
             }
             busyCards.remove(card)
             say(RemoteBoard.commentMessage(status: r.status, data: r.data), card: card)
+            // A read dropped above may have held the history: read the latest 50 again, now with this comment in them.
+            if r.status == 200 { await loadComments(card) }
         }
     }
 

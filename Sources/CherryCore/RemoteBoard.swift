@@ -129,3 +129,25 @@ public struct RemoteBoard: Equatable, Sendable {
         return status.map { "CherryAgent answered with error \($0)." } ?? "Couldn't reach your Mac."
     }
 }
+
+/// Moves CherryAgent confirmed, held until a board read that started after them comes back. A read sent before a move was
+/// confirmed may still show the card where it was, so the move is put back on top of that read.
+public struct ConfirmedMoves: Sendable {
+    private var moves: [String: (kind: ListKind, readsStarted: Int)] = [:]
+    private var readsStarted = 0
+    public init() {}
+
+    /// Call when a board read is sent; pass the number back to `settle` with its reply.
+    public mutating func startRead() -> Int { readsStarted += 1; return readsStarted }
+
+    public mutating func confirm(_ card: String, to kind: ListKind) { moves[card] = (kind, readsStarted) }
+
+    /// The board to show for the reply of read `read`: confirmed moves it may predate are applied, and moves it saw are let go.
+    public mutating func settle(_ board: RemoteBoard, read: Int) -> RemoteBoard {
+        var b = board
+        for (id, m) in moves {
+            if read > m.readsStarted { moves[id] = nil } else { b.applyMove(id, to: m.kind) }
+        }
+        return b
+    }
+}
