@@ -113,11 +113,14 @@ private struct GoCommands: Commands {
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
             Button("New Feature…") {
+                model.addingProject = false // one full-window flow at a time; the Add project… draft is kept
                 model.showWindow()
                 model.openFeatureFlow()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
+            Button("Add Project…") { openAddProject(model) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
 }

@@ -7,7 +7,7 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        let open = model.featureOpen
+        let open = model.featureOpen || model.addingProject // New Feature and Add project… cover the window the same way
         HStack(spacing: 0) {
             Sidebar()
             ZStack(alignment: .trailing) {
@@ -31,14 +31,18 @@ struct RootView: View {
         .onAppear { model.openMain = { openWindow(id: "main") } }
         .foregroundStyle(.white)
         .overlay {
-            if open {
+            if model.addingProject {
+                AddProjectView()
+                    .accessibilityAddTraits(.isModal)
+                    .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.97, anchor: .topLeading).combined(with: .opacity))
+            } else if open {
                 FeatureFlowView()
                     .accessibilityAddTraits(.isModal)
                     .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.97, anchor: model.featureFromHero ? UnitPoint(x: 0.3, y: 0.4) : .topTrailing).combined(with: .opacity))
             }
         }
         // One backdrop for the whole window; the flow has its own places for the spheres.
-        .background { Backdrop(place: open ? .feature(review: (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
+        .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(Motion.a(Motion.morph, still), value: open)
@@ -112,6 +116,7 @@ private struct Sidebar: View {
                 Text("Projects").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft).padding(.leading, 10).padding(.bottom, 4)
                 projectRow("All projects", nil)
                 ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
+                addProjectRow
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
@@ -174,6 +179,17 @@ private struct Sidebar: View {
         .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
         .contextMenu { if let value { GroupEditMenu(project: value) } }
+    }
+
+    /// Step 10: Add project…, under the projects.
+    private var addProjectRow: some View {
+        Button { openAddProject(model) } label: {
+            Label("Add project…", systemImage: "plus").foregroundStyle(Color.soft)
+                .padding(.horizontal, 10).frame(height: 34)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(SoftButton(radius: 10))
+        .help("Add a project from its folders (⇧⌘N)")
     }
 
     private var pill: some View { RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.17)) }
