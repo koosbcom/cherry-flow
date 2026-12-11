@@ -44,7 +44,7 @@ case "serve":
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
-    }, devices: Devices(folder: support))
+    }, devices: Devices(folder: support), support: support)
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")

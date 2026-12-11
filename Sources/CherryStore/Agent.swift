@@ -103,11 +103,13 @@ public final class Router: @unchecked Sendable {
     let businesses: () -> Set<String>?
     /// The iPads' tokens. Its routes are for the Mac app on this socket only; the network listener must refuse them.
     let devices: Devices?
+    /// The support folder, where `feature-ideas.json` lives. Nil: the devices file's folder, which is the support folder in cherry-agent.
+    let support: URL?
     /// The clock the snapshot reads, so tests can fix it.
     let now: () -> Date
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, now: @escaping () -> Date = Date.init) {
-        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.now = now
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init) {
+        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now
     }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
@@ -233,6 +235,7 @@ public final class Router: @unchecked Sendable {
         }
         // The iPad's routes (RemoteRoutes.swift).
         if route("GET", "remote/snapshot") != nil { return try remoteSnapshot() }
+        if route("POST", "remote/feature-ideas") != nil { return addFeatureIdea(r) }
         if let id = route("GET", "agent/cards/*")?.first { return HTTPResponse(status: 200, body: try store.status(id)) }
         if route("GET", "changes") != nil {
             guard let since = r.query["since"].flatMap(isoDate) else { throw BadRequest(message: "Send since as an ISO 8601 date.") }
