@@ -6,8 +6,10 @@ public enum RemoteListener {
     /// Nil without a valid `Authorization: Bearer` token. Otherwise the request as the router should see it:
     /// whatever author or device the client claimed is replaced by `user` and the token's device name.
     public static func authorize(_ request: HTTPRequest, devices: Devices) -> HTTPRequest? {
-        guard let token = bearer(request.headers["authorization"]), let device = (try? devices.device(forToken: token)) ?? nil else { return nil }
+        // Header names ignore case; one spelling each, so no "X-Cherry-Author" slips past the replacement below.
         var r = request
+        r.headers = Dictionary(request.headers.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
+        guard let token = bearer(r.headers["authorization"]), let device = (try? devices.device(forToken: token)) ?? nil else { return nil }
         r.headers["authorization"] = nil // no route needs it, so nothing can log it
         r.headers["x-cherry-author"] = "user"
         r.headers["x-cherry-device"] = device.name
@@ -26,7 +28,7 @@ public enum RemoteListener {
         if matches("POST", "1/cards/*/actions/comments") { return true }
         if matches("PUT", "1/cards/*") {
             // Moves only: a desc, a name or anything else the router might read one day is refused.
-            let isForm = (r.headers["content-type"] ?? "").contains("x-www-form-urlencoded")
+            let isForm = r.isForm
             guard isForm || r.body.isEmpty else { return false }
             var fields = Set(r.query.keys)
             if isForm { fields.formUnion(formDecode(String(decoding: r.body, as: UTF8.self)).keys) }

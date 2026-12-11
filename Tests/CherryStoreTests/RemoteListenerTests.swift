@@ -283,6 +283,90 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         #expect(!running.log.joined().contains(token))
     }
 
+    @Test("R7 chunked bodies are read whole, so desc is still refused; a mixed-case form type reads the same fields") func framing() throws {
+        let folder = try tempFolder(), devices = Devices(folder: folder), store = try filled()
+        let before = try store.changes(since: .distantPast).count
+        let token = try devices.add(name: "Test iPad")
+        let running = try Running { log in try AgentServer(socket: folder.appendingPathComponent("a.sock").path, router: Router(store: store, dispatcher: { nil }, devices: devices), remotePort: 0, log: log) }
+        defer { running.stop() }
+        let port = try #require(running.server.remotePort)
+        func chunked(_ text: String) -> Data {
+            let mid = text.index(text.startIndex, offsetBy: text.count / 2)
+            let parts = [String(text[..<mid]), String(text[mid...])]
+            return Data((parts.map { String($0.utf8.count, radix: 16) + "\r\n" + $0 + "\r\n" }.joined() + "0\r\n\r\n").utf8)
+        }
+        func head(_ method: String, _ target: String, _ headers: [String: String]) -> Data {
+            Data(("\(method) \(target) HTTP/1.1\r\nHost: 127.0.0.1\r\n" + headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)\r\n" }.joined() + "\r\n").utf8)
+        }
+        let form = ["Authorization": "Bearer \(token)", "Content-Type": "application/x-www-form-urlencoded", "Transfer-Encoding": "chunked"]
+        #expect(try tcp(port, head("PUT", "/1/cards/CF-1", form) + chunked("desc=changed&idList=l-ready")).0 == 403)
+        #expect(try tcp(port, head("PUT", "/1/cards/CF-1", form) + chunked("desc=changed")).0 == 403)
+        #expect(try store.changes(since: .distantPast).count == before)
+        var both = form; both["Content-Length"] = "5"
+        #expect(try tcp(port, head("PUT", "/1/cards/CF-1", both) + chunked("desc=changed")).0 == 400)
+        #expect(try store.changes(since: .distantPast).count == before)
+        let mixed = ["Authorization": "Bearer \(token)", "Content-Type": "Application/X-WWW-Form-Urlencoded; charset=UTF-8"]
+        #expect(try tcp(port, raw("PUT", "/1/cards/CF-1", headers: mixed, body: Data("desc=changed".utf8))).0 == 403)
+        #expect(try tcp(port, raw("PUT", "/1/cards/CF-1", headers: mixed, body: Data("idList=l-ready&pos=top".utf8))).0 == 200)
+        #expect(try tcp(port, head("PUT", "/1/cards/CF-2", form) + chunked("idList=l-ready&pos=top")).0 == 200)
+        let moved = try store.changes(since: .distantPast).dropFirst(before)
+        #expect(moved.map(\.kind) == ["move", "move"] && moved.map(\.card) == ["CF-1", "CF-2"] && moved.allSatisfy { $0.author == "user" })
+    }
+
+    @Test("R8 a negative Content-Length is a 400, and the agent keeps serving both listeners") func badLength() throws {
+        let folder = try tempFolder(), devices = Devices(folder: folder), path = folder.appendingPathComponent("a.sock").path
+        let token = try devices.add(name: "Test iPad")
+        let running = try Running { log in try AgentServer(socket: path, router: Router(store: try filled(), dispatcher: { nil }, devices: devices), remotePort: 0, log: log) }
+        defer { running.stop() }
+        let port = try #require(running.server.remotePort)
+        let bad = Data("PUT /1/cards/CF-1 HTTP/1.1\r\nContent-Length: -5\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\ndesc=x".utf8)
+        #expect(try tcp(port, bad).0 == 400)
+        #expect(try unix(path, bad).0 == 400)
+        #expect(try tcp(port, Data("GET /health HTTP/1.1\r\nContent-Length: nope\r\n\r\n".utf8)).0 == 400)
+        #expect(try tcp(port, raw("GET", "/health", headers: bearer(token))).0 == 200)
+        #expect(try unix(path, raw("GET", "/health")).0 == 200)
+    }
+
+    @Test("R9 a TCP client that trickles bytes cannot hold up the socket past the time limit") func slowClient() throws {
+        let folder = try tempFolder(), devices = Devices(folder: folder), path = folder.appendingPathComponent("a.sock").path
+        let running = try Running { log in
+            let s = try AgentServer(socket: path, router: Router(store: try filled(), dispatcher: { nil }, devices: devices), remotePort: 0, log: log)
+            s.ioLimit = 1
+            return s
+        }
+        defer { running.stop() }
+        let port = try #require(running.server.remotePort)
+        let slow = socket(AF_INET, streamType, 0)
+        defer { _ = sysClose(slow) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
+        let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(slow, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        try #require(ok == 0)
+        let trickle = Thread {
+            // One byte every 200 ms for 6 s: each read alone is quick, so only a limit on the whole request stops it.
+            for _ in 0..<30 { var b: UInt8 = 88; if send(slow, &b, 1, 0) <= 0 { break }; usleep(200_000) }
+        }
+        let start = Array("GET /health HTTP/1.1\r\nX-Slow: ".utf8)
+        _ = start.withUnsafeBytes { send(slow, $0.baseAddress, $0.count, 0) }
+        trickle.start()
+        usleep(300_000) // the server has taken the slow connection by now
+        let started = Date()
+        #expect(try unix(path, raw("GET", "/health")).0 == 200)
+        #expect(Date().timeIntervalSince(started) < 3, "the socket waited \(Date().timeIntervalSince(started)) s")
+    }
+
+    @Test("R10 authorize reads and replaces headers whatever their case") func headerCase() throws {
+        let devices = Devices(folder: try tempFolder())
+        let token = try devices.add(name: "Test iPad")
+        let sent = HTTPRequest(method: "GET", path: "/health", headers: ["Authorization": "bearer \(token)", "X-Cherry-Device": "other", "X-CHERRY-AUTHOR": "dispatcher"])
+        let r = try #require(RemoteListener.authorize(sent, devices: devices))
+        #expect(r.headers == ["x-cherry-device": "Test iPad", "x-cherry-author": "user"])
+        let lower = HTTPRequest(method: "GET", path: "/health", headers: ["authorization": "Bearer \(token)", "X-Cherry-Device": "other", "x-Cherry-Author": "dispatcher"])
+        #expect(try #require(RemoteListener.authorize(lower, devices: devices)).headers == ["x-cherry-device": "Test iPad", "x-cherry-author": "user"])
+    }
+
     @Test("R6 without a remote port there is no TCP listener") func off() throws {
         let folder = try tempFolder()
         let server = try AgentServer(socket: folder.appendingPathComponent("a.sock").path, router: Router(store: try filled(), dispatcher: { nil }))
