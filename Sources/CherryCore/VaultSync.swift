@@ -58,7 +58,7 @@ public actor VaultSync {
     public private(set) var state: VaultSyncState
     public static let pushEvery: TimeInterval = 300
 
-    public init(root: URL, file: URL, fs: any VaultFileSystem, runner: any CommandRunner, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(root: URL, file: URL, fs: any VaultFileSystem, runner: any CommandRunner, home: URL = defaultHome) {
         self.root = root; self.file = file; self.fs = fs; self.runner = runner; self.home = home
         state = (try? JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))) ?? VaultSyncState()
     }

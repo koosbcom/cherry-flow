@@ -18,4 +18,10 @@ var targets: [Target] = [
 targets.append(.executableTarget(name: "CherryFlow", dependencies: ["CherryCore"], swiftSettings: [.swiftLanguageMode(.v5)]))
 #endif
 
-let package = Package(name: "CherryFlow", platforms: [.macOS(.v26)], targets: targets)
+// CherryCore also builds for iOS so an iPad app can link it; the other targets stay Mac and Linux only.
+let package = Package(
+    name: "CherryFlow",
+    platforms: [.macOS(.v26), .iOS(.v26)],
+    products: [.library(name: "CherryCore", targets: ["CherryCore"])],
+    targets: targets
+)
