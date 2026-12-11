@@ -241,5 +241,4 @@ public struct NudgeBook: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// The items to nudge now, given the settings, each project's factor, quiet hours and the book.
-public func nudgesDue(_ items: [WaitingItem], settings: NudgeSettings, factors: [String: Double], book: NudgeBook, now: Date, calendar: Calendar = .current) -> [WaitingItem] { [] }
+// `nudgesDue` and the book's upkeep are in Nudges.swift; feature-files cleanup and the tool check in Upkeep.swift.

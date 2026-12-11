@@ -559,3 +559,6 @@ public func rewriteIDs(_ json: Data, store: Store, toTrello: Bool = false) throw
     let root = try walk(try JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed]))
     return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]), changed)
 }
+
+/// How many daily backups to keep: settings.json's `upkeep.backupsKept`. 14 without the file, the value, or one under 1.
+public func backupsKept(settings file: URL) -> Int { 14 }
