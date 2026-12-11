@@ -1999,13 +1999,24 @@ final class AppModel {
         }
     }
 
+    /// A draft from an iPad idea sent without a project (CF-211): he picks one, the draft takes that project's stage defaults like
+    /// one started here, and the interview starts.
+    func pickFeatureProject(_ id: String, project: String) {
+        guard let d = featureDraft(id), d.project.isEmpty, !d.interviewStarted, !project.isEmpty else { return }
+        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) }
+        retryFeature(id)
+    }
+
     /// Starts again from where a draft stopped: a failed helper, or a restart of the app.
     func retryFeature(_ id: String) {
         guard let d = featureDraft(id), featureWork[id] == nil else { return }
         switch d.phase {
         case .deliverable:
-            if (d.deliverable.feature.isEmpty || d.revision == 0) && d.asked.isEmpty { // revision 0: named by an iPad idea (CF-211), no interview yet
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget),
+            if !d.interviewStarted {
+                guard !d.project.isEmpty else { return } // an iPad idea sent without a project: the flow asks for one (pickFeatureProject)
+                // An iPad idea may come with no text: its title is then what the interviewer starts from.
+                let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
+                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)

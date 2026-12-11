@@ -121,6 +121,9 @@ private func mode(_ url: URL) throws -> Int {
         #expect(try tcp(agent.port, post(["title": String(repeating: "t", count: 121), "idea": "x"], headers: auth)).0 == 400)
         #expect(try tcp(agent.port, post(["title": "Fine", "idea": String(repeating: "i", count: 8_001)], headers: auth)).0 == 400)
         #expect(try tcp(agent.port, post(["idea": "no title"], headers: auth)).0 == 400)
+        // Counted as sent: a trailing space does not bring them under the limits.
+        #expect(try tcp(agent.port, post(["title": String(repeating: "t", count: 120) + " ", "idea": "x"], headers: auth)).0 == 400)
+        #expect(try tcp(agent.port, post(["title": "Fine", "idea": String(repeating: "i", count: 8_000) + " "], headers: auth)).0 == 400)
         #expect(try tcp(agent.port, post(["title": "Fine", "idea": "x"])).0 == 401)
         #expect(try Data(contentsOf: agent.file) == before)
     }

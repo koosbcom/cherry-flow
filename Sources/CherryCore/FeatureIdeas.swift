@@ -36,36 +36,52 @@ public struct FeatureIdeas: Codable, Equatable, Sendable {
     public static let titleLimit = 120
     public static let ideaLimit = 8_000
 
-    /// Appends an idea. The title is trimmed and must hold 1 to 120 characters; the idea at most 8,000. An empty project is none.
+    /// Appends an idea as sent. The title must hold 1 to 120 characters and not be blank; the idea at most 8,000, kept exactly as sent.
+    /// Lengths are counted before anything is trimmed. The title is kept trimmed; a blank project is none.
     @discardableResult public mutating func add(id: String = UUID().uuidString, project: String?, title: String, idea: String, device: String, at: Date) throws -> FeatureIdea {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let idea = idea.trimmingCharacters(in: .whitespacesAndNewlines)
-        let project = project?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...Self.titleLimit).contains(title.count) else { throw FeatureIdeaError(message: "Give the idea a title of 1 to \(Self.titleLimit) characters.", invalid: true) }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...Self.titleLimit).contains(title.count), !name.isEmpty else { throw FeatureIdeaError(message: "Give the idea a title of 1 to \(Self.titleLimit) characters.", invalid: true) }
         guard idea.count <= Self.ideaLimit else { throw FeatureIdeaError(message: "Keep the idea to \(Self.ideaLimit) characters.", invalid: true) }
-        guard (project ?? "").count <= Self.titleLimit else { throw FeatureIdeaError(message: "The project name is too long.", invalid: true) }
-        let new = FeatureIdea(id: id, project: project?.isEmpty == false ? project : nil, title: title, idea: idea, device: device, at: at, imported: false)
+        let project = project?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new = FeatureIdea(id: id, project: project?.isEmpty == false ? project : nil, title: name, idea: idea, device: device, at: at, imported: false)
         ideas.append(new)
         return new
     }
 }
 
 /// Makes one New feature draft per idea not imported yet, marks those ideas imported and returns their titles, oldest first.
-/// The draft is named after the title, and the idea is what he would have typed first: its description, which the interviewer starts from.
-/// An idea with no text starts from its title.
-public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureDrafts, now: Date) -> [String] {
+/// The draft is named after the title, and the idea, exactly as sent, is what he would have typed first: its description, which the
+/// interviewer starts from. A draft has the idea's id, so an idea already drafted here or in `drafted` (any board's drafts) is only marked.
+public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureDrafts, now: Date, drafted: Set<String> = []) -> [String] {
     var titles: [String] = []
     for i in inbox.ideas.indices where !inbox.ideas[i].imported {
         let idea = inbox.ideas[i]
-        // The idea's id, so a draft is never made twice even if the inbox could not be marked.
-        guard drafts.draft(idea.id) == nil else { inbox.ideas[i].imported = true; continue }
-        var d = FeatureDraft(id: idea.id, project: idea.project ?? "", description: idea.idea.isEmpty ? idea.title : idea.idea, at: now)
+        // A draft saved before the inbox could be marked is not made twice.
+        guard drafts.draft(idea.id) == nil, !drafted.contains(idea.id) else { inbox.ideas[i].imported = true; continue }
+        var d = FeatureDraft(id: idea.id, project: idea.project ?? "", description: idea.idea, at: now)
         d.deliverable.feature = idea.title
         drafts.save(d)
         inbox.ideas[i].imported = true
         titles.append(idea.title)
     }
     return titles
+}
+
+/// The ids of the drafts in every `feature-drafts-*.json` in `folder`. Files kept aside as unreadable, or that can't be read, add none.
+public func featureDraftIDs(in folder: URL) -> Set<String> {
+    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
+    var ids: Set<String> = []
+    for name in names where name.hasPrefix("feature-drafts-") && name.hasSuffix(".json") && !name.contains(".unreadable-") {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)), let book = try? JSONDecoder().decode(FeatureDrafts.self, from: data) else { continue }
+        ids.formUnion(book.drafts.keys)
+    }
+    return ids
+}
+
+extension FeatureDraft {
+    /// The interviewer answered at least once (it names the feature and sizes it first), or asked something. Renames, files and
+    /// an iPad idea's title don't count, so Try again knows to send the first prompt.
+    public var interviewStarted: Bool { size != nil || !asked.isEmpty || open != nil || !answers.isEmpty }
 }
 
 // MARK: The file

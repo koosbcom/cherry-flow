@@ -57,6 +57,67 @@ import Testing
         #expect(box.ideas.count == 1)
     }
 
+    @Test("CF-211 lengths are counted as sent: trailing spaces don't sneak past the limits, and a long project is fine")
+    func countsAsSent() throws {
+        var box = FeatureIdeas()
+        #expect(throws: FeatureIdeaError.self) { try box.add(project: nil, title: String(repeating: "t", count: 120) + " ", idea: "x", device: "ipad-a", at: noon) }
+        #expect(throws: FeatureIdeaError.self) { try box.add(project: nil, title: "Fine", idea: String(repeating: "i", count: 8_000) + " ", device: "ipad-a", at: noon) }
+        #expect(box.ideas.isEmpty)
+        let long = String(repeating: "p", count: 300)
+        #expect(try box.add(project: long, title: "Fine", idea: "x", device: "ipad-a", at: noon).project == long)
+    }
+
+    @Test("CF-211 the idea is the draft's first text exactly as sent, an empty one too")
+    func keepsIdeaText() throws {
+        var box = FeatureIdeas()
+        try box.add(project: nil, title: " Spaced ", idea: "  Keep my spacing.\n", device: "ipad-a", at: noon)
+        try box.add(project: nil, title: "Only a title", idea: "", device: "ipad-a", at: noon)
+        #expect(box.ideas.map(\.idea) == ["  Keep my spacing.\n", ""])
+        var drafts = FeatureDrafts()
+        _ = importIdeas(&box, into: &drafts, now: noon)
+        #expect(Set(drafts.drafts.values.map(\.description)) == ["  Keep my spacing.\n", ""])
+        #expect(Set(drafts.drafts.values.map(\.deliverable.feature)) == ["Spaced", "Only a title"])
+    }
+
+    @Test("CF-211 an idea already drafted on another board is only marked, never drafted twice")
+    func draftedElsewhere() throws {
+        var box = FeatureIdeas()
+        let saved = try box.add(project: nil, title: "Saved carts", idea: "x", device: "ipad-a", at: noon)
+        try box.add(project: nil, title: "Gift notes", idea: "y", device: "ipad-a", at: noon)
+        var drafts = FeatureDrafts()
+        #expect(importIdeas(&box, into: &drafts, now: noon, drafted: [saved.id]) == ["Gift notes"])
+        #expect(drafts.draft(saved.id) == nil && drafts.drafts.count == 1)
+        #expect(box.ideas.filter { !$0.imported }.isEmpty)
+    }
+
+    @Test("CF-211 featureDraftIDs reads every board's drafts file and skips unreadable ones")
+    func draftIDsAcrossBoards() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var a = FeatureDrafts(), b = FeatureDrafts()
+        a.save(FeatureDraft(id: "one", project: "Storefront", description: "x", at: noon))
+        b.save(FeatureDraft(id: "two", project: "Garden", description: "y", at: noon))
+        try saveFeatureDrafts(a, to: featureDraftsFile(folder: dir, board: "Shop"))
+        try saveFeatureDrafts(b, to: featureDraftsFile(folder: dir, board: "Home"))
+        try Data("nonsense".utf8).write(to: dir.appendingPathComponent("feature-drafts-Old.unreadable-1.json"))
+        #expect(featureDraftIDs(in: dir) == ["one", "two"])
+    }
+
+    @Test("CF-211 an imported draft's interview has not started, whatever its title, files or renames")
+    func interviewStarted() throws {
+        var box = FeatureIdeas()
+        try box.add(project: "Storefront", title: "Saved carts", idea: "x", device: "ipad-a", at: noon)
+        var drafts = FeatureDrafts()
+        _ = importIdeas(&box, into: &drafts, now: noon)
+        var d = try #require(drafts.active.first)
+        #expect(!d.interviewStarted)
+        d.rename(feature: "Carts everywhere", existing: [], now: noon)
+        d.revision += 3 // as attaching files does
+        #expect(!d.interviewStarted)
+        d.apply(.started(feature: "Carts", size: .medium), revision: d.revision, now: noon)
+        #expect(d.interviewStarted)
+    }
+
     @Test("CF-211 the inbox file is written 0600 and read back")
     func fileRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")

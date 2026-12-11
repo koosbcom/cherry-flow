@@ -897,10 +897,14 @@ private struct InterviewStage: View {
                     Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
                         .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
-                        .font(.system(size: 15)).foregroundStyle(.secondary)
-                    if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                        PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                    if draft.project.isEmpty && !draft.interviewStarted {
+                        IdeaProjectPicker(draft: draft) // CF-211: an iPad idea sent without a project
+                    } else {
+                        Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
+                            .font(.system(size: 15)).foregroundStyle(.secondary)
+                        if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
+                            PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                        }
                     }
                 }
             }
@@ -1280,5 +1284,24 @@ private struct LockContent: View {
         .opacity(ui.lockDimmed ? 0.45 : 1)
         .animation(Motion.a(Motion.snap, still), value: ui.lockDimmed)
         .onAppear { if ui.lockName.isEmpty { ui.lockName = draft.deliverable.feature } }
+    }
+}
+
+/// CF-211: a feature idea from the iPad that named no project. He picks one here, then the interview starts.
+private struct IdeaProjectPicker: View {
+    @Environment(AppModel.self) private var model
+    let draft: FeatureDraft
+    @State private var project = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("This idea came from your iPad without a project. Pick the project, then the interviewer starts.")
+                .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Picker("Project", selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
+                .pickerStyle(.menu)
+                .fixedSize()
+            PaneButton("Start the interview", disabled: project.isEmpty) { model.pickFeatureProject(draft.id, project: project) }
+        }
+        .onAppear { if project.isEmpty { project = model.project ?? model.projectsWithAdded.first ?? "" } }
     }
 }
