@@ -64,4 +64,14 @@ private func card(_ id: String, list: ListKind?, phase: Phase?, events: [PhaseEv
         #expect(await sync.status().first?.repo == nil)
         #expect(await sync.push(now: noon.addingTimeInterval(400)).isEmpty) // no remote: nothing to push
     }
+
+    @Test("R144 known projects and those imports.json names get their vault before any event") func ensure() async throws {
+        let root = try temp("vaults"), old = try temp("old"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        try "# Old\n".write(to: old.appendingPathComponent("INDEX.md"), atomically: true, encoding: .utf8)
+        try Data(#"{"Quiet": "\#(old.path)"}"#.utf8).write(to: root.appendingPathComponent("imports.json"))
+        let sync = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Gh())
+        await sync.ensure(["Storefront"])
+        for p in ["Storefront", "Quiet"] { #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("\(p)/.git").path)) }
+        #expect(try String(contentsOf: root.appendingPathComponent("Quiet/INDEX.md"), encoding: .utf8).hasPrefix("# Old\n"))
+    }
 }

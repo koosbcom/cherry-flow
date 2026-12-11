@@ -2189,7 +2189,9 @@ extension AppModel {
         vaultBusy = true
         let inputs = vaultInputs(lists, data)
         let features = Dictionary(grouping: book.deliverables, by: \.project).mapValues { ds in ds.map { VaultIndexFeature(name: $0.feature, status: $0.stageLine ?? $0.status.rawValue) } }
+        let known = Array(Set(snapshot.tasks.map(\.project)).subtracting(["Other", ""]))
         Task {
+            await sync.ensure(known)
             await sync.observe(inputs, features: features, now: Date())
             _ = await sync.drain(now: Date(), jitter: Double.random(in: 0...0.5))
             _ = await sync.push(now: Date())

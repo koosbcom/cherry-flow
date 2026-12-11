@@ -58,6 +58,15 @@ public actor VaultSync {
     /// Cards waiting for a digest; each is handed out once.
     public func takeDigests() -> [String] { defer { state.watch.digests = []; save() }; return state.watch.digests }
 
+    /// R144: every project the app knows, and every project imports.json names, has its vault (imported once), even before its first event.
+    public func ensure(_ projects: [String]) {
+        let named = (try? Data(contentsOf: root.appendingPathComponent("imports.json"))).flatMap { try? vaultImportMap($0, home: home) }.map { Array($0.keys) } ?? []
+        for p in Set(projects + named) where !p.isEmpty && !FileManager.default.fileExists(atPath: folder(p).appendingPathComponent(".git").path) {
+            do { _ = try ready(p); state.problems[p] = nil } catch { state.problems[p] = "\(error)" }
+        }
+        save()
+    }
+
     /// Writes what is ready. Returns the projects that had a problem this time.
     public func drain(now: Date, jitter: Double) -> [String] {
         var troubled: [String] = []
