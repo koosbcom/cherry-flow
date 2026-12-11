@@ -25,6 +25,12 @@ switch command {
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
     let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
+    // Off unless passed. The LaunchAgent passes --remote-port 47821 and `tailscale serve` points at http://127.0.0.1:47821.
+    if args.contains("--remote-port") && option("--remote-port") == nil { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
+    let remotePort: Int? = option("--remote-port").map { text in
+        guard let n = Int(text), (0...65_535).contains(n) else { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
+        return n
+    }
     let store = open()
     let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
     // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
@@ -40,8 +46,9 @@ case "serve":
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
     }, devices: Devices(folder: support))
     let server: AgentServer
-    do { server = try AgentServer(socket: socket, router: router) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")
+    if let port = server.remotePort { say("CherryAgent remote on 127.0.0.1:\(port)") }
     backUp()
     var lastBackup = Date()
     while true {
@@ -106,7 +113,7 @@ case "changes":
     catch { fail("\(error)") }
 default:
     say("""
-    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER]
+    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
