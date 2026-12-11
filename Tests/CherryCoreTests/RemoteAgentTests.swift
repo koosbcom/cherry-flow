@@ -7,7 +7,7 @@ import Testing
 
 /// Answers every request to a host from a handler registered for that host, so parallel tests never share one.
 final class StubProtocol: URLProtocol, @unchecked Sendable {
-    enum Reply { case status(Int, Data), fail }
+    enum Reply { case status(Int, Data), fail, redirect(URL) }
     struct Seen { var method: String, url: URL, headers: [String: String], body: Data }
 
     nonisolated(unsafe) private static var replies: [String: Reply] = [:]
@@ -45,6 +45,17 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: [:])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        case .redirect(let to)?:
+            if url.host == to.host && url.path == to.path {
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocolDidFinishLoading(self)
+                return
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": to.absoluteString])!
+            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: to), redirectResponse: response)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         case .fail?, nil:
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
@@ -93,8 +104,29 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(data.isEmpty)
     }
 
+    @Test("A redirect is not followed: check() reports it and nothing reaches the new address")
+    func noRedirect() async throws {
+        let (session, host) = StubProtocol.session(.fail)
+        let elsewhere = URL(string: "https://\(host)/elsewhere")!
+        let (redirecting, from) = StubProtocol.session(.redirect(elsewhere))
+        _ = session
+        let agent = try #require(RemoteAgent(base: URL(string: "https://\(from)")!, token: "t", session: redirecting))
+        #expect(await agent.check() == .unexpected(302))
+        #expect(StubProtocol.requests(host).isEmpty)
+    }
+
+    @Test("A path in the base comes before the route; the route's query is kept")
+    func basePath() throws {
+        let agent = try #require(RemoteAgent(base: URL(string: "https://mac.example.ts.net/agent/")!, token: "t"))
+        #expect(agent.url(for: "/1/cards/c1?idList=l2&pos=top")?.absoluteString == "https://mac.example.ts.net/agent/1/cards/c1?idList=l2&pos=top")
+        #expect(agent.url(for: "/health")?.absoluteString == "https://mac.example.ts.net/agent/health")
+    }
+
     @Test("init(base:) takes https only")
     func httpsOnly() {
+        #expect(RemoteAgent(base: URL(string: "https://mac.example.ts.net?x=1")!, token: "t") == nil)
+        #expect(RemoteAgent(base: URL(string: "https://mac.example.ts.net#top")!, token: "t") == nil)
+        #expect(RemoteAgent(base: URL(string: "https://user@mac.example.ts.net")!, token: "t") == nil)
         #expect(RemoteAgent(base: URL(string: "https://mac.example.ts.net")!, token: "t") != nil)
         #expect(RemoteAgent(base: URL(string: "http://mac.example.ts.net")!, token: "t") == nil)
         #expect(RemoteAgent(base: URL(string: "http://127.0.0.1:1234")!, token: "t") == nil)
@@ -111,6 +143,10 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1")!, token: "t") == nil)
         #expect(RemoteAgent(loopbackForTesting: URL(string: "http://localhost:1234")!, token: "t") == nil)
         #expect(RemoteAgent(loopbackForTesting: URL(string: "http://user@127.0.0.1:1234")!, token: "t") == nil)
+        #expect(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1:0")!, token: "t") == nil)
+        #expect(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1:65536")!, token: "t") == nil)
+        #expect(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1:1234/%2F")!, token: "t") == nil)
+        #expect(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1:1234/")!, token: "t") != nil)
     }
 
     @Test("check() maps the health answer", arguments: [(200, RemoteAgent.Health.ok), (401, .unauthorized), (500, .unexpected(500))])

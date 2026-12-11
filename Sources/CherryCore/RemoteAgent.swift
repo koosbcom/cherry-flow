@@ -12,17 +12,20 @@ public struct RemoteAgent: Sendable {
     let token: String
     let session: URLSession
 
-    /// Nil unless `base` is an https URL with a host.
+    /// Nil unless `base` is an https URL with a host, and no user, query or fragment that a route could not be added to.
     public init?(base: URL, token: String, session: URLSession = .shared) {
-        guard base.scheme?.lowercased() == "https", base.host?.isEmpty == false else { return nil }
+        guard base.scheme?.lowercased() == "https", base.host?.isEmpty == false,
+              let c = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else { return nil }
         self.init(checked: base, token: token, session: session)
     }
 
     /// Plain HTTP to the agent's loopback listener, for tests on the Mac only. Takes `http://127.0.0.1:<port>` and nothing else;
     /// the iPad app never calls it.
     public init?(loopbackForTesting base: URL, token: String, session: URLSession = .shared) {
-        guard base.scheme?.lowercased() == "http", base.host == "127.0.0.1", base.port != nil, base.user == nil, base.password == nil,
-              base.query == nil, base.fragment == nil, base.path.isEmpty || base.path == "/" else { return nil }
+        guard base.scheme?.lowercased() == "http", let c = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              c.host == "127.0.0.1", let port = c.port, (1...65535).contains(port), c.user == nil, c.password == nil,
+              c.query == nil, c.fragment == nil, c.percentEncodedPath.isEmpty || c.percentEncodedPath == "/" else { return nil }
         self.init(checked: base, token: token, session: session)
     }
 
@@ -32,16 +35,26 @@ public struct RemoteAgent: Sendable {
 
     /// One request to the agent. Status is nil when nothing answered.
     public func send(_ route: AgentRequest) async -> (status: Int?, data: Data) {
-        let root = base.absoluteString.hasSuffix("/") ? String(base.absoluteString.dropLast()) : base.absoluteString
-        guard let url = URL(string: root + (route.target.hasPrefix("/") ? route.target : "/" + route.target)) else { return (nil, Data()) }
+        guard let url = url(for: route.target) else { return (nil, Data()) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = route.method
         for (k, v) in route.headers { request.setValue(v, forHTTPHeaderField: k) }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue(cherryFlowStoreMarker, forHTTPHeaderField: "X-Cherry-Client")
         if !route.body.isEmpty { request.httpBody = route.body }
-        guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }
+        // A redirect is answered as it came: the token never follows it to another endpoint.
+        guard let (data, response) = try? await session.data(for: request, delegate: NoRedirects()) else { return (nil, Data()) }
         return ((response as? HTTPURLResponse)?.statusCode, data)
+    }
+
+    /// The base's path followed by the target's path, and the target's query.
+    func url(for target: String) -> URL? {
+        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let t = URLComponents(string: target.hasPrefix("/") ? target : "/" + target) else { return nil }
+        let prefix = c.percentEncodedPath.hasSuffix("/") ? String(c.percentEncodedPath.dropLast()) : c.percentEncodedPath
+        c.percentEncodedPath = prefix + t.percentEncodedPath
+        c.percentEncodedQuery = t.percentEncodedQuery
+        return c.url
     }
 
     /// `GET /health`, the one call that changes nothing.
@@ -53,5 +66,12 @@ public struct RemoteAgent: Sendable {
         case 401?: return .unauthorized
         case let other?: return .unexpected(other)
         }
+    }
+}
+
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
