@@ -1,0 +1,34 @@
+# Runs the package tests on every pull request into main and every push to it.
+# Swift 6.4 matches the Mac toolchain (6.2 cannot compile this code). Linux keeps the minutes cheap; everything but the SwiftUI app builds and tests there.
+# Reads no secret and touches no cloud account.
+name: tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-test:
+    name: swift test
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install SQLite headers
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
+      - name: swift build
+        run: swift build --build-tests
+      - name: swift test
+        run: swift test --skip-build
