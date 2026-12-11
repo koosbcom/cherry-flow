@@ -79,25 +79,51 @@ public enum TailscaleSetup {
     public static func serveArguments(port: Int) -> [String] { ["serve", "--bg", "--https=443", "http://127.0.0.1:\(port)"] }
     public static let stopArguments = ["serve", "--https=443", "off"]
 
-    /// From `tailscale serve status --json`: true when https 443 on this Mac's name proxies `/` to the loopback port.
+    /// The parts of `tailscale serve status --json` (ipn.ServeConfig) the tab reads. `Foreground` holds the configs of
+    /// `tailscale serve` runs without --bg, by session.
+    private struct ServeConfig: Decodable {
+        init() {}
+        struct TCPPort: Decodable { var HTTPS: Bool?; var HTTP: Bool? }
+        struct WebHost: Decodable { struct Handler: Decodable { var Proxy: String? }; var Handlers: [String: Handler]? }
+        var TCP: [String: TCPPort]?
+        var Web: [String: WebHost]?
+        var Foreground: [String: ServeConfig]?
+
+        /// Anything listening on 443 in this config: a TCP entry or a web host on :443.
+        var uses443: Bool { TCP?["443"] != nil || (self.Web ?? [:]).keys.contains { $0.hasSuffix(":443") } }
+    }
+
+    private static func serveConfig(_ json: Data) -> ServeConfig? {
+        let text = String(decoding: json, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return ServeConfig() }
+        return try? JSONDecoder().decode(ServeConfig.self, from: json)
+    }
+
+    /// From `tailscale serve status --json`: true when the background config serves 443 as HTTPS and proxies `/` on this
+    /// Mac's name to the loopback port. A 443 left as plain HTTP is not success, even with the same proxy.
     public static func serveConfigured(_ json: Data, dnsName: String, port: Int) -> Bool {
-        struct Config: Decodable {
-            struct Web: Decodable { struct Handler: Decodable { var Proxy: String? }; var Handlers: [String: Handler]? }
-            var Web: [String: Web]?
-        }
-        guard !dnsName.isEmpty, let c = try? JSONDecoder().decode(Config.self, from: json) else { return false }
+        guard !dnsName.isEmpty, let c = serveConfig(json), c.TCP?["443"]?.HTTPS == true else { return false }
         let target = "http://127.0.0.1:\(port)"
         return c.Web?["\(dnsName):443"]?.Handlers?["/"]?.Proxy.map { $0 == target || $0 == target + "/" } ?? false
     }
 
-    /// From `tailscale serve status --json`: true when nothing is served on https 443 any more. Empty output counts as nothing.
-    public static func serveStopped(_ json: Data) -> Bool {
-        struct Config: Decodable { var Web: [String: AnyCodableSkip]? }
-        struct AnyCodableSkip: Decodable {}
-        let text = String(decoding: json, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty || text == "{}" { return true }
-        guard let c = try? JSONDecoder().decode(Config.self, from: json) else { return false }
-        return !(c.Web ?? [:]).keys.contains { $0.hasSuffix(":443") }
+    public enum ServeStop: Equatable, Sendable {
+        /// Nothing listens on 443 any more.
+        case stopped
+        /// The background config still uses 443.
+        case stillOn
+        /// A `tailscale serve` without --bg, running in some Terminal, still uses 443. Only stopping that run ends it.
+        case foreground
+        /// The status could not be read.
+        case unknown
+    }
+
+    /// From `tailscale serve status --json` after `serve --https=443 off`. Empty output counts as nothing served.
+    public static func serveStop(_ json: Data) -> ServeStop {
+        guard let c = serveConfig(json) else { return .unknown }
+        if c.uses443 { return .stillOn }
+        if (c.Foreground ?? [:]).values.contains(where: { $0.uses443 }) { return .foreground }
+        return .stopped
     }
 
     /// The line that goes in the CherryAgent LaunchAgent's ProgramArguments when the port does not answer (spec step 3b).

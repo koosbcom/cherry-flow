@@ -68,10 +68,28 @@ private let stoppedStatus = """
         #expect(!TailscaleSetup.serveConfigured(on, dnsName: "mac.example.ts.net", port: 8080))
         #expect(!TailscaleSetup.serveConfigured(on, dnsName: "other.example.ts.net", port: 47821))
         #expect(!TailscaleSetup.serveConfigured(Data("{}".utf8), dnsName: "mac.example.ts.net", port: 47821))
-        #expect(!TailscaleSetup.serveStopped(on))
-        #expect(TailscaleSetup.serveStopped(Data("{}".utf8)))
-        #expect(TailscaleSetup.serveStopped(Data()))
-        #expect(!TailscaleSetup.serveStopped(Data("not json".utf8)))
+        #expect(TailscaleSetup.serveStop(on) == .stillOn)
+        #expect(TailscaleSetup.serveStop(Data("{}".utf8)) == .stopped)
+        #expect(TailscaleSetup.serveStop(Data()) == .stopped)
+        #expect(TailscaleSetup.serveStop(Data("not json".utf8)) == .unknown)
+    }
+
+    @Test("CF-207 F4 the proxy on a 443 left as plain HTTP is not success")
+    func serveOverHTTP() {
+        let http = Data(#"{"TCP":{"443":{"HTTP":true}},"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}"#.utf8)
+        #expect(!TailscaleSetup.serveConfigured(http, dnsName: "mac.example.ts.net", port: 47821))
+        let noTCP = Data(#"{"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}"#.utf8)
+        #expect(!TailscaleSetup.serveConfigured(noTCP, dnsName: "mac.example.ts.net", port: 47821))
+    }
+
+    @Test("CF-207 F12 a foreground serve on 443 is not stopped")
+    func foregroundServe() {
+        let fg = Data(#"{"Foreground":{"sess1":{"TCP":{"443":{"HTTPS":true}},"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}}}"#.utf8)
+        #expect(TailscaleSetup.serveStop(fg) == .foreground)
+        let fgOther = Data(#"{"Foreground":{"sess1":{"TCP":{"8443":{"HTTPS":true}}}}}"#.utf8)
+        #expect(TailscaleSetup.serveStop(fgOther) == .stopped)
+        let tcpOnly = Data(#"{"TCP":{"443":{"HTTPS":true}}}"#.utf8)
+        #expect(TailscaleSetup.serveStop(tcpOnly) == .stillOn)
     }
 
     @Test("CF-207 parseStatus reads the DNS name without the dot and the cert domains")

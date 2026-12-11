@@ -173,9 +173,12 @@ final class IPadSetup {
         defer { busy = false }
         let r = await tailscale(path, TailscaleSetup.stopArguments)
         let check = await tailscale(path, ["serve", "status", "--json"], limit: 10)
-        if let check, check.status == 0, TailscaleSetup.serveStopped(check.out) {
-            message = "Stopped sharing."
-        } else {
+        let stop = check.map { $0.status == 0 ? TailscaleSetup.serveStop($0.out) : .unknown } ?? .unknown
+        switch stop {
+        case .stopped: message = "Stopped sharing."
+        case .foreground:
+            message = "A tailscale serve started without --bg still serves https 443. Stop it with Control-C in the Terminal where it runs."
+        case .stillOn, .unknown:
             message = "Sharing may still be on. \(r.flatMap(firstLine) ?? "tailscale serve could not be started.")"
         }
         await refresh()
