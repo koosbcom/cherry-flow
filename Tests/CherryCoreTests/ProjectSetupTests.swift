@@ -492,3 +492,110 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         #expect(Set(acceptedAddedRepos(projects, configBusinesses: [], configRepos: [], configTaken: []).keys) == ["sergio/t"])
     }
 }
+
+// Joins review: upgrade in place, Stop building, kit placeholders, history before the first push.
+@Suite struct ProjectJoinsTests {
+    private func settings() -> AppSettings {
+        var s = AppSettings()
+        s.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
+        s.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
+        return s
+    }
+    private func sheetWith(_ repos: [(String, String)], t3: String = "p1") -> ProjectSheet {
+        var s = ProjectSheet(name: "Glass Orchard", business: "glass orchard")
+        s.repos = repos.map { SheetRepo(folder: $0.0, github: $0.1, createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: t3) }
+        return s
+    }
+
+    @Test func aSecondAddKeepsTheEarlierRepos() {
+        let first = addedProject(from: sheetWith([("/Users/s/a", "example-org/a")]), settings: settings(), configPicks: [:])
+        let second = addedProject(from: sheetWith([("/Users/s/b", "example-org/b")], t3: "p2"), settings: settings(), configPicks: [:])
+        let merged = mergedAdded(second, into: first)
+        #expect(Set(merged.repos.keys) == ["example-org/a", "example-org/b"])
+        #expect(merged.repos["example-org/b"]?.t3Project == "p2" && merged.building)
+        var stopped = first; stopped.building = false
+        #expect(Set(mergedAdded(second, into: stopped).repos.keys) == ["example-org/b"]) // after Stop building, registered afresh
+    }
+
+    @Test func afterStopBuildingTheProjectCanBeRegisteredAgain() {
+        var s9 = ProjectStep9(); s9.business = "glass orchard"
+        s9.added = addedProject(from: sheetWith([("/Users/s/a", "example-org/a")]), settings: settings(), configPicks: [:])
+        s9.added?.building = false
+        let e = existingProject(name: "Glass Orchard", cards: 2, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Glass Orchard": s9],
+                                t3Projects: [], folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
+        #expect(e.business == nil && e.repos.isEmpty)
+        let sheet = draftSheet(name: "Glass Orchard", detected: [DetectedRepo(folder: "/Users/s/a", github: "example-org/a", isGit: true, requiredChecks: ["b"])], existing: e, owner: "example-org")
+        #expect(setupPlan(sheet).first { $0.kind == .dispatcher }?.state == .waiting)
+        // Another project's stopped repo is not taken either.
+        let other = existingProject(name: "Other", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Glass Orchard": s9],
+                                    t3Projects: [], folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
+        #expect(other.takenRepos.isEmpty)
+    }
+
+    @Test func aRepoWithNoRemoteMustBeCreated() {
+        var sheet = ProjectSheet(name: "Glass", business: "glass")
+        sheet.repos = [SheetRepo(folder: "/w/glass", github: "example-org/glass", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
+        let problems = sheetProblems(sheet, otherBusinesses: [], otherRepos: [:], detected: [DetectedRepo(folder: "/w/glass", isGit: true, baseHasCommits: true)])
+        #expect(problems.contains { $0.contains("Create it on GitHub") })
+    }
+
+    @Test func aSetFromPlaceholderIsRefusedAsTheKitDoes() {
+        var sheet = sheetWith([("/Users/s/a", "example-org/a")])
+        sheet.repos[0].repoRules = "- Never print SET_FROM_ENV values."
+        let a = addedProject(from: sheet, settings: settings(), configPicks: [:])
+        #expect(addedProblems(a, project: "Glass Orchard", projects: [:], configBusinesses: [], configRepos: [], configTaken: []).contains { $0.contains("SET_FROM_") })
+        var s9 = ProjectStep9(); s9.added = a
+        #expect(acceptedAddedRepos(["Glass Orchard": s9], configBusinesses: [], configRepos: [], configTaken: []).isEmpty)
+    }
+
+    @Test func waitingCardsOfTheSheetsReposAreCounted() {
+        func task(_ list: ListKind, _ repo: String?, project: String = "Glass") -> TaskItem {
+            TaskItem(id: UUID().uuidString, shortLink: "x", url: URL(string: "https://example.com")!, project: project, title: "t", list: list, status: "", running: false, repo: repo)
+        }
+        var sheet = ProjectSheet(name: "Glass", business: "glass")
+        sheet.repos = [SheetRepo(folder: "/w/g", github: "example-org/glass", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
+        let tasks = [task(.toDo, "example-org/glass"), task(.ready, "Example-Org/Glass"), task(.building, "example-org/glass"),
+                     task(.toDo, "example-org/other"), task(.toDo, "example-org/glass", project: "Else"), task(.toDo, nil)]
+        #expect(waitingBuildable(tasks, sheet: sheet) == 2)
+        #expect(sheetNotes(sheet, detected: [], waiting: 2).contains("2 waiting cards of this project become buildable."))
+        #expect(!sheetNotes(sheet, detected: [], waiting: 0).contains { $0.contains("waiting cards") })
+    }
+
+    @Test func historyIsCheckedBeforeTheFirstPush() throws {
+        let w = FileManager.default.temporaryDirectory.appendingPathComponent("hist-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: w.appendingPathComponent("scripts"), withIntermediateDirectories: true)
+        func sh(_ c: String) -> CommandResult { ProcessRunner().run(["bash", "-c", c], in: w) }
+        try FileManager.default.copyItem(atPath: FileManager.default.currentDirectoryPath + "/scripts/check-private.sh", toPath: w.appendingPathComponent("scripts/check-private.sh").path)
+        _ = sh("git init -q -b main && git config user.email a@b && git config user.name a && printf 'Zanzibarco\\n' > .private-words && echo .private-words > .gitignore")
+        _ = sh("echo 'client zanzibarco notes' > a.md && git add -A && git commit -qm one && echo clean > a.md && git commit -qam two")
+        let bad = sh("git rev-parse --short HEAD~1").out.trimmingCharacters(in: .whitespacesAndNewlines)
+        final class R: CommandRunner, @unchecked Sendable {
+            var pushed = false
+            func run(_ a: [String], in d: URL) -> CommandResult {
+                if a.first == "gh" { return CommandResult(status: 0, out: "PRIVATE\n", err: "") }
+                if a.starts(with: ["git", "push"]) { pushed = true; return CommandResult(status: 0, out: "", err: "") }
+                return ProcessRunner().run(a, in: d)
+            }
+        }
+        let r = R()
+        do { _ = try pushBase(folder: w.path, repo: "example-org/hist", branch: "main", hasPrivacyCheck: true, runner: r); Issue.record("pushed a history with a private word") }
+        catch {
+            #expect("\(error)".contains(bad))
+            #expect(!"\(error)".lowercased().contains("zanzibarco"))
+        }
+        #expect(!r.pushed)
+        // A word inside another word is not a hit (whole words only).
+        _ = sh("rm -rf .git && git init -q -b main && git config user.email a@b && git config user.name a && echo 'xzanzibarcox' > a.md && git add -A && git commit -qm one")
+        _ = try pushBase(folder: w.path, repo: "example-org/hist", branch: "main", hasPrivacyCheck: true, runner: r)
+        #expect(r.pushed)
+    }
+
+    @Test func untrackedFilesAreNotDirty() throws {
+        let w = FileManager.default.temporaryDirectory.appendingPathComponent("dirty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: w, withIntermediateDirectories: true)
+        _ = ProcessRunner().run(["bash", "-c", "git init -q -b main && git config user.email a@b && git config user.name a && echo a > a && git add a && git commit -qm one && echo b > untracked"], in: w)
+        #expect(detectFolder(w, runner: ProcessRunner()).dirty == false)
+        _ = ProcessRunner().run(["bash", "-c", "echo changed > a"], in: w)
+        #expect(detectFolder(w, runner: ProcessRunner()).dirty == true)
+    }
+}
