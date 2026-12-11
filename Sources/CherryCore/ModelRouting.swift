@@ -53,25 +53,40 @@ public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pi
 // MARK: - Problems
 
 /// Problems with a settings change, in plain words. Any problem refuses the save.
-/// `known` is `t3ctl models` by provider; nil when it could not be read, and then models and providers are not checked.
-public func modelSettingsProblems(_ settings: AppSettings, projects: [String: ProjectStep9], known: [String: [String]]?) -> [String] {
+/// `known` is `t3ctl models` by provider; nil when it could not be read. Only models set in Settings (not the defaults) on a
+/// provider the list names are checked: a provider missing from it may just be signed out in T3.
+/// `businessOf` (the dispatcher business of a project, when known) finds projects that feed one business and disagree.
+public func modelSettingsProblems(_ settings: AppSettings, projects: [String: ProjectStep9], known: [String: [String]]?,
+                                  businessOf: ((String) -> String?)? = nil) -> [String] {
     var problems: [String] = []
     func add(_ p: String) { if !problems.contains(p) { problems.append(p) } }
     let roleOrder = Dictionary(uniqueKeysWithValues: ModelRole.allCases.enumerated().map { ($1.rawValue, $0) })
     func sortedRoles<V>(_ d: [String: V]) -> [(String, V)] { d.sorted { (roleOrder[$0.key] ?? 99, $0.key) < (roleOrder[$1.key] ?? 99, $1.key) } }
+    let repos = settings.repos.sorted { $0.key < $1.key }, named = projects.sorted { $0.key < $1.key }
 
-    for (role, list) in sortedRoles(settings.models.fallback) where list.count > 3 {
-        add("The fallback order for the \(role) lists \(list.count) models; at most 3 are allowed.")
+    // Fallbacks: at most 3, each on a provider the chain does not use yet (a spent quota is per provider).
+    for (role, list) in sortedRoles(settings.models.fallback) {
+        if list.count > 3 { add("The fallback order for the \(role) lists \(list.count) models; at most 3 are allowed.") }
+        var heads: [(String, ModelPick?)] = [("", settings.models.picks[role])]
+        for (name, s) in named { if let p = s.models?[role] { heads.append((" in the project \(name)", p)) } }
+        if ModelRole(rawValue: role)?.isDispatcher == true { for (repo, r) in repos { if let p = r.models[role] { heads.append((" in \(repo)", p)) } } }
+        for (scope, head) in heads {
+            var used = Set(head.map { [$0.provider] } ?? [])
+            for p in list where !used.insert(p.provider).inserted {
+                add("The fallback order for the \(role)\(scope) uses \(p.provider) twice. Quota runs out per provider, so each fallback must be on another provider.")
+            }
+        }
     }
 
     if let known {
+        let defaults = RoleModels.defaults
         var picks: [(String, ModelPick)] = []
-        for (role, p) in sortedRoles(settings.models.picks) { picks.append(("the \(role)", p)) }
+        for (role, p) in sortedRoles(settings.models.picks) where defaults.picks[role] != p { picks.append(("the \(role)", p)) }
         for (role, list) in sortedRoles(settings.models.fallback) { for p in list { picks.append(("the \(role)'s fallback", p)) } }
-        for (repo, r) in settings.repos.sorted(by: { $0.key < $1.key }) { for (role, p) in sortedRoles(r.models) { picks.append(("the \(role) of \(repo)", p)) } }
-        for (name, s) in projects.sorted(by: { $0.key < $1.key }) { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append(("the \(role) of \(name)", p)) } }
+        for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append(("the \(role) of \(repo)", p)) } }
+        for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append(("the \(role) of \(name)", p)) } }
         for (place, p) in picks {
-            guard let ids = known[p.provider] else { add("T3 has no provider \"\(p.provider)\" (chosen for \(place))."); continue }
+            guard let ids = known[p.provider] else { continue }
             if !ids.contains(resolveModelID(p)) && !ids.contains(p.model) { add("\(p.provider) has no model \"\(resolveModelID(p))\" (chosen for \(place)).") }
         }
     }
@@ -84,17 +99,38 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
     }
     if q.coolDownMinutes < 0 { add("The cool-down between switches cannot be negative.") }
 
-    // The dispatcher never lets an author review their own code, so a verifier on the builder's provider is refused up front.
-    func reviewer(_ scope: String, builder: ModelPick?, verifier: ModelPick?) {
-        guard let b = builder, let v = verifier, b.provider == v.provider else { return }
-        add("In \(scope) the verifier runs on \(v.provider), the builder's provider. An author never reviews their own code: pick another provider for one of them.")
+    // The dispatcher never lets an author review their own code, so a verifier on the builder's provider is refused up front:
+    // globally, and for every repo with every project (a repo's pick wins over a project's, role by role).
+    let repoScopes: [String?] = [nil] + repos.map { Optional($0.key) }
+    let projectScopes: [(String, ProjectStep9)?] = [nil] + named.map { Optional(($0.key, $0.value)) }
+    for repo in repoScopes {
+        for project in projectScopes {
+            let b = modelPick(.builder, settings: settings, project: project?.1, repo: repo), v = modelPick(.verifier, settings: settings, project: project?.1, repo: repo)
+            guard let b, let v, b.provider == v.provider else { continue }
+            let scope = switch (repo, project?.0) {
+            case (nil, nil): "the global models"
+            case (let r?, nil): r
+            case (nil, let n?): "the project \(n)"
+            case (let r?, let n?): "\(r) for the project \(n)"
+            }
+            add("In \(scope) the verifier runs on \(v.provider), the builder's provider. An author never reviews their own code: pick another provider for one of them.")
+        }
     }
-    reviewer("the global models", builder: settings.models[.builder], verifier: settings.models[.verifier])
-    for repo in settings.repos.keys.sorted() {
-        reviewer(repo, builder: modelPick(.builder, settings: settings, project: nil, repo: repo), verifier: modelPick(.verifier, settings: settings, project: nil, repo: repo))
-    }
-    for (name, s) in projects.sorted(by: { $0.key < $1.key }) {
-        reviewer("the project \(name)", builder: modelPick(.builder, settings: settings, project: s, repo: nil), verifier: modelPick(.verifier, settings: settings, project: s, repo: nil))
+
+    // Two projects that feed one dispatcher business must agree on what goes to it.
+    if let businessOf {
+        var byBusiness: [String: [(String, ProjectStep9)]] = [:]
+        for (name, s) in named { if let b = businessOf(name) { byBusiness[b, default: []].append((name, s)) } }
+        for (business, list) in byBusiness.sorted(by: { $0.key < $1.key }) where list.count > 1 {
+            for i in list.indices { for j in list.indices where j > i {
+                let (a, x) = list[i], (c, y) = list[j]
+                func disagree(_ what: String) { add("\(a) and \(c) both feed the \(business) dispatcher business and disagree on \(what). Set it in one of them only, or the same in both.") }
+                if let w1 = x.wip, let w2 = y.wip, w1 != w2 { disagree("the WIP") }
+                for role in dispatcherRoles {
+                    if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree("the \(role.rawValue)") }
+                }
+            } }
+        }
     }
     return problems
 }
@@ -112,11 +148,14 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
     for name in Set(projects.keys).union(vaultFolders.keys).sorted() {
         guard let business = businessOf(name) else { continue }
         let s = projects[name]
-        if let wip = s?.wip { o.wip[business] = wip }
-        // Per project, default on (Sergio). A project that says so wins over another project's default for the same business.
-        if let g = s?.graphify { o.graphify[business] = g } else if o.graphify[business] == nil { o.graphify[business] = true }
+        // Two projects of one business: the one that sets a value gives it (Settings refuses two that disagree).
+        if let wip = s?.wip, o.wip[business] == nil { o.wip[business] = wip }
+        // Per project, default on (Sergio). Off in any project of the business wins.
+        o.graphify[business] = (o.graphify[business] ?? true) && (s?.graphify ?? true)
         if let folder = vaultFolders[name] { o.vaults[business] = folder }
-        for role in dispatcherRoles { if let p = s?.models?[role.rawValue] { o.businessModels[business, default: [:]][role.rawValue] = resolved(p) } }
+        for role in dispatcherRoles {
+            if let p = s?.models?[role.rawValue], o.businessModels[business]?[role.rawValue] == nil { o.businessModels[business, default: [:]][role.rawValue] = resolved(p) }
+        }
     }
     for (repo, r) in settings.repos {
         var ro = RepoOverride()
@@ -132,7 +171,7 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }
     o.models = global.isEmpty ? nil : global
-    o.fallbackWaitMinutes = settings.quota.coolDownMinutes
+    // `fallbackWaitMinutes` stays nil: the dispatcher's wait means something else than the app's cool-down.
     return o
 }
 
@@ -140,12 +179,22 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
 
 /// Which pick of a role's chain the app's own helpers use now. Switches down when the provider in use falls below the band's
 /// `down`, comes back to an earlier pick only above `up` and only after the cool-down since the last switch, so it never
-/// ping-pongs. A provider marked depleted (a start failed on its usage limit) is left at once, cool-down or not, and is
-/// tried again once its time is over. Missing quota data keeps the current pick. Kept in memory by the app.
+/// ping-pongs. A provider marked depleted (a start failed on its usage limit) is left at once, cool-down or not; a chain that
+/// left a provider for that reason comes back to it once the depletion is over. Missing quota data keeps the current pick.
+/// State is kept per role and chain (a project's override is another chain), in memory in the app.
 public struct QuotaRouter: Equatable, Sendable {
-    public var current: [ModelRole: ModelPick] = [:]
-    public var switchedAt: [ModelRole: Date] = [:]
-    /// Provider → until when it cannot run. Kept after it ends, until the router comes back to it.
+    public struct Key: Hashable, Sendable {
+        public var role: ModelRole
+        public var chain: [ModelPick]
+    }
+    public struct Lane: Equatable, Sendable {
+        public var current: ModelPick
+        public var switchedAt: Date?
+        /// Providers this chain left because they were depleted: it comes back to them when that is over, with no quota data.
+        public var leftDepleted: Set<String> = []
+    }
+    public var lanes: [Key: Lane] = [:]
+    /// Provider → until when it cannot run. Only ever compared with now; never cleared, so every role sees the same thing.
     public var depletedUntil: [String: Date] = [:]
     public init() {}
 
@@ -157,20 +206,22 @@ public struct QuotaRouter: Equatable, Sendable {
 
     /// The pick to use. `chain` is the role's pick then its fallbacks; `left` is quota left per provider (0…1), where known.
     public mutating func route(_ role: ModelRole, chain: [ModelPick], left: [String: Double] = [:], band: QuotaBand, now: Date) -> ModelPick? {
-        guard !chain.isEmpty else { current[role] = nil; return nil }
-        var at = 0
-        if let c = current[role], let i = chain.firstIndex(of: c) { at = i } else { switchedAt[role] = nil } // new or changed settings
-        let cooled = switchedAt[role].map { now.timeIntervalSince($0) >= Double(band.coolDownMinutes) * 60 } ?? true
+        guard let first = chain.first else { return nil }
+        let key = Key(role: role, chain: chain)
+        var lane = lanes[key] ?? Lane(current: first)
+        let at = chain.firstIndex(of: lane.current) ?? 0
+        let cooled = lane.switchedAt.map { now.timeIntervalSince($0) >= Double(band.coolDownMinutes) * 60 } ?? true
         func down(_ p: ModelPick) -> Bool { depleted(p.provider, now: now) }
         func healthy(_ p: ModelPick) -> Bool { !down(p) && (left[p.provider].map { $0 >= band.up } ?? true) }
         func recovered(_ p: ModelPick) -> Bool {
             guard !down(p) else { return false }
             if let l = left[p.provider] { return l > band.up }
-            return depletedUntil[p.provider] != nil // its depletion is over
+            return lane.leftDepleted.contains(p.provider)
         }
         var next = at
         if down(chain[at]) {
             next = chain.indices.first { $0 != at && healthy(chain[$0]) } ?? chain.indices.first { $0 != at && !down(chain[$0]) } ?? at
+            if next != at { lane.leftDepleted.insert(chain[at].provider) }
         } else if cooled {
             if let back = chain.indices.first(where: { $0 < at && recovered(chain[$0]) }) {
                 next = back
@@ -179,20 +230,19 @@ public struct QuotaRouter: Equatable, Sendable {
             }
         }
         if next != at {
-            switchedAt[role] = now
-            if !down(chain[next]) { depletedUntil[chain[next].provider] = nil }
+            lane.switchedAt = now
+            lane.leftDepleted.remove(chain[next].provider)
         }
-        current[role] = chain[next]
+        lane.current = chain[next]
+        lanes[key] = lane
         return chain[next]
     }
 }
 
-/// True when a failed start says the provider's usage limit or quota is spent (or it is rate limited).
+/// True when a failed start says the provider's usage, rate or quota limit is spent. Never context, token, size, turn or time
+/// limits. In line with the dispatcher's RAN_OUT (providers.mjs), plus rate limits, 429 and a low credit balance.
 public func isQuotaProblem(_ message: String) -> Bool {
-    let m = message.lowercased()
-    let words = ["usage limit", "quota", "rate limit", "rate_limit", "ratelimit", "too many requests", "resource_exhausted", "resource exhausted",
-                 "credit balance", "out of credits", "limit reached", "limit exceeded"]
-    return words.contains { m.contains($0) } || m.contains(/\b429\b/)
+    message.contains(/(?i)usage limit|hit your limit|quota|resource.?exhausted|out of credits|credit balance|\brate.?limit|\b429\b/)
 }
 
 // MARK: - t3ctl models

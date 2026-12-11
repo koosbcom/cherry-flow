@@ -457,8 +457,8 @@ final class AppModel {
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision))
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
                 let said: String
-                do { said = try await withAppPick(.brief, repo: repo) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
-                catch { said = try await withAppPick(.brief, repo: repo) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
+                do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
+                catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
                 guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                 helperThreads.set(decision, thread: thread)
                 saveTalks()
@@ -498,7 +498,7 @@ final class AppModel {
                 if let thread = helperThreads.thread(decision) {
                     _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
                 } else {
-                    let said = try await withAppPick(.question, repo: repo) { pick in try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
+                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
                     guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                     helperThreads.set(decision, thread: thread)
                     saveTalks()
@@ -810,7 +810,7 @@ final class AppModel {
         guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
         guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
-        let said = try await withAppPick(.question, repo: repo) { pick in try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } }
+        let said = try await withAppPick(.question, repo: repo, project: cards.first.map { parseTitle($0.title).project }) { pick in try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } }
         guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
         return thread
     }
