@@ -169,6 +169,9 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
         else if let b = taken[key] { add("\(r.github) is already used by \(b).") }
         if let o = d?.otherRemote { add("\(n): origin points elsewhere: \(remoteParts(o)?.host ?? o).") }
         if r.createRemote, !isGitHubRepoName(r.github) { add("\"\(r.github)\" is not a GitHub repo name: use owner/name with letters, digits, - . or _.") }
+        if !r.createRemote, let d, d.isGit, d.github == nil {
+            add("\(n) has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.")
+        }
         if r.createRemote, d?.baseHasCommits == false { add("\(n) has no commits on \(r.baseBranch) yet: commit first.") }
         if !seen.insert(key).inserted { add("Two repos are both \(key).") }
     }
@@ -176,9 +179,11 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
 }
 
 /// Things to know before locking that don't block it: uncommitted work setup won't push, CI the plan can't enforce.
-public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo]) -> [String] {
+/// `waiting`: To Do and Ready cards of this project on the sheet's repos (`waitingBuildable`).
+public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo], waiting: Int = 0) -> [String] {
     let all = detected.flatMap { [$0] + $0.children }
     var notes: [String] = []
+    if waiting > 0 { notes.append(waiting == 1 ? "1 waiting card of this project becomes buildable." : "\(waiting) waiting cards of this project become buildable.") }
     for r in sheet.repos {
         let d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
         if r.createRemote, d?.dirty == true { notes.append("\(n) has uncommitted changes; only commits are pushed.") }
@@ -187,6 +192,12 @@ public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo]) -> [Stri
         }
     }
     return notes
+}
+
+/// To Do and Ready cards of the sheet's project whose Repo line is one of its repos (any case): what locking makes buildable.
+public func waitingBuildable(_ tasks: [TaskItem], sheet: ProjectSheet) -> Int {
+    let repos = Set(sheet.repos.map { $0.github.lowercased() }), name = normalizedBusiness(sheet.name)
+    return tasks.filter { [.toDo, .ready].contains($0.list) && normalizedBusiness($0.project) == name && $0.repo.map { repos.contains($0.lowercased()) } == true }.count
 }
 
 /// A business key as the dispatcher compares it: trimmed, inner spaces collapsed, lower-cased.

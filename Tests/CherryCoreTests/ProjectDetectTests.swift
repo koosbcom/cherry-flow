@@ -81,7 +81,7 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(r.children.isEmpty)
     }
 
-    @Test("https origin; no origin HEAD: the current branch; dirty from untracked or changed files")
+    @Test("https origin; no origin HEAD: the current branch; untracked files are not dirty")
     func httpsAndCurrentBranch() throws {
         let d = try temp("detect")
         try repo(d, branch: "develop", origin: "https://github.com/acme/web-shop.git")
@@ -91,7 +91,7 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         let r = detectFolder(d, runner: Gh())
         #expect(r.github == "acme/web-shop")
         #expect(r.baseBranch == "develop")
-        #expect(r.dirty)
+        #expect(!r.dirty) // only untracked files: never pushed, so not dirty (joins review)
         #expect(r.stack == ["TypeScript", "pnpm"])
         #expect(r.requiredChecks == nil)   // gh failed: not known
         #expect(!r.hasAgentsFile && !r.hasPrivacyCheck && r.ciFiles.isEmpty)
@@ -454,16 +454,16 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(!detectFolder(root.appendingPathComponent("app/src"), runner: Gh()).isGit)
     }
 
-    @Test("untracked files only: a note; the business is the name")
+    @Test("untracked files only: not dirty, no note; the business is the name")
     func untrackedOnly() throws {
         let d = try temp("cf")
         try repo(d)
         try write("x", "Claude outputs/a.md", in: d)
         let r = detectFolder(d, runner: Gh())
         let s = draftSheet(name: "Cherry Flow", detected: [r], existing: ExistingProject(), owner: "me")
-        #expect(r.dirty && s.business == "cherry flow")
+        #expect(!r.dirty && s.business == "cherry flow")
         #expect(sheetProblems(s, otherBusinesses: ["fleet", "garden", "bakery"], otherRepos: [:], detected: [r]) == [])
-        #expect(sheetNotes(s, detected: [r]) == ["\(d.lastPathComponent) has uncommitted changes; only commits are pushed."])
+        #expect(sheetNotes(s, detected: [r]) == [])
     }
 
     @Test("required checks: rulesets stand when classic protection can't be read; required workflows count; pages; the branch encoded")

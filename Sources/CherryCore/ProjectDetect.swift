@@ -53,7 +53,7 @@ public func detectFolder(_ folder: URL, runner: any CommandRunner) -> DetectedRe
     } else {
         base = current ?? ["main", "master"].first(where: found) ?? "main"
     }
-    let status = runner.run(["git", "status", "--porcelain"], in: dir)
+    let status = runner.run(["git", "status", "--porcelain", "--untracked-files=no"], in: dir) // untracked files are never pushed
     let files = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
     let checks = github.map { requiredChecks(repo: $0, branch: base, runner: runner) }
     return DetectedRepo(
@@ -226,9 +226,13 @@ public func existingProject(name: String, cards: Int, vaultFolder: String?, vaul
     let n = normalizedBusiness(name)
     let mineKey = added.keys.sorted().first { normalizedBusiness($0) == n }
     let mine = mineKey.flatMap { added[$0] }
+    // After Stop building the project's `added` counts as absent, so it can be registered again.
+    let mineAdded = mine?.added.flatMap { $0.building ? $0 : nil }
     let businesses = configData.flatMap { dispatcherBusinesses(config: $0) }.map { Set($0.map(normalizedBusiness)) }
     let configBusiness = businesses.flatMap { dispatcherBusiness(project: n, businesses: $0) }
-    e.business = (mine?.business ?? configBusiness ?? mine?.added?.business).map(normalizedBusiness)
+    // The business the settings keep counts when config.json has it or the project still builds its added one.
+    let kept = mine?.business.map(normalizedBusiness).flatMap { k in businesses?.contains(k) == true || mineAdded != nil ? k : nil }
+    e.business = (kept ?? configBusiness ?? mineAdded?.business).map(normalizedBusiness)
 
     func real(_ p: String) -> String { URL(fileURLWithPath: plainPath(p, home: home)).resolvingSymlinksInPath().path }
     let picked = folders.map { f -> (key: String, real: String, ic: Bool) in let k = plainPath(f, home: home); return (k, real(f), ignoresCase(k)) }
@@ -244,14 +248,14 @@ public func existingProject(name: String, cards: Int, vaultFolder: String?, vaul
     }
 
     struct C: Decodable { struct R: Decodable { var localPath: String?; var business: String? }; var repos: [String: R]? }
-    var repos = Set(mine?.added.map { Array($0.repos.keys) } ?? [])
+    var repos = Set(mineAdded.map { Array($0.repos.keys) } ?? [])
     for (repo, r) in configData.flatMap({ try? JSONDecoder().decode(C.self, from: $0) })?.repos ?? [:] {
         guard let l = r.localPath, within(l) != nil else { continue }
         if let b = r.business.map(normalizedBusiness), b != e.business { e.takenRepos[repo] = b }
         else if e.business != nil { repos.insert(repo) }
     }
     for (project, s) in added where project != mineKey {
-        guard let a = s.added else { continue }
+        guard let a = s.added, a.building else { continue }
         for (repo, r) in a.repos where within(r.localPath) != nil && !repos.contains(repo) { e.takenRepos[repo] = a.business }
     }
     e.repos = repos.sorted()

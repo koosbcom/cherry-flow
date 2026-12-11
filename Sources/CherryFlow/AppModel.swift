@@ -1281,7 +1281,7 @@ final class AppModel {
     func canEditGroup(feature: String) -> Bool { onCherry && !feature.isEmpty }
 
     /// The sidebar's projects: a deleted one stays out while it has only Done and Discarded cards.
-    var sidebarProjects: [String] { snapshot.projects.filter { p in !book.hiddenProjects.contains { sameName($0, p) } } }
+    var sidebarProjects: [String] { projectsWithAdded.filter { p in !book.hiddenProjects.contains { sameName($0, p) } } }
 
     /// What the sheet tells him before he confirms.
     struct GroupCounts: Equatable { var all = 0, open = 0, running = 0, deliverables = 0 }
@@ -1445,7 +1445,7 @@ final class AppModel {
     /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
     func featureRepos(_ project: String) -> [String] {
         let all = sample ? Array(Set(snapshot.tasks.compactMap(\.repo))).sorted() : taskRepos
-        let own = all.filter { r in snapshot.tasks.contains { $0.repo == r && $0.project == project } }
+        let own = all.filter { r in snapshot.tasks.contains { $0.repo == r && $0.project == project } || addedRepoNames(project).contains(r) }
         return own.isEmpty ? all : own
     }
 

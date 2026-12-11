@@ -47,6 +47,7 @@ extension AppModel {
 @MainActor func openAddProject(_ model: AppModel) {
     if model.featureOpen { model.closeFeatureFlow() } // one full-window flow at a time; New Feature's draft is kept
     model.openTask = nil
+    model.loadProjectDraft() // a half-done interview or checklist resumes after a restart
     model.addingProject = true
     model.showWindow()
 }
@@ -132,9 +133,11 @@ struct AddProjectView: View {
         if let text = model.projectProblem {
             HStack(spacing: 10) {
                 Text(text).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                PaneButton("Try again", disabled: model.projectBusy != nil) {
-                    guard model.projectBusy == nil else { return }
-                    Task { await model.retryProjectStep() }
+                if model.canRetryProjectStep {
+                    PaneButton("Try again", disabled: model.projectBusy != nil) {
+                        guard model.projectBusy == nil else { return }
+                        model.retryProjectStep()
+                    }
                 }
             }
         }
@@ -460,7 +463,7 @@ private struct DetectionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("What the folders say").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            ForEach(detectedRows(detected), id: \.folder) { r in DetectedRow(repo: r, t3: existing.t3Projects[r.folder]) }
+            ForEach(detectedRows(detected), id: \.folder) { r in DetectedRow(repo: r, t3: existing.t3Projects[r.folder] ?? existing.t3Projects[t3Folder(for: r.folder, detected: detected)]) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -511,12 +514,13 @@ private struct DetectedRow: View {
 /// Upgrade in place: what the name already has beside what locking adds.
 private struct ExistingPanel: View {
     let sheet: ProjectSheet
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let there = alreadyThere(sheet)
         HStack(alignment: .top, spacing: 20) {
             group("Already there", there.isEmpty ? ["Nothing yet: \(sheet.name) is new."] : there, icon: "checkmark.circle")
-            group("Will be added", willBeAdded(sheet), icon: "plus.circle")
+            group("Will be added", willBeAdded(sheet, detected: model.projectDraft?.detected ?? []), icon: "plus.circle")
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -539,6 +543,7 @@ private struct ExistingPanel: View {
 
 /// The sheet he locks: every field editable except what Start and detection settled (the name, the business, a detected GitHub repo). A sheet of glass that seals into the strip above the checklist on the lock.
 private struct SheetPanel: View {
+    @Environment(AppModel.self) private var model
     @Binding var sheet: ProjectSheet
     let problems: [String]
     let detected: [DetectedRepo]
@@ -547,7 +552,7 @@ private struct SheetPanel: View {
 
     /// Never block locking: uncommitted changes, plan limits, and drafted rules that would loosen a safety rule.
     private var notes: [String] {
-        sheetNotes(sheet, detected: detected) + sheet.repos.flatMap { r in
+        sheetNotes(sheet, detected: detected, waiting: waitingBuildable(model.snapshot.tasks, sheet: sheet)) + sheet.repos.flatMap { r in
             ruleWarnings(r.repoRules + "\n" + r.verifierRules).map { "\(r.github): \($0)" }
         }
     }
@@ -940,10 +945,8 @@ private struct AddProjectActionBar: View {
             Spacer(minLength: 12)
             primary("Done", enabled: model.projectBusy == nil) {
                 guard model.projectBusy == nil else { return }
-                Task {
-                    await model.finishAddProject()
-                    model.addingProject = false
-                }
+                model.finishAddProject()
+                model.addingProject = false
             }
             .help("Closes Add project…. New Feature… can plan for \(d.sheet?.name ?? "the project") now.")
         } else {

@@ -750,7 +750,7 @@ private struct FeatureStart: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card.")
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Picker("Project", selection: $model.featureStartForm.project) { ForEach(model.snapshot.projects, id: \.self) { Text($0).tag($0) } }
+                Picker("Project", selection: $model.featureStartForm.project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
                     .pickerStyle(.menu)
                     .fixedSize()
                 TextEditor(text: $model.featureStartForm.text)
@@ -778,7 +778,7 @@ private struct FeatureStart: View {
         }
         .defaultFocus($writing, true)
         .onAppear {
-            if model.featureStartForm.project.isEmpty { model.featureStartForm.project = model.project ?? model.snapshot.projects.first ?? "" }
+            if model.featureStartForm.project.isEmpty { model.featureStartForm.project = model.project ?? model.projectsWithAdded.first ?? "" }
             writing = true
         }
         .confirmationDialog("Throw away this draft?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in

@@ -100,6 +100,17 @@ public func pushBase(folder: String, repo: String, branch: String, hasPrivacyChe
             let output = trimmed([check.out, check.err].map(trimmed).filter { !$0.isEmpty }.joined(separator: "\n"))
             throw SetupFailure("The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n\(String(output.prefix(1500)))")
         }
+        // The first push sends the whole history, so it is checked too: every commit of the branch against .private-words.
+        let words = ((try? String(contentsOf: dir.appendingPathComponent(".private-words"), encoding: .utf8)) ?? "")
+            .split(whereSeparator: \.isNewline).map { trimmed(String($0)) }.filter { !$0.isEmpty }
+        if !words.isEmpty {
+            let log = runner.run(["git", "log", "-p", "--format=commit %h", "refs/heads/\(branch)"], in: dir)
+            guard log.status == 0 else { throw SetupFailure("The history of \(branch) could not be read, so nothing was pushed: \(said(log))") }
+            let hits = commitsWithWords(log.out, words: words)
+            if !hits.isEmpty {
+                throw SetupFailure("Earlier commits of \(branch) hold words from .private-words (\(hits.prefix(12).joined(separator: ", "))\(hits.count > 12 ? ", …" : "")), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry.")
+            }
+        }
     }
     guard let v = visibility(repo, runner: runner, in: dir) else {
         throw SetupFailure("GitHub could not say whether \(repo) is private, so nothing was pushed. Retry when GitHub answers.")
@@ -117,6 +128,32 @@ public func pushBase(folder: String, repo: String, branch: String, hasPrivacyChe
     let push = runner.run(["git", "push", "-u", "origin", "refs/heads/\(branch):refs/heads/\(branch)"], in: dir)
     guard push.status == 0 else { throw SetupFailure("Pushing \(branch) to \(repo) failed: \(said(push))") }
     return "Pushed \(branch) to \(repo) (private)."
+}
+
+/// The commits (`git log -p --format=commit %h`) whose message or patch holds one of `words`, as check-private matches them:
+/// case-insensitive whole words (letters, digits and _ make a word). The words themselves are never returned.
+func commitsWithWords(_ log: String, words: [String]) -> [String] {
+    let needles = words.map { $0.lowercased() }
+    func isWordChar(_ c: Character?) -> Bool { c.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false }
+    func holds(_ line: String) -> Bool {
+        let l = line.lowercased()
+        for w in needles {
+            var from = l.startIndex
+            while let r = l.range(of: w, range: from..<l.endIndex) {
+                let before = r.lowerBound > l.startIndex ? l[l.index(before: r.lowerBound)] : nil
+                let after = r.upperBound < l.endIndex ? l[r.upperBound] : nil
+                if !isWordChar(before) && !isWordChar(after) { return true }
+                from = l.index(after: r.lowerBound)
+            }
+        }
+        return false
+    }
+    var hits: [String] = [], current: String?
+    for line in log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+        if line.hasPrefix("commit ") { current = String(line.dropFirst(7)); continue }
+        if let c = current, !hits.contains(c), holds(line) { hits.append(c) }
+    }
+    return hits
 }
 
 /// A program on PATH, else in Homebrew's or ~/.local/bin. Nil when none is executable.
@@ -254,6 +291,10 @@ private func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<Strin
         out.append("\(repo) has no usable model on \(p.provider.isEmpty ? "any provider" : p.provider)"); break
     }
     if r.builder.provider == r.verifier.provider { out.append("\(repo)'s builder and verifier are both on \(r.builder.provider); an author never reviews their own code") }
+    // The kit refuses an entry that still holds a SET_FROM_ placeholder anywhere (rules included).
+    if let json = try? JSONEncoder().encode(r), let hit = String(decoding: json, as: UTF8.self).firstMatch(of: /SET_FROM_\w+/) {
+        out.append("\(repo) holds \(hit.0), which the dispatcher reads as a placeholder to fill: write it another way")
+    }
     return out
 }
 
@@ -281,6 +322,15 @@ public func addedProblems(_ added: AddedProject, project: String, projects: [Str
         problems += repoProblems(repo, r, configRepos: configRepos, configTaken: configTaken, others: otherRepos + added.repos.keys)
     }
     return problems.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
+}
+
+/// A project's added business and repos after Add project… ran again: the earlier repos stay (the new sheet's win a clash).
+/// After Stop building the earlier entry is not kept: the project is registered afresh.
+public func mergedAdded(_ new: AddedProject, into old: AddedProject?) -> AddedProject {
+    guard let old, old.building else { return new }
+    var out = new
+    out.repos = old.repos.merging(new.repos) { _, n in n }
+    return out
 }
 
 /// The repos of every project still building, config.json's or not (first project by name wins a repo).

@@ -46,7 +46,9 @@ extension AppModel {
     func projectBusiness() -> (String) -> String? {
         let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
         let kept = step9ByProject.compactMapValues(\.business).filter { config.contains($0.value.lowercased()) }
-        return { kept[$0].map { $0.lowercased() } ?? dispatcherBusiness(project: $0, businesses: config) }
+        // Step 10: a project still building the business Add project… added.
+        let added = step9ByProject.compactMapValues { $0.added?.building == true ? addedBusinessName($0.added?.business ?? "") : nil }
+        return { kept[$0].map { $0.lowercased() } ?? dispatcherBusiness(project: $0, businesses: config) ?? added[$0] }
     }
 
     /// config.json's own builder, verifier and decider per repo: the layer under every Settings pick, so a clash with

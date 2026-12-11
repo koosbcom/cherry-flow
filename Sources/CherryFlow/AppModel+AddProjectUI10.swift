@@ -74,7 +74,7 @@ func alreadyThere(_ sheet: ProjectSheet) -> [String] {
 }
 
 /// What locking the sheet adds; nothing already there is touched.
-func willBeAdded(_ sheet: ProjectSheet) -> [String] {
+func willBeAdded(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [String] {
     let e = sheet.existing
     var lines: [String] = []
     if e.vaultFolder == nil { lines.append("Vault folder for \(sheet.name.isEmpty ? "the project" : sheet.name)") }
@@ -84,7 +84,13 @@ func willBeAdded(_ sheet: ProjectSheet) -> [String] {
         if r.createRemote { lines.append("PRIVATE GitHub repo \(r.github), then a push of \(r.baseBranch)") }
         lines.append("Repo \(r.github.isEmpty ? shortFolder(r.folder) : r.github) for the dispatcher (level C, no auto-merge)")
     }
-    for r in sheet.repos where r.t3Project == nil && e.t3Projects[r.folder] == nil { lines.append("T3 project for \(shortFolder(r.folder))") }
+    // One T3 project per folder: a folder holding several repos gets one for all of them.
+    var t3Folders: [String] = []
+    for r in sheet.repos where r.t3Project == nil {
+        let f = t3Folder(for: r.folder, detected: detected)
+        if e.t3Projects[f] == nil, e.t3Projects[r.folder] == nil, !t3Folders.contains(f) { t3Folders.append(f) }
+    }
+    for f in t3Folders { lines.append("T3 project for \(shortFolder(f))") }
     lines.append("Onboarding cards in To Do")
     lines.append("\"Project Overview\" note in the vault")
     return lines
@@ -113,7 +119,7 @@ func setupStepTitle(_ kind: SetupStepKind, sheet: ProjectSheet?) -> String {
 func setupApprovalNote(_ kind: SetupStepKind) -> String {
     switch kind {
     case .createRemote: "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private."
-    case .push(let repo): "Adds origin and pushes to the PRIVATE repo \(repo). When the repo has scripts/check-private.sh, it must pass first."
+    case .push(let repo): "Adds origin and pushes to the PRIVATE repo \(repo). When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history)."
     default: "Waiting for your yes."
     }
 }

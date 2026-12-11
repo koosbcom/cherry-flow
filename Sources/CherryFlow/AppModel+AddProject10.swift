@@ -119,8 +119,16 @@ extension AppModel {
         let existing = sample ? ExistingProject() : await existingHere(name: name, folders: detected.map(\.folder))
         guard owns(token) else { return }
         let owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
+        // A repo to create on GitHub: can its owner's plan require checks on a private repo? Asked of gh off the main actor.
+        var limited = false
+        let lacksRemote = detected.flatMap { $0.isGit ? [$0] : $0.children }.contains { $0.isGit && $0.github == nil }
+        if !sample, lacksRemote, let owner {
+            let runner = setupRunner
+            limited = await Task.detached { ownerPlanLimited(owner: owner, runner: runner) }.value ?? false
+            guard owns(token) else { return }
+        }
         draft.detected = detected
-        draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner)
+        draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
         projectDraft = draft
         saveProjectDraft()
         projectSays("The interviewer is reading the folders", token)
@@ -169,6 +177,20 @@ extension AppModel {
             d.sheet = s
         }
         projectWarnings = s.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
+    }
+
+    /// True when `retryProjectStep` has something to try again (the UI shows Try again only then).
+    var canRetryProjectStep: Bool { projectRetry != nil }
+
+    /// Projects whose added business is still building: listed in the sidebar and New Feature… even before their first card.
+    var addedOnlyProjects: [String] {
+        step9ByProject.filter { $0.value.added?.building == true }.keys.filter { k in !snapshot.projects.contains { sameName($0, k) } }.sorted()
+    }
+    var projectsWithAdded: [String] { snapshot.projects + addedOnlyProjects }
+
+    /// The repos a project's added business builds (none after Stop building).
+    func addedRepoNames(_ project: String) -> Set<String> {
+        Set(step9ByProject.first { sameName($0.key, project) }?.value.added.flatMap { $0.building ? Array($0.repos.keys) : nil } ?? [])
     }
 
     /// Tries again what failed before Lock: the detection or the interviewer's last turn.
@@ -285,7 +307,7 @@ extension AppModel {
     /// in any case. Repos config.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
     func addedProblems(sheet: ProjectSheet, configData: Data?) -> [String] {
         let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
-        var added = addedProject(from: sheet, settings: appSettings, configPicks: configPicks())
+        var added = mergedAdded(addedProject(from: sheet, settings: appSettings, configPicks: configPicks()), into: step9(sheet.name).added)
         added.repos = added.repos.filter { !own.contains($0.key.lowercased()) }
         for (k, r) in added.repos where r.t3Project.isEmpty { added.repos[k]?.t3Project = "to be made in T3" }
         return CherryCore.addedProblems(added, project: sheet.name, projects: step9ByProject,
@@ -493,7 +515,8 @@ extension AppModel {
             var added = addedProject(from: sheet, settings: appSettings, configPicks: picks)
             added.repos = added.repos.filter { !own.contains($0.key.lowercased()) } // config.json serves those already
             var s = step9(name)
-            s.added = added
+            s.added = mergedAdded(added, into: s.added) // Add project… again keeps the repos added before
+            added = s.added ?? added
             let refused = setStep9(name, s) // also rewrites the overrides file
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
             readServedRepos()
