@@ -85,9 +85,9 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         s.models.fallback["brief"] = [pick("antigravity", "gemini-0")]
         let both = modelSettingsProblems(s, projects: ["Garden": p], known: known)
         #expect(both.count == 2 && both.contains { $0.contains("gpt-0") } && both.contains { $0.contains("gemini-0") })
-        // An effort on another provider is allowed: T3 decides.
+        // An effort on a provider without efforts is refused (see M28).
         s.models.fallback = [:]
-        p.models = ["researcher": pick("antigravity", "gemini-4-neon", .high)]
+        p.models = ["researcher": pick("antigravity", "gemini-4-neon")]
         #expect(modelSettingsProblems(s, projects: ["Garden": p], known: known).isEmpty)
     }
 
@@ -150,7 +150,7 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         let business = ["Garden": "garden", "Kiln": "kiln", "Pottery": "pottery"]
         let o = dispatcherOverrides(settings: s, projects: projects, vaultFolders: folders) { business[$0] }
         #expect(o.wip == ["garden": 3])
-        #expect(o.graphify == ["garden": false, "kiln": true, "pottery": true])
+        #expect(o.graphify == ["garden": false]) // only off is written: missing means on
         #expect(o.vaults == ["garden": "/v/Garden", "kiln": "/v/Kiln", "pottery": "/v/Pottery"])
         var ro = RepoOverride(); ro.requireCi = false; ro.maxRulings = 2; ro.verifier = ResolvedPick(provider: "claudeAgent", model: "claude-fable-5-2", effort: "high")
         #expect(o.repos == ["acme/garden": ro])
@@ -384,7 +384,7 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
 
     @Test("M23 two projects of one business: graphify off wins, the one set gives WIP and models, and a disagreement is refused") func oneBusiness() {
         var garden = ProjectStep9(); garden.graphify = false; garden.models = ["builder": sol]
-        var gardens = ProjectStep9(); gardens.graphify = true; gardens.wip = 2
+        var gardens = ProjectStep9(); gardens.wip = 2
         let businesses: Set<String> = ["garden"]
         let of = { (p: String) in dispatcherBusiness(project: p, businesses: businesses) }
         let o = dispatcherOverrides(settings: AppSettings(), projects: ["Garden": garden, "Gardens": gardens], vaultFolders: [:], businessOf: of)
@@ -411,5 +411,80 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
         #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil))
         #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: p(.newTask)) == taskStart(setup, repo: "acme/garden", promptFile: "/p"))
+    }
+}
+
+// Joins review of the merged step 9 (2026-12-11).
+@Suite struct ModelRoutingJoinsTests {
+    private let config: [String: [String: ModelPick]] = [
+        "acme/garden": ["builder": pick("claudeAgent", "opus"), "verifier": pick("codex", "gpt-6.2-sol"), "decider": pick("claudeAgent", "opus")],
+        "acme/kiln": ["builder": pick("claudeAgent", "sonnet"), "verifier": pick("codex", "gpt-6.2-sol")],
+    ]
+
+    @Test("M25 a pick left on config.json still counts: a global builder on config.json's verifier provider is refused") func configLayer() {
+        var s = AppSettings()
+        s.models[.builder] = sol
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).isEmpty) // without config.json, nothing to compare
+        let problems = modelSettingsProblems(s, projects: [:], known: nil, configPicks: config)
+        #expect(problems.contains { $0.contains("acme/garden") && $0.contains("the builder's provider") })
+        #expect(problems.contains { $0.contains("acme/kiln") })
+        // A project's verifier on config.json's builder provider.
+        var p = ProjectStep9(); p.models = ["verifier": sonnet]
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": p], known: nil, configPicks: config).contains { $0.contains("Garden") && $0.contains("verifier") })
+        // A repo's verifier on another provider fixes it for that repo only.
+        var r = RepoSettings(); r.models = ["verifier": neon]; s.repos["acme/garden"] = r
+        let fixed = modelSettingsProblems(s, projects: [:], known: nil, configPicks: config)
+        #expect(!fixed.contains { $0.contains("acme/garden") } && fixed.contains { $0.contains("acme/kiln") })
+        #expect(modelSettingsProblems(AppSettings(), projects: [:], known: nil, configPicks: config).isEmpty)
+    }
+
+    @Test("M26 a decider for a repo with no decider in config.json is refused") func noDecider() {
+        var s = AppSettings()
+        var r = RepoSettings(); r.models = ["decider": neon]; s.repos["acme/kiln"] = r
+        #expect(modelSettingsProblems(s, projects: [:], known: nil, configPicks: config).contains { $0.contains("acme/kiln") && $0.contains("decider") })
+        s.repos = ["acme/garden": r]
+        #expect(modelSettingsProblems(s, projects: [:], known: nil, configPicks: config).isEmpty)
+    }
+
+    @Test("M27 repos config.json does not list are skipped") func unknownRepo() {
+        var s = AppSettings()
+        var r = RepoSettings(); r.models = ["builder": neon, "verifier": pick("antigravity", "gemini-4-neon"), "decider": sol]; s.repos["acme/gone"] = r
+        #expect(!modelSettingsProblems(s, projects: [:], known: nil).isEmpty)
+        #expect(modelSettingsProblems(s, projects: [:], known: nil, configPicks: config).isEmpty)
+    }
+
+    @Test("M28 efforts per provider, and an effort the provider lacks is refused") func effortsPerProvider() {
+        #expect(efforts(for: "claudeAgent") == [.low, .medium, .high, .xhigh])
+        #expect(efforts(for: "codex") == [.low, .medium, .high])
+        #expect(efforts(for: "antigravity").isEmpty)
+        var s = AppSettings()
+        s.models[.planner] = pick("codex", "gpt-6.2-sol", .xhigh)
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).contains { $0.contains("xhigh") && $0.contains("codex") })
+        s.models[.planner] = pick("codex", "gpt-6.2-sol", .high)
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).isEmpty)
+        var p = ProjectStep9(); p.models = ["researcher": pick("antigravity", "gemini-4-neon", .low)]
+        #expect(modelSettingsProblems(s, projects: ["Garden": p], known: nil).contains { $0.contains("antigravity") })
+        s.models.fallback["planner"] = [pick("antigravity", "gemini-4-neon", .high)]
+        #expect(modelSettingsProblems(s, projects: [:], known: nil).contains { $0.contains("antigravity") })
+    }
+
+    @Test("M29 two projects of one business must agree on graphify and on a chosen vault folder") func oneBusinessMore() {
+        let of = { (p: String) in dispatcherBusiness(project: p, businesses: ["garden"]) }
+        var a = ProjectStep9(), b = ProjectStep9()
+        a.graphify = false
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": a, "Gardens": b], known: nil, businessOf: of).isEmpty)
+        b.graphify = true
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": a, "Gardens": b], known: nil, businessOf: of).contains { $0.contains("graphify") })
+        b.graphify = nil
+        a.vaultPath = "/v/one"
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": a, "Gardens": b], known: nil, businessOf: of).isEmpty)
+        b.vaultPath = "/v/two"
+        #expect(modelSettingsProblems(AppSettings(), projects: ["Garden": a, "Gardens": b], known: nil, businessOf: of).contains { $0.contains("vault") })
+        // The file: the chosen folder wins; otherwise the project named like the business.
+        b.vaultPath = nil
+        let o = dispatcherOverrides(settings: AppSettings(), projects: ["Gardens": a, "Garden": b], vaultFolders: ["Garden": "/v/default", "Gardens": "/v/one"], businessOf: of)
+        #expect(o.vaults == ["garden": "/v/one"])
+        let plain = dispatcherOverrides(settings: AppSettings(), projects: [:], vaultFolders: ["Garden": "/v/g", "Gardens": "/v/gs"], businessOf: of)
+        #expect(plain.vaults == ["garden": "/v/g"] && plain.graphify.isEmpty)
     }
 }
