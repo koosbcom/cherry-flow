@@ -121,6 +121,7 @@ extension AppModel {
         if !setStep9(project, s).isEmpty {
             setProjectSettings(project, p)
             writeOverrides()
+            settingsProblems = [] // the folder is saved; the model problems belong to another change
         }
     }
 

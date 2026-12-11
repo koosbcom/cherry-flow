@@ -145,6 +145,9 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     public var wip: Int?
     /// Nudge thresholds are multiplied by this (0.5 = twice as urgent). Nil = 1.
     public var nudgeFactor: Double?
+    /// The dispatcher business that takes this project's cards, kept when a business is shown under a new name (step 5):
+    /// CherryAgent keeps the business in titles, so the shown name no longer says it. Nil: found from the name.
+    public var business: String?
     public init() {}
 }
 

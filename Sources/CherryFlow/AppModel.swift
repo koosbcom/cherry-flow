@@ -57,6 +57,7 @@ final class AppModel {
     // Step 9: Settings. Each part's extension file (AppModel+Settings9/Vaults9/Models9/Nudges9) uses these.
     var appSettings = AppSettings()            // settings.json
     var settingsProblems: [String] = []        // what the last change could not do, shown in Settings
+    var settingsFileProblem: String?           // settings.json or projects.json could not be read and was kept aside
     @ObservationIgnored var nudgeBook = NudgeBook() // nudges.json
     var vaultMoves: [String: String] = [:]     // project → what its move or adoption is doing now
     var modelIDs: [String: [String]]?          // `t3ctl models`, by provider; nil until read
@@ -1296,6 +1297,7 @@ final class AppModel {
         }
         trello.value = trello.value.map { editingCards($0) { c in if let n = renamedTitle(c.name, from: from, to: to) { c.name = n } } }
         edit { $0.renameProject(from, to: to) }
+        moveProjectSettings(from: from, to: to)
         colors.rename(project: from, to: to)
         if !sample { saveColors() }
         for d in featureDrafts.active + featureDrafts.archived where sameName(d.project, from) { changeFeature(d.id) { $0.project = to } }
@@ -2167,7 +2169,10 @@ extension AppModel {
     }
 
     fileprivate func startVaults() {
-        if let data = try? Data(contentsOf: projectsFile), let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
+        if let data = try? Data(contentsOf: projectsFile) {
+            if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
+            else { settingsFileProblem = keptAside(projectsFile) }
+        }
         loadAppSettings()
         #if os(macOS)
         let files: any VaultFileSystem = CoordinatedVaultFiles()
@@ -2190,6 +2195,8 @@ extension AppModel {
         try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
         try? JSONEncoder().encode(projectBook).write(to: projectsFile, options: .atomic)
     }
+    /// Step 9: a renamed project's entry goes; `moveProjectSettings` puts it under the new name.
+    func removeProjectSettings(_ project: String) { projectBook.projects[project] = nil }
     func projectSettings(_ project: String) -> ProjectSettings { projectBook.projects[project] ?? ProjectSettings(stages: [.prod]) }
     /// Every project the board knows, for Settings.
     var knownProjects: [String] { Array(Set(snapshot.tasks.map(\.project)).union(projectBook.projects.keys)).filter { $0 != "Other" }.sorted() }

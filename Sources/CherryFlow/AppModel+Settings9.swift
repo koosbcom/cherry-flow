@@ -7,7 +7,10 @@ extension AppModel {
     var overridesFile: URL { AppModel.support.appendingPathComponent("dispatcher-overrides.json") }
 
     func loadAppSettings() {
-        if let data = try? Data(contentsOf: settingsFile), let saved = try? JSONDecoder().decode(AppSettings.self, from: data) { appSettings = saved }
+        if let data = try? Data(contentsOf: settingsFile) {
+            if let saved = try? JSONDecoder().decode(AppSettings.self, from: data) { appSettings = saved }
+            else { settingsFileProblem = keptAside(settingsFile) }
+        }
         if let data = try? Data(contentsOf: AppModel.support.appendingPathComponent("nudges.json")), let saved = try? JSONDecoder().decode(NudgeBook.self, from: data) { nudgeBook = saved }
     }
 
@@ -39,19 +42,49 @@ extension AppModel {
         return []
     }
 
-    /// Project → the dispatcher business that takes its cards, from config.json's `wip`.
+    /// Project → the dispatcher business that takes its cards: the one kept at a rename, else from config.json's `wip`.
     func projectBusiness() -> (String) -> String? {
         let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
-        return { dispatcherBusiness(project: $0, businesses: config) }
+        let kept = step9ByProject.compactMapValues(\.business).filter { config.contains($0.value.lowercased()) }
+        return { kept[$0].map { $0.lowercased() } ?? dispatcherBusiness(project: $0, businesses: config) }
+    }
+
+    /// A settings file that no longer decodes is kept beside itself, never overwritten. Returns what Settings shows.
+    func keptAside(_ file: URL) -> String {
+        let aside = file.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        guard !sample, (try? FileManager.default.moveItem(at: file, to: aside)) != nil else {
+            return "\(file.lastPathComponent) could not be read; Cherry Flow uses defaults until it can."
+        }
+        return "\(file.lastPathComponent) could not be read, so Cherry Flow kept it as \(aside.lastPathComponent) and uses defaults. Your next change starts a new file; copy values back from the kept one if you need them."
+    }
+
+    /// After a project is renamed: its step 8 and 9 settings and its paused vault follow the new name, and the
+    /// dispatcher business it fed stays named, since CherryAgent keeps the business in the titles.
+    func moveProjectSettings(from: String, to: String) {
+        guard let old = projectBook.projects[from] else { return }
+        var moved = old
+        var s = moved.step9 ?? ProjectStep9()
+        if s.business == nil { s.business = projectBusiness()(from) }
+        // The vault is not renamed (its marker, repo and journal name the old project): as before step 9, the new name gets
+        // its own vault and the old one stays untouched in its folder. A vault-only rename is a later step.
+        if let path = s.vaultPath, path == vaultFolder(from).path { s.vaultPath = nil }
+        moved.step9 = s
+        removeProjectSettings(from)
+        setProjectSettings(to, moved)
+        if appSettings.vaultSync.paused.remove(from) != nil {
+            var a = appSettings; a.vaultSync.paused.insert(to)
+            _ = setAppSettings(a)
+        }
+        writeOverrides()
     }
 
     /// dispatcher-overrides.json, written atomically. Only Cherry Flow writes it; the dispatcher reads it (step 9 kit).
     func writeOverrides() {
         guard !sample else { return }
-        let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
         // Every known project's folder, so the dispatcher's prompts name the right vault after a move.
         let folders = Dictionary(uniqueKeysWithValues: knownProjects.map { ($0, vaultFolder($0).path) })
-        let o = dispatcherOverrides(settings: appSettings, projects: step9ByProject, vaultFolders: folders) { dispatcherBusiness(project: $0, businesses: config) }
+        let businessOf = projectBusiness()
+        let o = dispatcherOverrides(settings: appSettings, projects: step9ByProject, vaultFolders: folders) { businessOf($0) }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(o) else { return }
         // Every change of this file restarts the dispatcher: write only when the bytes differ.
