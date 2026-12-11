@@ -42,6 +42,38 @@ private let stoppedStatus = """
         #expect(TailscaleSetup.findCLI(exists: { $0 == app }).path == app)
     }
 
+    @Test("CF-207 F1 the standalone app with its CLI launcher is one install, run through the app's executable")
+    func standaloneLauncher() {
+        let app = TailscaleSetup.appStoreCLI
+        #expect(TailscaleSetup.findCLI(exists: { _ in true }, launchesApp: { _ in true }) == .found(app))
+        #expect(TailscaleSetup.launcherIntoApp(link: "/Applications/Tailscale.app/Contents/MacOS/Tailscale", script: nil))
+        #expect(!TailscaleSetup.launcherIntoApp(link: "/opt/homebrew/Cellar/tailscale/1.90.0/bin/tailscale", script: nil))
+        let script = Data("#!/bin/sh\n/Applications/Tailscale.app/Contents/MacOS/Tailscale \"$@\"\n".utf8)
+        #expect(TailscaleSetup.launcherIntoApp(link: nil, script: script))
+        // A compiled binary is a separate program.
+        #expect(!TailscaleSetup.launcherIntoApp(link: nil, script: Data([0xCF, 0xFA, 0xED, 0xFE])))
+    }
+
+    @Test("CF-207 F5 a cert domain for another host never becomes the address")
+    func mismatchedCertDomain() throws {
+        let s = TailscaleSetup.Status(running: true, dnsName: "mac.example.ts.net", magicDNS: true, certDomains: ["other.example.ts.net"])
+        #expect(s.serveURL == nil)
+        #expect(TailscaleSetup.pairingString(status: s, token: "tok-invented-123") == nil)
+    }
+
+    @Test("CF-207 F4 serve status confirms the proxy, and that it stopped")
+    func serveStatus() {
+        let on = Data(#"{"TCP":{"443":{"HTTPS":true}},"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47821"}}}}}"#.utf8)
+        #expect(TailscaleSetup.serveConfigured(on, dnsName: "mac.example.ts.net", port: 47821))
+        #expect(!TailscaleSetup.serveConfigured(on, dnsName: "mac.example.ts.net", port: 8080))
+        #expect(!TailscaleSetup.serveConfigured(on, dnsName: "other.example.ts.net", port: 47821))
+        #expect(!TailscaleSetup.serveConfigured(Data("{}".utf8), dnsName: "mac.example.ts.net", port: 47821))
+        #expect(!TailscaleSetup.serveStopped(on))
+        #expect(TailscaleSetup.serveStopped(Data("{}".utf8)))
+        #expect(TailscaleSetup.serveStopped(Data()))
+        #expect(!TailscaleSetup.serveStopped(Data("not json".utf8)))
+    }
+
     @Test("CF-207 parseStatus reads the DNS name without the dot and the cert domains")
     func parseStatus() throws {
         let s = try #require(TailscaleSetup.parseStatus(Data(runningStatus.utf8)))
@@ -89,5 +121,6 @@ private let stoppedStatus = """
         #expect(TailscaleSetup.port("0") == nil)
         #expect(TailscaleSetup.port("70000") == nil)
         #expect(TailscaleSetup.port("abc") == nil)
+        #expect(TailscaleSetup.port("-5") == nil)
     }
 }

@@ -16,13 +16,26 @@ public enum TailscaleSetup {
         public var path: String? { if case .found(let p) = self { return p } else { return nil } }
     }
 
-    public static func findCLI(exists: (String) -> Bool) -> CLI {
+    /// `launchesApp` says whether the standalone path only starts the app bundle's executable: the standalone package ships the
+    /// app bundle too, and its CLI integration adds a launcher at `/usr/local/bin/tailscale`. That is one install, not two;
+    /// the app's executable is then the one to run. Both paths as separate programs (say an open-source `tailscaled` build next
+    /// to the app) is `.both`.
+    public static func findCLI(exists: (String) -> Bool, launchesApp: (String) -> Bool = { _ in false }) -> CLI {
         switch (exists(appStoreCLI), exists(standaloneCLI)) {
-        case (true, true): return .both
+        case (true, true): return launchesApp(standaloneCLI) ? .found(appStoreCLI) : .both
         case (true, false): return .found(appStoreCLI)
         case (false, true): return .found(standaloneCLI)
         case (false, false): return .none
         }
+    }
+
+    /// Whether a launcher at the standalone path starts the app bundle's executable: a symlink into the bundle, or a small
+    /// script that names it. `link` is the symlink's target, nil when the file is not a link; `script` is the file's first bytes.
+    public static func launcherIntoApp(link: String?, script: Data?) -> Bool {
+        let bundle = "/Applications/Tailscale.app/"
+        if let link { return link.hasPrefix(bundle) }
+        guard let script, script.starts(with: Data("#!".utf8)) else { return false }
+        return String(decoding: script, as: UTF8.self).contains(bundle)
     }
 
     public struct Status: Equatable, Sendable {
@@ -39,8 +52,9 @@ public enum TailscaleSetup {
 
         /// The address Serve answers on, once there is a certificate name for it.
         public var serveURL: URL? {
-            guard let name = certDomains.first(where: { $0 == dnsName }) ?? certDomains.first, !name.isEmpty else { return nil }
-            return URL(string: "https://\(name)")
+            // This Mac's own name, and only when Tailscale can get a certificate for it.
+            guard !dnsName.isEmpty, certDomains.contains(dnsName) else { return nil }
+            return URL(string: "https://\(dnsName)")
         }
     }
 
@@ -64,6 +78,27 @@ public enum TailscaleSetup {
     /// Serve in the background on 443, in front of CherryAgent on the loopback port.
     public static func serveArguments(port: Int) -> [String] { ["serve", "--bg", "--https=443", "http://127.0.0.1:\(port)"] }
     public static let stopArguments = ["serve", "--https=443", "off"]
+
+    /// From `tailscale serve status --json`: true when https 443 on this Mac's name proxies `/` to the loopback port.
+    public static func serveConfigured(_ json: Data, dnsName: String, port: Int) -> Bool {
+        struct Config: Decodable {
+            struct Web: Decodable { struct Handler: Decodable { var Proxy: String? }; var Handlers: [String: Handler]? }
+            var Web: [String: Web]?
+        }
+        guard !dnsName.isEmpty, let c = try? JSONDecoder().decode(Config.self, from: json) else { return false }
+        let target = "http://127.0.0.1:\(port)"
+        return c.Web?["\(dnsName):443"]?.Handlers?["/"]?.Proxy.map { $0 == target || $0 == target + "/" } ?? false
+    }
+
+    /// From `tailscale serve status --json`: true when nothing is served on https 443 any more. Empty output counts as nothing.
+    public static func serveStopped(_ json: Data) -> Bool {
+        struct Config: Decodable { var Web: [String: AnyCodableSkip]? }
+        struct AnyCodableSkip: Decodable {}
+        let text = String(decoding: json, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty || text == "{}" { return true }
+        guard let c = try? JSONDecoder().decode(Config.self, from: json) else { return false }
+        return !(c.Web ?? [:]).keys.contains { $0.hasSuffix(":443") }
+    }
 
     /// The line that goes in the CherryAgent LaunchAgent's ProgramArguments when the port does not answer (spec step 3b).
     public static func remotePortLine(port: Int) -> String { "--remote-port \(port)" }

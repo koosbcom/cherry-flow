@@ -1028,7 +1028,8 @@ private struct IPadTab: View {
             await setup.loadDevices(store: model.store)
         }
         // The pairing string is shown once; leaving the tab drops it.
-        .onDisappear { setup.pairing = nil }
+        .onDisappear { setup.dismissPairing() }
+        .onChange(of: port) { setup.portEdited() }
     }
 
     private var tailscaleSection: some View {
@@ -1058,7 +1059,13 @@ private struct IPadTab: View {
                     }
                 }
             }
-            Button("Check again") { Task { await setup.refresh() } }
+            Button("Check again") {
+                Task {
+                    await setup.refresh()
+                    await setup.checkPort(port)
+                    await setup.loadDevices(store: model.store)
+                }
+            }
         }
     }
 
@@ -1067,38 +1074,60 @@ private struct IPadTab: View {
             LabeledContent("CherryAgent port") {
                 TextField("Port", value: $port, format: .number.grouping(.never)).labelsHidden().frame(width: 90)
                     .onSubmit { Task { await setup.checkPort(port) } }
+                    .foregroundStyle(TailscaleSetup.port(String(port)) == nil ? Color.amber : Color.primary)
             }
             LabeledContent("127.0.0.1:\(String(port))") {
                 HStack {
-                    Text(portLine).foregroundStyle(setup.port == .silent ? Color.amber : .secondary)
-                    Button("Check again") { Task { await setup.checkPort(port) } }.disabled(setup.port == .checking)
+                    Text(portLine).foregroundStyle(portState == .silent || TailscaleSetup.port(String(port)) == nil ? Color.amber : .secondary)
+                    Button("Check again") { Task { await setup.checkPort(port) } }
+                        .disabled(portState == .checking || TailscaleSetup.port(String(port)) == nil)
                 }
             }
-            if setup.port == .silent {
+            if portState == .silent {
                 Caption(text: "Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:")
                 Text(TailscaleSetup.remotePortLine(port: port)).font(.body.monospaced()).textSelection(.enabled)
             }
+            // The name that HTTPS makes public is shown right before the button that turns it on.
+            if let s = setup.status, !s.dnsName.isEmpty {
+                Caption(text: "Sharing serves this Mac as \(s.dnsName) over HTTPS. HTTPS for your tailnet publishes this name to a public certificate log.")
+            }
             HStack {
                 Button("Share with iPad") { Task { await setup.share(port: port) } }
+                    .disabled(setup.busy || model.sample || !canShare)
                 Button("Stop sharing") { Task { await setup.stopSharing() } }
+                    .disabled(setup.busy || model.sample || setup.cli.path == nil)
             }
-            .disabled(setup.busy || setup.cli.path == nil || model.sample || TailscaleSetup.port(String(port)) == nil)
+            if !canShare && setup.cli.path != nil {
+                Caption(text: "Share with iPad needs Tailscale running, this Mac's tailnet name shown above, HTTPS on for your tailnet, and a port from 1 to 65535.")
+            }
             Caption(text: "Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:\(String(port)). Only devices on your tailnet can reach it.")
         }
     }
 
+    private var portState: IPadSetup.PortState { setup.portState(for: port) }
+
+    /// Only once the name and its warning are on screen, and Tailscale has a certificate name for this Mac.
+    private var canShare: Bool {
+        guard setup.cli.path != nil, let s = setup.status, s.running, !s.dnsName.isEmpty, s.serveURL != nil else { return false }
+        return TailscaleSetup.port(String(port)) != nil
+    }
+
     private var portLine: String {
-        switch setup.port {
+        if TailscaleSetup.port(String(port)) == nil { return "Not a port" }
+        switch portState {
         case .unknown: return "Not checked"
         case .checking: return "Checking"
-        case .answers: return "CherryAgent answers"
+        case .answers: return "Something answers on this port"
         case .silent: return "Nothing answers"
         }
     }
 
     private var devicesSection: some View {
         Section("iPads") {
-            if let problem = setup.devicesProblem { Text(problem).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if let problem = setup.devicesProblem {
+                Text(problem).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                Button("Try again") { Task { await setup.loadDevices(store: model.store) } }.disabled(setup.busy)
+            }
             ForEach(setup.devices) { d in
                 LabeledContent(d.name) {
                     HStack {
@@ -1114,7 +1143,7 @@ private struct IPadTab: View {
                     Text(pairing.text).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
                     HStack {
                         Button("Copy") { setup.copyPairing() }
-                        Button("Done") { setup.pairing = nil }
+                        Button("Done") { setup.dismissPairing() }
                     }
                 }
             } else {
@@ -1124,12 +1153,14 @@ private struct IPadTab: View {
                         let name = newName.trimmingCharacters(in: .whitespaces)
                         Task { await setup.addDevice(name: name, store: model.store); if setup.pairing != nil { newName = "" } }
                     }
-                    .disabled(setup.busy || model.sample || newName.trimmingCharacters(in: .whitespaces).isEmpty || setup.devicesProblem != nil && setup.devices.isEmpty)
+                    .disabled(setup.busy || model.sample || newName.trimmingCharacters(in: .whitespaces).isEmpty || !onCherryStore || setup.status?.serveURL == nil)
                 }
                 Caption(text: "Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.")
             }
         }
     }
+
+    private var onCherryStore: Bool { if case .cherry = model.store { true } else { false } }
 
     private func shortDate(_ iso: String) -> String {
         guard let date = ISO8601DateFormatter().date(from: iso) else { return iso }
