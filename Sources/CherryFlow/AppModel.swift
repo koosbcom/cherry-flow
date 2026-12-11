@@ -53,6 +53,7 @@ final class AppModel {
     private(set) var projectBook = ProjectBook()
     /// Step 8: each project's vault, its repo and what waits to be written.
     private(set) var vaultStatus: [VaultProjectStatus] = []
+    func setVaultStatus(_ status: [VaultProjectStatus]) { vaultStatus = status } // step 9's vault moves
     // Step 9: Settings. Each part's extension file (AppModel+Settings9/Vaults9/Models9/Nudges9) uses these.
     var appSettings = AppSettings()            // settings.json
     var settingsProblems: [String] = []        // what the last change could not do, shown in Settings
@@ -123,7 +124,7 @@ final class AppModel {
     @ObservationIgnored private var verdictsTried: [String: Date] = [:]
     @ObservationIgnored private var trelloBegun = Date.distantPast
     @ObservationIgnored private var watcher = Watcher()
-    @ObservationIgnored private var vaultSync: VaultSync?
+    @ObservationIgnored private(set) var vaultSync: VaultSync? // readable by step 9's vault moves
     @ObservationIgnored private var vaultBusy = false
     @ObservationIgnored private var digesting: Set<String> = []
     @ObservationIgnored var notifier: Notifier? // internal for step 9's nudges
