@@ -17,29 +17,47 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
     }
     let planner = out.cards
     guard !on.isEmpty else { return out }
-    var next = (planner.compactMap { Int($0.ref.dropFirst()) }.max() ?? 0) + 1
-    func ref() -> String { defer { next += 1 }; return "D\(next)" }
     let repos = Array(Set(planner.map(\.repo))).sorted()
     let main = repos.max { a, b in
         let ca = planner.filter { $0.repo == a }.count, cb = planner.filter { $0.repo == b }.count
         return ca != cb ? ca < cb : a > b
     } ?? ""
     let e2e = planner.first(where: \.isEndToEnd).map { [$0.ref] } ?? planner.map(\.ref)
+    out.cards += stageAndPromoteCards(d, project: project, settings: settings, repos: repos, main: main, after: e2e,
+                                      firstRef: (planner.compactMap { Int($0.ref.dropFirst()) }.max() ?? 0) + 1)
+    return out
+}
+
+/// R173: after a fix, fresh stage cards (and promote cards, with a local stage) for a running feature, waiting for the fix card.
+public func restartCards(_ d: Deliverable, fix: String, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
+    let draft = DeliverableDraft(feature: d.feature, name: d.name, promise: d.promise, scenarios: d.scenarios,
+                                 stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) })
+    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: [fix], firstRef: 1)
+}
+
+/// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
+func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int) -> [CardDraft] {
+    guard let choices = d.stages else { return [] }
+    let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature)
+    var out: [CardDraft] = []
+    var next = firstRef
+    func ref() -> String { defer { next += 1 }; return "D\(next)" }
+    let e2e = after
     let env = Dictionary(uniqueKeysWithValues: defaultStageChoices(settings).map { ($0.kind, $0.environment) })
     let names = Dictionary(uniqueKeysWithValues: choices.map { ($0.kind, $0.environment ?? env[$0.kind] ?? nil) })
     var before = e2e
 
     if on.contains(.local) {
         let local = stageCard(.local, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: branch, environment: nil, url: nil)
-        out.cards.append(local)
+        out.append(local)
         let promotes = repos.map { repo in promoteCard(ref: ref(), repo: repo, deps: [local.ref], d: d, project: project, branch: branch) }
-        out.cards += promotes
+        out += promotes
         before = promotes.map(\.ref)
     }
     for kind in [StageKind.dev, .prod] where on.contains(kind) {
         let url = kind == .dev ? settings?.devURL : settings?.prodURL
         let card = stageCard(kind, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url)
-        out.cards.append(card)
+        out.append(card)
         before = [card.ref]
     }
     return out
@@ -52,7 +70,11 @@ func settingBase(_ desc: String, to branch: String?) -> String {
     return lines.joined(separator: "\n")
 }
 
-private func dependsLine(_ deps: [String]) -> String { deps.map { "\($0) {{\($0)}}" }.joined(separator: ", ") }
+/// `D4 {{D4}}` for a planned card, `X1 CF-20` for one that exists.
+private func dependsLine(_ deps: [String]) -> String {
+    var n = 0
+    return deps.map { d in d.wholeMatch(of: /D\d+/) != nil ? "\(d) {{\(d)}}" : { n += 1; return "X\(n) \(d)" }() }.joined(separator: ", ")
+}
 
 private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: DeliverableDraft, project: String, main: String, repos: [String],
                        branch: String?, environment: String?, url: String?) -> CardDraft {

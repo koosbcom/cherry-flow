@@ -81,3 +81,16 @@ private let repos: Set<String> = ["acme/api", "acme/web"]
         #expect(featureBranch("Saved cart / EU") == "feature/saved-cart-eu")
     }
 }
+
+@Suite struct RestartCardsTests {
+    @Test("R173 after a fix: fresh local, promote, dev and prod cards, the first waiting for the fix card") func restart() throws {
+        let draft = DeliverableDraft(feature: "Saved cart", name: "Saved cart", scenarios: [AcceptanceScenario(id: "S1", text: "I see my cart")],
+                                     stages: defaultStageChoices(ProjectSettings(stages: [.local, .dev, .prod], devName: "staging")))
+        let d = Deliverable(draft: draft, project: "Storefront", rollout: nil, estimate: nil, at: noon, stageCards: [.local: "CF-10", .dev: "CF-12", .prod: "CF-13"], settings: nil)
+        let cards = restartCards(d, fix: "CF-20", project: "Storefront", settings: nil, repos: ["acme/web", "acme/api"], main: "acme/web")
+        #expect(cards.map(\.ref) == ["D1", "D2", "D3", "D4", "D5"])
+        #expect(cards.map(\.stage) == [.local, nil, nil, .dev, .prod] && cards.filter { $0.promotes != nil }.map(\.repo) == ["acme/api", "acme/web"])
+        #expect(cards[0].dependsOn == ["CF-20"] && cards[0].desc.contains("\nDepends on: X1 CF-20\n"))
+        #expect(cards[3].dependsOn == ["D2", "D3"] && cards[3].desc.contains("staging"))
+    }
+}
