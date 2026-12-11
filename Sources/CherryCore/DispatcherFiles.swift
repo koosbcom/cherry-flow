@@ -34,11 +34,13 @@ public struct CardState: Equatable, Sendable {
     public var reviews: Int?
     /// Findings with stable ids, on repos with `converge` on.
     public var ledger: [LedgerFinding]
+    /// The PR's head the dispatcher last saw (step 8, for the vault's review log).
+    public var head: String?
 
-    public init(shortLink: String, repo: String? = nil, phase: Phase, phaseAt: Date? = nil, startedAt: Date? = nil, askAt: Date? = nil, doneAt: Date? = nil, builder: String? = nil, verifier: String? = nil, decider: String? = nil, pr: URL? = nil, blocked: Int = 0, business: String? = nil, resumeTo: String? = nil, scopedReview: Bool = false, reviews: Int? = nil, ledger: [LedgerFinding] = []) {
+    public init(shortLink: String, repo: String? = nil, phase: Phase, phaseAt: Date? = nil, startedAt: Date? = nil, askAt: Date? = nil, doneAt: Date? = nil, builder: String? = nil, verifier: String? = nil, decider: String? = nil, pr: URL? = nil, blocked: Int = 0, business: String? = nil, resumeTo: String? = nil, scopedReview: Bool = false, reviews: Int? = nil, ledger: [LedgerFinding] = [], head: String? = nil) {
         self.shortLink = shortLink; self.repo = repo; self.phase = phase; self.phaseAt = phaseAt; self.startedAt = startedAt; self.askAt = askAt; self.doneAt = doneAt
         self.builder = builder; self.verifier = verifier; self.decider = decider; self.pr = pr; self.blocked = blocked; self.business = business
-        self.resumeTo = resumeTo; self.scopedReview = scopedReview; self.reviews = reviews; self.ledger = ledger
+        self.resumeTo = resumeTo; self.scopedReview = scopedReview; self.reviews = reviews; self.ledger = ledger; self.head = head
     }
 }
 
@@ -78,7 +80,7 @@ private struct StateFile: Decodable {
         struct Decision: Decodable { var thread: String? }
         struct Resume: Decodable { var to: String? }
         var shortLink: String
-        var repo, phase, builder, verifier, pr, business: String?
+        var repo, phase, builder, verifier, pr, business, head: String?
         var phaseAt, startedAt, askAt, doneAt: Double?
         var blocked, reviews: Int?
         var ledger: [LedgerFinding]?
@@ -97,7 +99,7 @@ public func loadState(_ data: Data) throws -> [String: CardState] {
     var found = cards.mapValues { c in
         CardState(shortLink: c.shortLink, repo: c.repo, phase: Phase(c.phase ?? ""), phaseAt: date(c.phaseAt), startedAt: date(c.startedAt), askAt: date(c.askAt), doneAt: date(c.doneAt),
                   builder: c.builder, verifier: c.verifier, decider: c.decision?.thread, pr: c.pr.flatMap { URL(string: $0) }, blocked: c.blocked ?? 0, business: c.business,
-                  resumeTo: c.resume?.to ?? "building", scopedReview: c.pr.map(scopedPRs.contains) ?? false, reviews: c.reviews, ledger: c.ledger ?? [])
+                  resumeTo: c.resume?.to ?? "building", scopedReview: c.pr.map(scopedPRs.contains) ?? false, reviews: c.reviews, ledger: c.ledger ?? [], head: c.head)
     }
     for id in scoped { found[id]?.scopedReview = true }
     return found

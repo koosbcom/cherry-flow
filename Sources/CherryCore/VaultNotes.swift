@@ -14,7 +14,7 @@ public struct VaultReviewLine: Codable, Equatable, Sendable {
         self.round = round; self.head = head; self.verdict = verdict; self.open = open; self.fixed = fixed; self.new = new
     }
     var line: String {
-        let parts = ["Round \(round)", String(head.prefix(7)), verdict] + [("open", open), ("fixed", fixed), ("new", new)]
+        let parts = ["Round \(round)"] + (head.isEmpty ? [] : [String(head.prefix(7))]) + [verdict] + [("open", open), ("fixed", fixed), ("new", new)]
             .filter { !$0.1.isEmpty }.map { "\($0.0) \($0.1.joined(separator: ", "))" }
         return "- " + parts.joined(separator: " · ")
     }
