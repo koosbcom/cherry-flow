@@ -33,4 +33,22 @@ import Testing
         #expect(ConnectionMessage.invalidPairing.text == "That isn't a Cherry Flow pairing string. Copy it again from Settings ▸ iPad on the Mac.")
         #expect(!ConnectionMessage.invalidPairing.connected)
     }
+
+    @Test("C6 the token could not be saved: nothing is kept, try again") func saveFailed() {
+        #expect(ConnectionMessage.saveFailed.text == "Your Mac answered, but this iPad couldn't save the pairing. Nothing was changed. Try again.")
+        #expect(!ConnectionMessage.saveFailed.connected)
+    }
+
+    @Test("C7 the token could not be removed: still paired") func forgetFailed() {
+        #expect(ConnectionMessage.forgetFailed.text == "This iPad couldn't remove the pairing. It is still paired. Try Disconnect again.")
+        #expect(!ConnectionMessage.forgetFailed.connected)
+    }
+
+    @Test("C8 only a removed iPad needs a new pairing string") func needsNewPairing() {
+        #expect(ConnectionMessage(.unauthorized).needsNewPairing)
+        #expect(ConnectionMessage.invalidPairing.needsNewPairing)
+        #expect(!ConnectionMessage(.unreachable).needsNewPairing)
+        #expect(!ConnectionMessage(.unexpected(502)).needsNewPairing)
+        #expect(!ConnectionMessage(.ok).needsNewPairing)
+    }
 }
