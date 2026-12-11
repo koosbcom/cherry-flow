@@ -208,4 +208,5 @@ public func parseProjectTurn(_ reply: String) -> ProjectInterviewTurn? { nil }
 public func projectOverviewNote(_ sheet: ProjectSheet, now: Date) -> String { "" }
 
 /// Onboarding cards for a locked sheet: (title, description) in the board's card format (part 3).
-public func onboardingCards(_ sheet: ProjectSheet) -> [(title: String, desc: String)] { [] }
+/// A repo whose detection found AGENTS.md or CLAUDE.md gets no AGENTS.md card.
+public func onboardingCards(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [(title: String, desc: String)] { [] }
