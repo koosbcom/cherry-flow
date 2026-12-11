@@ -4,15 +4,12 @@ import SwiftUI
 
 // Step 10, part 5: the Add project… window. Shown like New Feature (the whole window, Esc closes and keeps the draft):
 // folders and a name, then what the folders say beside the interviewer's question and the sheet, then the setup checklist.
+// Pure helpers (titles, facts, what exists) are in AppModel+AddProjectUI10.swift, which the Linux check compiles.
 // Glass only on the floating chrome (the header capsules, the question sheet, the sheet panel that seals into a strip, the action
 // bar's buttons); what the folders say and the checklist are content on solid panels. Every glass piece goes through `surface()`.
 
 /// What the window's parts share while it is open. Kept out of the model: none of it outlives the window.
 @Observable final class AddProjectUI {
-    var name = ""
-    var folders: [URL] = []
-    /// The name last suggested from the folders, so a new pick only replaces a name he did not type.
-    var suggested = ""
     /// What the last Lock refused, in his words.
     var problems: [String] = []
     var askCancel = false
@@ -36,7 +33,7 @@ extension AppModel {
     fileprivate var editableSheet: Binding<ProjectSheet>? {
         guard projectDraft?.sheet != nil else { return nil }
         return Binding(get: { self.projectDraft?.sheet ?? ProjectSheet(name: "", business: "") },
-                       set: { self.projectDraft?.sheet = $0 })
+                       set: { self.editProjectSheet($0) })
     }
 
     fileprivate var addStage: AddStage {
@@ -48,7 +45,7 @@ extension AppModel {
 
 /// Opens Add project…: from the sidebar, File ▸ Add Project… (⇧⌘N) and Settings ▸ Projects' "+".
 @MainActor func openAddProject(_ model: AppModel) {
-    model.closeFeatureFlow() // one full-window flow at a time; New Feature's draft is kept
+    if model.featureOpen { model.closeFeatureFlow() } // one full-window flow at a time; New Feature's draft is kept
     model.openTask = nil
     model.addingProject = true
     model.showWindow()
@@ -78,6 +75,7 @@ struct AddProjectView: View {
         VStack(alignment: .leading, spacing: 14) {
             header
             eyebrow
+            problem
             GlassEffectContainer(spacing: 8) {
                 ZStack(alignment: .top) { stage }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -127,6 +125,19 @@ struct AddProjectView: View {
     private var title: String {
         guard let name = model.projectDraft?.sheet?.name, !name.isEmpty else { return "Add project" }
         return name
+    }
+
+    /// What the last step could not do, with Try again.
+    @ViewBuilder private var problem: some View {
+        if let text = model.projectProblem {
+            HStack(spacing: 10) {
+                Text(text).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                PaneButton("Try again", disabled: model.projectBusy != nil) {
+                    guard model.projectBusy == nil else { return }
+                    Task { await model.retryProjectStep() }
+                }
+            }
+        }
     }
 
     /// "Add project", or the sheet's name, and what Add project… is doing now with the working indicator.
@@ -184,17 +195,28 @@ private struct AddStageTrack: View {
 /// A name and the folders. The name is suggested from the first folder; an existing name is upgraded in place.
 private struct AddProjectStart: View {
     @Environment(AppModel.self) private var model
-    @Environment(AddProjectUI.self) private var ui
     @FocusState private var naming: Bool
 
+    /// The start form lives in the model, so closing the window keeps it.
+    private var name: Binding<String> {
+        Binding(get: { model.projectStartForm.name }, set: { model.projectStartForm.name = $0 })
+    }
+    private var folderList: [URL] { model.projectStartForm.folders }
+    private var existing: Bool {
+        let n = model.projectStartForm.name.trimmingCharacters(in: .whitespaces)
+        return !n.isEmpty && model.knownProjects.contains { $0.caseInsensitiveCompare(n) == .orderedSame }
+    }
+
     var body: some View {
-        @Bindable var ui = ui
         VStack(alignment: .leading, spacing: 16) {
             Text("Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.sample {
+                Text("Sample board: nothing is set up for real.").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Project name").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                TextField("Project name", text: $ui.name)
+                TextField("Project name", text: name)
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .padding(.horizontal, 14).frame(height: 38)
                     .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
@@ -202,8 +224,8 @@ private struct AddProjectStart: View {
                     .focused($naming)
                     .frame(maxWidth: 360)
                     .accessibilityLabel("Project name")
-                if model.knownProjects.contains(ui.name.trimmingCharacters(in: .whitespaces)) {
-                    Text("\(ui.name) is already a project: what it has is kept, only what is missing is added.")
+                if existing {
+                    Text("\(model.projectStartForm.name) is already a project: what it has is kept, only what is missing is added.")
                         .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -224,10 +246,10 @@ private struct AddProjectStart: View {
                     .help("One folder, a folder holding several repos, or one folder per repo")
                     .accessibilityLabel("Choose folders")
             }
-            if ui.folders.isEmpty {
+            if folderList.isEmpty {
                 Text("No folder yet.").font(.system(size: 13)).foregroundStyle(.secondary)
             }
-            ForEach(ui.folders, id: \.self) { url in
+            ForEach(folderList, id: \.self) { url in
                 HStack(spacing: 8) {
                     Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(shortFolder(url.path)).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
@@ -247,21 +269,17 @@ private struct AddProjectStart: View {
     private func pick() {
         let picked = chooseProjectFolders()
         guard !picked.isEmpty else { return }
-        let new = picked.filter { !ui.folders.contains($0) }
-        ui.folders.append(contentsOf: new)
-        suggest()
+        let before = folderList
+        setFolders(before + picked.filter { !before.contains($0) })
     }
 
-    private func remove(_ url: URL) {
-        ui.folders.removeAll { $0 == url }
-        suggest()
-    }
+    private func remove(_ url: URL) { setFolders(folderList.filter { $0 != url }) }
 
-    /// A new first folder renames the project only when he kept the last suggestion (or typed nothing).
-    private func suggest() {
-        let name = suggestedProjectName(ui.folders)
-        if ui.name.trimmingCharacters(in: .whitespaces).isEmpty || ui.name == ui.suggested { ui.name = name }
-        ui.suggested = name
+    /// A new first folder renames the project only when he kept the old suggestion (or typed nothing).
+    private func setFolders(_ folders: [URL]) {
+        let old = suggestedProjectName(folderList), typed = model.projectStartForm.name
+        model.projectStartForm.folders = folders
+        if typed.trimmingCharacters(in: .whitespaces).isEmpty || typed == old { model.projectStartForm.name = suggestedProjectName(folders) }
     }
 }
 
@@ -289,11 +307,19 @@ private struct InterviewSheetStage: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if let sheet = model.editableSheet {
-                SheetPanel(sheet: sheet, problems: ui.problems, lock: lock)
+                SheetPanel(sheet: sheet, problems: ui.problems, detectedGitHub: detectedGitHub, lock: lock)
                     .frame(width: 440)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
         }
+        .onChange(of: draft.sheet) { _, _ in if !ui.problems.isEmpty { ui.problems = [] } } // they were about the sheet before
+    }
+
+    /// Folder → the GitHub owner/name detection found. A repo in here keeps it; only the others can name and create one.
+    private var detectedGitHub: [String: String] {
+        var map: [String: String] = [:]
+        for r in detectedRows(draft.detected) { if let gh = r.github { map[r.folder] = gh } }
+        return map
     }
 }
 
@@ -306,7 +332,7 @@ private struct InterviewCard: View {
     var body: some View {
         Group {
             if let q = model.projectQuestion {
-                ProjectQuestionContent(question: q, number: draft.answers.count + 1).id(q.question)
+                ProjectQuestionContent(question: q, number: draft.answers.count + 1).id("\(draft.answers.count)-\(q.question)")
                     .transition(still ? AnyTransition.opacity : AnyTransition.asymmetric(insertion: AnyTransition.offset(x: 40).combined(with: .opacity), removal: AnyTransition.offset(x: -56).combined(with: .opacity)))
             } else {
                 waiting
@@ -367,6 +393,8 @@ private struct ProjectQuestionContent: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { AccessibilityNotification.Announcement(question.question).post() }
+        // The answer did not go through (the same question is still here once the work stops): he can pick again.
+        .onChange(of: model.projectBusy) { _, busy in if busy == nil, decided != nil { decided = nil } }
     }
 
     private func option(_ text: String, index i: Int) -> some View {
@@ -418,7 +446,7 @@ private struct ProjectQuestionContent: View {
 
     private func answer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, decided == nil else { return }
+        guard !t.isEmpty, decided == nil, model.projectBusy == nil else { return }
         withAnimation(Motion.a(Motion.snap, still)) { decided = t }
         withAnimation(Motion.a(Motion.move, still)) { model.answerProjectQuestion(t) }
     }
@@ -451,7 +479,7 @@ private struct DetectedRow: View {
                 Text((repo.folder as NSString).lastPathComponent).font(.system(size: 15, weight: .semibold))
                 Text(shortFolder(repo.folder)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
-            if !repo.stack.isEmpty {
+            if !repo.stack.isEmpty && (repo.isGit || repo.children.isEmpty) {
                 FlowLayout(spacing: 6) {
                     ForEach(repo.stack, id: \.self) { s in
                         Text(s).font(.system(size: 12, weight: .medium))
@@ -466,10 +494,11 @@ private struct DetectedRow: View {
                 ForEach(detectionFacts(repo, t3Project: t3), id: \.label) { f in
                     GridRow {
                         Text(f.label).font(.system(size: 13)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true) // the value cell says it
                         Text(f.value).font(.system(size: 13)).foregroundStyle(f.warn ? Color.amber : Color.primary)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            .accessibilityLabel("\(f.label): \(f.value)")
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -508,10 +537,11 @@ private struct ExistingPanel: View {
     }
 }
 
-/// The sheet he locks: every field editable. A sheet of glass that seals into the strip above the checklist on the lock.
+/// The sheet he locks: every field editable except what Start and detection settled (the name, the business, a detected GitHub repo). A sheet of glass that seals into the strip above the checklist on the lock.
 private struct SheetPanel: View {
     @Binding var sheet: ProjectSheet
     let problems: [String]
+    let detectedGitHub: [String: String]
     let lock: Namespace.ID
 
     var body: some View {
@@ -523,7 +553,7 @@ private struct SheetPanel: View {
                 }
                 if !problems.isEmpty { problemList }
                 ProjectFields(sheet: $sheet)
-                ForEach(Array(sheet.repos.indices), id: \.self) { i in RepoFields(repo: $sheet.repos[i]) }
+                ForEach($sheet.repos, id: \.folder) { $repo in RepoFields(repo: $repo, detected: detectedGitHub[repo.folder]) }
                 StageFields(sheet: $sheet)
             }
             .padding(20)
@@ -567,6 +597,20 @@ private struct SheetField: View {
     }
 }
 
+/// A value the sheet shows but does not change.
+private struct SheetValue: View {
+    let title: String
+    let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            Text(value.isEmpty ? "—" : value).font(.system(size: 14)).textSelection(.enabled)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(value)")
+    }
+}
+
 /// An optional text as a field: empty is nil.
 private func orEmpty(_ b: Binding<String?>) -> Binding<String> {
     Binding(get: { b.wrappedValue ?? "" }, set: { b.wrappedValue = $0.isEmpty ? nil : $0 })
@@ -576,8 +620,9 @@ private struct ProjectFields: View {
     @Binding var sheet: ProjectSheet
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SheetField(title: "Name", text: $sheet.name)
-            SheetField(title: "Dispatcher business", text: $sheet.business, prompt: "the name, lower-cased")
+            // Settled at Start: a new name means a new Add project….
+            SheetValue(title: "Name", value: sheet.name)
+            SheetValue(title: "Dispatcher business", value: sheet.business)
             Stepper("Cards at once (WIP): \(sheet.wip)", value: $sheet.wip, in: 1...20)
                 .font(.system(size: 14))
                 .accessibilityLabel("Cards at once, WIP")
@@ -592,16 +637,22 @@ private struct ProjectFields: View {
 /// One repo of the sheet.
 private struct RepoFields: View {
     @Binding var repo: SheetRepo
+    /// The owner/name detection found; nil when the folder has no GitHub remote, the only case where he names and creates one.
+    let detected: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(shortFolder(repo.folder)).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
             }
-            SheetField(title: "GitHub repo", text: $repo.github, prompt: "owner/name")
-            Toggle("Create it on GitHub, private", isOn: $repo.createRemote)
-                .font(.system(size: 14))
-                .help("Asks once more before creating it, and again before the first push")
+            if let detected {
+                SheetValue(title: "GitHub repo", value: detected)
+            } else {
+                SheetField(title: "GitHub repo", text: $repo.github, prompt: "owner/name")
+                Toggle("Create it on GitHub, private", isOn: $repo.createRemote)
+                    .font(.system(size: 14))
+                    .help("Asks once more before creating it, and again before the first push")
+            }
             SheetField(title: "Base branch", text: $repo.baseBranch, prompt: "main")
             Toggle("Require CI before merging", isOn: $repo.requireCi).font(.system(size: 14))
             if repo.needsRequiredCheck {
@@ -685,7 +736,7 @@ private struct PinnedSheet: View {
             Image(systemName: !sealed ? "lock.open" : finished ? "checkmark.seal.fill" : "lock.fill")
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                 .contentTransition(.symbolEffect(.replace))
-                .accessibilityLabel(finished ? "Set up" : "Locked")
+                .accessibilityLabel(!sealed ? "Locking" : finished ? "Set up" : "Locked")
             Text(sheet?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
             Text(repos.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 8)
@@ -756,15 +807,21 @@ private struct SetupRow: View {
     @ViewBuilder private var action: some View {
         switch step.state {
         case .needsApproval:
-            Button { Task { await model.approveSetupStep(step.id) } } label: {
-                Text("Approve").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).frame(height: 30)
+            Button {
+                guard model.projectBusy == nil else { return }
+                Task { await model.approveSetupStep(step.id) }
+            } label: {
+                Text(setupApproveTitle(step.kind)).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 16).frame(height: 30)
             }
             .buttonStyle(SolidCherry()) // a solid fill: the checklist is content, not glass
             .disabled(model.projectBusy != nil)
             .help(setupStepTitle(step.kind, sheet: sheet))
-            .accessibilityLabel("Approve: \(setupStepTitle(step.kind, sheet: sheet))")
+            .accessibilityLabel(setupApproveTitle(step.kind))
         case .failed:
-            PaneButton("Retry", disabled: model.projectBusy != nil) { Task { await model.retrySetupStep(step.id) } }
+            PaneButton("Retry", disabled: model.projectBusy != nil) {
+                guard model.projectBusy == nil else { return }
+                Task { await model.retrySetupStep(step.id) }
+            }
                 .accessibilityLabel("Retry: \(setupStepTitle(step.kind, sheet: sheet))")
         default:
             EmptyView()
@@ -817,12 +874,14 @@ private struct AddProjectActionBar: View {
     // MARK: Start
 
     @ViewBuilder private var startBar: some View {
-        let named = !ui.name.trimmingCharacters(in: .whitespaces).isEmpty
-        let ready = named && !ui.folders.isEmpty && model.projectBusy == nil
+        let form = model.projectStartForm
+        let named = !form.name.trimmingCharacters(in: .whitespaces).isEmpty
+        let ready = named && !form.folders.isEmpty && model.projectBusy == nil
         Spacer(minLength: 12)
-        if ui.folders.isEmpty { missing("Choose a folder first") } else if !named { missing("Name the project first") }
+        if form.folders.isEmpty { missing("Choose a folder first") } else if !named { missing("Name the project first") }
         primary("Start", enabled: ready) {
-            let name = ui.name.trimmingCharacters(in: .whitespaces), folders = ui.folders
+            guard model.projectBusy == nil else { return }
+            let name = model.projectStartForm.name.trimmingCharacters(in: .whitespaces), folders = model.projectStartForm.folders
             Task { await model.startAddProject(name: name, folders: folders) }
         }
         .help("Reads the folders, then the interviewer asks what they don't say (⌘↩)")
@@ -859,9 +918,12 @@ private struct AddProjectActionBar: View {
     @ViewBuilder private func setupBar(_ d: ProjectDraft) -> some View {
         if setupFinished(d.steps) {
             Spacer(minLength: 12)
-            primary("Done", enabled: true) {
-                model.cancelAddProject() // the draft goes; every step stays done
-                model.addingProject = false
+            primary("Done", enabled: model.projectBusy == nil) {
+                guard model.projectBusy == nil else { return }
+                Task {
+                    await model.finishAddProject()
+                    model.addingProject = false
+                }
             }
             .help("Closes Add project…. New Feature… can plan for \(d.sheet?.name ?? "the project") now.")
         } else {
@@ -869,11 +931,14 @@ private struct AddProjectActionBar: View {
             missing("If you cancel, finished steps stay done.")
             Spacer(minLength: 12)
             if model.projectBusy != nil {
-                missing("Setting up…")
+                missing("Wait for the running step")
             } else if setupNeedsApproval(d.steps) {
                 missing("A step above waits for your approval")
             }
-            primary("Run", enabled: model.projectBusy == nil && setupHasWaiting(d.steps)) { Task { await model.runProjectSetup() } }
+            primary("Run", enabled: model.projectBusy == nil && setupHasWaiting(d.steps)) {
+                guard model.projectBusy == nil else { return }
+                Task { await model.runProjectSetup() }
+            }
                 .help("Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩).")
         }
     }
@@ -884,9 +949,11 @@ private struct AddProjectActionBar: View {
         @Bindable var ui = ui
         return Button("Cancel…") { ui.askCancel = true }
             .buttonStyle(.glass).controlSize(.large)
-            .help("Drops this Add project… draft. Steps already finished stay done.")
+            .disabled(model.projectBusy != nil)
+            .help(model.projectBusy != nil ? "Wait for the running step" : "Drops this Add project… draft. Steps already finished stay done.")
             .confirmationDialog("Stop adding \(d.sheet?.name ?? "this project")?", isPresented: $ui.askCancel) {
                 Button("Stop adding", role: .destructive) {
+                    guard model.projectBusy == nil else { return }
                     model.cancelAddProject()
                     model.addingProject = false
                 }

@@ -890,6 +890,8 @@ private struct StopBuildingSection: View {
     var body: some View {
         Section("Building") {
             Button("Stop building…", role: .destructive) { asking = true }
+                .disabled(model.sample)
+                .help(model.sample ? "Sample board: nothing is registered for real" : "Takes its business and repos out of the dispatcher")
                 .accessibilityLabel("Stop building \(project)")
             Caption(text: "Agents stop taking new \(project) cards: its business and repos leave the dispatcher. Cards, vault and repos stay.")
         }

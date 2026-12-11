@@ -103,6 +103,7 @@ private struct GoCommands: Commands {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.rawValue) {
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
+                    model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
                     model.openTask = nil
                     model.showWindow() // it may be closed while the menu bar item keeps the app running
@@ -113,7 +114,6 @@ private struct GoCommands: Commands {
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
             Button("New Feature…") {
-                model.addingProject = false // one full-window flow at a time; the Add project… draft is kept
                 model.showWindow()
                 model.openFeatureFlow()
             }

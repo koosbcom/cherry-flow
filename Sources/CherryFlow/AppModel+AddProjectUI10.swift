@@ -1,8 +1,8 @@
 import Foundation
 import CherryCore
 
-// Step 10, part 5: the words the Add project… window shows. Plain functions over the shared shapes (no SwiftUI), so the Linux
-// check compiles them.
+// Step 10, part 5: the words the Add project… window shows. Plain functions over the shared shapes, with no SwiftUI: the Linux
+// check (linux-check/make.sh) copies every AppModel+*.swift file, so it compiles these too. AddProjectView.swift is not compiled there.
 
 /// A folder as he knows it: ~ for his home.
 func shortFolder(_ path: String) -> String {
@@ -23,6 +23,11 @@ struct DetectionFact: Equatable {
 /// What a detected folder says, line by line, as the window shows it.
 func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     var facts: [DetectionFact] = []
+    let t3 = DetectionFact(label: "T3 project", value: t3Project.map { "found (\($0))" } ?? "will be created")
+    // A folder holding several repos: each repo has its own row, so this one only says what it holds and its T3 project.
+    if !r.isGit && !r.children.isEmpty {
+        return [DetectionFact(label: "Holds", value: r.children.count == 1 ? "1 repo" : "\(r.children.count) repos"), t3]
+    }
     if !r.isGit && r.children.isEmpty { facts.append(DetectionFact(label: "Git", value: "not a git repository", warn: true)) }
     if let gh = r.github {
         facts.append(DetectionFact(label: "GitHub", value: gh))
@@ -42,7 +47,7 @@ func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     facts.append(checks)
     facts.append(DetectionFact(label: "Agent rules", value: r.hasAgentsFile ? "AGENTS.md or CLAUDE.md present" : "no AGENTS.md — an onboarding card will write one", warn: !r.hasAgentsFile))
     if r.hasPrivacyCheck { facts.append(DetectionFact(label: "Privacy check", value: "scripts/check-private.sh runs before any push")) }
-    facts.append(DetectionFact(label: "T3 project", value: t3Project.map { "found (\($0))" } ?? "will be created"))
+    facts.append(t3)
     return facts
 }
 
@@ -96,7 +101,7 @@ func setupStepTitle(_ kind: SetupStepKind, sheet: ProjectSheet?) -> String {
     case .settings: "Save the project's settings: stages, environments, vault owner"
     case .vault: "Vault folder, and the offer of its private repo"
     case .createRemote(let repo): "Create the PRIVATE GitHub repo \(repo)"
-    case .push(let repo): "Push \(pushBranch(repo, sheet)) to \(repo)"
+    case .push(let repo): "Push \(pushBranch(repo, sheet)) to the PRIVATE repo \(repo)"
     case .t3Project(let folder): "Create the T3 project for \(shortFolder(folder))"
     case .dispatcher: "Register the business and its repos with the dispatcher"
     case .onboardingCards: "Add the onboarding cards to To Do"
@@ -108,14 +113,14 @@ func setupStepTitle(_ kind: SetupStepKind, sheet: ProjectSheet?) -> String {
 func setupApprovalNote(_ kind: SetupStepKind) -> String {
     switch kind {
     case .createRemote: "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private."
-    case .push: "Adds origin and pushes. When the repo has scripts/check-private.sh, it must pass first."
+    case .push(let repo): "Adds origin and pushes to the PRIVATE repo \(repo). When the repo has scripts/check-private.sh, it must pass first."
     default: "Waiting for your yes."
     }
 }
 
-/// The checklist is over: every step done or skipped.
+/// The checklist is over: every step done or skipped (no step at all counts: nothing was missing).
 func setupFinished(_ steps: [SetupStep]) -> Bool {
-    !steps.isEmpty && steps.allSatisfy { s in
+    steps.allSatisfy { s in
         switch s.state {
         case .done, .skipped: true
         default: false
@@ -125,6 +130,15 @@ func setupFinished(_ steps: [SetupStep]) -> Bool {
 
 /// Run has something to do: a step still waiting.
 func setupHasWaiting(_ steps: [SetupStep]) -> Bool { steps.contains { $0.state == .waiting } }
+
+/// The Approve button's words: what his yes does.
+func setupApproveTitle(_ kind: SetupStepKind) -> String {
+    switch kind {
+    case .createRemote(let repo): "Approve: create \(repo) (private)"
+    case .push(let repo): "Approve: push to \(repo)"
+    default: "Approve"
+    }
+}
 
 /// A step waits for his yes.
 func setupNeedsApproval(_ steps: [SetupStep]) -> Bool { steps.contains { $0.state == .needsApproval } }
