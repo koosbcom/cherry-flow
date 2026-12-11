@@ -16,7 +16,7 @@ extension AppModel {
 
     /// Saves settings.json and rewrites the overrides file. Problems (from `modelSettingsProblems`) refuse the change.
     @discardableResult func setAppSettings(_ new: AppSettings) -> [String] {
-        let problems = modelSettingsProblems(new, projects: step9ByProject, known: modelIDs, businessOf: projectBusiness())
+        let problems = modelSettingsProblems(new, projects: step9ByProject, known: modelIDs, businessOf: projectBusiness(), configPicks: configPicks())
         settingsProblems = problems
         guard problems.isEmpty else { return problems }
         appSettings = new
@@ -33,7 +33,7 @@ extension AppModel {
 
     @discardableResult func setStep9(_ project: String, _ new: ProjectStep9) -> [String] {
         var projects = step9ByProject; projects[project] = new
-        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs, businessOf: projectBusiness())
+        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs, businessOf: projectBusiness(), configPicks: configPicks())
         settingsProblems = problems
         guard problems.isEmpty else { return problems }
         var s = projectSettings(project); s.step9 = new
@@ -47,6 +47,22 @@ extension AppModel {
         let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
         let kept = step9ByProject.compactMapValues(\.business).filter { config.contains($0.value.lowercased()) }
         return { kept[$0].map { $0.lowercased() } ?? dispatcherBusiness(project: $0, businesses: config) }
+    }
+
+    /// config.json's own builder, verifier and decider per repo: the layer under every Settings pick, so a clash with
+    /// them is refused here rather than dropped by the dispatcher. A repo without a decider has no "decider" key.
+    func configPicks() -> [String: [String: ModelPick]] {
+        struct P: Decodable { var provider: String; var model: String; var effort: String? }
+        struct R: Decodable { var builder: P?; var verifier: P?; var decider: P? }
+        struct C: Decodable { var repos: [String: R]? }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
+              let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
+        func pick(_ p: P?) -> ModelPick? { p.map { ModelPick(provider: $0.provider, model: $0.model, effort: $0.effort.flatMap(Effort.init(rawValue:))) } }
+        return (c.repos ?? [:]).mapValues { r in
+            var roles: [String: ModelPick] = [:]
+            roles["builder"] = pick(r.builder); roles["verifier"] = pick(r.verifier); roles["decider"] = pick(r.decider)
+            return roles
+        }
     }
 
     /// A settings file that no longer decodes is kept beside itself, never overwritten. Returns what Settings shows.
@@ -83,8 +99,10 @@ extension AppModel {
         guard !sample else { return }
         // Every known project's folder, so the dispatcher's prompts name the right vault after a move.
         let folders = Dictionary(uniqueKeysWithValues: knownProjects.map { ($0, vaultFolder($0).path) })
-        let businessOf = projectBusiness()
-        let o = dispatcherOverrides(settings: appSettings, projects: step9ByProject, vaultFolders: folders) { businessOf($0) }
+        let businessOf = projectBusiness(), served = configPicks()
+        var settings = appSettings
+        if !served.isEmpty { settings.repos = settings.repos.filter { served[$0.key] != nil } } // repos config.json no longer serves stay in settings.json only
+        let o = dispatcherOverrides(settings: settings, projects: step9ByProject, vaultFolders: folders) { businessOf($0) }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(o) else { return }
         // Every change of this file restarts the dispatcher: write only when the bytes differ.
