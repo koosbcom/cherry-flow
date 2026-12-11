@@ -61,3 +61,29 @@ extension Router {
         return ["askAt": iso.string(from: w.askAt), "phaseAt": w.phaseAt.map(iso.string) ?? NSNull(), "resumeTo": w.resumeTo ?? NSNull(), "questions": w.questions]
     }
 }
+
+// MARK: Feature ideas (CF-211)
+
+extension Router {
+    /// POST remote/feature-ideas {project?, title, idea}: appends the idea to `feature-ideas.json` and returns its id. The device is
+    /// the one the listener named from the token (`x-cherry-device`, never the client's copy), or `mac` on the socket.
+    /// The Mac app turns it into a New feature draft (`importIdeas`); the agent never writes the draft files.
+    func addFeatureIdea(_ r: HTTPRequest) -> HTTPResponse {
+        struct Body: Decodable { var project: String?; var title: String; var idea: String }
+        guard let body = try? JSONDecoder().decode(Body.self, from: r.body) else {
+            return Router.failure(400, "Send JSON with a title and an idea, and a project if you know it.")
+        }
+        guard let folder = support ?? devices?.file.deletingLastPathComponent() else { return Router.failure(500, "CherryAgent has no support folder to keep ideas in.") }
+        let device = r.headers["x-cherry-device"] ?? "mac"
+        do {
+            let idea = try changeFeatureIdeas(featureIdeasFile(folder: folder)) { inbox in
+                try inbox.add(project: body.project, title: body.title, idea: body.idea, device: device, at: now())
+            }
+            return HTTPResponse(status: 200, body: (try? JSONSerialization.data(withJSONObject: ["id": idea.id], options: [.sortedKeys])) ?? Data())
+        } catch let e as FeatureIdeaError {
+            return Router.failure(e.invalid ? 400 : 500, e.message)
+        } catch {
+            return Router.failure(500, "The idea could not be kept.")
+        }
+    }
+}

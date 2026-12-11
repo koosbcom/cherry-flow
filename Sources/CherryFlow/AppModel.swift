@@ -1004,6 +1004,8 @@ final class AppModel {
     }
 
     func dismiss(_ trouble: AnswerTrouble) { troubles.removeAll { $0.id == trouble.id } }
+    /// For extension files, which can't set `troubles` themselves.
+    func report(_ trouble: AnswerTrouble) { troubles.append(trouble) }
 
     /// The one place that writes to Trello.
     @discardableResult
@@ -1248,7 +1250,7 @@ final class AppModel {
         return r.status.map { "CherryAgent answered with error \($0)." } ?? "CherryAgent did not answer. Is it running?"
     }
 
-    private func say(_ text: String) {
+    func say(_ text: String) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
@@ -1529,6 +1531,16 @@ final class AppModel {
         }
         featureBoard = board
         editFeatureDrafts { _ = $0.archiveStale(now: Date()) } // archived, never deleted
+        importFeatureIdeas() // CF-211: ideas sent from the iPad since the last load
+    }
+
+    /// Replaces the drafts and saves them, throwing when they can't be kept, so feature ideas are marked imported only once
+    /// their drafts are on disk (CF-211).
+    func commitFeatureDrafts(_ next: FeatureDrafts) throws {
+        guard !sample, let board = featureBoard else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try saveFeatureDrafts(next, to: featureFile(board))
+        featureDrafts = next
     }
 
     /// Every change to drafts goes through here and is saved at once (decision 19).
@@ -1992,7 +2004,7 @@ final class AppModel {
         guard let d = featureDraft(id), featureWork[id] == nil else { return }
         switch d.phase {
         case .deliverable:
-            if d.deliverable.feature.isEmpty && d.asked.isEmpty {
+            if (d.deliverable.feature.isEmpty || d.revision == 0) && d.asked.isEmpty { // revision 0: named by an iPad idea (CF-211), no interview yet
                 interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {

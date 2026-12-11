@@ -28,7 +28,7 @@ import Testing
         #expect(carts.phase == .deliverable && carts.revision == 0 && carts.asked.isEmpty)
         let dark = try #require(drafts.active.first { $0.deliverable.feature == "Dark receipts" })
         #expect(dark.description == "Receipts in dark mode.")
-        #expect(box.ideas.allSatisfy(\.imported))
+        #expect(box.ideas.filter { !$0.imported }.isEmpty)
     }
 
     @Test("CF-211 importIdeas twice makes no second draft")
