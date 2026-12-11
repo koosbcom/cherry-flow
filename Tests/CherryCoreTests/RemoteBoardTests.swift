@@ -174,7 +174,7 @@ private let listsReply = json("""
     func staleReadAfterMove() throws {
         var confirmed = ConfirmedMoves()
         let early = confirmed.startRead()          // read sent while the move is on its way
-        confirmed.confirm("CF-5", to: .backlog)     // CherryAgent took the move
+        confirmed.confirm("CF-5", from: .building, to: .backlog)     // CherryAgent took the move
         let stale = confirmed.settle(try board(), read: early) // the early read still has CF-5 in Building
         #expect(stale.card("CF-5")?.list == .backlog)
         #expect(stale.moveRequest(try #require(stale.card("CF-5")), to: .backlog) == nil) // no second PUT
@@ -184,6 +184,35 @@ private let listsReply = json("""
         let fresh = confirmed.settle(try board(), read: late)
         #expect(fresh.card("CF-5")?.list == .building)
         #expect(confirmed.settle(try board(), read: early).card("CF-5")?.list == .building) // settled once a later read came
+    }
+
+    /// CF-5 alone, in the list named, with Ready, Backlog and Discarded on the board.
+    private func boardWithCF5(in list: String) throws -> RemoteBoard {
+        try RemoteBoard(lists: json("""
+        [{"id":"l-ready","name":"Ready","cards":[]},{"id":"l-backlog","name":"Backlog","cards":[]},{"id":"l-discarded","name":"Discarded","cards":[]},
+         {"id":"l-x","name":"\(list)","cards":[{"id":"CF-5","shortLink":"sl5","name":"[Storefront] In the works","desc":"","labels":[],"dateLastActivity":"2026-12-08T11:30:00.000Z"}]}]
+        """), now: noon)
+    }
+
+    @Test("F9 A read sent before a confirmed move that shows the card somewhere new is kept as it is")
+    func staleReadShowsCardElsewhere() throws {
+        var confirmed = ConfirmedMoves()
+        let early = confirmed.startRead()
+        confirmed.confirm("CF-5", from: .building, to: .ready)
+        let settled = confirmed.settle(try boardWithCF5(in: "Done"), read: early)
+        let card = try #require(settled.card("CF-5"))
+        #expect(card.list == .done)
+        #expect(settled.moves(for: card) == [])
+        #expect(settled.moveRequest(card, to: .backlog) == nil)
+    }
+
+    @Test("F9 A read sent before a confirmed move that still shows the card where it was gets the move")
+    func staleReadShowsCardWhereItWas() throws {
+        var confirmed = ConfirmedMoves()
+        let early = confirmed.startRead()
+        confirmed.confirm("CF-5", from: .building, to: .ready)
+        let settled = confirmed.settle(try boardWithCF5(in: "Building"), read: early)
+        #expect(settled.card("CF-5")?.list == .ready)
     }
 
     @Test("A reply that is not a board is an error, not an empty board")
