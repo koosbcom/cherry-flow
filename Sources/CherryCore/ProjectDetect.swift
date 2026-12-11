@@ -63,7 +63,23 @@ public func detectFolder(_ folder: URL, runner: any CommandRunner) -> DetectedRe
         hasAgentsFile: files.contains("AGENTS.md") || files.contains("CLAUDE.md"),
         hasPrivacyCheck: fm.fileExists(atPath: dir.appendingPathComponent("scripts/check-private.sh").path),
         requiredChecks: checks?.checks, planLimited: checks == .planLimited,
-        baseHasCommits: git("rev-parse", "--verify", "-q", "refs/heads/\(base)") != nil)
+        baseHasCommits: git("rev-parse", "--verify", "-q", "refs/heads/\(base)") != nil,
+        excerpts: projectExcerpts(dir, files: files))
+}
+
+/// The first part of README and of AGENTS.md or CLAUDE.md, for the interviewer. Plain files at the folder's top only; nothing
+/// that looks like it holds secrets.
+public func projectExcerpts(_ dir: URL, files: Set<String>, limit: Int = 2500) -> String? {
+    let names = ["README.md", "README", "README.txt", "AGENTS.md", "CLAUDE.md"].filter(files.contains)
+    let parts: [String] = names.compactMap { name in
+        let url = dir.appendingPathComponent(name)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path), attrs[.type] as? FileAttributeType == .typeRegular,
+              let data = try? Data(contentsOf: url), let text = String(data: data.prefix(limit * 4), encoding: .utf8) else { return nil }
+        let cut = String(text.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cut.isEmpty else { return nil }
+        return "\(name)\(text.count > limit ? " (first \(limit) characters)" : ""):\n\(cut)"
+    }
+    return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
 }
 
 /// GitHub's default branch for `repo`, or nil when gh can't tell.

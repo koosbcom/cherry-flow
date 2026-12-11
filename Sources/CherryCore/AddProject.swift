@@ -75,12 +75,16 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     public var planLimited: Bool = false
     /// The base branch has a commit here (a repo with no commit yet has nothing to push).
     public var baseHasCommits: Bool = true
+    /// The start of README and AGENTS.md / CLAUDE.md, so the interviewer needs no file access (it runs in another T3 project,
+    /// where opening these folders would wait for an approval). Optional so drafts saved before it still decode.
+    public var excerpts: String?
     public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
                 stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
-                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true) {
+                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil) {
         self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
         self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
         self.requiredChecks = requiredChecks; self.children = children; self.planLimited = planLimited; self.baseHasCommits = baseHasCommits
+        self.excerpts = excerpts
     }
 }
 

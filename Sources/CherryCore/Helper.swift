@@ -111,6 +111,9 @@ public struct HelperTalk: Equatable, Sendable {
     }
     public var turns: [Turn]
     public var working: Bool
+    /// What T3 waits for from a person in this thread ("an approval", "an answer"), nil when nothing. Such a run counts as
+    /// working, so without this the screen just says "thinking".
+    public var waitingFor: String?
     public var problem: String?
     /// The decision retold, from the thread's first turn. Nil until it is written, or for a thread from before briefs.
     public var brief: DecisionBrief?
@@ -134,6 +137,7 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     enum Target { case brief, turn(Int) }
     enum Kind { case brief, turn(Int), fix(Target?) }
     var talk = HelperTalk()
+    talk.waitingFor = t.pending.first.map { $0.contains("input") || $0.contains("question") ? "an answer" : "an approval" }
     var said: [(kind: Kind, replies: [String])] = []
     var shown: Target?
     for m in t.messages {

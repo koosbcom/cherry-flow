@@ -265,6 +265,13 @@ extension AppModel {
         }
     }
 
+    /// While T3 waits for a person in the interviewer's thread, the busy line says so (and where to answer).
+    private func waitingNote(_ what: String?) {
+        guard projectBusy != nil else { return }
+        projectBusy = what.map { "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")" }
+            ?? "The interviewer is thinking"
+    }
+
     private func interviewTurn(first: String?, next: String?) async throws -> ProjectInterviewTurn {
         guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
@@ -288,12 +295,12 @@ extension AppModel {
             thread = t
         }
         guard let thread else { throw Problem(description: "The interviewer has no thread") }
-        let reply = try await featureAnswer(in: thread, turn: turn)
+        let reply = try await featureAnswer(in: thread, turn: turn, waiting: waitingNote)
         if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
         let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
         let fixTurn = ((await readTalk(thread))?.turns.count ?? turn) + 1
         _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
-        let again = try await featureAnswer(in: thread, turn: fixTurn)
+        let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
             throw Problem(description: "The interviewer answered twice in a way Cherry Flow could not read (\(projectTurnProblem(again, repos: repos) ?? problem))")
         }

@@ -2079,13 +2079,14 @@ final class AppModel {
     }
 
     /// Waits for the answer to the thread's `turn`th message. Gives up as `answer(in:)` does.
-    func featureAnswer(in thread: String, turn: Int) async throws -> String {
+    func featureAnswer(in thread: String, turn: Int, waiting: ((String?) -> Void)? = nil) async throws -> String {
         let begun = Date()
         var lastRead = Date()
         while Date().timeIntervalSince(begun) < 1800 {
             try await Task.sleep(for: .seconds(4)) // throws when he cancels
             if let talk = await readTalk(thread) {
                 lastRead = Date()
+                waiting?(talk.waitingFor) // T3 asks a person (an approval, a question): say so instead of "thinking"
                 if talk.turns.count >= turn, !talk.working {
                     if let answer = talk.turns.last?.answer { return answer }
                     if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? "The helper gave no answer.") }

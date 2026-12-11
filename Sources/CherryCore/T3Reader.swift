@@ -69,9 +69,12 @@ public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequ
 struct T3Snapshot {
     var messages: [(user: Bool, text: String)]
     var runs: [String]
+    /// Kinds of the thread's requests still waiting for a person ("approval", "user_input", …), oldest first.
+    var pending: [String] = []
 
     init?(_ data: Data) {
-        struct File: Decodable { struct P: Decodable { var turnItems: [Item]; var runs: [Run]? }; var projection: P }
+        struct File: Decodable { struct P: Decodable { var turnItems: [Item]; var runs: [Run]?; var runtimeRequests: [Request]? }; var projection: P }
+        struct Request: Decodable { var kind: String?; var status: String? }
         struct Run: Decodable { var status: String? }
         struct Item: Decodable {
             var role, kind, type, text: String?
@@ -83,6 +86,7 @@ struct T3Snapshot {
         }
         guard let p = try? JSONDecoder().decode(File.self, from: data).projection else { return nil }
         runs = (p.runs ?? []).map { $0.status ?? "" }
+        pending = (p.runtimeRequests ?? []).filter { $0.status == "pending" }.map { $0.kind ?? "request" }
         messages = p.turnItems.compactMap { i in
             guard let who = (i.role ?? i.kind ?? i.type)?.lowercased(), let text = i.text, !text.allSatisfy(\.isWhitespace), who.contains(/user|assistant|message/) else { return nil }
             return (who.contains("user"), text)
