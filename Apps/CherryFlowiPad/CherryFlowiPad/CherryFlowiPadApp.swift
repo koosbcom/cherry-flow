@@ -15,7 +15,7 @@ struct CherryFlowiPadApp: App {
             }
             .environment(connection)
             // Only when the app is opened: no background refresh, push or widgets.
-            .task { await connection.checkSaved() }
+            .task { connection.checkSaved() }
         }
     }
 }

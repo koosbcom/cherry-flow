@@ -12,12 +12,17 @@ enum Keychain {
          kSecAttrAccount as String: account]
     }
 
-    static func saveToken(_ token: String) {
-        deleteToken()
+    /// Replaces the token in place, or adds it when there is none. False when the Keychain refused: a failed update leaves the
+    /// previous token as it was.
+    static func saveToken(_ token: String) -> Bool {
+        let data = Data(token.utf8)
+        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        guard update == errSecItemNotFound else { return false }
         var item = query
-        item[kSecValueData as String] = Data(token.utf8)
+        item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(item as CFDictionary, nil)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
     static func readToken() -> String? {
@@ -29,7 +34,9 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func deleteToken() {
-        SecItemDelete(query as CFDictionary)
+    /// True when no token is left: deleted now, or there was none.
+    static func deleteToken() -> Bool {
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

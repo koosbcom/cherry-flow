@@ -1,12 +1,12 @@
 # Cherry Flow for iPad
 
-Cherry Flow for iPad shows your Mac's Cherry Flow board on an iPad. The iPad talks to CherryAgent on the Mac over your Tailscale network, with an https address and a token that belongs to that one iPad. It checks the Mac only when you open the app: no push notifications, background refresh or widgets.
+Cherry Flow for iPad connects an iPad to CherryAgent on your Mac over your Tailscale network, with an https address and a token that belongs to that one iPad. In this first build the iPad pairs, checks that the Mac answers, and then shows a "Connected to your Mac" screen; the board itself comes in a later build. The app checks the Mac only when you open it or tap Try again: no push notifications, background refresh or widgets.
 
 ## What you need
 
 - The Mac running Cherry Flow, and an iPad on iPadOS 26.
 - Tailscale on both, signed in to the same tailnet.
-- Xcode 26 or later on the Mac, and an Apple ID. A free Personal Team is enough.
+- Xcode 27.2 on the Mac (the version this project was built with; CherryCore did not compile with the Swift 6.2 and 6.3 toolchains of earlier Xcode releases), and an Apple ID. A free Personal Team is enough.
 
 ## 1. Tailscale on the Mac and the iPad
 
@@ -18,9 +18,10 @@ Cherry Flow for iPad shows your Mac's Cherry Flow board on an iPad. The iPad tal
 
 ## 2. Pair an iPad on the Mac
 
-1. On the Mac, open Cherry Flow ▸ **Settings ▸ iPad ▸ Share with iPad**. This sets up Tailscale Serve so CherryAgent answers on the Mac's `https://….ts.net` address.
-2. Choose **Add an iPad** and give it a name. Cherry Flow shows a pairing string that starts with `cherryflow-pair:v1:`.
-3. Keep that window open; you paste the string on the iPad in step 4. The string holds the iPad's token: don't post it anywhere else.
+1. CherryAgent must listen on its loopback port, which is off by default. Its LaunchAgent's ProgramArguments need `--remote-port 47821` (or the port shown in Settings ▸ iPad, if you changed it); restart CherryAgent after adding it. Settings ▸ iPad shows this line when the port does not answer.
+2. On the Mac, open Cherry Flow ▸ **Settings ▸ iPad ▸ Share with iPad**. This sets up Tailscale Serve so CherryAgent answers on the Mac's `https://….ts.net` address.
+3. Choose **Add an iPad** and give it a name. Cherry Flow shows a pairing string that starts with `cherryflow-pair:v1:`.
+4. Keep that window open; you paste the string on the iPad in section 4 (Connect). The string holds the iPad's token: don't post it anywhere else.
 
 ## 3. Build and install the app
 
@@ -35,9 +36,10 @@ Cherry Flow for iPad shows your Mac's Cherry Flow board on an iPad. The iPad tal
 1. Open **Cherry Flow** on the iPad.
 2. Paste the pairing string and tap **Connect**. If iPadOS asks to find devices on your local network, allow it.
 3. What you may see:
-   - The board placeholder: the Mac answered and took the token.
+   - "Connected to your Mac": the Mac answered and took the token. This build shows only that screen, not the board yet.
    - "This iPad was removed on the Mac. Pair it again.": the iPad's token was removed in Settings ▸ iPad. Add the iPad again and paste the new string.
-   - "Your Mac can't be reached. Check Tailscale is on on both devices and the Mac is awake.": nothing answered. Check that Tailscale is connected on both, the Mac is awake and Share with iPad is on. If you denied local network access, turn Cherry Flow on in Settings ▸ Privacy & Security ▸ Local Network.
+   - "Your Mac can't be reached. Check Tailscale is on on both devices and the Mac is awake.": nothing answered. Check that Tailscale is connected on both, the Mac is awake, CherryAgent runs with `--remote-port` and Share with iPad is on, then tap **Try again**; the saved pairing is reused, so you don't paste the string again. If you denied local network access, turn Cherry Flow on in Settings ▸ Privacy & Security ▸ Local Network.
+   - "…couldn't save the pairing…" or "…couldn't remove the pairing…": the iPad's Keychain refused the change. Nothing else changed; try again.
 4. **Disconnect** removes the token from the iPad's Keychain and forgets the Mac's address.
 
 ## Reinstall every 7 days
