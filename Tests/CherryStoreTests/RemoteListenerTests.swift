@@ -207,7 +207,7 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
 
     @Test("R3 the app's move and comment, sent as the dispatcher with a token, land as the user") func writesAsUser() throws {
         let home = try tempFolder(), db = home.appendingPathComponent("cards.sqlite").path
-        let cut = try filled(db).changes(since: .distantPast).last?.at ?? .distantPast
+        let before = try filled(db).changes(since: .distantPast).count
         let served = try Served(home: home, db: db)
         defer { served.stop() }
         try #require(served.port > 0, "printed: \(served.output.text)")
@@ -220,7 +220,7 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         let (_, card) = try tcp(served.port, raw("GET", "/1/cards/CF-1", headers: bearer(token)))
         let list = (try JSONSerialization.jsonObject(with: Data(card.utf8)) as? [String: Any])?["list"] as? [String: Any]
         #expect(list?["name"] as? String == "Ready")
-        let rows = try Store(path: db).changes(since: cut).filter { $0.at > cut }
+        let rows = try Store(path: db).changes(since: .distantPast).dropFirst(before)
         #expect(rows.map(\.kind) == ["move", "comment"] && rows.allSatisfy { $0.author == "user" })
     }
 
@@ -246,6 +246,7 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
 
     @Test("R5 the listener refuses desc and agent routes; the socket still takes them") func allowList() throws {
         let folder = try tempFolder(), devices = Devices(folder: folder), store = try filled()
+        let before = try store.changes(since: .distantPast).count
         let token = try devices.add(name: "Test iPad")
         let path = folder.appendingPathComponent("a.sock").path
         let running = try Running { log in try AgentServer(socket: path, router: Router(store: store, dispatcher: { nil }, devices: devices), remotePort: 0, log: log) }
@@ -257,8 +258,10 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         #expect(try tcp(port, raw("PUT", "/1/cards/CF-1", headers: with(bearer(token), form), body: desc)).0 == 403)
         #expect(try tcp(port, raw("PUT", "/1/cards/CF-1?idList=l-ready&desc=changed", headers: bearer(token))).0 == 403)
         #expect(try tcp(port, raw("PUT", "/1/cards/CF-1?idList=l-ready&pos=top&name=x", headers: bearer(token))).0 == 403)
-        #expect(try store.resolve("CF-1") != nil)
-        #expect((try JSONSerialization.jsonObject(with: store.card("CF-1", shown: false)) as? [String: Any])?["desc"] as? String == "Repo: acme/shop")
+        let lists = try JSONSerialization.jsonObject(with: store.lists(shown: false)) as? [[String: Any]] ?? []
+        let one = lists.flatMap { ($0["cards"] as? [[String: Any]]) ?? [] }.first { $0["id"] as? String == "CF-1" }
+        #expect(one?["desc"] as? String == "Repo: acme/shop" && one?["idList"] as? String == "l-need")
+        #expect(try store.changes(since: .distantPast).count == before)
         let discard = Data(#"{"cards":["CF-2"]}"#.utf8), json = ["Content-Type": "application/json"]
         let device = Data(#"{"name":"Other iPad"}"#.utf8)
         for (target, body) in [("/agent/discard", discard), ("/agent/devices", device), ("//agent/discard", discard), ("/%61gent/devices", device)] {
