@@ -46,16 +46,18 @@ private func blocking(_ body: @escaping @Sendable () async -> Void) {
         let (sync, _, old, _, _) = try await setUp()
         let note = "Decisions log.md"
         let new = try temp("other-disk").appendingPathComponent("Storefront")
+        let wrote = Box()
         _ = try await sync.relocate("Storefront", to: new, mode: .move, obsidianRunning: false, sameVolume: false) { line in
             // Sergio saves a note in another editor (or a dispatcher thread writes one) while the copy is checked.
             // (A move that has already taken the old path away leaves nothing to write to: that is the safe outcome.)
             if line.hasPrefix("Checking the copy"), let h = try? FileHandle(forWritingTo: old.appendingPathComponent(note)) {
                 h.seekToEndOfFile()
                 h.write("SERGIO-EDIT-DURING-MOVE\n".data(using: .utf8)!); try! h.close()
+                wrote.s = "yes"
             }
         }
         let survived = read(new.appendingPathComponent(note)).contains("SERGIO-EDIT-DURING-MOVE") || read(old.appendingPathComponent(note)).contains("SERGIO-EDIT-DURING-MOVE")
-        #expect(survived, "edit lost: old exists=\(exists(old))")
+        #expect(wrote.s.isEmpty || survived, "edit lost: old exists=\(exists(old))")
     }
 
     @Test("ATK2 a stale configure arriving after the app's fresh one does not send the sync back to the old folder") func staleConfigureAfterFresh() async throws {

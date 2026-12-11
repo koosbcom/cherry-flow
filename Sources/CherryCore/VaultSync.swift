@@ -16,7 +16,27 @@ public struct VaultSyncState: Codable, Equatable, Sendable {
     public var problems: [String: String] = [:]
     /// Projects already asked "Create private repo?".
     public var askedRepo: Set<String> = []
+    /// Step 9: project → the folder its last move or adoption chose.
+    public var chosen: [String: String] = [:]
+    /// Step 9: project → folders it moved away from. A configure naming one of them (sent before the app saved the new
+    /// path) is ignored while the chosen folder is a vault, and no vault is ever made there again by itself.
+    public var left: [String: [String]] = [:]
     public init() {}
+
+    // Files written before a field existed decode with its default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        journal = try c.decodeIfPresent(VaultJournal.self, forKey: .journal) ?? VaultJournal()
+        watch = try c.decodeIfPresent(VaultWatch.self, forKey: .watch) ?? VaultWatch()
+        imported = try c.decodeIfPresent(Set<String>.self, forKey: .imported) ?? []
+        repos = try c.decodeIfPresent([String: String].self, forKey: .repos) ?? [:]
+        lastPush = try c.decodeIfPresent([String: Date].self, forKey: .lastPush) ?? [:]
+        conflicts = try c.decodeIfPresent(Set<String>.self, forKey: .conflicts) ?? []
+        problems = try c.decodeIfPresent([String: String].self, forKey: .problems) ?? [:]
+        askedRepo = try c.decodeIfPresent(Set<String>.self, forKey: .askedRepo) ?? []
+        chosen = try c.decodeIfPresent([String: String].self, forKey: .chosen) ?? [:]
+        left = try c.decodeIfPresent([String: [String]].self, forKey: .left) ?? [:]
+    }
 }
 
 public struct VaultProjectStatus: Equatable, Sendable {
@@ -43,21 +63,29 @@ public actor VaultSync {
         state = (try? JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))) ?? VaultSyncState()
     }
 
-    public func folder(_ project: String) -> URL { moved[project] ?? folders[project] ?? defaultFolder(project) }
-    private func defaultFolder(_ project: String) -> URL { root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
+    /// The folder Settings names (or the default), unless it is one the project moved away from while its chosen folder exists.
+    public func folder(_ project: String) -> URL {
+        let set = (folders[project] ?? defaultFolder(project)).standardizedFileURL
+        if let chosen = state.chosen[project], chosen != set.path, state.left[project]?.contains(set.path) == true,
+           FileManager.default.fileExists(atPath: chosen) {
+            return chosenURL[project].flatMap { $0.path == chosen ? $0 : nil } ?? URL(fileURLWithPath: chosen, isDirectory: true)
+        }
+        return set
+    }
+    public func defaultFolder(_ project: String) -> URL { root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
     /// Step 9: folders set in Settings, and the sync settings (push interval, paused projects).
     public private(set) var folders: [String: URL] = [:]
     public private(set) var settings = VaultSyncSettings()
-    /// Folders switched by a move or an adoption, kept until `configure` names the same folder, so a configure the app
-    /// started before it saved the new path cannot send the sync back to the old one.
-    private var moved: [String: URL] = [:]
     /// Projects being moved: nothing is written, committed or pushed for them.
     private var moving: Set<String> = []
+    /// Project → the folder a move or adoption is filling now. No other project may take it.
+    private var relocating: [String: URL] = [:]
+    /// The chosen folders as they were given (the same URL back, not a rebuilt one).
+    private var chosenURL: [String: URL] = [:]
     private let pushingNow = Flags()
 
     public func configure(folders: [String: URL], settings: VaultSyncSettings) {
         self.folders = folders; self.settings = settings
-        for (p, url) in moved where (folders[p] ?? defaultFolder(p)).standardizedFileURL.path == url.standardizedFileURL.path { moved[p] = nil }
     }
 
     /// Step 9: stops all sync work for one project (no write, no commit, no push) until `resume`.
@@ -66,8 +94,15 @@ public actor VaultSync {
     public func isPaused(_ project: String) -> Bool { moving.contains(project) }
     /// True while a push of this project's vault runs. Readable from any thread.
     public nonisolated func isPushing(_ project: String) -> Bool { pushingNow.contains(project) }
-    /// The project's vault is now in `url`.
-    public func switchFolder(_ project: String, to url: URL) { moved[project] = url.standardizedFileURL }
+    /// The project's vault is now in `url`; the folder it was in is left behind for good.
+    public func switchFolder(_ project: String, to url: URL) {
+        let old = folder(project).standardizedFileURL.path, new = url.standardizedFileURL.path
+        state.chosen[project] = new; chosenURL[project] = url.standardizedFileURL
+        var left = (state.left[project] ?? []).filter { $0 != new }
+        if old != new, !left.contains(old) { left.append(old) }
+        state.left[project] = left
+        save()
+    }
 
     /// New events from the board and the dispatcher. `features` fills the index block per project.
     public func observe(_ cards: [VaultCardInput], features: [String: [VaultIndexFeature]], now: Date) {
@@ -114,7 +149,26 @@ public actor VaultSync {
 
     /// The vault folder, created, imported and made a repo on first use.
     private func ready(_ project: String) throws -> URL {
-        let v = folder(project)
+        let v = folder(project), fm = FileManager.default
+        let hasGit = fm.fileExists(atPath: v.appendingPathComponent(".git").path)
+        if !hasGit {
+            if fm.fileExists(atPath: vaultParking(v).path) {
+                throw VaultRelocateError.failed("An unfinished move left this vault in \(vaultParking(v).path). Rename it back to \(v.lastPathComponent), or finish the move in Settings.")
+            }
+            if state.left[project]?.contains(v.standardizedFileURL.path) == true {
+                throw VaultRelocateError.failed("This vault moved away from \(v.path); Cherry Flow does not start a new one there. Pick its folder in Settings.")
+            }
+            if !fm.fileExists(atPath: v.path), v.standardizedFileURL.path != defaultFolder(project).standardizedFileURL.path {
+                throw VaultRelocateError.failed("The vault folder \(v.path) is missing. Pick it again in Settings.")
+            }
+            let there = ((try? fm.contentsOfDirectory(atPath: v.path)) ?? []).filter { ![".DS_Store", ".localized"].contains($0) }
+            if !there.isEmpty && !isInICloud(v, home: home) {
+                throw VaultRelocateError.failed("\(v.path) holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
+            }
+        }
+        if let marker = vaultMarker(v), marker != project {
+            throw VaultRelocateError.failed("\(v.path) is the vault of \(marker), not of \(project).")
+        }
         if !state.imported.contains(project), let data = try? Data(contentsOf: root.appendingPathComponent("imports.json")),
            let map = try? vaultImportMap(data, home: home), let old = map[project] {
             if !FileManager.default.fileExists(atPath: v.path) || (try? FileManager.default.contentsOfDirectory(atPath: v.path))?.isEmpty == true {
@@ -126,7 +180,10 @@ public actor VaultSync {
         let fresh = !FileManager.default.fileExists(atPath: v.appendingPathComponent(".git").path)
         try createVault(at: v, project: project, fs: fs)
         try git.initialize()
+        let marked = vaultMarker(v) == nil
+        if marked { try Data((project + "\n").utf8).write(to: v.appendingPathComponent(vaultMarkerName), options: .atomic) }
         if fresh { try git.commit(message: "\(project): vault created") }
+        else if marked { try git.commit(message: "\(project): vault marker", paths: [vaultMarkerName]) }
         if state.repos[project] == nil, git.hasRemote,
            let url = runner.run(["git", "remote", "get-url", "origin"], in: v).out.trimmingCharacters(in: .whitespacesAndNewlines).firstMatch(of: /github\.com[:\/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/) {
             state.repos[project] = String(url.1)
@@ -160,6 +217,7 @@ public actor VaultSync {
 
     /// `gh repo create <owner>/<project>-vault --private`. Nil when it worked; else gh's own words. Asked once per project.
     public func createRepo(project: String, owner: String) -> String? {
+        if moving.contains(project) { return "This vault is being moved. Try again when the move is done." }
         state.askedRepo.insert(project)
         let v = folder(project), name = "\(owner)/\(vaultRepoName(project: project))"
         let r = VaultGit(vault: v, runner: runner, home: home).createRepo(name)
@@ -184,42 +242,97 @@ public actor VaultSync {
     /// What is wrong with `url` as the project's vault folder for `mode`. Empty: fine.
     public func checkFolder(_ project: String, url: URL, mode: VaultRelocation) -> [VaultFolderProblem] {
         let current = folder(project)
-        let others = Set(state.repos.keys).union(folders.keys).union(moved.keys).union(state.watch.doneByProject.keys)
-            .union((try? FileManager.default.contentsOfDirectory(atPath: root.path))?.filter { !$0.hasPrefix(".") && !$0.hasSuffix(".json") } ?? [])
+        let others = Set(state.repos.keys).union(folders.keys).union(state.chosen.keys).union(state.watch.doneByProject.keys)
+            .union(state.journal.pending.map(\.event.project))
             .subtracting([project]).map(folder)
+        // Folders in the vault root may belong to projects the sync does not know yet: they are taken too.
+        let inRoot = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { !$0.hasPrefix(".") && !$0.hasSuffix(".json") }
+            .map { root.appendingPathComponent($0, isDirectory: true) }.filter { $0.standardizedFileURL.path != current.standardizedFileURL.path }
+        let busy = relocating.filter { $0.key != project }.map(\.value)
         return vaultFolderProblems(url, current: current, mode: mode, repo: state.repos[project], remote: vaultOrigin(current, runner: runner),
-                                   taken: others, runner: runner, home: home)
+                                   taken: others + inRoot + busy, project: project, defaultFolder: defaultFolder(project), runner: runner, home: home)
     }
 
-    /// Step 9: moves the project's vault to `url`, or adopts `url` as its vault. Pauses the project's sync, refuses while it is
-    /// busy (a move only), does the file work off the actor so other vaults go on, then switches the folder and resumes.
-    /// Returns notes for Sergio; throws `VaultRelocateError` with everything as it was.
+    /// Step 9: moves the project's vault to `url`, or adopts `url` as its vault. Pauses the project's sync and refuses while it
+    /// is busy; does the file work off the actor so other vaults go on; calls `persist` with the new folder (the app saves it);
+    /// switches the sync to it; only then deletes the old folder (a move across disks). Returns notes for Sergio; throws
+    /// `VaultRelocateError` with everything as it was.
     public func relocate(_ project: String, to url: URL, mode: VaultRelocation, obsidianRunning: Bool, sameVolume: Bool? = nil,
-                         progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [String] {
+                         progress: @escaping @Sendable (String) -> Void = { _ in },
+                         persist: @escaping @Sendable (URL) async throws -> Void = { _ in }) async throws -> [String] {
         guard !moving.contains(project) else { throw VaultRelocateError.busy(["This vault is already being moved."]) }
         let url = url.standardizedFileURL, old = folder(project)
         let problems = checkFolder(project, url: url, mode: mode)
         guard problems.isEmpty else { throw VaultRelocateError.refused(problems) }
-        pause(project)
-        defer { resume(project) }
-        if mode == .move {
-            let blockers = vaultMoveBlockers(vault: old, obsidianRunning: obsidianRunning, pushing: isPushing(project))
-            guard blockers.isEmpty else { throw VaultRelocateError.busy(blockers) }
-        }
+        pause(project); relocating[project] = url
+        defer { resume(project); relocating[project] = nil }
+        let blockers = vaultMoveBlockers(vault: old, obsidianRunning: obsidianRunning, pushing: isPushing(project))
+        guard blockers.isEmpty else { throw VaultRelocateError.busy(blockers) }
         let remote = vaultOrigin(old, runner: runner)
-        let fromRepo = !remote.isEmpty ? remote : state.repos[project].map { "https://github.com/\($0).git" }
         let relocator = VaultRelocator(runner: runner, sameVolume: sameVolume)
-        let notes = try await Task.detached {
-            mode == .move ? try relocator.move(from: old, to: url, progress: progress) : try relocator.adopt(url, remote: fromRepo, progress: progress)
-        }.value
-        switchFolder(project, to: url)
+        var notes: [String] = []
+
+        if mode == .move {
+            let plan = try await Task.detached { try relocator.place(from: old, to: url, progress: progress) }.value
+            do { try await persist(url) } catch {
+                if let plan, !usedByOther(url, project) { do { try relocator.undo(plan) } catch { throw VaultRelocateError.failed("The new folder could not be saved (\(error)), and the vault could not be put back: it is in \(url.path).") } }
+                throw VaultRelocateError.failed("The new folder could not be saved, so the vault stays in \(old.path). \(error)")
+            }
+            switchFolder(project, to: url)
+            if let plan {
+                progress("Removing the old folder…")
+                notes += await Task.detached { relocator.finish(plan) }.value
+            }
+        } else {
+            notes += try adoptChecks(project, old: old, remote: remote, progress: progress)
+            let from = !remote.isEmpty ? remote : state.repos[project].map { "https://github.com/\($0).git" }
+            let existed = FileManager.default.fileExists(atPath: url.path)
+            let made = try await Task.detached { try relocator.adopt(url, remote: from, progress: progress) }.value
+            do { try await persist(url) } catch {
+                if !usedByOther(url, project) { relocator.undoAdopt(url, made: made, existed: existed) }
+                throw VaultRelocateError.failed("The new folder could not be saved, so the vault stays in \(old.path). \(error)")
+            }
+            switchFolder(project, to: url)
+        }
         state.conflicts.remove(project); state.problems[project] = nil; state.lastPush[project] = nil
         if mode == .adopt {
-            progress("Making the vault's files…")
             do { _ = try ready(project) } catch { state.problems[project] = "\(error)" }
         }
         save()
         return notes
+    }
+
+    /// True when another project's vault is (or is being put) in `url`: cleanup never removes it.
+    private func usedByOther(_ url: URL, _ project: String) -> Bool {
+        let p = url.standardizedFileURL.path
+        let projects = Set(state.repos.keys).union(folders.keys).union(state.chosen.keys).subtracting([project])
+        return projects.contains { folder($0).standardizedFileURL.path == p } || relocating.contains { $0.key != project && $0.value.path == p }
+    }
+
+    /// Before an adoption: the old vault's own edits are committed and pushed, so nothing stays behind only in it. Refuses
+    /// when that push fails; a vault with no repo is left as it is, with a note.
+    private func adoptChecks(_ project: String, old: URL, remote: String, progress: @Sendable (String) -> Void) throws -> [String] {
+        guard FileManager.default.fileExists(atPath: old.appendingPathComponent(".git").path) else { return [] }
+        guard !remote.isEmpty, let repo = state.repos[project] ?? githubRepo(fromRemote: remote) else {
+            return ["The old vault in \(old.path) stays as it is; its notes are not in the new folder."]
+        }
+        progress("Pushing the old vault first…")
+        pushingNow.insert(project)
+        let r = VaultGit(vault: old, runner: runner, home: home).push(repo: repo)
+        pushingNow.remove(project)
+        switch r {
+        case .pushed, .nothingToPush: return []
+        default:
+            let why: String
+            switch r {
+            case .offline: why = "GitHub could not be reached"
+            case .conflict: why = "it conflicts with GitHub"
+            case .notPrivate(let v): why = "\(repo) is \(v.lowercased()), not private"
+            case .failed(let s): why = s
+            default: why = "it has no remote"
+            }
+            throw VaultRelocateError.busy(["The old vault's latest notes are not on GitHub yet (\(why)), so adopting now would leave them only in \(old.path). Try again once its push works, or move the vault instead."])
+        }
     }
 
     private func save() {

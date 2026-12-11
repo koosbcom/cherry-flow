@@ -3,28 +3,30 @@ import Foundation
 import CherryCore
 
 // Step 9, part 1: where each project's vault lives, folder checks, move and adopt. The file work and the pause around it
-// are VaultSync.relocate (CherryCore); this side saves the folder, follows a folder renamed in Finder, and knows Obsidian.
+// are VaultSync.relocate (CherryCore); this side saves the folder, notices a folder renamed in Finder, and knows Obsidian.
+
+/// Projects whose vault is being moved or adopted now (their bookmark is not followed meanwhile).
+@MainActor private var relocatingNow: Set<String> = []
+/// Project → the folder its bookmark points to now, already reported in `vaultMoves`.
+@MainActor private var followedReported: [String: String] = [:]
+
 extension AppModel {
     /// Folders set in Settings, by project. Projects not here use ~/Documents/Cherry Flow Vaults/<project>.
-    /// A folder renamed or moved in Finder is followed through its bookmark, and the new path is saved.
+    /// A folder renamed or moved in Finder is not followed by itself: `vaultMoves` asks him to choose it in Settings.
     func vaultFolders() -> [String: URL] {
         var out: [String: URL] = [:]
         for (project, s) in step9ByProject {
             guard let path = s.vaultPath else { continue }
-            var url = URL(fileURLWithPath: path, isDirectory: true)
+            out[project] = URL(fileURLWithPath: path, isDirectory: true)
             #if os(macOS)
-            if vaultMoves[project] == nil, !FileManager.default.fileExists(atPath: path), let moved = followBookmark(s.vaultBookmark), moved.path != path {
-                url = moved
-                // Saved after this read, not during it: Settings may be drawing.
-                Task { @MainActor in
-                    var n = self.step9(project)
-                    guard n.vaultPath == path else { return }
-                    n.vaultPath = moved.path; n.vaultBookmark = vaultBookmark(moved) ?? n.vaultBookmark
-                    self.saveVaultFolder(project, n)
-                }
+            if !relocatingNow.contains(project), !FileManager.default.fileExists(atPath: path), let moved = followBookmark(s.vaultBookmark),
+               moved.path != path, followedReported[project] != moved.path {
+                followedReported[project] = moved.path
+                let note = followNote(project: project, from: path, to: moved)
+                // Set after this read, not during it: Settings may be drawing.
+                Task { @MainActor in self.vaultMoves[project] = note }
             }
             #endif
-            out[project] = url
         }
         return out
     }
@@ -34,23 +36,26 @@ extension AppModel {
         vaultFolders()[project] ?? AppModel.vaultRoot.appendingPathComponent(vaultFileName(project), isDirectory: true)
     }
 
-    /// What is wrong with `url` as the project's vault for `mode`. Empty: fine.
-    func checkVaultFolder(project: String, url: URL, mode: VaultRelocation) -> [VaultFolderProblem] {
-        let current = vaultFolder(project), runner = AppModel.vaultRunner
+    /// What is wrong with `url` as the project's vault for `mode`. Empty: fine. Reads the disk off the main actor.
+    func checkVaultFolder(project: String, url: URL, mode: VaultRelocation) async -> [VaultFolderProblem] {
+        let current = vaultFolder(project), runner = AppModel.vaultRunner, home = FileManager.default.homeDirectoryForCurrentUser
         let others = knownProjects.filter { $0 != project }.map(vaultFolder)
-        var out = vaultFolderProblems(url, current: current, mode: mode, repo: vaultStatus.first { $0.project == project }?.repo,
-                                      remote: vaultOrigin(current, runner: runner), taken: others, runner: runner,
-                                      home: FileManager.default.homeDirectoryForCurrentUser)
-        #if os(macOS)
-        // Desktop & Documents in iCloud: the path looks local, the folder is not. The default root is allowed (decisions).
-        let root = AppModel.vaultRoot.standardizedFileURL.path
-        if !out.contains(where: { if case .cloudSynced = $0 { true } else { false } }), !(url.standardizedFileURL.path + "/").hasPrefix(root + "/") {
-            var near = url.standardizedFileURL
-            while !FileManager.default.fileExists(atPath: near.path) && near.path != "/" { near = near.deletingLastPathComponent() }
-            if (try? near.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true { out.insert(.cloudSynced("iCloud Drive (Desktop & Documents)"), at: 0) }
-        }
-        #endif
-        return out
+        let repo = vaultStatus.first { $0.project == project }?.repo
+        let own = AppModel.vaultRoot.appendingPathComponent(vaultFileName(project), isDirectory: true)
+        return await Task.detached {
+            var out = vaultFolderProblems(url, current: current, mode: mode, repo: repo, remote: vaultOrigin(current, runner: runner), taken: others,
+                                          project: project, defaultFolder: own, runner: runner, home: home)
+            #if os(macOS)
+            // Desktop & Documents in iCloud: the path looks local, the folder is not. The default root is allowed (decisions).
+            let root = own.deletingLastPathComponent().standardizedFileURL.path
+            if !out.contains(where: { if case .cloudSynced = $0 { true } else { false } }), !(url.standardizedFileURL.path + "/").hasPrefix(root + "/") {
+                var near = url.standardizedFileURL
+                while !FileManager.default.fileExists(atPath: near.path) && near.path != "/" { near = near.deletingLastPathComponent() }
+                if (try? near.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem == true { out.insert(.cloudSynced("iCloud Drive (Desktop & Documents)"), at: 0) }
+            }
+            #endif
+            return out
+        }.value
     }
 
     /// What stops a move now (Obsidian running, git busy). Empty: go.
@@ -58,30 +63,43 @@ extension AppModel {
         CherryCore.vaultMoveBlockers(vault: vaultFolder(project), obsidianRunning: obsidianRunning, pushing: vaultSync?.isPushing(project) ?? false)
     }
 
-    /// Moves or adopts. Nil when done; else what went wrong, in plain words. Progress goes to `vaultMoves[project]`, and when
-    /// done it holds the last line (reopen the vault in Obsidian).
+    /// Moves or adopts. Nil when done; else what went wrong, in plain words. Progress goes to `vaultMoves[project]`; when done
+    /// it holds the last line (reopen the vault in Obsidian) for a quarter of an hour.
     func relocateVault(project: String, to url: URL, mode: VaultRelocation) async -> String? {
         guard !sample, let sync = vaultSync else { return "The vault sync is not running, so the folder was not changed." }
         let url = url.standardizedFileURL
-        let problems = checkVaultFolder(project: project, url: url, mode: mode)
+        let problems = await checkVaultFolder(project: project, url: url, mode: mode)
         guard problems.isEmpty else { return problems.map(\.explanation).joined(separator: " ") }
+        guard relocatingNow.insert(project).inserted else { return "This vault is already being moved." }
+        defer { relocatingNow.remove(project) }
         let finished = Finished()
         vaultMoves[project] = mode == .move ? "Pausing this vault's sync…" : "Checking the folder…"
         // Lines arrive from the file work off the main actor; any that come after the end are dropped.
         let progress: @Sendable (String) -> Void = { line in Task { @MainActor in if !finished.done { self.vaultMoves[project] = line } } }
+        // The new folder is saved before the old one is deleted; a failed save puts everything back.
+        let persist: @Sendable (URL) async throws -> Void = { new in
+            try await MainActor.run {
+                var s = self.step9(project)
+                s.vaultPath = new.path
+                #if os(macOS)
+                s.vaultBookmark = self.vaultBookmark(new)
+                #endif
+                try self.saveVaultFolder(project, s)
+            }
+        }
         do {
-            let notes = try await sync.relocate(project, to: url, mode: mode, obsidianRunning: mode == .move && obsidianRunning, progress: progress)
-            var s = step9(project)
-            s.vaultPath = url.path
-            #if os(macOS)
-            s.vaultBookmark = vaultBookmark(url)
-            #endif
-            saveVaultFolder(project, s)
+            let notes = try await sync.relocate(project, to: url, mode: mode, obsidianRunning: obsidianRunning, progress: progress, persist: persist)
             await sync.configure(folders: vaultFolders(), settings: appSettings.vaultSync)
-            vaultStatus = await sync.status()
+            setVaultStatus(await sync.status())
             finished.done = true
+            followedReported[project] = nil
             let reopen = "If Obsidian had this vault open, reopen it there with “Open folder as vault” and pick \(url.path)."
-            vaultMoves[project] = ([mode == .move ? "Moved to \(url.path)." : "The vault is now \(url.path)."] + notes + [reopen]).joined(separator: " ")
+            let last = ([mode == .move ? "Moved to \(url.path)." : "The vault is now \(url.path)."] + notes + [reopen]).joined(separator: " ")
+            vaultMoves[project] = last
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(15 * 60))
+                if self.vaultMoves[project] == last { self.vaultMoves[project] = nil }
+            }
             return nil
         } catch {
             finished.done = true
@@ -93,13 +111,17 @@ extension AppModel {
     /// True while Obsidian runs: a vault must not move under it.
     var obsidianRunning: Bool { NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "md.obsidian" } }
 
-    /// Saves the folder through `setStep9` (which also rewrites dispatcher-overrides.json). If a models problem refuses that
-    /// save, the folder is saved anyway: the vault has already moved.
-    private func saveVaultFolder(_ project: String, _ s: ProjectStep9) {
-        guard !setStep9(project, s).isEmpty else { return }
-        var p = projectSettings(project); p.step9 = s
-        setProjectSettings(project, p)
-        writeOverrides()
+    /// Writes projects.json with the new folder, throwing when that fails, then saves through `setStep9` (which also rewrites
+    /// dispatcher-overrides.json). If a models problem refuses that, the folder is kept anyway: the vault is already there.
+    private func saveVaultFolder(_ project: String, _ s: ProjectStep9) throws {
+        var book = projectBook, p = projectSettings(project)
+        p.step9 = s; book.projects[project] = p
+        try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(book).write(to: AppModel.support.appendingPathComponent("projects.json"), options: .atomic)
+        if !setStep9(project, s).isEmpty {
+            setProjectSettings(project, p)
+            writeOverrides()
+        }
     }
 
     /// Git with Homebrew's folders on PATH (GUI apps get a short one).
@@ -109,9 +131,23 @@ extension AppModel {
         return ProcessRunner(environment: env)
     }
 
+    /// What to tell him about a vault folder found elsewhere through its bookmark. Nothing is saved until he chooses it.
+    private func followNote(project: String, from old: String, to new: URL) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let p = new.standardizedFileURL.path, lib = home.path + "/Library"
+        var problem: String?
+        if p.contains("/.Trash/") || p.hasSuffix("/.Trash") { problem = "in the Trash" }
+        else if let cloud = cloudService(new, home: home) { problem = "in \(cloud), which must not hold a vault" }
+        else if p.hasPrefix(lib + "/") { problem = "inside ~/Library" }
+        if let problem {
+            return "The \(project) vault folder is no longer at \(old): it is now \(problem) (\(p)). Its sync is stopped. Move it back, or choose another folder in Settings ▸ Projects."
+        }
+        return "The \(project) vault folder is no longer at \(old): it seems to be \(p) now. Its sync is stopped until you choose that folder in Settings ▸ Projects (Adopt)."
+    }
+
     #if os(macOS)
     /// A plain bookmark (the app is not sandboxed, so not security-scoped).
-    private func vaultBookmark(_ url: URL) -> Data? { try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) }
+    fileprivate func vaultBookmark(_ url: URL) -> Data? { try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) }
 
     /// Where a bookmarked folder is now, if it still exists.
     private func followBookmark(_ data: Data?) -> URL? {

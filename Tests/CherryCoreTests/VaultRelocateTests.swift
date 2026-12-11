@@ -83,6 +83,22 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         #expect(git("fsck", "--connectivity-only", in: new).status == 0)
     }
 
+    @Test("across disks the old folder is set aside while copying; a write into it meanwhile fails the check and nothing is lost") func writtenWhileCopying() async throws {
+        let (sync, _, old, _) = try await setUp()
+        let new = try temp("other-disk").appendingPathComponent("Storefront")
+        let parked = vaultParking(old)
+        await #expect(throws: VaultRelocateError.self) { try await sync.relocate("Storefront", to: new, mode: .move, obsidianRunning: false, sameVolume: false) { line in
+            // An editor that still had a note open writes into the folder set aside.
+            if line.hasPrefix("Checking the copy") {
+                #expect(!exists(old) && exists(parked))
+                try? "late edit\n".write(to: parked.appendingPathComponent("Late.md"), atomically: true, encoding: .utf8)
+            }
+        } }
+        #expect(exists(old, "Late.md") && exists(old, ".git"))
+        #expect(!exists(parked) && !exists(new))
+        #expect(await sync.folder("Storefront").standardizedFileURL == old.standardizedFileURL)
+    }
+
     @Test("a move is refused while git holds its index lock, while Obsidian runs, or while a push runs; nothing moves") func refusedBusy() async throws {
         let (sync, _, old, _) = try await setUp()
         try Data().write(to: old.appendingPathComponent(".git/index.lock"))
@@ -126,7 +142,7 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
     @Test("adopting an empty folder makes the vault there and leaves the old one alone; with a repo, it is cloned") func adoptEmpty() async throws {
         let local = try await setUp(repo: false)
         let empty = try temp("empty")
-        _ = try await local.sync.relocate("Storefront", to: empty, mode: .adopt, obsidianRunning: true)
+        _ = try await local.sync.relocate("Storefront", to: empty, mode: .adopt, obsidianRunning: false)
         #expect(exists(empty, ".git") && exists(empty, "INDEX.md"))
         #expect(exists(local.old, ".git") && logged(local.old, "Saved cart"))
         #expect(await local.sync.folder("Storefront").standardizedFileURL == empty.standardizedFileURL)

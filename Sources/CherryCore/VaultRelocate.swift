@@ -6,12 +6,16 @@ import Foundation
 // failure: the old folder stays intact until the new one is checked.
 
 extension VaultFolderProblem {
+    /// `.containsRepoOrVault(tooManyFolders)`: the folder has too many folders below it to check.
+    public static let tooManyFolders = "too many folders to check"
     /// What to tell Sergio, in plain words.
     public var explanation: String {
         switch self {
         case .cloudSynced(let s): "\(s) syncs this folder. Git and a sync service changing the same files can corrupt the vault: pick a folder outside it."
         case .insideLibrary: "This folder is inside ~/Library, where macOS and apps keep their own files. Pick a folder you can see in Finder."
-        case .nested(let p): "This folder is inside another repo or Obsidian vault (\(p)). A vault inside another one confuses both."
+        case .nested(let p): "This folder is inside \(p), another repo, Obsidian vault or vault folder. A vault inside another one confuses both."
+        case .containsRepoOrVault(let p) where p == VaultFolderProblem.tooManyFolders:
+            "This folder has too many folders below it to check (over 20,000) for other repos or vaults. Pick a smaller folder."
         case .containsRepoOrVault(let p): "This folder holds another repo or Obsidian vault (\(p))."
         case .otherRemote(let r): r.isEmpty ? "This folder is a git repo with no remote, but this project's vault has one."
                                             : "This folder is a git repo of \(r), not of this project's vault."
@@ -55,6 +59,17 @@ public func vaultOrigin(_ folder: URL, runner: any CommandRunner) -> String {
     return r.status == 0 ? r.out.trimmingCharacters(in: .whitespacesAndNewlines) : ""
 }
 
+/// The file in every vault that names its project, so one project's vault is never used as another's. Hidden from Obsidian.
+public let vaultMarkerName = ".cherry-flow-project"
+
+/// The project a vault folder's marker names, or nil.
+public func vaultMarker(_ folder: URL) -> String? {
+    (try? String(contentsOf: folder.appendingPathComponent(vaultMarkerName), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Where a cross-disk move parks the old folder until the new one is saved: beside it, hidden, so nothing writes to it.
+public func vaultParking(_ old: URL) -> URL { old.deletingLastPathComponent().appendingPathComponent(".\(old.lastPathComponent).moving", isDirectory: true) }
+
 private let quietNames: Set<String> = [".DS_Store", ".localized"]
 
 private func entries(_ url: URL) -> [String]? {
@@ -65,12 +80,21 @@ private func isRepoOrVault(_ url: URL) -> Bool {
     FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path) || FileManager.default.fileExists(atPath: url.appendingPathComponent(".obsidian").path)
 }
 
-private func same(_ a: URL, _ b: URL) -> Bool {
-    a.standardizedFileURL.resolvingSymlinksInPath().path == b.standardizedFileURL.resolvingSymlinksInPath().path
+private func resolved(_ u: URL) -> String {
+    // Resolve the part that exists (a symlink to the vault is the vault), then add back what does not exist yet.
+    var head = u.standardizedFileURL, tail: [String] = []
+    while !FileManager.default.fileExists(atPath: head.path) && head.path != "/" { tail.insert(head.lastPathComponent, at: 0); head = head.deletingLastPathComponent() }
+    var path = head.resolvingSymlinksInPath().path
+    for t in tail { path = (path == "/" ? "" : path) + "/" + t }
+    return path
 }
+private func same(_ a: URL, _ b: URL) -> Bool { resolved(a) == resolved(b) }
+private func inside(_ a: String, _ b: String) -> Bool { a.hasPrefix(b == "/" ? "/" : b + "/") }
+
+private enum Below { case none, found(URL), tooMany }
 
 /// The first repo or vault below `url` (not `url` itself), looking a few levels down.
-private func repoOrVaultBelow(_ url: URL, depth: Int = 5) -> URL? {
+private func repoOrVaultBelow(_ url: URL, depth: Int = 5) -> Below {
     var level = [url], seen = 0
     for _ in 0..<depth {
         var next: [URL] = []
@@ -80,46 +104,62 @@ private func repoOrVaultBelow(_ url: URL, depth: Int = 5) -> URL? {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: child.path, isDirectory: &isDir), isDir.boolValue,
                       (try? FileManager.default.destinationOfSymbolicLink(atPath: child.path)) == nil else { continue }
-                if isRepoOrVault(child) { return child }
+                if isRepoOrVault(child) { return .found(child) }
                 seen += 1
-                if seen > 20_000 { return nil }
+                if seen > 20_000 { return .tooMany }
                 next.append(child)
             }
         }
         level = next
     }
-    return nil
+    return .none
 }
 
-/// What is wrong with `url` as a project's vault folder. `current` is where the vault is now, `repo` its private repo
-/// (owner/name) if it has one, `remote` the current vault's origin URL, `taken` other projects' vault folders. Empty: fine.
+/// What is wrong with `url` as `project`'s vault folder. `current` is where the vault is now, `repo` its private repo
+/// (owner/name) if it has one, `remote` the current vault's origin URL, `taken` other projects' vault folders and folders
+/// being moved into, `defaultFolder` the project's own folder in the default root (no other folder there is allowed).
+/// Reads the disk (a few levels down): call it off the main thread. Empty: fine.
 public func vaultFolderProblems(_ url: URL, current: URL, mode: VaultRelocation, repo: String?, remote: String?, taken: [URL] = [],
+                                project: String? = nil, defaultFolder: URL? = nil,
                                 runner: any CommandRunner, home: URL) -> [VaultFolderProblem] {
     let url = url.standardizedFileURL, fm = FileManager.default
     if same(url, current) { return [.sameFolder] }
     var out: [VaultFolderProblem] = []
-    let p = url.path, lib = home.standardizedFileURL.path + "/Library"
-    if let cloud = cloudService(url, home: home) { out.append(.cloudSynced(cloud)) }
-    else if p == lib || p.hasPrefix(lib + "/") { out.append(.insideLibrary) }
+    let p = resolved(url), lib = home.standardizedFileURL.path + "/Library"
+    if let cloud = cloudService(url, home: home) ?? cloudService(URL(fileURLWithPath: p), home: home) { out.append(.cloudSynced(cloud)) }
+    else if p == lib || inside(p, lib) || url.path == lib || inside(url.path, lib) { out.append(.insideLibrary) }
 
-    var up = url.deletingLastPathComponent()
-    while up.path != "/" && !up.path.isEmpty {
-        if isRepoOrVault(up) { out.append(.nested(up.path)); break }
+    var nested: String?
+    if let d = defaultFolder {
+        let root = resolved(d.deletingLastPathComponent())
+        if (p == root || inside(p, root)) && p != resolved(d) { nested = root }
+    }
+    for t in taken.map(resolved) where nested == nil && (p == t || inside(p, t)) && p != t { nested = t }
+    var up = URL(fileURLWithPath: p).deletingLastPathComponent()
+    while nested == nil && up.path != "/" && !up.path.isEmpty {
+        if isRepoOrVault(up) { nested = up.path }
         up = up.deletingLastPathComponent()
     }
+    if let nested { out.append(.nested(nested)) }
 
     var nearest = url
     while !fm.fileExists(atPath: nearest.path) && nearest.path != "/" { nearest = nearest.deletingLastPathComponent() }
     if !fm.isWritableFile(atPath: nearest.path) { out.append(.notWritable) }
 
-    guard fm.fileExists(atPath: url.path) else { return out }
-    if let below = repoOrVaultBelow(url) { out.append(.containsRepoOrVault(below.path)) }
     if taken.contains(where: { same($0, url) }) { out.append(.notEmpty); return out }
+    if let t = taken.map(resolved).first(where: { inside($0, p) }) { out.append(.containsRepoOrVault(t)); return out }
+    guard fm.fileExists(atPath: url.path) else { return out }
+    switch repoOrVaultBelow(url) {
+    case .found(let below): out.append(.containsRepoOrVault(below.path))
+    case .tooMany: out.append(.containsRepoOrVault(VaultFolderProblem.tooManyFolders))
+    case .none: break
+    }
     if entries(url)?.isEmpty ?? false { return out }
     switch mode {
     case .move: out.append(.notEmpty)
     case .adopt:
         guard fm.fileExists(atPath: url.appendingPathComponent(".git").path) else { out.append(.notEmpty); break }
+        if let project, let marker = vaultMarker(url), marker != project { out.append(.notEmpty); break }
         let origin = vaultOrigin(url, runner: runner)
         let ours = !origin.isEmpty && ((repo != nil && githubRepo(fromRemote: origin) == repo) || (remote.map { !$0.isEmpty && $0 == origin } ?? false))
         let noneYet = origin.isEmpty && repo == nil && (remote ?? "").isEmpty
@@ -153,6 +193,18 @@ public enum VaultRelocateError: Error, Equatable, CustomStringConvertible {
     }
 }
 
+/// A move whose new folder is in place and checked, and whose old folder is not deleted yet.
+public struct VaultMovePlan: Sendable {
+    public var old: URL
+    public var new: URL
+    /// Cross-disk: where the old folder waits (hidden) until the new path is saved. Nil: renamed on one disk.
+    public var parked: URL?
+    /// The new folder was an empty folder before (put back on undo).
+    var hadFolder: Bool
+    /// What the parked folder held when the copy was checked; it is deleted only if it still holds exactly that.
+    var snapshot: [String: String] = [:]
+}
+
 /// The file work of a move or an adoption. It knows nothing of the sync; `VaultSync.relocate` pauses and resumes around it.
 public struct VaultRelocator: Sendable {
     public var runner: any CommandRunner
@@ -162,92 +214,193 @@ public struct VaultRelocator: Sendable {
 
     private var fm: FileManager { .default }
 
-    /// Moves `old` (with .git) to `new`, which must not exist or be empty. Returns notes (an old folder that could not be
-    /// deleted). Throws with plain words, and with `old` as it was, on any failure.
-    public func move(from old: URL, to new: URL, progress: @Sendable (String) -> Void) throws -> [String] {
-        guard fm.fileExists(atPath: old.path) else {
-            // Nothing written yet: the vault is simply made in the new folder.
-            try fm.createDirectory(at: new, withIntermediateDirectories: true)
-            return []
-        }
+    /// Puts the vault at `new` (which must not exist or be empty), checked, keeping the old folder until `finish`. Nil when
+    /// there was no vault yet (the new folder is just made). Throws with plain words, and with everything as it was.
+    public func place(from old: URL, to new: URL, progress: @Sendable (String) -> Void) throws -> VaultMovePlan? {
+        guard fm.fileExists(atPath: old.path) else { try fm.createDirectory(at: new, withIntermediateDirectories: true); return nil }
         progress("Checking the vault…")
-        let remote = vaultOrigin(old, runner: runner), count = fileCount(old)
-        let hadEmpty = fm.fileExists(atPath: new.path)
-        if hadEmpty {
-            guard entries(new)?.isEmpty == true else { throw VaultRelocateError.refused([.notEmpty]) }
-            try fm.removeItem(at: new)
-        }
+        let remote = vaultOrigin(old, runner: runner)
+        let hadFolder = fm.fileExists(atPath: new.path)
+        if hadFolder { guard entries(new)?.isEmpty == true else { throw VaultRelocateError.refused([.notEmpty]) } }
         do { try fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true) }
-        catch { try? restoreEmpty(new, hadEmpty); throw failed(old, "Could not make \(new.deletingLastPathComponent().path): \(error.localizedDescription)") }
+        catch { throw failed(old, "Could not make \(new.deletingLastPathComponent().path): \(error.localizedDescription)") }
 
         if sameVolume ?? onSameVolume(old, new) {
             progress("Moving the folder…")
-            do { try fm.moveItem(at: old, to: new) }
-            catch { try? restoreEmpty(new, hadEmpty); throw failed(old, "The folder could not be moved: \(error.localizedDescription)") }
+            do { try putInPlace(old, at: new, hadFolder: hadFolder) } catch { throw failed(old, "The folder could not be moved: \(error.localizedDescription)") }
             progress("Checking the moved vault…")
-            if let why = verify(new, count: count, remote: remote) {
-                do { try fm.moveItem(at: new, to: old) }
+            if let why = checkRepo(new, remote: remote) {
+                do { try rename(new, old); if hadFolder { try fm.createDirectory(at: new, withIntermediateDirectories: true) } }
                 catch { throw VaultRelocateError.failed("The moved vault failed its check (\(why)) and could not be moved back: it is in \(new.path). Move it back to \(old.path) in Finder.") }
-                try? restoreEmpty(new, hadEmpty)
                 throw failed(old, why)
             }
-            return []
+            return VaultMovePlan(old: old, new: new, parked: nil, hadFolder: hadFolder)
         }
 
-        progress("Copying to the other disk…")
-        do { try fm.copyItem(at: old, to: new) }
-        catch { try? fm.removeItem(at: new); try? restoreEmpty(new, hadEmpty); throw failed(old, "The copy failed: \(error.localizedDescription)") }
-        progress("Checking the copy (files, git, remote)…")
-        if let why = verify(new, count: count, remote: remote) {
-            try? fm.removeItem(at: new); try? restoreEmpty(new, hadEmpty)
-            throw failed(old, why)
+        let parked = vaultParking(old)
+        guard !fm.fileExists(atPath: parked.path) else {
+            throw VaultRelocateError.failed("An earlier move left \(parked.path). Look inside, then delete it or rename it back, and try again.")
         }
-        progress("Removing the old folder…")
-        do { try fm.removeItem(at: old) }
-        catch { return ["The vault now lives in \(new.path), but the old folder \(old.path) could not be deleted (\(error.localizedDescription)). Delete it yourself."] }
+        progress("Setting the old folder aside…")
+        do { try rename(old, parked) } catch { throw failed(old, "The old folder could not be set aside: \(error.localizedDescription)") }
+        let partial = new.deletingLastPathComponent().appendingPathComponent("\(new.lastPathComponent).partial-\(UUID().uuidString)", isDirectory: true)
+        func back(_ why: String) -> VaultRelocateError {
+            try? fm.removeItem(at: partial)
+            do { try rename(parked, old) } catch {
+                return .failed("The move did not finish (\(why)), and the old folder could not be put back: it is in \(parked.path). Rename it back to \(old.lastPathComponent).")
+            }
+            return failed(old, why)
+        }
+        progress("Copying to the other disk…")
+        do { try copyTree(parked, partial) } catch { throw back("The copy failed: \(error.localizedDescription)") }
+        progress("Checking the copy (every file, git, remote)…")
+        if let why = compareTrees(parked, partial) ?? checkRepo(partial, remote: remote) { throw back(why) }
+        let snapshot = fingerprint(parked)
+        do { try putInPlace(partial, at: new, hadFolder: hadFolder) } catch { throw back("The copy could not be put in place: \(error.localizedDescription)") }
+        return VaultMovePlan(old: old, new: new, parked: parked, hadFolder: hadFolder, snapshot: snapshot)
+    }
+
+    /// Puts things back as they were before `place` (the new path could not be saved).
+    public func undo(_ plan: VaultMovePlan) throws {
+        if let parked = plan.parked {
+            try fm.removeItem(at: plan.new)
+            try rename(parked, plan.old)
+        } else {
+            try rename(plan.new, plan.old)
+        }
+        if plan.hadFolder { try fm.createDirectory(at: plan.new, withIntermediateDirectories: true) }
+    }
+
+    /// Deletes the parked old folder, once the new path is saved and the sync uses it. Returns notes for Sergio.
+    public func finish(_ plan: VaultMovePlan) -> [String] {
+        guard let parked = plan.parked else { return [] }
+        if fingerprint(parked) != plan.snapshot {
+            return ["Something changed in the old folder during the move, so it was kept as \(parked.path). Compare it with the new one, then delete it yourself."]
+        }
+        do { try fm.removeItem(at: parked) }
+        catch { return ["The vault now lives in \(plan.new.path), but the old folder \(parked.path) could not be deleted (\(error.localizedDescription)). Delete it yourself."] }
         return []
     }
 
-    /// Prepares `new` for adoption: created when missing; when empty and the project has a repo (`remote`), cloned from it
-    /// so the vault keeps its history and its pushes. Leaves the old folder alone.
-    public func adopt(_ new: URL, remote: String?, progress: @Sendable (String) -> Void) throws -> [String] {
+    /// Makes `new` ready for adoption: created when missing; when empty and the project has a repo (`remote`), cloned from
+    /// it (beside it, then put in place) so the vault keeps its history and its pushes. True when it made or filled `new`.
+    public func adopt(_ new: URL, remote: String?, progress: @Sendable (String) -> Void) throws -> Bool {
         let existed = fm.fileExists(atPath: new.path)
-        try fm.createDirectory(at: new, withIntermediateDirectories: true)
-        guard let remote, !remote.isEmpty, entries(new)?.isEmpty == true else { return [] }
+        guard let remote, !remote.isEmpty, !existed || entries(new)?.isEmpty == true else {
+            if !existed { try fm.createDirectory(at: new, withIntermediateDirectories: true) }
+            return !existed
+        }
         progress("Getting the vault from its repo…")
-        let r = runner.run(["git", "clone", "-q", remote, new.path], in: new.deletingLastPathComponent())
+        try fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let partial = new.deletingLastPathComponent().appendingPathComponent("\(new.lastPathComponent).partial-\(UUID().uuidString)", isDirectory: true)
+        let r = runner.run(["git", "clone", "-q", remote, partial.path], in: new.deletingLastPathComponent())
         guard r.status == 0 else {
-            if !existed { try? fm.removeItem(at: new) } else { for n in (try? fm.contentsOfDirectory(atPath: new.path)) ?? [] { try? fm.removeItem(at: new.appendingPathComponent(n)) } }
+            try? fm.removeItem(at: partial)
             let said = (r.err.isEmpty ? r.out : r.err).trimmingCharacters(in: .whitespacesAndNewlines)
             throw VaultRelocateError.failed("Could not get the vault from its repo, so nothing changed. Git said: \(said)")
         }
-        return []
+        do { try putInPlace(partial, at: new, hadFolder: existed) }
+        catch { try? fm.removeItem(at: partial); throw VaultRelocateError.failed("The vault could not be put in \(new.path), so nothing changed: \(error.localizedDescription)") }
+        return true
+    }
+
+    /// Undoes `adopt` when it made or filled the folder: empties it again (or removes it if it made it).
+    public func undoAdopt(_ new: URL, made: Bool, existed: Bool) {
+        guard made else { return }
+        try? fm.removeItem(at: new)
+        if existed { try? fm.createDirectory(at: new, withIntermediateDirectories: true) }
     }
 
     private func failed(_ old: URL, _ why: String) -> VaultRelocateError {
         .failed("The move did not finish, so the vault stays in \(old.path). \(why)")
     }
 
-    private func restoreEmpty(_ url: URL, _ had: Bool) throws { if had { try fm.createDirectory(at: url, withIntermediateDirectories: true) } }
+    /// Renames `from` to `to`; an empty folder at `to` (quiet files aside) is replaced, never a folder with files.
+    private func putInPlace(_ from: URL, at to: URL, hadFolder: Bool) throws {
+        if hadFolder {
+            for n in (try? fm.contentsOfDirectory(atPath: to.path)) ?? [] where quietNames.contains(n) { try fm.removeItem(at: to.appendingPathComponent(n)) }
+            // rmdir: fails if anything appeared in it meanwhile.
+            guard rmdir(to.path) == 0 else { throw VaultRelocateError.failed("\(to.path) is no longer empty.") }
+        }
+        try rename(from, to)
+    }
 
-    /// Why the vault at `url` is not the one that was moved, or nil.
-    private func verify(_ url: URL, count: Int, remote: String) -> String? {
-        let now = fileCount(url)
-        if now != count { return "The new folder has \(now) files, the old one had \(count)." }
-        if fm.fileExists(atPath: url.appendingPathComponent(".git").path) {
-            let fsck = runner.run(["git", "fsck", "--connectivity-only"], in: url)
-            if fsck.status != 0 {
-                let said = (fsck.err.isEmpty ? fsck.out : fsck.err).split(separator: "\n").first.map(String.init) ?? "status \(fsck.status)"
-                return "git fsck found a problem: \(said)"
+    private func rename(_ a: URL, _ b: URL) throws {
+        guard !fm.fileExists(atPath: b.path) else { throw VaultRelocateError.failed("\(b.path) already exists.") }
+        try fm.moveItem(at: a, to: b)
+    }
+
+    /// Why the repo at `url` is not a sound copy, or nil.
+    private func checkRepo(_ url: URL, remote: String) -> String? {
+        guard fm.fileExists(atPath: url.appendingPathComponent(".git").path) else { return nil }
+        let fsck = runner.run(["git", "fsck", "--connectivity-only"], in: url)
+        if fsck.status != 0 {
+            let said = (fsck.err.isEmpty ? fsck.out : fsck.err).split(separator: "\n").first.map(String.init) ?? "status \(fsck.status)"
+            return "git fsck found a problem: \(said)"
+        }
+        let origin = vaultOrigin(url, runner: runner)
+        if origin != remote { return "Its remote is \(origin.isEmpty ? "gone" : origin), not \(remote.isEmpty ? "none" : remote)." }
+        return nil
+    }
+
+    /// Copies a folder: files byte for byte, empty folders, symlinks as symlinks, permissions and dates.
+    private func copyTree(_ from: URL, _ to: URL) throws {
+        let a = try fm.attributesOfItem(atPath: from.path)
+        try fm.createDirectory(at: to, withIntermediateDirectories: false)
+        for name in try fm.contentsOfDirectory(atPath: from.path) {
+            let src = from.appendingPathComponent(name), dst = to.appendingPathComponent(name)
+            let attrs = try fm.attributesOfItem(atPath: src.path)
+            switch attrs[.type] as? FileAttributeType {
+            case .typeDirectory?: try copyTree(src, dst)
+            case .typeSymbolicLink?: try fm.createSymbolicLink(atPath: dst.path, withDestinationPath: try fm.destinationOfSymbolicLink(atPath: src.path))
+            case .typeRegular?:
+                try fm.copyItem(atPath: src.path, toPath: dst.path)
+                try fm.setAttributes(keep(attrs), ofItemAtPath: dst.path)
+            default: throw VaultRelocateError.failed("\(src.path) is not a file, folder or link.")
             }
-            let origin = vaultOrigin(url, runner: runner)
-            if origin != remote { return "Its remote is \(origin.isEmpty ? "gone" : origin), not \(remote.isEmpty ? "none" : remote)." }
+        }
+        try fm.setAttributes(keep(a), ofItemAtPath: to.path)
+    }
+
+    private func keep(_ a: [FileAttributeKey: Any]) -> [FileAttributeKey: Any] {
+        var out: [FileAttributeKey: Any] = [:]
+        out[.posixPermissions] = a[.posixPermissions]; out[.modificationDate] = a[.modificationDate]
+        return out
+    }
+
+    /// Why `copy` is not `source` (paths, kinds, permissions, link targets, every byte), or nil.
+    private func compareTrees(_ source: URL, _ copy: URL) -> String? {
+        let fs = (try? fm.subpathsOfDirectory(atPath: source.path)) ?? [], fc = (try? fm.subpathsOfDirectory(atPath: copy.path)) ?? []
+        if Set(fs) != Set(fc) { return "The copy has \(fc.count) files and folders, the old folder \(fs.count)." }
+        for rel in [""] + fs {
+            let a = rel.isEmpty ? source : source.appendingPathComponent(rel), b = rel.isEmpty ? copy : copy.appendingPathComponent(rel)
+            guard let x = try? fm.attributesOfItem(atPath: a.path), let y = try? fm.attributesOfItem(atPath: b.path) else { return "\(rel) could not be read." }
+            let kind = x[.type] as? FileAttributeType
+            if kind != y[.type] as? FileAttributeType || (x[.posixPermissions] as? NSNumber) != (y[.posixPermissions] as? NSNumber) { return "\(rel) differs in the copy." }
+            if kind == .typeSymbolicLink, (try? fm.destinationOfSymbolicLink(atPath: a.path)) != (try? fm.destinationOfSymbolicLink(atPath: b.path)) { return "The link \(rel) differs in the copy." }
+            if kind == .typeRegular, !sameBytes(a, b) { return "\(rel) differs in the copy." }
         }
         return nil
     }
 
-    private func fileCount(_ url: URL) -> Int {
-        ((try? fm.subpathsOfDirectory(atPath: url.path)) ?? []).filter { !quietNames.contains(($0 as NSString).lastPathComponent) }.count
+    private func sameBytes(_ a: URL, _ b: URL) -> Bool {
+        guard let x = FileHandle(forReadingAtPath: a.path), let y = FileHandle(forReadingAtPath: b.path) else { return false }
+        defer { try? x.close(); try? y.close() }
+        while true {
+            let p = x.readData(ofLength: 1 << 20), q = y.readData(ofLength: 1 << 20)
+            if p != q { return false }
+            if p.isEmpty { return true }
+        }
+    }
+
+    /// Path → kind, size and date of everything in a folder, to see whether anything changed.
+    private func fingerprint(_ url: URL) -> [String: String] {
+        var out: [String: String] = [:]
+        for rel in (try? fm.subpathsOfDirectory(atPath: url.path)) ?? [] {
+            let a = try? fm.attributesOfItem(atPath: url.appendingPathComponent(rel).path)
+            out[rel] = "\(a?[.type] ?? "")|\(a?[.size] ?? "")|\((a?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        }
+        return out
     }
 
     private func onSameVolume(_ a: URL, _ b: URL) -> Bool {
