@@ -19,12 +19,23 @@ private final class Runner: CommandRunner, @unchecked Sendable {
     }
 }
 
+/// Progress lines, from any thread.
+private final class Lines: @unchecked Sendable {
+    private let lock = NSLock(); private var lines: [String] = []
+    func add(_ l: String) { lock.lock(); lines.append(l); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+}
+
 private func temp(_ n: String) throws -> URL {
     let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
 }
 @discardableResult private func git(_ args: String..., in dir: URL) -> CommandResult { ProcessRunner().run(["git"] + args, in: dir) }
 private func exists(_ u: URL, _ rel: String = "") -> Bool { FileManager.default.fileExists(atPath: rel.isEmpty ? u.path : u.appendingPathComponent(rel).path) }
+/// True when the vault's decisions log names `feature`.
+private func logged(_ vault: URL, _ feature: String) -> Bool {
+    ((try? String(contentsOf: vault.appendingPathComponent("Decisions log.md"), encoding: .utf8)) ?? "").contains(feature)
+}
 
 /// A sync with Storefront's vault written once, and (with `repo`) a private repo whose stand-in is a bare repo.
 private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: Runner, old: URL, bare: URL) {
@@ -42,11 +53,10 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
     @Test("a move on one disk renames the folder, keeps git and its remote, and the vault is written there next") func moveOneDisk() async throws {
         let (sync, _, old, bare) = try await setUp()
         let new = try temp("new").appendingPathComponent("Storefront vault")
-        var lines: [String] = []
-        let lock = NSLock()
-        let notes = try await sync.relocate("Storefront", to: new, mode: .move, obsidianRunning: false) { l in lock.lock(); lines.append(l); lock.unlock() }
+        let lines = Lines()
+        let notes = try await sync.relocate("Storefront", to: new, mode: .move, obsidianRunning: false) { lines.add($0) }
         #expect(notes.isEmpty)
-        #expect(!lines.isEmpty)
+        #expect(!lines.all.isEmpty)
         #expect(!exists(old))
         #expect(exists(new, ".git") && exists(new, "INDEX.md"))
         #expect(git("remote", "get-url", "origin", in: new).out == bare.path + "\n")
@@ -54,7 +64,7 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         #expect(!(await sync.isPaused("Storefront")))
         await sync.add(lockEvent(project: "Storefront", feature: "Wish list", draft: "f2", at: noon))
         #expect(await sync.drain(now: noon.addingTimeInterval(10), jitter: 0).isEmpty)
-        #expect(exists(new, "Features/Wish list.md"))
+        #expect(logged(new, "Wish list"))
         #expect(!exists(old))
         // A stale configure from the app (before it saved the new path) does not send the sync back to the old folder.
         await sync.configure(folders: [:], settings: VaultSyncSettings())
@@ -118,7 +128,7 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         let empty = try temp("empty")
         _ = try await local.sync.relocate("Storefront", to: empty, mode: .adopt, obsidianRunning: true)
         #expect(exists(empty, ".git") && exists(empty, "INDEX.md"))
-        #expect(exists(local.old, ".git") && exists(local.old, "Features/Saved cart.md"))
+        #expect(exists(local.old, ".git") && logged(local.old, "Saved cart"))
         #expect(await local.sync.folder("Storefront").standardizedFileURL == empty.standardizedFileURL)
 
         let (sync, _, old, bare) = try await setUp()
@@ -126,7 +136,7 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         let target = try temp("empty")
         _ = try await sync.relocate("Storefront", to: target, mode: .adopt, obsidianRunning: false)
         #expect(git("remote", "get-url", "origin", in: target).out == bare.path + "\n")
-        #expect(exists(target, "Features/Saved cart.md"))
+        #expect(logged(target, "Saved cart"))
         #expect(exists(old, ".git"))
     }
 
@@ -157,8 +167,10 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         let f = try temp("ssh"); git("init", "-q", "-b", "main", in: f)
         git("remote", "add", "origin", "git@github.com:acme/storefront-vault.git", in: f)
         #expect(vaultFolderProblems(f, current: URL(fileURLWithPath: "/nowhere/Storefront"), mode: .adopt, repo: "acme/storefront-vault", remote: nil, runner: r, home: home).isEmpty)
-        #expect(vaultFolderProblems(f, current: URL(fileURLWithPath: "/nowhere/Storefront"), mode: .adopt, repo: "acme/brochure-vault", remote: nil, runner: r, home: home)
-                == [.otherRemote("git@github.com:acme/storefront-vault.git")])
+        let other = vaultFolderProblems(f, current: URL(fileURLWithPath: "/nowhere/Storefront"), mode: .adopt, repo: "acme/brochure-vault", remote: nil, runner: r, home: home)
+        // (git may rewrite the URL through a url.<base>.insteadOf setting, so only its repo is checked.)
+        guard case .otherRemote(let origin)? = other.first, other.count == 1 else { Issue.record("expected one other remote, got \(other)"); return }
+        #expect(githubRepo(fromRemote: origin) == "acme/storefront-vault")
         // No repo yet: only a vault with no remote is this project's.
         git("remote", "remove", "origin", in: f)
         #expect(vaultFolderProblems(f, current: URL(fileURLWithPath: "/nowhere/Storefront"), mode: .adopt, repo: nil, remote: nil, runner: r, home: home).isEmpty)
@@ -209,13 +221,13 @@ private func setUp(repo: Bool = true) async throws -> (sync: VaultSync, runner: 
         await sync.add(lockEvent(project: "Storefront", feature: "Wish list", draft: "f2", at: noon))
         await sync.add(lockEvent(project: "Brochure", feature: "Contact form", draft: "f3", at: noon))
         _ = await sync.drain(now: noon.addingTimeInterval(10), jitter: 0)
-        #expect(!exists(old, "Features/Wish list.md"))
+        #expect(!logged(old, "Wish list"))
         #expect(await sync.status().first { $0.project == "Storefront" }?.pending == 1)
-        #expect(exists(old.deletingLastPathComponent(), "Brochure/Features/Contact form.md"))
+        #expect(logged(old.deletingLastPathComponent().appendingPathComponent("Brochure"), "Contact form"))
         #expect(!sync.isPushing("Storefront"))
         await sync.resume("Storefront")
         _ = await sync.drain(now: noon.addingTimeInterval(20), jitter: 0)
-        #expect(exists(old, "Features/Wish list.md"))
+        #expect(logged(old, "Wish list"))
         #expect(await sync.push(now: noon, force: true)["Storefront"] == .pushed)
     }
 }

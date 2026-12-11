@@ -221,8 +221,7 @@ public enum VaultFolderProblem: Equatable, Sendable {
     public var refuses: Bool { true }
 }
 
-/// What blocks a move right now (Obsidian running, a git lock, a push in progress), in plain words. Empty: go.
-public func vaultMoveBlockers(vault: URL, obsidianRunning: Bool, pushing: Bool) -> [String] { [] }
+// `vaultMoveBlockers(vault:obsidianRunning:pushing:)`, the folder checks, move and adopt: VaultRelocate.swift.
 
 // MARK: - Part 4 (nudges and upkeep): stubs, filled by the nudges part.
 

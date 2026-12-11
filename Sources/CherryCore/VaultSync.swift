@@ -43,11 +43,31 @@ public actor VaultSync {
         state = (try? JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))) ?? VaultSyncState()
     }
 
-    public func folder(_ project: String) -> URL { folders[project] ?? root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
+    public func folder(_ project: String) -> URL { moved[project] ?? folders[project] ?? defaultFolder(project) }
+    private func defaultFolder(_ project: String) -> URL { root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
     /// Step 9: folders set in Settings, and the sync settings (push interval, paused projects).
     public private(set) var folders: [String: URL] = [:]
     public private(set) var settings = VaultSyncSettings()
-    public func configure(folders: [String: URL], settings: VaultSyncSettings) { self.folders = folders; self.settings = settings }
+    /// Folders switched by a move or an adoption, kept until `configure` names the same folder, so a configure the app
+    /// started before it saved the new path cannot send the sync back to the old one.
+    private var moved: [String: URL] = [:]
+    /// Projects being moved: nothing is written, committed or pushed for them.
+    private var moving: Set<String> = []
+    private let pushingNow = Flags()
+
+    public func configure(folders: [String: URL], settings: VaultSyncSettings) {
+        self.folders = folders; self.settings = settings
+        for (p, url) in moved where (folders[p] ?? defaultFolder(p)).standardizedFileURL.path == url.standardizedFileURL.path { moved[p] = nil }
+    }
+
+    /// Step 9: stops all sync work for one project (no write, no commit, no push) until `resume`.
+    public func pause(_ project: String) { moving.insert(project) }
+    public func resume(_ project: String) { moving.remove(project) }
+    public func isPaused(_ project: String) -> Bool { moving.contains(project) }
+    /// True while a push of this project's vault runs. Readable from any thread.
+    public nonisolated func isPushing(_ project: String) -> Bool { pushingNow.contains(project) }
+    /// The project's vault is now in `url`.
+    public func switchFolder(_ project: String, to url: URL) { moved[project] = url.standardizedFileURL }
 
     /// New events from the board and the dispatcher. `features` fills the index block per project.
     public func observe(_ cards: [VaultCardInput], features: [String: [VaultIndexFeature]], now: Date) {
@@ -65,7 +85,7 @@ public actor VaultSync {
     /// R144: every project the app knows, and every project imports.json names, has its vault (imported once), even before its first event.
     public func ensure(_ projects: [String]) {
         let named = (try? Data(contentsOf: root.appendingPathComponent("imports.json"))).flatMap { try? vaultImportMap($0, home: home) }.map { Array($0.keys) } ?? []
-        for p in Set(projects + named) where !p.isEmpty && !FileManager.default.fileExists(atPath: folder(p).appendingPathComponent(".git").path) {
+        for p in Set(projects + named) where !p.isEmpty && !moving.contains(p) && !FileManager.default.fileExists(atPath: folder(p).appendingPathComponent(".git").path) {
             do { _ = try ready(p); state.problems[p] = nil } catch { state.problems[p] = "\(error)" }
         }
         save()
@@ -75,7 +95,7 @@ public actor VaultSync {
     public func drain(now: Date, jitter: Double) -> [String] {
         var troubled: [String] = []
         for e in state.journal.ready(now: now) {
-            if troubled.contains(e.project) { continue }
+            if troubled.contains(e.project) || moving.contains(e.project) { continue }
             do {
                 let v = try ready(e.project)
                 let r = try applyVaultEvent(e, vault: v, fs: fs, on: now)
@@ -118,9 +138,11 @@ public actor VaultSync {
     @discardableResult public func push(now: Date, force: Bool = false) -> [String: VaultPushOutcome] {
         var out: [String: VaultPushOutcome] = [:]
         for (project, repo) in state.repos.sorted(by: { $0.key < $1.key }) {
-            if settings.paused.contains(project) { continue }
+            if settings.paused.contains(project) || moving.contains(project) { continue }
             if !force, let last = state.lastPush[project], now.timeIntervalSince(last) < TimeInterval(max(1, settings.pushMinutes) * 60) { continue }
+            pushingNow.insert(project)
             let r = VaultGit(vault: folder(project), runner: runner, home: home).push(repo: repo)
+            pushingNow.remove(project)
             out[project] = r
             state.lastPush[project] = now
             switch r {
@@ -159,8 +181,58 @@ public actor VaultSync {
         }
     }
 
+    /// What is wrong with `url` as the project's vault folder for `mode`. Empty: fine.
+    public func checkFolder(_ project: String, url: URL, mode: VaultRelocation) -> [VaultFolderProblem] {
+        let current = folder(project)
+        let others = Set(state.repos.keys).union(folders.keys).union(moved.keys).union(state.watch.doneByProject.keys)
+            .union((try? FileManager.default.contentsOfDirectory(atPath: root.path))?.filter { !$0.hasPrefix(".") && !$0.hasSuffix(".json") } ?? [])
+            .subtracting([project]).map(folder)
+        return vaultFolderProblems(url, current: current, mode: mode, repo: state.repos[project], remote: vaultOrigin(current, runner: runner),
+                                   taken: others, runner: runner, home: home)
+    }
+
+    /// Step 9: moves the project's vault to `url`, or adopts `url` as its vault. Pauses the project's sync, refuses while it is
+    /// busy (a move only), does the file work off the actor so other vaults go on, then switches the folder and resumes.
+    /// Returns notes for Sergio; throws `VaultRelocateError` with everything as it was.
+    public func relocate(_ project: String, to url: URL, mode: VaultRelocation, obsidianRunning: Bool, sameVolume: Bool? = nil,
+                         progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> [String] {
+        guard !moving.contains(project) else { throw VaultRelocateError.busy(["This vault is already being moved."]) }
+        let url = url.standardizedFileURL, old = folder(project)
+        let problems = checkFolder(project, url: url, mode: mode)
+        guard problems.isEmpty else { throw VaultRelocateError.refused(problems) }
+        pause(project)
+        defer { resume(project) }
+        if mode == .move {
+            let blockers = vaultMoveBlockers(vault: old, obsidianRunning: obsidianRunning, pushing: isPushing(project))
+            guard blockers.isEmpty else { throw VaultRelocateError.busy(blockers) }
+        }
+        let remote = vaultOrigin(old, runner: runner)
+        let fromRepo = !remote.isEmpty ? remote : state.repos[project].map { "https://github.com/\($0).git" }
+        let relocator = VaultRelocator(runner: runner, sameVolume: sameVolume)
+        let notes = try await Task.detached {
+            mode == .move ? try relocator.move(from: old, to: url, progress: progress) : try relocator.adopt(url, remote: fromRepo, progress: progress)
+        }.value
+        switchFolder(project, to: url)
+        state.conflicts.remove(project); state.problems[project] = nil; state.lastPush[project] = nil
+        if mode == .adopt {
+            progress("Making the vault's files…")
+            do { _ = try ready(project) } catch { state.problems[project] = "\(error)" }
+        }
+        save()
+        return notes
+    }
+
     private func save() {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(state).write(to: file, options: .atomic)
     }
+}
+
+/// A set behind a lock, read from outside the actor.
+final class Flags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var set: Set<String> = []
+    func insert(_ s: String) { lock.lock(); set.insert(s); lock.unlock() }
+    func remove(_ s: String) { lock.lock(); set.remove(s); lock.unlock() }
+    func contains(_ s: String) -> Bool { lock.lock(); defer { lock.unlock() }; return set.contains(s) }
 }
