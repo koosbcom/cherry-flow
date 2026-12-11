@@ -3,11 +3,16 @@ import Foundation
 import FoundationNetworking
 #endif
 import Testing
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import CherryCore
 
 /// Answers every request to a host from a handler registered for that host, so parallel tests never share one.
 final class StubProtocol: URLProtocol, @unchecked Sendable {
-    enum Reply { case status(Int, Data), fail, redirect(URL) }
+    enum Reply { case status(Int, Data), fail }
     struct Seen { var method: String, url: URL, headers: [String: String], body: Data }
 
     nonisolated(unsafe) private static var replies: [String: Reply] = [:]
@@ -45,17 +50,6 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
             let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: [:])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        case .redirect(let to)?:
-            if url.host == to.host && url.path == to.path {
-                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
-                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-                client?.urlProtocolDidFinishLoading(self)
-                return
-            }
-            let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": to.absoluteString])!
-            client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: to), redirectResponse: response)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocolDidFinishLoading(self)
         case .fail?, nil:
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
@@ -104,15 +98,16 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(data.isEmpty)
     }
 
-    @Test("A redirect is not followed: check() reports it and nothing reaches the new address")
+    @Test("A real 302 is not followed: check() reports it and the new address gets no request")
     func noRedirect() async throws {
-        let (session, host) = StubProtocol.session(.fail)
-        let elsewhere = URL(string: "https://\(host)/elsewhere")!
-        let (redirecting, from) = StubProtocol.session(.redirect(elsewhere))
-        _ = session
-        let agent = try #require(RemoteAgent(base: URL(string: "https://\(from)")!, token: "t", session: redirecting))
+        let destination = try LoopbackServer(reply: "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        let redirecting = try LoopbackServer(reply: "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:\(destination.port)/health\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        defer { destination.stop(); redirecting.stop() }
+        let config = URLSessionConfiguration.ephemeral
+        let agent = try #require(RemoteAgent(loopbackForTesting: URL(string: "http://127.0.0.1:\(redirecting.port)")!, token: "t", session: URLSession(configuration: config)))
         #expect(await agent.check() == .unexpected(302))
-        #expect(StubProtocol.requests(host).isEmpty)
+        #expect(redirecting.requests == 1)
+        #expect(destination.requests == 0)
     }
 
     @Test("A path in the base comes before the route; the route's query is kept")
@@ -166,4 +161,50 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         let agent = try #require(RemoteAgent(base: URL(string: "https://\(host)")!, token: "t", session: session))
         #expect(await agent.check() == .unreachable)
     }
+}
+
+/// A plain TCP listener on 127.0.0.1 that answers every connection with the same bytes and counts what it was sent.
+final class LoopbackServer: @unchecked Sendable {
+    let port: Int
+    private let fd: Int32
+    private let lock = NSLock()
+    private var count = 0
+    var requests: Int { lock.withLock { count } }
+
+    struct Failed: Error {}
+
+    init(reply: String) throws {
+        #if canImport(Glibc)
+        let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #else
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        #endif
+        guard sock >= 0 else { throw Failed() }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 8) == 0 else { close(sock); throw Failed() }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        fd = sock
+        port = Int(UInt16(bigEndian: addr.sin_port))
+        let bytes = Array(reply.utf8), listener = fd
+        Thread.detachNewThread { [self] in
+            while true {
+                let c = accept(listener, nil, nil)
+                if c < 0 { return }
+                var seen = [UInt8](), buf = [UInt8](repeating: 0, count: 4096)
+                while !String(decoding: seen, as: UTF8.self).contains("\r\n\r\n") {
+                    let n = recv(c, &buf, buf.count, 0); if n <= 0 { break }; seen += buf[0..<n]
+                }
+                lock.withLock { count += 1 }
+                _ = bytes.withUnsafeBytes { send(c, $0.baseAddress, $0.count, 0) }
+                close(c)
+            }
+        }
+    }
+
+    func stop() { shutdown(fd, Int32(SHUT_RDWR)); close(fd) }
 }

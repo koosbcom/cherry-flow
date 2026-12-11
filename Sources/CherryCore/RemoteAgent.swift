@@ -29,8 +29,11 @@ public struct RemoteAgent: Sendable {
         self.init(checked: base, token: token, session: session)
     }
 
+    /// The caller's configuration on a session of its own whose delegate refuses redirects. A session-level delegate, because
+    /// Linux's FoundationNetworking ignores one given per task.
     private init(checked base: URL, token: String, session: URLSession) {
-        self.base = base; self.token = token; self.session = session
+        self.base = base; self.token = token
+        self.session = URLSession(configuration: session.configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
 
     /// One request to the agent. Status is nil when nothing answered.
@@ -43,7 +46,7 @@ public struct RemoteAgent: Sendable {
         request.setValue(cherryFlowStoreMarker, forHTTPHeaderField: "X-Cherry-Client")
         if !route.body.isEmpty { request.httpBody = route.body }
         // A redirect is answered as it came: the token never follows it to another endpoint.
-        guard let (data, response) = try? await session.data(for: request, delegate: NoRedirects()) else { return (nil, Data()) }
+        guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }
         return ((response as? HTTPURLResponse)?.statusCode, data)
     }
 
@@ -69,7 +72,7 @@ public struct RemoteAgent: Sendable {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
