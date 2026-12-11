@@ -200,15 +200,15 @@ public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo]
 
 /// The next turn's prompt after his answer (part 3).
 /// `asked`: questions asked so far.
-public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet, asked: Int = 0) -> String { projectInterviewTurnPromptBody(answer: answer, sheet: sheet) }
+public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet, asked: Int = 0) -> String { projectInterviewTurnPromptBody(answer: answer, sheet: sheet, asked: asked) }
 
 /// The interviewer's reply, read from between `=== REPLY ===` and `=== END ===` (part 3). Nil: not readable; ask once to fix.
 /// `repos`: the sheet's "owner/name"s; when given, rule keys must be one of them (any case) and come back in the sheet's spelling.
-public func parseProjectTurn(_ reply: String, repos: [String] = []) -> ProjectInterviewTurn? { parseProjectTurnBody(reply) }
+public func parseProjectTurn(_ reply: String, repos: [String] = []) -> ProjectInterviewTurn? { parseProjectTurnBody(reply, repos: repos) }
 
 /// The vault's "Project Overview.md" from the locked sheet (part 3). `projectOverviewNote(_:detected:now:)` adds stacks and required checks.
 public func projectOverviewNote(_ sheet: ProjectSheet, now: Date) -> String { projectOverviewNote(sheet, detected: [], now: now) }
 
 /// Onboarding cards for a locked sheet: (title, description) in the board's card format (part 3).
 /// Only repos in `ready` (remote created and pushed, or not needed) get cards; one whose detection found AGENTS.md or CLAUDE.md gets no AGENTS.md card.
-public func onboardingCards(_ sheet: ProjectSheet, detected: [DetectedRepo], ready: Set<String>) -> [(title: String, desc: String)] { onboardingCardsBody(sheet, detected: detected) }
+public func onboardingCards(_ sheet: ProjectSheet, detected: [DetectedRepo], ready: Set<String>) -> [(title: String, desc: String)] { onboardingCardsBody(sheet, detected: detected, ready: ready) }
