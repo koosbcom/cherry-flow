@@ -153,6 +153,14 @@ private let stoppedStatus = """
         #expect(cut.count == 500)
     }
 
+    @Test("CF-207 F4 the enablement link alone, exit 0, old mapping: needs HTTPS")
+    func shareLinkOnly() {
+        let printed = "\n         https://login.tailscale.com/f/serve?node=n1\n"
+        guard case .needsHTTPS = TailscaleSetup.shareOutcome(exit: 0, timedOut: false, output: printed, configured: true) else {
+            Issue.record("expected needsHTTPS"); return
+        }
+    }
+
     @Test("CF-207 F4 a timed-out serve is a failure, a clean run with the mapping is shared")
     func shareTimeoutAndClean() {
         guard case .failed = TailscaleSetup.shareOutcome(exit: 15, timedOut: true, output: "", configured: true) else {

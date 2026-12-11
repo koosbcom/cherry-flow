@@ -147,7 +147,8 @@ public enum TailscaleSetup {
     /// `configured` is `serveConfigured` read right after the run.
     public static func shareOutcome(exit: Int32, timedOut: Bool, output: String, configured: Bool) -> ShareOutcome {
         let text = String(output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
-        if output.contains("HTTPS") && (output.lowercased().contains("enable") || output.contains("https://login.tailscale.com")) {
+        // The enablement link can come without the instructions around it; either one means HTTPS is not on.
+        if output.lowercased().contains("login.tailscale.com") || (output.contains("HTTPS") && output.lowercased().contains("enable")) {
             return .needsHTTPS(text)
         }
         if timedOut { return .failed(text.isEmpty ? "tailscale serve waited for something and was stopped." : text) }

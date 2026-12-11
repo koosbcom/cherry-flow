@@ -147,6 +147,10 @@ final class IPadSetup {
 
     /// Needs this Mac's name with a certificate for it (HTTPS on), and confirms Serve took the proxy before saying so.
     func share(port: Int) async {
+        // Busy before the first await, so Stop sharing cannot run while this one is still reading the status.
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
         // Read the status again: HTTPS may have been turned off since the tab loaded.
         await refresh()
         guard let path = cli.path, let s = status, s.running else { message = "Tailscale is not running."; return }
@@ -155,8 +159,6 @@ final class IPadSetup {
             return
         }
         guard TailscaleSetup.port(String(port)) != nil else { message = "Type a port from 1 to 65535."; return }
-        busy = true
-        defer { busy = false }
         guard let r = await tailscale(path, TailscaleSetup.serveArguments(port: port)) else {
             message = "Sharing did not turn on: tailscale serve could not be started."
             await refresh()
@@ -174,6 +176,7 @@ final class IPadSetup {
     }
 
     func stopSharing() async {
+        guard !busy else { return }
         guard let path = cli.path else { message = "Tailscale's command-line tool was not found."; return }
         busy = true
         defer { busy = false }
