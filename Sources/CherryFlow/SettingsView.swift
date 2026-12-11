@@ -260,6 +260,7 @@ private struct DispatcherFolderSection: View {
         Section("Dispatcher folder") {
             Text(model.folder).textSelection(.enabled)
             Button("Choose folder") { choosing = true }
+                .disabled(model.sample)
                 .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in
                     if case .success(let url) = result { model.folder = url.path; model.writeOverrides() }
                 }
@@ -399,7 +400,7 @@ private struct PickControls: View {
             suggestions
             Picker("\(label) effort", selection: Binding(get: { pick.effort }, set: { e in var n = pick; n.effort = e; _ = change(n) })) {
                 Text("No effort").tag(Effort?.none)
-                ForEach(Effort.allCases, id: \.self) { e in Text(Providers.effortName(e).capitalized).tag(Effort?.some(e)) }
+                ForEach(efforts(for: pick.provider), id: \.self) { e in Text(Providers.effortName(e).capitalized).tag(Effort?.some(e)) }
             }
             .labelsHidden().frame(width: 108)
         }
@@ -425,7 +426,8 @@ private struct PickControls: View {
     private func setProvider(_ p: String) {
         guard p != pick.provider else { return }
         let start = Providers.start(p, known: model.modelIDs)
-        _ = change(ModelPick(provider: p, model: start.isEmpty ? pick.model : start, effort: pick.effort))
+        let effort = pick.effort.flatMap { efforts(for: p).contains($0) ? $0 : nil } // one the new provider does not offer goes
+        _ = change(ModelPick(provider: p, model: start.isEmpty ? pick.model : start, effort: effort))
     }
 }
 
@@ -611,22 +613,26 @@ private struct ProjectForm: View {
     let project: String
     @Environment(AppModel.self) private var model
     @State private var applied = true
+    @State private var business = true
+    @State private var graphifyConfigured = true
 
     var body: some View {
         Form {
             if !applied { OverridesBanner() }
             SettingsProblems()
             VaultSection(project: project)
-            GraphifySection(project: project)
+            GraphifySection(project: project, configured: graphifyConfigured)
             StageDefaults(project: project)
-            ProjectDispatcherSection(project: project)
-            ProjectModelsSection(project: project)
+            ProjectDispatcherSection(project: project, business: business)
+            ProjectModelsSection(project: project, business: business)
             UrgencySection(project: project)
         }
         .formStyle(.grouped)
         .onDisappear { model.settingsProblems = [] }
         .task {
             applied = model.overridesApplied
+            business = model.projectBusiness()(project) != nil
+            graphifyConfigured = model.graphifyConfigured
             if model.modelIDs == nil { await model.readModelIDs() }
             if model.toolCheck.isEmpty && !model.sample { await model.checkTools() }
         }
@@ -689,19 +695,6 @@ private struct PickedFolder: Identifiable {
     var id: String { url.path }
 }
 
-private func vaultProblemLine(_ p: VaultFolderProblem) -> String {
-    switch p {
-    case .cloudSynced(let service): "\(service) syncs this folder, and a synced vault breaks git. Pick a folder it does not sync."
-    case .insideLibrary: "It is inside Library. Pick a folder you can see in Finder."
-    case .nested(let outer): "It is inside another repo or vault: \(outer)."
-    case .containsRepoOrVault(let inner): "It holds a repo or vault: \(inner)."
-    case .otherRemote(let remote): "It is a repo that pushes to \(remote), not to this project's vault repo."
-    case .notEmpty: "It is neither empty nor this project's vault. Pick an empty folder, or Move instead."
-    case .notWritable: "Cherry Flow cannot write to it."
-    case .sameFolder: "The vault is already in this folder."
-    }
-}
-
 /// Move the vault to the folder, or adopt the folder as the vault. Says what refuses it, then does it with progress.
 /// The folder checks walk folders and run git, so they run on appear, on a change of mode, on Check again and after a
 /// failed Go, never while drawing.
@@ -759,7 +752,7 @@ private struct VaultMoveSheet: View {
 
     private var stops: some View {
         Section("Before it can start") {
-            ForEach(problems.map(vaultProblemLine), id: \.self) { Text($0).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(problems.map(\.explanation), id: \.self) { Text($0).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             ForEach(blockers, id: \.self) { Text($0).foregroundStyle(Color.amber) }
             Button("Check again", action: recheck)
         }
@@ -774,8 +767,11 @@ private struct VaultMoveSheet: View {
 
     private func recheck() {
         checked = false
+        let asked = (mode, url)
         Task {
-            problems = await model.checkVaultFolder(project: project, url: url, mode: mode)
+            let found = await model.checkVaultFolder(project: project, url: asked.1, mode: asked.0)
+            guard asked.0 == mode, asked.1 == url else { return } // a newer check is on its way
+            problems = found
             blockers = model.vaultMoveBlockers(project: project)
             checked = true
         }
@@ -795,6 +791,7 @@ private struct VaultMoveSheet: View {
 
 private struct GraphifySection: View {
     let project: String
+    let configured: Bool
     @Environment(AppModel.self) private var model
     var body: some View {
         let check = model.toolCheck["graphify"]
@@ -809,6 +806,9 @@ private struct GraphifySection: View {
                 Caption(text: "Applies to new cards.")
             } else {
                 Caption(text: "Needs graphify installed: check it in Advanced. Applies to new cards.")
+            }
+            if !configured {
+                Text("No effect until: bash specs/step-9/apply.sh graphify-on").font(.callout).foregroundStyle(Color.amber).textSelection(.enabled)
             }
         }
     }
@@ -849,19 +849,24 @@ private struct StageDefaults: View {
     }
 }
 
+private let notBusiness = "Not a dispatcher business: these don't reach the dispatcher."
+
 private struct ProjectDispatcherSection: View {
     let project: String
+    let business: Bool
     @Environment(AppModel.self) private var model
     var body: some View {
         Section("Dispatcher") {
             OptionalCount(title: "Cards at once (WIP)", value: model.step9(project).wip, range: 1...20, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
-            Caption(text: "Applies to new cards.")
+                .disabled(!business)
+            Caption(text: business ? "Applies to new cards." : notBusiness)
         }
     }
 }
 
 private struct ProjectModelsSection: View {
     let project: String
+    let business: Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -872,7 +877,9 @@ private struct ProjectModelsSection: View {
                         unset: "Default: \(Providers.summary(model.appSettings.models[role]))", setTitle: "Override",
                         template: model.appSettings.models[role] ?? ModelPick(provider: "claudeAgent", model: "sonnet"),
                         clear: "Use default", stacked: true) { p in save(role, p) }
+                .disabled(role.isDispatcher && !business)
             }
+            if !business { Caption(text: "Builder, verifier, decider: \(notBusiness)") }
             Caption(text: "Applies to new cards. A verifier is never put on its author's provider.")
         }
     }

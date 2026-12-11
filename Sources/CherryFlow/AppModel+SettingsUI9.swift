@@ -21,4 +21,12 @@ extension AppModel {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 3 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }
     }
+
+    /// True when the dispatcher's config.json has a `graphify` key (`apply.sh graphify-on` ran); until then the per-project
+    /// graphify switch has no effect on the dispatcher.
+    var graphifyConfigured: Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
+              let c = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return c["graphify"] != nil
+    }
 }
