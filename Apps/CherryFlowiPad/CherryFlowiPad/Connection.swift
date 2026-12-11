@@ -11,6 +11,8 @@ final class Connection {
     private(set) var savedURL: URL?
     private(set) var message: ConnectionMessage?
     private(set) var isChecking = false
+    /// Whether the Keychain held a token when last looked at: on launch, after a save and after Disconnect.
+    private var hasToken = false
 
     /// Bumped by every new check and by Disconnect; a check whose number is no longer current drops its result.
     private var generation = 0
@@ -18,8 +20,12 @@ final class Connection {
 
     var isConnected: Bool { message?.connected == true }
 
+    /// A pairing counts as saved only when both the URL and the Keychain token are there.
+    var hasSavedPairing: Bool { savedURL != nil && hasToken }
+
     init() {
         savedURL = UserDefaults.standard.string(forKey: Self.urlKey).flatMap(URL.init(string:))
+        hasToken = Keychain.readToken() != nil
     }
 
     /// Decodes the pasted pairing string, checks the Mac, and keeps the URL and token only when the Mac took the token and
@@ -40,6 +46,7 @@ final class Connection {
     func disconnect() {
         cancelRunning()
         guard Keychain.deleteToken() else { message = .forgetFailed; return }
+        hasToken = false
         UserDefaults.standard.removeObject(forKey: Self.urlKey)
         savedURL = nil
         message = nil
@@ -63,6 +70,7 @@ final class Connection {
             var result = ConnectionMessage(health)
             if result.connected && save {
                 if Keychain.saveToken(token) {
+                    hasToken = true
                     UserDefaults.standard.set(url.absoluteString, forKey: Self.urlKey)
                     savedURL = url
                 } else {

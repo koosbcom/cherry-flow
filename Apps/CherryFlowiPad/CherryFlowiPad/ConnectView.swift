@@ -8,7 +8,7 @@ struct ConnectView: View {
     @State private var wantsNewPairing = false
 
     private var showsPasteField: Bool {
-        connection.savedURL == nil || wantsNewPairing || connection.message?.needsNewPairing == true
+        !connection.hasSavedPairing || wantsNewPairing || connection.message?.needsNewPairing == true
     }
 
     var body: some View {
@@ -18,7 +18,7 @@ struct ConnectView: View {
                     Section { Label(message.text, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
 
-                if let url = connection.savedURL, !showsPasteField {
+                if connection.hasSavedPairing, let url = connection.savedURL, !showsPasteField {
                     Section {
                         Button {
                             connection.checkSaved()
