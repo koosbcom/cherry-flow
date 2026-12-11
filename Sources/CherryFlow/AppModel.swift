@@ -126,7 +126,7 @@ final class AppModel {
     @ObservationIgnored private var vaultSync: VaultSync?
     @ObservationIgnored private var vaultBusy = false
     @ObservationIgnored private var digesting: Set<String> = []
-    @ObservationIgnored private var notifier: Notifier?
+    @ObservationIgnored var notifier: Notifier? // internal for step 9's nudges
     @ObservationIgnored private var faults: [DispatcherFault] = []
     @ObservationIgnored private var awakeSince = Date()
     @ObservationIgnored private var lastTick = Date()

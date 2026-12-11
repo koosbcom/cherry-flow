@@ -50,6 +50,15 @@ extension AppModel {
         try? enc.encode(o).write(to: overridesFile, options: .atomic)
     }
 
+    /// True when the dispatcher's config.json names the overrides file (the step 9 kit is applied). Until then Settings
+    /// shows dispatcher settings as saved but not in effect.
+    var overridesApplied: Bool {
+        struct C: Decodable { var overrides: String? }
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
+              let c = try? JSONDecoder().decode(C.self, from: data) else { return false }
+        return c.overrides != nil
+    }
+
     func saveNudgeBook() {
         guard !sample else { return }
         try? JSONEncoder().encode(nudgeBook).write(to: AppModel.support.appendingPathComponent("nudges.json"), options: .atomic)

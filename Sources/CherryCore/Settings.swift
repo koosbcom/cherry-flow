@@ -152,8 +152,12 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var vaults: [String: String] = [:]
     /// Per repo: requireCi, converge, maxReverifies, maxRulings, and builder/verifier/decider picks (resolved ids).
     public var repos: [String: RepoOverride] = [:]
+    /// Per business, per dispatcher role ("builder", "verifier", "decider"): a project's model override. A repo override wins over it.
+    public var businessModels: [String: [String: ResolvedPick]] = [:]
     /// Fallback order per dispatcher role (resolved ids), replacing config.json's `fallback.<role>` when present.
     public var fallback: [String: [ResolvedPick]] = [:]
+    /// Replaces config.json's `fallback.waitMinutes` (from `QuotaBand.coolDownMinutes`).
+    public var fallbackWaitMinutes: Int?
     public init() {}
 }
 
@@ -181,7 +185,8 @@ public struct RepoOverride: Codable, Equatable, Sendable {
 /// Alias → full id for the provider ("opus" → "claude-opus-5-5"). An id that is not an alias comes back unchanged.
 public func resolveModelID(_ pick: ModelPick) -> String { pick.model }
 
-/// The pick for a role: project override, else repo override (dispatcher roles), else global, else nil.
+/// The pick for a role, most specific first: repo override (dispatcher roles), else project override, else global, else nil.
+/// Nil for a dispatcher role means config.json keeps its own.
 public func modelPick(_ role: ModelRole, settings: AppSettings, project: ProjectStep9?, repo: String?) -> ModelPick? {
     settings.models[role]
 }
