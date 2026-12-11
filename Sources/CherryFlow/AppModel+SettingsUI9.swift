@@ -12,12 +12,13 @@ extension AppModel {
     }
 
     /// The vault status line of one project, when its vault exists.
-    func vaultStatus(of project: String) -> VaultProjectStatus? { vaultStatus.first { $0.project == project } }
+    func projectVaultStatus(_ project: String) -> VaultProjectStatus? { vaultStatus.first { $0.project == project } }
 
-    /// True when a `toolCheck` value reads as a version rather than a problem: it has a digit and no word of trouble.
+    /// True when a `toolCheck` value is a bare version ("0.9.129"); a problem is a sentence ("not found",
+    /// "2.63.0, but not signed in: run gh auth login", "0.9.100, expected 0.9.129: …").
     func toolLooksFine(_ value: String) -> Bool {
-        let v = value.lowercased()
-        let trouble = ["not ", "missing", "fail", "error", "can't", "cannot", "needs", "older", "expected", "no "]
-        return v.contains { $0.isNumber } && !trouble.contains { v.contains($0) }
+        let v = value.trimmingCharacters(in: .whitespaces)
+        guard let first = v.first, first.isNumber || (first == "v" && v.dropFirst().first?.isNumber == true) else { return false }
+        return !v.contains { $0.isWhitespace || $0 == "," || $0 == ":" }
     }
 }

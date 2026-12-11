@@ -16,12 +16,6 @@ enum SettingsTab: String {
 enum SettingsKeys {
     static let tab = "settingsTab"
     static let project = "settingsProject"
-
-    /// Puts Settings on a project's page. Opening the window is left to the caller (`SettingsLink` or `openSettings`).
-    static func showProject(_ project: String) {
-        UserDefaults.standard.set(SettingsTab.projects.rawValue, forKey: tab)
-        UserDefaults.standard.set(project, forKey: SettingsKeys.project)
-    }
 }
 
 struct SettingsView: View {
@@ -50,15 +44,26 @@ extension AppModel {
         })
     }
 
+    /// Saves one setting; true when it was accepted.
+    fileprivate func saveSetting<T>(_ path: WritableKeyPath<AppSettings, T>, _ value: T) -> Bool {
+        var n = appSettings
+        n[keyPath: path] = value
+        return setAppSettings(n).isEmpty
+    }
+
     /// A repo's setting. A repo left with nothing set is dropped from the file.
     fileprivate func repoSetting<T>(_ repo: String, _ path: WritableKeyPath<RepoSettings, T>) -> Binding<T> {
         Binding(get: { (self.appSettings.repos[repo] ?? RepoSettings())[keyPath: path] }, set: { value in
-            var n = self.appSettings
-            var r = n.repos[repo] ?? RepoSettings()
-            r[keyPath: path] = value
-            n.repos[repo] = r == RepoSettings() ? nil : r
-            self.setAppSettings(n)
+            _ = self.saveRepo(repo, path, value)
         })
+    }
+
+    fileprivate func saveRepo<T>(_ repo: String, _ path: WritableKeyPath<RepoSettings, T>, _ value: T) -> Bool {
+        var n = appSettings
+        var r = n.repos[repo] ?? RepoSettings()
+        r[keyPath: path] = value
+        n.repos[repo] = r == RepoSettings() ? nil : r
+        return setAppSettings(n).isEmpty
     }
 
     /// A project's step 9 setting, saved through `setStep9`.
@@ -77,7 +82,8 @@ private func timeOfDay(_ minutes: Binding<Int>) -> Binding<Date> {
         Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date()
     }, set: { date in
         let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        minutes.wrappedValue = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        if m != minutes.wrappedValue { minutes.wrappedValue = m }
     })
 }
 
@@ -89,6 +95,23 @@ private func percent(_ share: Binding<Double>) -> Binding<Int> {
 private func hoursText(_ h: Double) -> String { h == h.rounded() ? "\(Int(h)) h" : String(format: "%.1f h", h) }
 
 // MARK: - Shared pieces
+
+/// Every tab's form: grouped, its own size, and what the last change could not do is forgotten when the tab goes.
+private struct SettingsForm: ViewModifier {
+    let width: CGFloat
+    let height: CGFloat
+    @Environment(AppModel.self) private var model
+    func body(content: Content) -> some View {
+        content
+            .formStyle(.grouped)
+            .frame(width: width, height: height)
+            .onDisappear { model.settingsProblems = [] }
+    }
+}
+
+extension View {
+    fileprivate func settingsForm(width: CGFloat, height: CGFloat) -> some View { modifier(SettingsForm(width: width, height: height)) }
+}
 
 /// What the last change could not do, in amber, at the top of a form.
 private struct SettingsProblems: View {
@@ -104,18 +127,30 @@ private struct SettingsProblems: View {
     }
 }
 
+/// Shown while the dispatcher does not read the overrides file yet. The tab reads `overridesApplied` once, when it appears.
+private struct OverridesBanner: View {
+    var body: some View {
+        Section {
+            Label("Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 private struct Caption: View {
     let text: String
     var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// A text field that saves when he presses Return or leaves it, not on every key (each save rewrites the overrides file).
+/// `commit` returns false when the change was refused: the field then shows the saved value again.
 private struct CommitField: View {
     let title: String
     let value: String
     var prompt: String? = nil
-    let commit: (String) -> Void
+    let commit: (String) -> Bool
     @State private var text = ""
+    @State private var committed: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -124,13 +159,17 @@ private struct CommitField: View {
             .onSubmit(save)
             .onAppear { text = value }
             .onChange(of: focused) { _, now in if !now { save() } }
-            .onChange(of: value) { _, now in if !focused { text = now } }
+            .onChange(of: value) { _, now in
+                if !focused || text == committed { text = now }
+                if now != committed { committed = nil }
+            }
             .onDisappear(perform: save)
     }
 
     private func save() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t != value { commit(t) }
+        guard t != value, t != committed else { return }
+        if commit(t) { committed = t } else { committed = nil; text = value }
     }
 }
 
@@ -177,7 +216,7 @@ private struct TriState: View {
     }
 }
 
-private func chooseFolder(_ message: String, from: URL? = nil) -> URL? {
+@MainActor private func chooseFolder(_ message: String, from: URL? = nil) -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = false
@@ -189,7 +228,7 @@ private func chooseFolder(_ message: String, from: URL? = nil) -> URL? {
     return panel.runModal() == .OK ? panel.url : nil
 }
 
-private func chooseTool(_ message: String) -> URL? {
+@MainActor private func chooseTool(_ message: String) -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
@@ -210,8 +249,7 @@ private struct GeneralTab: View {
             NotificationsSection()
             NudgesSection()
         }
-        .formStyle(.grouped)
-        .frame(width: 540, height: 640)
+        .settingsForm(width: 540, height: 640)
     }
 }
 
@@ -222,9 +260,11 @@ private struct DispatcherFolderSection: View {
         Section("Dispatcher folder") {
             Text(model.folder).textSelection(.enabled)
             Button("Choose folder") { choosing = true }
+                .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in
+                    if case .success(let url) = result { model.folder = url.path; model.writeOverrides() }
+                }
             Caption(text: "Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.")
         }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in if case .success(let url) = result { model.folder = url.path } }
     }
 }
 
@@ -236,6 +276,7 @@ private struct NotificationsSection: View {
     var body: some View {
         Section("Notifications") {
             Text(model.notificationProblem ?? "Allowed").foregroundStyle(model.notificationProblem == nil ? Color.primary : Color.amber)
+                .task { await model.checkNotifications(); readLogin() }
             HStack {
                 Button("Send a test") { model.testNotification() }
                 Button("Open System Settings") { model.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
@@ -244,7 +285,6 @@ private struct NotificationsSection: View {
             Toggle("Open at login, in the menu bar only", isOn: Binding(get: { atLogin }, set: setLogin)).disabled(model.sample)
             if let loginNote { Text(loginNote).font(.callout).foregroundStyle(Color.amber) }
         }
-        .task { await model.checkNotifications(); readLogin() }
     }
 
     private func setLogin(_ on: Bool) {
@@ -337,11 +377,11 @@ extension ModelRole {
     }
 }
 
-/// Provider, model (typed, with suggestions) and effort for one pick.
+/// Provider, model (typed, with suggestions) and effort for one pick. `change` returns false when the change was refused.
 private struct PickControls: View {
     let label: String
     let pick: ModelPick
-    let change: (ModelPick) -> Void
+    let change: (ModelPick) -> Bool
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -350,10 +390,14 @@ private struct PickControls: View {
                 ForEach(Providers.all, id: \.self) { Text(Providers.name($0)).tag($0) }
             }
             .labelsHidden().frame(width: 118)
-            CommitField(title: "\(label) model", value: pick.model, prompt: "model") { m in var n = pick; n.model = m; change(n) }
-                .labelsHidden().frame(width: 140)
+            CommitField(title: "\(label) model", value: pick.model, prompt: "model") { m in
+                guard !m.isEmpty else { return false } // an empty model is never saved
+                var n = pick; n.model = m
+                return change(n)
+            }
+            .labelsHidden().frame(width: 140)
             suggestions
-            Picker("\(label) effort", selection: Binding(get: { pick.effort }, set: { e in var n = pick; n.effort = e; change(n) })) {
+            Picker("\(label) effort", selection: Binding(get: { pick.effort }, set: { e in var n = pick; n.effort = e; _ = change(n) })) {
                 Text("No effort").tag(Effort?.none)
                 ForEach(Effort.allCases, id: \.self) { e in Text(Providers.effortName(e).capitalized).tag(Effort?.some(e)) }
             }
@@ -364,7 +408,7 @@ private struct PickControls: View {
     private var suggestions: some View {
         Menu {
             ForEach(Providers.suggestions(pick.provider, known: model.modelIDs), id: \.self) { s in
-                Button(s) { var n = pick; n.model = s; change(n) }
+                Button(s) { var n = pick; n.model = s; _ = change(n) }
             }
             Divider()
             Button("Refresh list") { Task { await model.readModelIDs() } }
@@ -380,11 +424,13 @@ private struct PickControls: View {
 
     private func setProvider(_ p: String) {
         guard p != pick.provider else { return }
-        change(ModelPick(provider: p, model: Providers.start(p, known: model.modelIDs), effort: pick.effort))
+        let start = Providers.start(p, known: model.modelIDs)
+        _ = change(ModelPick(provider: p, model: start.isEmpty ? pick.model : start, effort: pick.effort))
     }
 }
 
 /// One role: its pick, or the line saying where it comes from with a Set button; optionally a button that goes back.
+/// `stacked` puts the controls under the label, for the narrower forms of Projects and Dispatcher.
 private struct PickRow: View {
     let label: String
     let pick: ModelPick?
@@ -392,20 +438,30 @@ private struct PickRow: View {
     let setTitle: String
     let template: ModelPick
     let clear: String?
-    let change: (ModelPick?) -> Void
+    var stacked = false
+    let change: (ModelPick?) -> Bool
 
     var body: some View {
-        LabeledContent(label) {
-            if let pick {
-                HStack(spacing: 6) {
-                    PickControls(label: label, pick: pick) { change($0) }
-                    if let clear { Button(clear) { change(nil) }.accessibilityLabel("\(label): \(clear)") }
-                }
-            } else {
-                HStack {
-                    Text(unset).foregroundStyle(.secondary)
-                    Button(setTitle) { change(template) }.accessibilityLabel("\(setTitle) \(label)")
-                }
+        if stacked {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(label)
+                controls
+            }
+        } else {
+            LabeledContent(label) { controls }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if let pick {
+            HStack(spacing: 6) {
+                PickControls(label: label, pick: pick) { change($0) }
+                if let clear { Button(clear) { _ = change(nil) }.accessibilityLabel("\(label): \(clear)") }
+            }
+        } else {
+            HStack {
+                Text(unset).foregroundStyle(.secondary)
+                Button(setTitle) { _ = change(template) }.accessibilityLabel("\(setTitle) \(label)")
             }
         }
     }
@@ -422,7 +478,7 @@ private struct FallbackList: View {
             ForEach(Array(list.enumerated()), id: \.offset) { i, p in
                 row(i, p, list)
             }
-            Button("Add fallback") { save(list + [ModelPick(provider: "codex", model: Providers.start("codex", known: model.modelIDs))]) }
+            Button("Add fallback") { _ = save(list + [ModelPick(provider: "codex", model: Providers.start("codex", known: model.modelIDs))]) }
                 .disabled(list.count >= 3)
                 .accessibilityLabel("Add a fallback for \(role.settingsTitle)")
         }
@@ -431,20 +487,20 @@ private struct FallbackList: View {
     private func row(_ i: Int, _ p: ModelPick, _ list: [ModelPick]) -> some View {
         HStack(spacing: 4) {
             Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
-            PickControls(label: "\(role.settingsTitle) fallback \(i + 1)", pick: p) { n in var l = list; l[i] = n; save(l) }
-            Button { var l = list; l.swapAt(i, i - 1); save(l) } label: { Image(systemName: "arrow.up") }
+            PickControls(label: "\(role.settingsTitle) fallback \(i + 1)", pick: p) { n in var l = list; l[i] = n; return save(l) }
+            Button { var l = list; l.swapAt(i, i - 1); _ = save(l) } label: { Image(systemName: "arrow.up") }
                 .buttonStyle(.borderless).disabled(i == 0).accessibilityLabel("Move fallback \(i + 1) up")
-            Button { var l = list; l.swapAt(i, i + 1); save(l) } label: { Image(systemName: "arrow.down") }
+            Button { var l = list; l.swapAt(i, i + 1); _ = save(l) } label: { Image(systemName: "arrow.down") }
                 .buttonStyle(.borderless).disabled(i == list.count - 1).accessibilityLabel("Move fallback \(i + 1) down")
-            Button { var l = list; l.remove(at: i); save(l) } label: { Image(systemName: "minus.circle") }
+            Button { var l = list; l.remove(at: i); _ = save(l) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless).accessibilityLabel("Remove fallback \(i + 1)")
         }
     }
 
-    private func save(_ l: [ModelPick]) {
+    private func save(_ l: [ModelPick]) -> Bool {
         var n = model.appSettings
         n.models.fallback[role.rawValue] = l.isEmpty ? nil : l
-        model.setAppSettings(n)
+        return model.setAppSettings(n).isEmpty
     }
 }
 
@@ -460,7 +516,7 @@ private struct GlobalRole: View {
                     clear: role.isDispatcher ? "Use config.json" : nil) { p in
                 var n = model.appSettings
                 n.models[role] = p
-                model.setAppSettings(n)
+                return model.setAppSettings(n).isEmpty
             }
             FallbackList(role: role)
         }
@@ -470,9 +526,11 @@ private struct GlobalRole: View {
 private struct ModelsTab: View {
     @Environment(AppModel.self) private var model
     @State private var refreshing = false
+    @State private var applied = true
 
     var body: some View {
         Form {
+            if !applied { OverridesBanner() }
             SettingsProblems()
             Section {
                 ForEach(ModelRole.allCases.filter { !$0.isDispatcher }, id: \.self) { GlobalRole(role: $0) }
@@ -494,8 +552,11 @@ private struct ModelsTab: View {
             QuotaSection()
             Section { Caption(text: "Applies to new cards. Aliases (opus, sonnet, haiku, fable) become model ids when a card starts.") }
         }
-        .formStyle(.grouped)
-        .frame(width: 780, height: 680)
+        .settingsForm(width: 780, height: 680)
+        .task {
+            applied = model.overridesApplied
+            if model.modelIDs == nil { await model.readModelIDs() }
+        }
     }
 }
 
@@ -503,12 +564,14 @@ private struct QuotaSection: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let q = model.appSettings.quota
+        let down = Int((q.down * 100).rounded()), up = Int((q.up * 100).rounded())
         Section("When quota runs low") {
-            Stepper(value: percent(model.setting(\.quota.down)), in: 5...90, step: 5) {
-                LabeledContent("Switch away below") { Text("\(Int((q.down * 100).rounded())) %").monospacedDigit() }
+            // Switching back needs at least 5 points more than switching away, so it never ping-pongs.
+            Stepper(value: percent(model.setting(\.quota.down)), in: 5...max(5, up - 5), step: 5) {
+                LabeledContent("Switch away below") { Text("\(down) %").monospacedDigit() }
             }
-            Stepper(value: percent(model.setting(\.quota.up)), in: 5...95, step: 5) {
-                LabeledContent("Come back above") { Text("\(Int((q.up * 100).rounded())) %").monospacedDigit() }
+            Stepper(value: percent(model.setting(\.quota.up)), in: min(95, down + 5)...95, step: 5) {
+                LabeledContent("Come back above") { Text("\(up) %").monospacedDigit() }
             }
             Stepper(value: model.setting(\.quota.coolDownMinutes), in: 1...240) {
                 LabeledContent("Wait at least") { Text("\(q.coolDownMinutes) min").monospacedDigit() }
@@ -540,15 +603,18 @@ private struct ProjectsTab: View {
                 Text("No project yet: projects appear with their first card.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(width: 860, height: 680)
+        .frame(width: 900, height: 680)
     }
 }
 
 private struct ProjectForm: View {
     let project: String
+    @Environment(AppModel.self) private var model
+    @State private var applied = true
 
     var body: some View {
         Form {
+            if !applied { OverridesBanner() }
             SettingsProblems()
             VaultSection(project: project)
             GraphifySection(project: project)
@@ -558,6 +624,12 @@ private struct ProjectForm: View {
             UrgencySection(project: project)
         }
         .formStyle(.grouped)
+        .onDisappear { model.settingsProblems = [] }
+        .task {
+            applied = model.overridesApplied
+            if model.modelIDs == nil { await model.readModelIDs() }
+            if model.toolCheck.isEmpty && !model.sample { await model.checkTools() }
+        }
     }
 }
 
@@ -575,7 +647,7 @@ private struct VaultSection: View {
 
     var body: some View {
         let folder = model.vaultFolder(project)
-        let status = model.vaultStatus(of: project)
+        let status = model.projectVaultStatus(project)
         Section("Vault") {
             LabeledContent("Folder") { Text(folder.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
             if let status {
@@ -585,15 +657,20 @@ private struct VaultSection: View {
             }
             if let line = model.vaultMoves[project] { Text(line).font(.callout).foregroundStyle(.secondary) }
             HStack {
-                Button("Open in Obsidian") { model.open(URL(string: "obsidian://open?path=" + (folder.path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))!) }
-                if status != nil && status?.repo == nil { Button("Create private repo…") { model.offerRepoAgain(project) } }
+                if status != nil {
+                    Button("Open in Obsidian") { model.open(URL(string: "obsidian://open?path=" + (folder.path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))!) }
+                }
+                if let status, status.repo == nil {
+                    Button("Create private repo…") { model.offerRepoAgain(project) }.disabled(model.sample)
+                }
                 Button("Change…") { moving = chooseFolder("Choose the folder for the \(project) vault", from: folder.deletingLastPathComponent()).map { PickedFolder(url: $0) } }
+                    .disabled(model.sample)
+            }
+            .sheet(item: $moving) { picked in
+                VaultMoveSheet(project: project, url: picked.url) { moving = nil }
             }
             Toggle("Pause pushes to GitHub", isOn: pausedBinding)
             Caption(text: "Paused, the vault still commits on this Mac; it pushes again when you turn this off.")
-        }
-        .sheet(item: $moving) { picked in
-            VaultMoveSheet(project: project, url: picked.url) { moving = nil }
         }
     }
 
@@ -626,29 +703,29 @@ private func vaultProblemLine(_ p: VaultFolderProblem) -> String {
 }
 
 /// Move the vault to the folder, or adopt the folder as the vault. Says what refuses it, then does it with progress.
+/// The folder checks walk folders and run git, so they run on appear, on a change of mode, on Check again and after a
+/// failed Go, never while drawing.
 private struct VaultMoveSheet: View {
     let project: String
     let url: URL
     let done: () -> Void
     @Environment(AppModel.self) private var model
     @State private var mode: VaultRelocation = .move
+    @State private var problems: [VaultFolderProblem] = []
+    @State private var blockers: [String] = []
+    @State private var checked = false
     @State private var running = false
     @State private var result: String?
     @State private var succeeded = false
-    @State private var recheck = 0
 
     var body: some View {
-        let problems = model.checkVaultFolder(project: project, url: url, mode: mode)
-        let blockers = model.vaultMoveBlockers(project: project)
-        let started = running || result != nil
         VStack(spacing: 0) {
             Form {
                 choice
-                if !running && !succeeded && (!problems.isEmpty || !blockers.isEmpty) { stops(problems, blockers) }
-                if started { progress }
+                if !running && !succeeded && (!problems.isEmpty || !blockers.isEmpty) { stops }
+                if running || result != nil { progress }
             }
             .formStyle(.grouped)
-            .id(recheck)
             HStack {
                 Spacer()
                 Button(succeeded ? "Done" : "Cancel", action: done)
@@ -656,11 +733,13 @@ private struct VaultMoveSheet: View {
                     .disabled(running)
                 Button("Go", action: go)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(running || succeeded || problems.contains(where: \.refuses) || !blockers.isEmpty)
+                    .disabled(!checked || running || succeeded || problems.contains(where: \.refuses) || !blockers.isEmpty)
             }
             .padding(16)
         }
         .frame(width: 520, height: 420)
+        .onAppear(perform: recheck)
+        .onChange(of: mode) { _, _ in recheck() }
     }
 
     private var choice: some View {
@@ -678,11 +757,11 @@ private struct VaultMoveSheet: View {
         }
     }
 
-    private func stops(_ problems: [VaultFolderProblem], _ blockers: [String]) -> some View {
+    private var stops: some View {
         Section("Before it can start") {
             ForEach(problems.map(vaultProblemLine), id: \.self) { Text($0).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             ForEach(blockers, id: \.self) { Text($0).foregroundStyle(Color.amber) }
-            Button("Check again") { recheck += 1 }
+            Button("Check again", action: recheck)
         }
     }
 
@@ -693,6 +772,12 @@ private struct VaultMoveSheet: View {
         }
     }
 
+    private func recheck() {
+        problems = model.checkVaultFolder(project: project, url: url, mode: mode)
+        blockers = model.vaultMoveBlockers(project: project)
+        checked = true
+    }
+
     private func go() {
         running = true; result = nil
         Task {
@@ -700,6 +785,7 @@ private struct VaultMoveSheet: View {
             succeeded = problem == nil
             result = problem ?? (mode == .move ? "Moved. In Obsidian, use Open folder as vault on the new folder." : "Adopted. In Obsidian, use Open folder as vault on the new folder.")
             running = false
+            if !succeeded { recheck() }
         }
     }
 }
@@ -713,10 +799,13 @@ private struct GraphifySection: View {
             Toggle("Map the code with graphify for this project's cards", isOn: Binding(
                 get: { model.step9(project).graphify ?? true },
                 set: { on in var n = model.step9(project); n.graphify = on ? nil : false; model.setStep9(project, n) }))
-            if let check, !model.toolLooksFine(check) {
+            if let check, model.toolLooksFine(check) {
+                Caption(text: "graphify \(check) found. Applies to new cards.")
+            } else if let check {
                 Text("Needs graphify installed: \(check). Cards build without it meanwhile.").font(.callout).foregroundStyle(Color.amber)
+                Caption(text: "Applies to new cards.")
             } else {
-                Caption(text: check.map { "Needs graphify installed: \($0)." } ?? "Needs graphify installed. Check it in Advanced.")
+                Caption(text: "Needs graphify installed: check it in Advanced. Applies to new cards.")
             }
         }
     }
@@ -752,6 +841,7 @@ private struct StageDefaults: View {
             var n = model.projectSettings(project)
             write(&n, text.isEmpty ? nil : text)
             model.setProjectSettings(project, n)
+            return true
         }
     }
 }
@@ -778,18 +868,18 @@ private struct ProjectModelsSection: View {
                 PickRow(label: role.settingsTitle, pick: overrides[role.rawValue],
                         unset: "Default: \(Providers.summary(model.appSettings.models[role]))", setTitle: "Override",
                         template: model.appSettings.models[role] ?? ModelPick(provider: "claudeAgent", model: "sonnet"),
-                        clear: "Use default") { p in save(role, p) }
+                        clear: "Use default", stacked: true) { p in save(role, p) }
             }
             Caption(text: "Applies to new cards. A verifier is never put on its author's provider.")
         }
     }
 
-    private func save(_ role: ModelRole, _ p: ModelPick?) {
+    private func save(_ role: ModelRole, _ p: ModelPick?) -> Bool {
         var n = model.step9(project)
         var m = n.models ?? [:]
         m[role.rawValue] = p
         n.models = m.isEmpty ? nil : m
-        model.setStep9(project, n)
+        return model.setStep9(project, n).isEmpty
     }
 }
 
@@ -797,13 +887,15 @@ private struct UrgencySection: View {
     let project: String
     @Environment(AppModel.self) private var model
     var body: some View {
+        let factor = model.step9(project).nudgeFactor ?? 1
         Section("Nudges") {
-            Picker("Urgency", selection: Binding(get: { model.step9(project).nudgeFactor ?? 1 }, set: { f in
+            Picker("Urgency", selection: Binding(get: { factor }, set: { f in
                 var n = model.step9(project); n.nudgeFactor = f == 1 ? nil : f; model.setStep9(project, n)
             })) {
                 Text("Twice as urgent").tag(0.5)
                 Text("Normal").tag(1.0)
                 Text("Half as urgent").tag(2.0)
+                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(String(format: "%g", factor))").tag(factor) }
             }
         }
     }
@@ -813,23 +905,24 @@ private struct UrgencySection: View {
 
 private struct DispatcherTab: View {
     @Environment(AppModel.self) private var model
+    @State private var applied = true
+    @State private var repos: [String] = []
+
     var body: some View {
         Form {
-            if !model.overridesApplied {
-                Section {
-                    Label("Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.", systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color.amber).textSelection(.enabled)
-                }
-            }
+            if !applied { OverridesBanner() }
             SettingsProblems()
-            if model.settingsRepos.isEmpty {
+            if repos.isEmpty {
                 Section { Caption(text: "No repos yet: they come from the dispatcher's config.json.") }
             }
-            ForEach(model.settingsRepos, id: \.self) { RepoSection(repo: $0) }
+            ForEach(repos, id: \.self) { RepoSection(repo: $0) }
             Section { Caption(text: "Applies to new cards.") }
         }
-        .formStyle(.grouped)
-        .frame(width: 680, height: 640)
+        .settingsForm(width: 720, height: 640)
+        .onAppear {
+            applied = model.overridesApplied
+            repos = model.settingsRepos
+        }
     }
 }
 
@@ -848,10 +941,10 @@ private struct RepoSection: View {
                 PickRow(label: role.settingsTitle, pick: r.models[role.rawValue],
                         unset: "Default: \(Providers.summary(model.appSettings.models[role]))", setTitle: "Override",
                         template: model.appSettings.models[role] ?? ModelPick(provider: "claudeAgent", model: "opus"),
-                        clear: "Use default") { p in
+                        clear: "Use default", stacked: true) { p in
                     var m = (model.appSettings.repos[repo] ?? RepoSettings()).models
                     m[role.rawValue] = p
-                    model.repoSetting(repo, \.models).wrappedValue = m
+                    return model.saveRepo(repo, \.models, m)
                 }
             }
         }
@@ -861,6 +954,7 @@ private struct RepoSection: View {
 // MARK: - Advanced
 
 private struct AdvancedTab: View {
+    @Environment(AppModel.self) private var model
     var body: some View {
         Form {
             SettingsProblems()
@@ -869,8 +963,8 @@ private struct AdvancedTab: View {
             PathsSection()
             UpkeepSection()
         }
-        .formStyle(.grouped)
-        .frame(width: 600, height: 680)
+        .settingsForm(width: 600, height: 680)
+        .task { if model.toolCheck.isEmpty && !model.sample { await model.checkTools() } }
     }
 }
 
@@ -880,7 +974,8 @@ private struct T3Section: View {
     var body: some View {
         Section("T3 Code") {
             Text(model.t3.problem ?? "Connected, read-only").foregroundStyle(model.t3.problem == nil ? Color.primary : Color.amber)
-            Button(connecting ? "Connecting" : "Connect T3") { connecting = true; Task { await model.connectT3(); connecting = false } }.disabled(connecting)
+            Button(connecting ? "Connecting" : "Connect T3") { connecting = true; Task { await model.connectT3(); connecting = false } }
+                .disabled(connecting || model.sample)
             Caption(text: "Creates a read-only access token in T3, valid for 90 days, and keeps it in your Keychain.")
         }
     }
@@ -921,20 +1016,23 @@ private struct PathsSection: View {
             path("t3ctl", u.t3ctlPath, unset: "From config.json", \.upkeep.t3ctlPath)
             path("graphify", u.graphifyPath, unset: "Found on PATH", \.upkeep.graphifyPath)
             HStack {
-                Button(checking ? "Checking" : "Check") { checking = true; Task { await model.checkTools(); checking = false } }.disabled(checking)
+                Button(checking ? "Checking" : "Check") { checking = true; Task { await model.checkTools(); checking = false } }
+                    .disabled(checking || model.sample)
                 if checking { Working() }
             }
             ForEach(model.toolCheck.keys.sorted(), id: \.self) { name in
                 let value = model.toolCheck[name] ?? ""
-                LabeledContent(name) { Text(value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled) }
+                LabeledContent(name) {
+                    Text(value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
 
     private func path(_ name: String, _ value: String?, unset: String, _ key: WritableKeyPath<AppSettings, String?>) -> some View {
         HStack {
-            CommitField(title: name, value: value ?? "", prompt: unset) { t in model.setting(key).wrappedValue = t.isEmpty ? nil : t }
-            Button("Choose…") { if let url = chooseTool("Choose \(name)") { model.setting(key).wrappedValue = url.path } }
+            CommitField(title: name, value: value ?? "", prompt: unset) { t in model.saveSetting(key, t.isEmpty ? nil : t) }
+            Button("Choose…") { if let url = chooseTool("Choose \(name)") { _ = model.saveSetting(key, url.path) } }
                 .accessibilityLabel("Choose the \(name) program")
         }
     }
@@ -955,7 +1053,7 @@ private struct UpkeepSection: View {
                 Text("Automatic").tag(Int?.none)
                 ForEach(3...15, id: \.self) { n in Text("\(n)").tag(Int?.some(n)) }
             }
-            Caption(text: "Automatic asks 4, 7 or 10 questions by the feature's size.")
+            Caption(text: "Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.")
         }
     }
 }
