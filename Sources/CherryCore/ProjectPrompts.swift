@@ -151,7 +151,7 @@ public func projectTurnFix(_ problem: String) -> String {
 // MARK: - Reading the replies
 
 /// Why the interviewer's reply can't be read, as a line for `projectTurnFix`, or nil when it can.
-public func projectTurnProblem(_ reply: String) -> String? {
+public func projectTurnProblem(_ reply: String, repos: [String] = []) -> String? {
     if case .failure(let p) = readProjectTurn(reply) { return p.message }
     return nil
 }
@@ -320,3 +320,6 @@ private func checkCard(_ project: String, _ r: SheetRepo) -> (title: String, des
     """
     return ("[\(project)] Add a required CI check on \(b) for \(r.github)", desc)
 }
+
+public func ruleWarnings(_ text: String) -> [String] { [] }
+public func ruleSecrets(_ text: String) -> [String] { [] }
