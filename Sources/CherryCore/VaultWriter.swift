@@ -126,6 +126,8 @@ public func applyVaultEvent(_ e: VaultEvent, vault: URL, fs: any VaultFileSystem
                 if out.appended { r.warnings.append("\(p) had no digest block; a new one was added at the end.") }
                 return out.text
             })
+        case .note(let path, let text):
+            note(path, try edit(path, in: vault, fs: fs) { old in old == nil ? text : nil })
         }
     }
     return r

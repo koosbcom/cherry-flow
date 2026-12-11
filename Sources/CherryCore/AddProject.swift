@@ -161,7 +161,36 @@ public struct SetupStep: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// The steps a locked sheet needs, in order, skipping what already exists (part 2).
-public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] { [] }
+public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] {
+    let e = sheet.existing
+    var steps = [SetupStep(kind: .settings)]
+    if let folder = e.vaultFolder, let repo = e.vaultRepo {
+        steps.append(SetupStep(kind: .vault, state: .skipped("The vault (\(folder)) and its private repo \(repo) are already there.")))
+    } else {
+        steps.append(SetupStep(kind: .vault))
+    }
+    for r in sheet.repos where r.createRemote {
+        steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
+        steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
+    }
+    var folders: Set<String> = []
+    for r in sheet.repos where r.t3Project == nil && folders.insert(r.folder).inserted {
+        if let id = e.t3Projects[r.folder] {
+            steps.append(SetupStep(kind: .t3Project(folder: r.folder), state: .skipped("T3 already has this folder as project \(id).")))
+        } else {
+            steps.append(SetupStep(kind: .t3Project(folder: r.folder)))
+        }
+    }
+    let served = Set(e.repos)
+    if let b = e.business, b.lowercased() == sheet.business.lowercased(), !sheet.repos.isEmpty, sheet.repos.allSatisfy({ served.contains($0.github) }) {
+        steps.append(SetupStep(kind: .dispatcher, state: .skipped("The dispatcher already takes \(b) cards for every repo.")))
+    } else {
+        steps.append(SetupStep(kind: .dispatcher))
+    }
+    steps.append(SetupStep(kind: .onboardingCards))
+    steps.append(SetupStep(kind: .starterNote))
+    return steps
+}
 
 /// Add project… as saved in Application Support (project-drafts.json), so a half-done setup survives a restart.
 public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
@@ -174,6 +203,9 @@ public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
     public var locked = false
     public var steps: [SetupStep] = []
     public var thread: String?               // the interviewer's T3 thread
+    /// Sheet fields he edited ("purpose", "risk", "stages", "devName", "prodName", "repos.<folder>.repoRules", …): the interviewer's
+    /// proposal never overwrites them.
+    public var edited: Set<String> = []
     public var created: Date
     public init(id: String, folders: [String], created: Date) { self.id = id; self.folders = folders; self.created = created }
 }

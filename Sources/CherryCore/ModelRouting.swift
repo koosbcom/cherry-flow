@@ -183,11 +183,15 @@ private let dispatcherRoles = ModelRole.allCases.filter(\.isDispatcher)
 
 /// The overrides file from Cherry Flow's settings. `businessOf` maps a project name to its dispatcher business (or nil).
 /// Projects with no business are left out, and so is every empty entry, so the file stays small and stable.
-public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String], businessOf: (String) -> String?) -> DispatcherOverrides {
+/// Step 10: `configBusinesses` and `configRepos` are what config.json already has; `added` holds the businesses and repos of
+/// projects still building that config.json does not have, and a project with no config.json business uses its added one.
+public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String],
+                                configBusinesses: Set<String> = [], configRepos: Set<String> = [], businessOf: (String) -> String?) -> DispatcherOverrides {
     var o = DispatcherOverrides()
     var vaultRank: [String: Int] = [:]
     for name in Set(projects.keys).union(vaultFolders.keys).sorted() {
-        guard let business = businessOf(name) else { continue }
+        let added = projects[name]?.added.flatMap { $0.building ? $0.business.lowercased() : nil }
+        guard let business = businessOf(name) ?? added else { continue }
         let s = projects[name]
         // Two projects of one business: the one that sets a value gives it (Settings refuses two that disagree).
         if let wip = s?.wip, o.wip[business] == nil { o.wip[business] = wip }
@@ -216,6 +220,7 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }
     o.models = global.isEmpty ? nil : global
+    o.added = addedSection(projects: projects, configBusinesses: configBusinesses, configRepos: configRepos)
     // `fallbackWaitMinutes` stays nil: the dispatcher's wait means something else than the app's cool-down.
     return o
 }

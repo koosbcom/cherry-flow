@@ -251,6 +251,8 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
     @Test func noPickAnywhereIsAProblem() {
         #expect(!addedPicksProblems(settings: AppSettings(), configPicks: [:]).isEmpty)
         #expect(addedPicksProblems(settings: AppSettings(), configPicks: config).isEmpty)
+        var same = AppSettings(); same.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus"); same.models[.verifier] = ModelPick(provider: "claudeAgent", model: "sonnet")
+        #expect(addedPicksProblems(settings: same, configPicks: config).contains { $0.contains("own code") })
     }
 }
 

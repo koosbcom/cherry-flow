@@ -11,6 +11,8 @@ public enum VaultChange: Codable, Equatable, Sendable {
     case log(line: String, id: String)
     case index(features: [VaultIndexFeature], done: [String])
     case digest(card: String, text: String)
+    /// Step 10: a note written once (Add project…'s "Project Overview.md"); an existing file is left as it is.
+    case note(path: String, text: String)
 }
 
 /// Something that must reach a project's vault, with one commit message.

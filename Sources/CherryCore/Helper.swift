@@ -15,6 +15,15 @@ public func loadHelperSetup(_ config: Data) -> HelperSetup? {
     return HelperSetup(t3ctl: f.t3ctl, repos: f.repos.compactMapValues { r in r.t3Project.map { HelperSetup.Repo(project: $0, folder: r.localPath) } })
 }
 
+/// Step 10: config.json's repos plus those Add project… added (`addedRepos`, building only), so helpers start for them too.
+/// config.json wins a repo both name; an added repo without a T3 project yet is left out.
+public func loadHelperSetup(_ config: Data, added: [String: AddedRepo]) -> HelperSetup? {
+    struct Keys: Decodable { struct R: Decodable {}; var repos: [String: R] }
+    guard var setup = loadHelperSetup(config), let own = try? JSONDecoder().decode(Keys.self, from: config) else { return nil }
+    for (repo, r) in added where own.repos[repo] == nil && !r.t3Project.isEmpty { setup.repos[repo] = HelperSetup.Repo(project: r.t3Project, folder: r.localPath) }
+    return setup
+}
+
 /// The material for one decision.
 public struct HelperContext: Sendable {
     public var title: String, link: String, desc: String, ask: String

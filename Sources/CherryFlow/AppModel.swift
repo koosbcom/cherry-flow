@@ -66,6 +66,8 @@ final class AppModel {
     var projectDraft: ProjectDraft?
     var addingProject = false                  // the Add project… window is open
     var projectBusy: String?                   // what Add project… is doing now ("Reading the folders", "Creating acme/x"…)
+    var projectProblem: String?                // what failed before Lock (detection, an interviewer turn); retryProjectStep tries again
+    var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     private(set) var boardCards: [FeatureCard] = []
@@ -119,7 +121,7 @@ final class AppModel {
     @ObservationIgnored private var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
-    @ObservationIgnored private var helper: HelperSetup?
+    @ObservationIgnored private(set) var helper: HelperSetup? // readable by step 10's Add project…
     @ObservationIgnored private var helperThreads = HelperThreads()
     @ObservationIgnored private var following: Set<String> = [] // conversations being read again and again
     @ObservationIgnored private var briefsStarting: Set<String> = [] // decisions whose brief thread is being started, see `choiceKey`
@@ -248,12 +250,18 @@ final class AppModel {
             commentsSeen = [:] // the cards have new ids, so read their questions again
             hurryTrello()
         }
-        struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
-        repos = (try? Data(contentsOf: config)).flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
-        helper = (try? Data(contentsOf: config)).flatMap(loadHelperSetup)
+        readServedRepos()
         struct Board: Decodable { var boardId: String }
         if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard { triedBoard = id; openBook(id) }
         filesStamp = stamp
+    }
+
+    /// The repos the app serves and the helpers' T3 projects: config.json's, plus those Add project… added (step 10, building).
+    func readServedRepos() {
+        let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), added = addedRepos(step9ByProject)
+        struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
+        repos = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys).union(added.keys) }
+        helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 
     private func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
@@ -843,7 +851,7 @@ final class AppModel {
         throw Problem(description: "The helper took longer than half an hour. Look at it in T3.")
     }
 
-    private func settleHelper(_ thread: String) {
+    func settleHelper(_ thread: String) {
         guard let helper, let node = Node.find(dispatcher: folder) else { return }
         Task { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
     }
@@ -2055,7 +2063,7 @@ final class AppModel {
         if !unread.isEmpty { featureUnread[id] = Array(Set(featureUnread[id] ?? []).union(unread)).sorted() }
     }
 
-    private func readTalk(_ thread: String) async -> HelperTalk? {
+    func readTalk(_ thread: String) async -> HelperTalk? {
         if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
         guard let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return nil }
         let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
@@ -2064,7 +2072,7 @@ final class AppModel {
     }
 
     /// Waits for the answer to the thread's `turn`th message. Gives up as `answer(in:)` does.
-    private func featureAnswer(in thread: String, turn: Int) async throws -> String {
+    func featureAnswer(in thread: String, turn: Int) async throws -> String {
         let begun = Date()
         var lastRead = Date()
         while Date().timeIntervalSince(begun) < 1800 {
