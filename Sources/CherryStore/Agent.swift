@@ -223,7 +223,8 @@ public final class AgentServer: @unchecked Sendable {
         signal(SIGPIPE, SIG_IGN)
         let dir = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        chmod(dir, 0o700)
+        // The folder is what keeps the socket private between bind and chmod. No umask: it is process-wide and would race other threads' files.
+        guard chmod(dir, 0o700) == 0 else { throw StoreError.notAllowed("Could not make \(dir) private (0700).") }
         guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else { throw StoreError.notAllowed("The socket path is too long: \(path)") }
         if FileManager.default.fileExists(atPath: path) {
             if AgentServer.answers(path) { throw StoreError.notAllowed("Another CherryAgent is already running on \(path).") }
@@ -232,9 +233,7 @@ public final class AgentServer: @unchecked Sendable {
         fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw StoreError.sqlite("could not make a socket") }
         var addr = AgentServer.address(path)
-        let old = umask(0o177)
         let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-        umask(old)
         guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 16) == 0 else { _ = sysClose(fd); throw StoreError.sqlite("could not listen on \(path)") }
     }
 

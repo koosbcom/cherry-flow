@@ -40,6 +40,28 @@ private func mode(_ path: String) throws -> Int? { (try FileManager.default.attr
         #expect(throws: StoreError.self) { try a.add(name: "  ") }
     }
 
+    @Test("P1b a deleted devices.json counts as no devices, even in a running instance") func deletedFile() throws {
+        let folder = try tempFolder()
+        let d = Devices(folder: folder)
+        let first = try d.add(name: "Test iPad")
+        #expect(try d.device(forToken: first)?.name == "Test iPad")
+        try FileManager.default.removeItem(at: d.file)
+        #expect(try d.device(forToken: first) == nil)
+        let second = try d.add(name: "Other iPad")
+        #expect(try d.device(forToken: first) == nil && Devices(folder: folder).device(forToken: first) == nil)
+        #expect(try d.device(forToken: second)?.name == "Other iPad")
+        #expect(try d.list().map(\.name) == ["Other iPad"])
+    }
+
+    @Test("P1c add, remove and touch read a name the same way") func paddedName() throws {
+        let d = Devices(folder: try tempFolder())
+        let token = try d.add(name: "  Test iPad ")
+        try d.touch(name: " Test iPad")
+        #expect(try d.device(forToken: token)?.lastSeen != nil)
+        try d.remove(name: "  Test iPad ")
+        #expect(try d.device(forToken: token) == nil)
+    }
+
     @Test("P2 devices.json is private and holds no token") func fileIsPrivate() throws {
         let parent = try tempFolder(), folder = parent.appendingPathComponent("Cherry Flow")
         let d = Devices(folder: folder)

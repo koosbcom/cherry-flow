@@ -44,6 +44,7 @@ public final class Devices: @unchecked Sendable {
     }
 
     public func remove(name: String) throws {
+        let name = try Devices.checked(name)
         try change { rows in
             guard let i = rows.firstIndex(where: { $0.name == name }) else { throw StoreError.notAllowed("There is no device called \(name).") }
             rows.remove(at: i)
@@ -71,10 +72,15 @@ public final class Devices: @unchecked Sendable {
 
     /// Records that the device was just heard from.
     public func touch(name: String) throws {
+        let name = try Devices.checked(name)
         try change { rows in
             guard let i = rows.firstIndex(where: { $0.name == name }) else { throw StoreError.notAllowed("There is no device called \(name).") }
             rows[i].lastSeen = now()
         }
+    }
+
+    static func mode(_ path: String) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
     }
 
     static func hash(_ token: String) -> String { PureSHA256.hash(Data(token.utf8)).map { String(format: "%02x", $0) }.joined() }
@@ -108,9 +114,9 @@ public final class Devices: @unchecked Sendable {
 
     /// The rows as the file has them now. Re-reads only when the file changed since the last read. Call with the lock held.
     private func fresh() throws -> [Device] {
-        let s = stamp()
+        // No file means no devices, whatever was read before: a deleted file must not come back from the cache.
+        guard let s = stamp() else { cached = []; seen = nil; return [] }
         if s == seen { return cached }
-        guard s != nil else { cached = []; seen = nil; return [] }
         let data = try Data(contentsOf: file)
         do { cached = try Devices.decoder.decode([Device].self, from: data) } catch { throw StoreError.notAllowed("\(file.path) is not a list of devices.") }
         seen = s
@@ -121,11 +127,14 @@ public final class Devices: @unchecked Sendable {
     @discardableResult private func change<T>(_ body: (inout [Device]) throws -> T) throws -> T {
         lock.lock(); defer { lock.unlock() }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        chmod(folder.path, 0o700)
+        guard chmod(folder.path, 0o700) == 0, Devices.mode(folder.path) == 0o700 else { throw StoreError.notAllowed("Could not make \(folder.path) private (0700).") }
         let lockFD = open(folder.appendingPathComponent("devices.lock").path, O_CREAT | O_RDWR, 0o600)
         guard lockFD >= 0 else { throw StoreError.notAllowed("Could not lock \(folder.path).") }
-        defer { flock(lockFD, LOCK_UN); _ = sysClose(lockFD) }
-        flock(lockFD, LOCK_EX)
+        defer { _ = sysClose(lockFD) } // closing drops the lock
+        // Without the lock, two writers could each drop the other's device.
+        var locked = flock(lockFD, LOCK_EX)
+        while locked != 0 && errno == EINTR { locked = flock(lockFD, LOCK_EX) }
+        guard locked == 0 else { throw StoreError.notAllowed("Could not lock \(folder.path).") }
         seen = nil // another process may have written within the same second and size
         var rows = try fresh()
         let result = try body(&rows)
@@ -133,7 +142,7 @@ public final class Devices: @unchecked Sendable {
         guard FileManager.default.createFile(atPath: temp.path, contents: try Devices.encoder.encode(rows), attributes: [.posixPermissions: 0o600]) else {
             throw StoreError.notAllowed("Could not write \(temp.path).")
         }
-        chmod(temp.path, 0o600)
+        guard chmod(temp.path, 0o600) == 0, Devices.mode(temp.path) == 0o600 else { unlink(temp.path); throw StoreError.notAllowed("Could not make \(temp.path) private (0600).") }
         guard rename(temp.path, file.path) == 0 else { unlink(temp.path); throw StoreError.notAllowed("Could not replace \(file.path).") }
         cached = rows; seen = stamp()
         return result
