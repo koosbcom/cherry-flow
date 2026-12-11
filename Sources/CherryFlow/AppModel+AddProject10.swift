@@ -38,9 +38,11 @@ extension AppModel {
         projectDraftRead = true
         guard !sample, projectDraft == nil, let data = try? Data(contentsOf: projectDraftsFile) else { return }
         if let saved = try? JSONDecoder().decode([ProjectDraft].self, from: data) {
-            projectDraft = saved.last
-            // A step that was running when the app quit runs again.
-            projectDraft?.steps = projectDraft?.steps.map { var s = $0; if s.state == .running { s.state = .waiting }; return s } ?? []
+            // A step that was running when the app quit runs again. Changed on a copy: writing `projectDraft?.steps` from an
+            // expression that reads `projectDraft` is an exclusivity conflict on the observed property (crashed at open).
+            guard var d = saved.last else { return }
+            d.steps = d.steps.map { var s = $0; if s.state == .running { s.state = .waiting }; return s }
+            projectDraft = d
         } else { _ = keptAside(projectDraftsFile) }
     }
 
