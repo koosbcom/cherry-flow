@@ -82,6 +82,15 @@ public func featureDraftIDs(in folder: URL) -> Set<String>? {
     return ids
 }
 
+/// The project `name` means among `projects`: the exact name when there is one, otherwise the single project that matches
+/// ignoring case and accents. Nil when none or several match, so he picks.
+public func matchProject(_ name: String, in projects: [String]) -> String? {
+    guard !name.isEmpty else { return nil }
+    if projects.contains(name) { return name }
+    let loose = Set(projects.filter { $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame })
+    return loose.count == 1 ? loose.first : nil
+}
+
 extension FeatureDraft {
     /// The interviewer answered at least once (it names the feature and sizes it first), or asked something. Renames, files and
     /// an iPad idea's title don't count, so Try again knows to send the first prompt.

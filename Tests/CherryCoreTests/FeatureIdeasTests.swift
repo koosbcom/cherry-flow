@@ -121,6 +121,16 @@ import Testing
         #expect(d.interviewStarted)
     }
 
+    @Test("CF-211 matchProject: an exact name wins, a loose match must be the only one")
+    func matchesProject() {
+        #expect(matchProject("Café", in: ["Cafe", "Café"]) == "Café")
+        #expect(matchProject("Cafe", in: ["Cafe", "Café"]) == "Cafe")
+        #expect(matchProject("CAFE", in: ["Cafe", "Café"]) == nil) // two loose matches: he picks
+        #expect(matchProject("storefront", in: ["Storefront", "Garden"]) == "Storefront")
+        #expect(matchProject("Orchard", in: ["Storefront", "Garden"]) == nil)
+        #expect(matchProject("", in: ["Storefront"]) == nil)
+    }
+
     @Test("CF-211 the inbox file is written 0600 and read back")
     func fileRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")

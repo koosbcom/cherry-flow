@@ -570,8 +570,8 @@ private struct ActionBar: View {
                 Button("That's enough") { lockAndPlan(d, enough: true) }
                     .buttonStyle(.glass).controlSize(.large)
                     .keyboardShortcut("l", modifiers: .command)
-                    .disabled(working || d.deliverable.feature.isEmpty)
-                    .help(working ? "The interviewer is writing; you can stop once it has asked." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
+                    .disabled(working || d.deliverable.feature.isEmpty || !d.interviewStarted)
+                    .help(working ? "The interviewer is writing; you can stop once it has asked." : !d.interviewStarted ? "The interviewer has not started yet." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
                 Spacer(minLength: 12)
                 if !working, d.open != nil { missing("Pick an answer above, or press its number") }
             }
@@ -590,6 +590,7 @@ private struct ActionBar: View {
 
     /// The lock card dims, then the deliverable seals into the strip above the plan (UI3 D1).
     private func lockAndPlan(_ d: FeatureDraft, enough: Bool) {
+        guard d.interviewStarted else { return } // CF-211: ⌘L on an imported draft before its interview starts
         withAnimation(Motion.a(Motion.snap, still)) { ui.lockDimmed = true }
         Task {
             try? await Task.sleep(for: .milliseconds(120))

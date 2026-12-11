@@ -1681,7 +1681,7 @@ final class AppModel {
     /// Locks the deliverable, under his name for the feature if he changed it, and starts planning. `enough` fills open lines as marked defaults.
     /// The interviewer's proposal was already merged into the draft by `apply` when it came (`take`).
     func lockFeature(_ id: String, name: String? = nil, enough: Bool = false) {
-        guard var d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        guard var d = featureDraft(id), !d.locked, featureWork[id] == nil, d.interviewStarted else { return } // CF-211: not before the interviewer's first reply
         let now = Date()
         if enough { d.enough(now: now) }
         let wanted = (name ?? d.deliverable.feature).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2007,11 +2007,9 @@ final class AppModel {
         retryFeature(id)
     }
 
-    /// The board's own spelling of a project, ignoring case and accents, or nil when the loaded board has no such project.
-    func knownProject(_ name: String) -> String? {
-        guard !name.isEmpty else { return nil }
-        return projectsWithAdded.first { $0.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-    }
+    /// The loaded board's project for this name (`matchProject`): exact first, else the only one matching ignoring case and accents.
+    /// Nil when none or several match, so the picker asks.
+    func knownProject(_ name: String) -> String? { matchProject(name, in: projectsWithAdded) }
 
     /// Starts again from where a draft stopped: a failed helper, or a restart of the app.
     func retryFeature(_ id: String) {
