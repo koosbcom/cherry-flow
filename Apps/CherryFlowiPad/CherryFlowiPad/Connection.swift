@@ -35,6 +35,12 @@ final class Connection {
         start(url: pair.url, token: pair.token, save: true)
     }
 
+    /// The saved pairing as an agent to send requests to, or nil when there is none.
+    func agent() -> RemoteAgent? {
+        guard let url = savedURL, let token = Keychain.readToken() else { return nil }
+        return RemoteAgent(base: url, token: token)
+    }
+
     /// Checks the saved pairing, if there is one: on launch and from Try again.
     func checkSaved() {
         guard let url = savedURL, let token = Keychain.readToken() else { return }

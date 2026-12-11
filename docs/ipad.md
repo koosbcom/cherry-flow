@@ -1,6 +1,6 @@
 # Cherry Flow for iPad
 
-Cherry Flow for iPad connects an iPad to CherryAgent on your Mac over your Tailscale network, with an https address and a token that belongs to that one iPad. In this first build the iPad pairs, checks that the Mac answers, and then shows a "Connected to your Mac" screen; the board itself comes in a later build. The app checks the Mac only when you open it or tap Try again: no push notifications, background refresh or widgets.
+Cherry Flow for iPad connects an iPad to CherryAgent on your Mac over your Tailscale network, with an https address and a token that belongs to that one iPad. The iPad pairs, checks that the Mac answers, and then shows the board. It reads the Mac only when you open the app, bring it to the front, pull down or tap Refresh or Try again: no push notifications, background refresh, widgets or timer.
 
 ## What you need
 
@@ -36,11 +36,19 @@ Cherry Flow for iPad connects an iPad to CherryAgent on your Mac over your Tails
 1. Open **Cherry Flow** on the iPad.
 2. Paste the pairing string and tap **Connect**. If iPadOS asks to find devices on your local network, allow it.
 3. What you may see:
-   - "Connected to your Mac": the Mac answered and took the token. This build shows only that screen, not the board yet.
+   - The board: the Mac answered and took the token. See "Using the board" below.
    - "This iPad was removed on the Mac. Pair it again.": the iPad's token was removed in Settings ▸ iPad. Add the iPad again and paste the new string.
    - "Your Mac can't be reached. Check Tailscale is on on both devices and the Mac is awake.": nothing answered. Check that Tailscale is connected on both, the Mac is awake, CherryAgent runs with `--remote-port` and Share with iPad is on, then tap **Try again**; the saved pairing is reused, so you don't paste the string again. If you denied local network access, turn Cherry Flow on in Settings ▸ Privacy & Security ▸ Local Network.
    - "…couldn't save the pairing…" or "…couldn't remove the pairing…": the iPad's Keychain refused the change. Nothing else changed; try again.
 4. **Disconnect** removes the token from the iPad's Keychain and forgets the Mac's address.
+
+## 5. Using the board
+
+- The columns are the Mac's: To Do, Ready, Building, Verifying, Needs you and Done (Done cards from the last 7 days). Side by side on a full-width iPad; in a narrow window (Split View, Slide Over) pick one column from the menu at the top.
+- The line at the bottom says "Last updated" with the time of the last read, or "Couldn't reach your Mac" when the last read failed or took more than 20 seconds. The board read before stays on screen.
+- Tap a card to see its text and its latest 50 comments, move it and write a comment. As on the Mac, a card moves by hand only to Ready, Backlog or Discarded, and never out of Done. Touch and hold a card for the same Move menu.
+- In the side-by-side columns you can also drag a card onto Ready, Backlog or Discarded. Dragging is an extra and has not been tried on a real iPad yet; if a drop does nothing, use the Move buttons.
+- After a move the board is read again. The Mac's wording is used: "Moved to …", "Not moved. …", "Comment added", "Not sent. …".
 
 ## Reinstall every 7 days
 

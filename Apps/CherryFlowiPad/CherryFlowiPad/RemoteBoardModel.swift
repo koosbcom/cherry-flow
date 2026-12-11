@@ -1,0 +1,122 @@
+import CherryCore
+import Foundation
+import Observation
+
+/// The board as last read from the Mac, and the moves and comments sent from the iPad. The board is read again on launch,
+/// each time the app comes to the front and on pull to refresh: no timer, push or background refresh.
+@MainActor @Observable
+final class RemoteBoardModel {
+    /// Every request gets this long, whatever the connection says, so a stalled answer never leaves the iPad waiting.
+    static let timeout: Duration = .seconds(20)
+
+    private(set) var board: RemoteBoard?
+    private(set) var lastUpdated: Date?
+    /// Why the last refresh failed, or nil when it worked.
+    private(set) var problem: String?
+    private(set) var refreshing = false
+    /// Cards with a move or a comment on the way.
+    private(set) var busyCards: Set<String> = []
+    /// The latest outcome per card ("Moved to …", "Not moved. …"), and the latest of all for the board.
+    private(set) var notices: [String: String] = [:]
+    private(set) var notice: String?
+    private(set) var comments: [String: [TrelloComment]] = [:]
+    private(set) var commentsProblem: [String: String] = [:]
+    var commentDrafts: [String: String] = [:]
+
+    private let agent: @MainActor () -> RemoteAgent?
+    private var noticeTask: Task<Void, Never>?
+
+    init(agent: @escaping @MainActor () -> RemoteAgent?) { self.agent = agent }
+
+    /// "Last updated 14:05" after a read that worked, "Couldn't reach your Mac" (and when the board shown is from) after one that did not.
+    var statusLine: String {
+        let time = lastUpdated.map { $0.formatted(date: .omitted, time: .shortened) }
+        if let problem { return time.map { "\(problem) · Last updated \($0)" } ?? problem }
+        if let time { return "Last updated \(time)" }
+        return refreshing ? "Reading the board…" : ""
+    }
+
+    func refresh() async {
+        guard !refreshing else { return }
+        guard let agent = agent() else { problem = "Couldn't reach your Mac"; return }
+        refreshing = true
+        defer { refreshing = false }
+        let r = await Self.send(agent, RemoteBoard.boardRequest)
+        switch r.status {
+        case 200?:
+            if let b = try? RemoteBoard(lists: r.data, now: Date()) {
+                board = b; lastUpdated = Date(); problem = nil
+            } else { problem = "Your Mac sent a board this iPad could not read" }
+        case 401?: problem = "Your Mac no longer accepts this iPad. Pair it again."
+        case nil: problem = "Couldn't reach your Mac"
+        case let s?: problem = "Your Mac answered with error \(s)"
+        }
+    }
+
+    /// The card's latest 50 comments, read each time its sheet opens.
+    func loadComments(_ card: String) async {
+        guard let agent = agent() else { commentsProblem[card] = "Couldn't reach your Mac"; return }
+        let r = await Self.send(agent, RemoteBoard.commentsRequest(card: card))
+        if r.status == 200, let found = try? decodeComments(r.data) {
+            comments[card] = found; commentsProblem[card] = nil
+        } else {
+            commentsProblem[card] = "The comments could not be read"
+        }
+    }
+
+    /// The Move buttons, the menu and a drop all end here, so they send the same request and say the same thing.
+    func move(_ card: RemoteCard, to kind: ListKind) {
+        guard !busyCards.contains(card.id), let board, let request = board.moveRequest(card, to: kind) else { return }
+        guard let agent = agent() else { say("Not moved. Couldn't reach your Mac.", card: card.id); return }
+        busyCards.insert(card.id)
+        Task {
+            let r = await Self.send(agent, request)
+            busyCards.remove(card.id)
+            say(RemoteBoard.moveMessage(status: r.status, data: r.data, to: kind), card: card.id)
+            if r.status == 200 { await refresh() }
+        }
+    }
+
+    /// A drop on a column: taken only when the column is one of the card's moves. Anything else does nothing.
+    @discardableResult func dropped(_ ids: [String], on kind: ListKind) -> Bool {
+        guard let board, let id = ids.first, let card = board.card(id), RemoteBoard.moves(for: card).contains(kind) else { return false }
+        move(card, to: kind)
+        return true
+    }
+
+    func sendComment(on card: String) {
+        let text = commentDrafts[card] ?? ""
+        guard !busyCards.contains(card) else { return }
+        if let problem = RemoteBoard.commentProblem(text) { say(problem, card: card); return }
+        guard let request = RemoteBoard.commentRequest(card: card, text: text) else { return }
+        guard let agent = agent() else { say("Not sent. Couldn't reach your Mac.", card: card); return }
+        busyCards.insert(card)
+        Task {
+            let r = await Self.send(agent, request)
+            busyCards.remove(card)
+            if r.status == 200 {
+                commentDrafts[card] = nil
+                comments[card, default: []].insert(TrelloComment(at: Date(), text: text.trimmingCharacters(in: .whitespacesAndNewlines)), at: 0)
+            }
+            say(RemoteBoard.commentMessage(status: r.status, data: r.data), card: card)
+        }
+    }
+
+    private func say(_ text: String, card: String) {
+        notices[card] = text
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
+    }
+
+    /// The agent's answer, or no status when it did not come within `timeout`.
+    private static func send(_ agent: RemoteAgent, _ request: AgentRequest) async -> (status: Int?, data: Data) {
+        await withTaskGroup(of: (status: Int?, data: Data)?.self) { group in
+            group.addTask { await agent.send(request) }
+            group.addTask { try? await Task.sleep(for: timeout); return nil }
+            let first = (await group.next()) ?? nil
+            group.cancelAll()
+            return first ?? (nil, Data())
+        }
+    }
+}
