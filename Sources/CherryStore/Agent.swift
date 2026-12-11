@@ -16,26 +16,70 @@ public struct HTTPRequest: Sendable {
         self.method = method; self.path = path; self.query = query; self.headers = headers; self.body = body
     }
 
-    /// From the bytes a client sent. Nil until the head and the whole body are there.
-    static func parse(_ data: Data) -> HTTPRequest? {
-        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
-        let head = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+    /// Whether the body is a form, as the router and the remote allow-list both read it. Media types ignore case.
+    var isForm: Bool { (headers["content-type"] ?? "").lowercased().contains("application/x-www-form-urlencoded") }
+
+    enum Parsed { case incomplete, bad(String), done(HTTPRequest) }
+
+    /// From the bytes a client sent. Nil until the head and the whole body are there, and for a request that can't be read.
+    static func parse(_ data: Data) -> HTTPRequest? { if case .done(let r) = read(data) { return r }; return nil }
+
+    /// A body comes with Content-Length or chunked; either way the router gets the whole body and a Content-Length.
+    static func read(_ data: Data) -> Parsed {
+        let bytes = [UInt8](data), crlf: [UInt8] = [13, 10]
+        func find(_ needle: [UInt8], from start: Int) -> Int? {
+            guard needle.count <= bytes.count else { return nil }
+            var i = start
+            outer: while i + needle.count <= bytes.count {
+                for j in 0..<needle.count where bytes[i + j] != needle[j] { i += 1; continue outer }
+                return i
+            }
+            return nil
+        }
+        guard let end = find(crlf + crlf, from: 0) else { return bytes.count > 65_536 ? .bad("The request head is too large.") : .incomplete }
+        let head = String(decoding: bytes[..<end], as: UTF8.self).components(separatedBy: "\r\n")
         let line = head.first?.split(separator: " ") ?? []
-        guard line.count >= 2 else { return nil }
+        guard line.count >= 2 else { return .bad("The request line could not be read.") }
         var headers: [String: String] = [:]
         for h in head.dropFirst() { if let i = h.firstIndex(of: ":") { headers[h[..<i].lowercased()] = h[h.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
-        let length = Int(headers["content-length"] ?? "0") ?? 0
-        let body = data[end.upperBound...]
-        guard body.count >= length else { return nil }
+        var body: [UInt8] = []
+        let start = end + 4
+        if let coding = headers["transfer-encoding"] {
+            // Both framings at once is how requests get smuggled; one of them would be ignored.
+            guard coding.lowercased() == "chunked", headers["content-length"] == nil else { return .bad("Send the body with Content-Length or Transfer-Encoding: chunked, not both.") }
+            var at = start
+            while true {
+                guard let lineEnd = find(crlf, from: at) else { return .incomplete }
+                let sizeText = String(decoding: bytes[at..<lineEnd], as: UTF8.self).split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                guard !sizeText.isEmpty, sizeText.count <= 8, let size = Int(sizeText, radix: 16), size >= 0 else { return .bad("A chunk size could not be read.") }
+                at = lineEnd + 2
+                if size == 0 {
+                    // No trailers is a bare CRLF; trailers end with an empty line.
+                    if bytes.count >= at + 2 && Array(bytes[at..<at + 2]) == crlf { break }
+                    guard find(crlf + crlf, from: at) != nil else { return .incomplete }
+                    break
+                }
+                guard bytes.count >= at + size + 2 else { return .incomplete }
+                guard Array(bytes[at + size..<at + size + 2]) == crlf else { return .bad("A chunk did not end where its size said.") }
+                body += bytes[at..<at + size]
+                at += size + 2
+            }
+            headers["transfer-encoding"] = nil
+            headers["content-length"] = String(body.count)
+        } else {
+            guard let length = Int(headers["content-length"] ?? "0"), length >= 0 else { return .bad("Content-Length must be a number of bytes.") }
+            guard bytes.count - start >= length else { return .incomplete }
+            body = Array(bytes[start..<start + length])
+        }
         let target = String(line[1]), parts = target.split(separator: "?", maxSplits: 1)
-        return HTTPRequest(method: String(line[0]), path: String(parts.first ?? ""), query: parts.count > 1 ? formDecode(String(parts[1])) : [:], headers: headers, body: Data(body.prefix(length)))
+        return .done(HTTPRequest(method: String(line[0]), path: String(parts.first ?? ""), query: parts.count > 1 ? formDecode(String(parts[1])) : [:], headers: headers, body: Data(body)))
     }
 }
 
 public struct HTTPResponse: Equatable, Sendable {
     public var status: Int, body: Data
     func encoded() -> Data {
-        let reason = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error"][status] ?? "Error"
+        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error"][status] ?? "Error"
         return Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
     }
 }
@@ -75,8 +119,8 @@ public final class Router: @unchecked Sendable {
     }
 
     private func route(_ r: HTTPRequest) throws -> HTTPResponse {
-        let p = r.path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
-        let form = (r.headers["content-type"] ?? "").contains("x-www-form-urlencoded") ? formDecode(String(decoding: r.body, as: UTF8.self)) : [:]
+        let p = Router.segments(r.path)
+        let form = r.isForm ? formDecode(String(decoding: r.body, as: UTF8.self)) : [:]
         func field(_ k: String) -> String? { r.query[k] ?? form[k] }
         func author() throws -> Author {
             switch r.headers["x-cherry-author"] {
@@ -194,6 +238,13 @@ public final class Router: @unchecked Sendable {
         return fail(404, "There is no \(r.method) \(r.path).")
     }
 
+    /// The path as routes match it. The remote allow-list uses the same split, so the two never disagree on a path.
+    static func segments(_ path: String) -> [String] { path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) } }
+
+    static func failure(_ status: Int, _ message: String) -> HTTPResponse {
+        HTTPResponse(status: status, body: (try? JSONSerialization.data(withJSONObject: ["error": message], options: [.sortedKeys])) ?? Data())
+    }
+
     private func paired() throws -> Devices {
         guard let devices else { throw StoreError.notAllowed("This agent keeps no devices.") }
         return devices
@@ -207,20 +258,33 @@ public final class Router: @unchecked Sendable {
         do { return try JSONDecoder().decode(t, from: body) } catch { throw BadRequest(message: "The body is not the JSON this route takes.") }
     }
     private func ok(_ object: [String: Any]) throws -> HTTPResponse { HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) }
-    private func fail(_ status: Int, _ message: String) -> HTTPResponse {
-        HTTPResponse(status: status, body: (try? JSONSerialization.data(withJSONObject: ["error": message], options: [.sortedKeys])) ?? Data())
-    }
+    private func fail(_ status: Int, _ message: String) -> HTTPResponse { Router.failure(status, message) }
 }
 
-/// HTTP on a Unix socket that only this user can open. One request at a time.
+/// HTTP on a Unix socket that only this user can open, and optionally on 127.0.0.1 for `tailscale serve` (CF-206). One request at a time.
 public final class AgentServer: @unchecked Sendable {
     private let fd: Int32
     private let path: String
     private let router: Router
+    /// The loopback listener, or -1 when there is none.
+    private var remoteFD: Int32 = -1
+    /// The port the loopback listener got, read back from the socket; nil when it is off.
+    public private(set) var remotePort: Int?
+    private let log: @Sendable (String) -> Void
+    /// Tests watch what reaches the router.
+    var onRequest: ((HTTPRequest) -> Void)?
+    /// The most time one connection may take to send its request and take the reply, whichever listener it came on.
+    /// Requests are served one at a time, so this bounds how long a slow client holds up everyone else.
+    var ioLimit: TimeInterval = 5
 
-    public init(socket path: String, router: Router) throws {
-        self.path = path; self.router = router
+    /// With `remotePort`, also listens on 127.0.0.1 at that port (0: any free one). That listener needs the router's devices.
+    public init(socket path: String, router: Router, remotePort: Int? = nil, log: @escaping @Sendable (String) -> Void = { _ in }) throws {
+        self.path = path; self.router = router; self.log = log
         signal(SIGPIPE, SIG_IGN)
+        if let remotePort {
+            guard (0...65_535).contains(remotePort) else { throw StoreError.notAllowed("The remote port must be 0 to 65535, not \(remotePort).") }
+            guard router.devices != nil else { throw StoreError.notAllowed("The remote listener needs the devices file to check tokens.") }
+        }
         let dir = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         // The folder is what keeps the socket private between bind and chmod. No umask: it is process-wide and would race other threads' files.
@@ -235,34 +299,132 @@ public final class AgentServer: @unchecked Sendable {
         var addr = AgentServer.address(path)
         let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
         guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 16) == 0 else { _ = sysClose(fd); throw StoreError.sqlite("could not listen on \(path)") }
+        if let remotePort {
+            do { (remoteFD, self.remotePort) = try AgentServer.loopback(remotePort) } catch { close(); throw error }
+        }
     }
 
-    /// Handles the next request. With a wait, returns false when none came in time.
+    /// A listener bound to 127.0.0.1 only, never the Tailscale interface: Serve proxies to loopback.
+    private static func loopback(_ port: Int) throws -> (Int32, Int) {
+        let s = socket(AF_INET, streamType, 0)
+        guard s >= 0 else { throw StoreError.sqlite("could not make a TCP socket") }
+        var yes: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        #if canImport(Darwin)
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = loopbackAddress
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(s, 16) == 0 else { _ = sysClose(s); throw StoreError.notAllowed("Could not listen on 127.0.0.1:\(port); is the port taken?") }
+        var got = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &got) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(s, $0, &length) } }
+        guard named == 0 else { _ = sysClose(s); throw StoreError.sqlite("could not read the port of 127.0.0.1:\(port)") }
+        return (s, Int(UInt16(bigEndian: got.sin_port)))
+    }
+
+    private static let loopbackAddress = UInt32(0x7f00_0001).bigEndian
+
+    /// Handles what came in on either listener. With a wait, returns false when nothing came in time.
     @discardableResult public func serveOne(waitingAtMost milliseconds: Int32 = -1) -> Bool {
-        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&p, 1, milliseconds) > 0 else { return false }
-        let client = accept(fd, nil, nil)
-        guard client >= 0 else { return false }
-        defer { _ = sysClose(client) }
-        var limit = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        var data = Data(), chunk = [UInt8](repeating: 0, count: 65_536), request: HTTPRequest?
-        while request == nil, data.count < 32 << 20 {
-            let n = recv(client, &chunk, chunk.count, 0)
-            if n <= 0 { break }
-            data.append(contentsOf: chunk[0..<n])
-            request = HTTPRequest.parse(data)
-        }
-        guard let request else { return true } // gave up, or someone only checked that we are here
-        let reply = router.handle(request).encoded()
-        reply.withUnsafeBytes { buf in
-            var sent = 0
-            while sent < buf.count { let n = send(client, buf.baseAddress! + sent, buf.count - sent, 0); if n <= 0 { break }; sent += n }
-        }
+        var fds = [pollfd(fd: fd, events: Int16(POLLIN), revents: 0)]
+        if remoteFD >= 0 { fds.append(pollfd(fd: remoteFD, events: Int16(POLLIN), revents: 0)) }
+        guard poll(&fds, nfds_t(fds.count), milliseconds) > 0 else { return false }
+        if fds[0].revents & Int16(POLLIN) != 0 { serveSocket() }
+        if fds.count > 1, fds[1].revents & Int16(POLLIN) != 0 { serveRemote() }
         return true
     }
 
-    public func close() { _ = sysClose(fd); unlink(path) }
+    private func serveSocket() {
+        let client = accept(fd, nil, nil)
+        guard client >= 0 else { return }
+        defer { _ = sysClose(client) }
+        let deadline = Date().addingTimeInterval(ioLimit)
+        switch AgentServer.read(client, until: deadline) {
+        case .incomplete: return // gave up, or someone only checked that we are here
+        case .bad(let why): AgentServer.write(Router.failure(400, why).encoded(), to: client, until: deadline)
+        case .done(var request):
+            // Only the remote listener names a device, so no route ever sees one a client made up.
+            request.headers["x-cherry-device"] = nil
+            onRequest?(request)
+            let reply = router.handle(request)
+            // The limit is on the client's I/O, not on our own routing: a slow write must not lose a reply that already changed the store.
+            AgentServer.write(reply.encoded(), to: client, until: Date().addingTimeInterval(ioLimit))
+        }
+    }
+
+    private func serveRemote() {
+        var peer = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let client = withUnsafeMutablePointer(to: &peer) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept(remoteFD, $0, &length) } }
+        guard client >= 0 else { return }
+        defer { _ = sysClose(client) }
+        // Bound to 127.0.0.1, so this only fails for another loopback address; such a peer gets no reply.
+        guard Int32(peer.sin_family) == AF_INET, peer.sin_addr.s_addr == AgentServer.loopbackAddress, let devices = router.devices else { return }
+        let deadline = Date().addingTimeInterval(ioLimit)
+        switch AgentServer.read(client, until: deadline) {
+        case .incomplete: return
+        case .bad(let why):
+            log("remote - - - 400")
+            AgentServer.write(Router.failure(400, why).encoded(), to: client, until: deadline)
+        case .done(let request):
+            let (reply, device) = RemoteListener.respond(request, router: router, devices: devices)
+            // Method and path only: never a header, so never the token.
+            log("remote \(device) \(request.method) \(request.path) \(reply.status)")
+            AgentServer.write(reply.encoded(), to: client, until: Date().addingTimeInterval(ioLimit))
+        }
+    }
+
+    /// Waits until the client can be read or written, or the deadline passes.
+    private static func wait(_ client: Int32, for events: Int32, until deadline: Date) -> Bool {
+        while true {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return false }
+            var p = pollfd(fd: client, events: Int16(events), revents: 0)
+            let n = poll(&p, 1, Int32(min(left * 1000, 60_000).rounded(.up)))
+            if n > 0 { return true }
+            if n < 0 && errno == EINTR { continue }
+            if n == 0 { continue } // loop to recheck the deadline
+            return false
+        }
+    }
+
+    private static func nonBlocking(_ client: Int32) { _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK) }
+
+    private static func read(_ client: Int32, until deadline: Date) -> HTTPRequest.Parsed {
+        nonBlocking(client)
+        var data = Data(), chunk = [UInt8](repeating: 0, count: 65_536)
+        while data.count < 32 << 20 {
+            guard wait(client, for: Int32(POLLIN), until: deadline) else { return .incomplete }
+            let n = recv(client, &chunk, chunk.count, 0)
+            if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) { continue }
+            if n <= 0 { return .incomplete }
+            data.append(contentsOf: chunk[0..<n])
+            let parsed = HTTPRequest.read(data)
+            if case .incomplete = parsed { continue }
+            return parsed
+        }
+        return .bad("The request is too large.")
+    }
+
+    private static func write(_ reply: Data, to client: Int32, until deadline: Date) {
+        nonBlocking(client)
+        reply.withUnsafeBytes { buf in
+            var sent = 0
+            while sent < buf.count, wait(client, for: Int32(POLLOUT), until: deadline) {
+                let n = send(client, buf.baseAddress! + sent, buf.count - sent, 0)
+                if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) { continue }
+                if n <= 0 { break }
+                sent += n
+            }
+        }
+    }
+
+    public func close() {
+        _ = sysClose(fd); unlink(path)
+        if remoteFD >= 0 { _ = sysClose(remoteFD); remoteFD = -1 }
+    }
 
     static func address(_ path: String) -> sockaddr_un {
         var addr = sockaddr_un()
