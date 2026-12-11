@@ -458,8 +458,8 @@ final class AppModel {
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision))
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
                 let said: String
-                do { said = try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0) ?? [] } }
-                catch { said = try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil) ?? [] } }
+                do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
+                catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
                 guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                 helperThreads.set(decision, thread: thread)
                 saveTalks()
@@ -499,7 +499,7 @@ final class AppModel {
                 if let thread = helperThreads.thread(decision) {
                     _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
                 } else {
-                    let said = try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0) ?? [] }
+                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
                     guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                     helperThreads.set(decision, thread: thread)
                     saveTalks()
@@ -811,7 +811,7 @@ final class AppModel {
         guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
         guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
-        let said = try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0) ?? [] }
+        let said = try await withAppPick(.question, repo: repo, project: cards.first.map { parseTitle($0.title).project }) { pick in try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } }
         guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
         return thread
     }
@@ -1177,11 +1177,11 @@ final class AppModel {
         let open = snapshot.tasks.filter { $0.project == project && ![.done, .discarded].contains($0.list) }.prefix(40).map { "\($0.id) \($0.title)" }
         Task {
             do {
-                guard let helper, let setup = helper.repos[repo] else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
+                guard let helper, helper.repos[repo] != nil else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
-                let said = try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
-                    [helper.t3ctl, "new", "--project", setup.project, "--title", "Cherry Flow new task", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", $0]
-                }
+                let said = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
+                    taskStart(helper, repo: repo, promptFile: $0, pick: pick) ?? []
+                } }
                 guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
                 taskDraft.thread = thread
                 await followDraft(thread)
@@ -1572,7 +1572,7 @@ final class AppModel {
         d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages)
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget)
         interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
@@ -1595,7 +1595,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -1607,7 +1607,7 @@ final class AppModel {
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -1619,7 +1619,7 @@ final class AppModel {
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
     }
 
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
@@ -1629,7 +1629,7 @@ final class AppModel {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d), expecting: self.turnKinds, files: new)
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget), expecting: self.turnKinds, files: new)
             self.take(first, for: id)
         }
     }
@@ -1972,11 +1972,12 @@ final class AppModel {
         switch d.phase {
         case .deliverable:
             if d.deliverable.feature.isEmpty && d.asked.isEmpty {
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files),
+                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)
-                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d)
+                let budget = appSettings.upkeep.interviewBudget
+                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget)
                 interview(id, prompt: turn, expecting: turnKinds, files: new)
             }
         case .research: planFeature(id)
@@ -2015,7 +2016,7 @@ final class AppModel {
         } else {
             let name = draft.deliverable.feature.isEmpty ? String(draft.description.prefix(40)) : draft.deliverable.feature
             guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
-            let said = try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0) ?? [] }
+            let said = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0, pick: pick) ?? [] } }
             guard let t = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
             if let old = draft.threads[role] { settleHelper(old) }
             changeFeature(id) { $0.threads[role] = t }
@@ -2283,7 +2284,7 @@ extension AppModel {
         let prompt = digestPrompt(facts: facts, cardText: c.desc)
         Task {
             defer { digesting.remove(card) }
-            guard let said = try? await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0) ?? [] }),
+            guard let said = try? await withAppPick(.digest, repo: repo, project: project, { pick in try await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0, pick: pick) ?? [] }) }),
                   let thread = startedThread(said) else { return }
             if let text = try? await answer(in: thread), !text.isEmpty {
                 vaultAdd(VaultEvent(id: "\(card)/digest", project: project, message: "\(card): digest", changes: [.digest(card: card, text: digestText(text))], at: Date()))
