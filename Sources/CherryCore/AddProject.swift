@@ -196,17 +196,17 @@ public enum ProjectInterviewTurn: Equatable, Sendable {
 }
 
 /// The interviewer's first prompt: detection, what exists, what to ask and the reply format (part 3).
-public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo]) -> String { "" }
+public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo]) -> String { projectInterviewPromptBody(sheet: sheet, detected: detected) }
 
 /// The next turn's prompt after his answer (part 3).
-public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet) -> String { answer }
+public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet) -> String { projectInterviewTurnPromptBody(answer: answer, sheet: sheet) }
 
 /// The interviewer's reply, read from between `=== REPLY ===` and `=== END ===` (part 3). Nil: not readable; ask once to fix.
-public func parseProjectTurn(_ reply: String) -> ProjectInterviewTurn? { nil }
+public func parseProjectTurn(_ reply: String) -> ProjectInterviewTurn? { parseProjectTurnBody(reply) }
 
-/// The vault's "Project Overview.md" from the locked sheet (part 3).
-public func projectOverviewNote(_ sheet: ProjectSheet, now: Date) -> String { "" }
+/// The vault's "Project Overview.md" from the locked sheet (part 3). `projectOverviewNote(_:detected:now:)` adds stacks and required checks.
+public func projectOverviewNote(_ sheet: ProjectSheet, now: Date) -> String { projectOverviewNote(sheet, detected: [], now: now) }
 
 /// Onboarding cards for a locked sheet: (title, description) in the board's card format (part 3).
 /// A repo whose detection found AGENTS.md or CLAUDE.md gets no AGENTS.md card.
-public func onboardingCards(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [(title: String, desc: String)] { [] }
+public func onboardingCards(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [(title: String, desc: String)] { onboardingCardsBody(sheet, detected: detected) }
