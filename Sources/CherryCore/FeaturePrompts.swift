@@ -81,6 +81,8 @@ private func readReply(_ text: String, expecting: Set<String>) throws -> Feature
 /// The text between the last `=== REPLY ===` line that has an `=== END ===` line after it, and that line.
 /// Markers count only as whole lines, so one quoted inside a JSON string or mentioned in prose is not taken for one.
 func replyBody(_ text: String) throws -> String {
+    // CRLF and lone CR count as line breaks, so a marker line ending in \r is still a marker.
+    let text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
     let starts = lines.indices.filter { lines[$0] == replyStart }
     guard !starts.isEmpty else {
