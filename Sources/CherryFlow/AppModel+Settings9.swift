@@ -47,7 +47,11 @@ extension AppModel {
         let folders = Dictionary(uniqueKeysWithValues: knownProjects.map { ($0, vaultFolder($0).path) })
         let o = dispatcherOverrides(settings: appSettings, projects: step9ByProject, vaultFolders: folders) { dispatcherBusiness(project: $0, businesses: config) }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? enc.encode(o).write(to: overridesFile, options: .atomic)
+        guard let data = try? enc.encode(o) else { return }
+        // Every change of this file restarts the dispatcher: write only when the bytes differ.
+        if (try? Data(contentsOf: overridesFile)) == data { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try? data.write(to: overridesFile, options: .atomic)
     }
 
     /// True when the dispatcher's config.json names the overrides file (the step 9 kit is applied). Until then Settings
