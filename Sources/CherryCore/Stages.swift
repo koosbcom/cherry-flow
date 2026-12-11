@@ -25,6 +25,8 @@ public struct ProjectSettings: Codable, Equatable, Sendable {
     public var devName: String?, devURL: String?, prodName: String?, prodURL: String?
     /// The GitHub owner of the vault's repo, when not the owner of most of the project's repos.
     public var vaultOwner: String?
+    /// Step 9: vault folder, graphify, model overrides, WIP, nudge urgency. Nil: all defaults.
+    public var step9: ProjectStep9?
     public init(stages: Set<StageKind>, devName: String? = nil, devURL: String? = nil, prodName: String? = nil, prodURL: String? = nil, vaultOwner: String? = nil) {
         self.stages = stages; self.devName = devName; self.devURL = devURL; self.prodName = prodName; self.prodURL = prodURL; self.vaultOwner = vaultOwner
     }

@@ -76,7 +76,7 @@ private func stamp(_ d: Date, _ format: String, _ zone: TimeZone) -> String {
 }
 
 /// Note names never carry a path separator or a character Obsidian refuses in links.
-func vaultFileName(_ name: String) -> String {
+public func vaultFileName(_ name: String) -> String {
     let out = String(name.map { "/\\:".contains($0) ? "-" : $0 }.filter { !"#^[]|".contains($0) })
     return out.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : out.trimmingCharacters(in: .whitespaces)
 }

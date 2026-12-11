@@ -53,6 +53,13 @@ final class AppModel {
     private(set) var projectBook = ProjectBook()
     /// Step 8: each project's vault, its repo and what waits to be written.
     private(set) var vaultStatus: [VaultProjectStatus] = []
+    // Step 9: Settings. Each part's extension file (AppModel+Settings9/Vaults9/Models9/Nudges9) uses these.
+    var appSettings = AppSettings()            // settings.json
+    var settingsProblems: [String] = []        // what the last change could not do, shown in Settings
+    @ObservationIgnored var nudgeBook = NudgeBook() // nudges.json
+    var vaultMoves: [String: String] = [:]     // project → what its move or adoption is doing now
+    var modelIDs: [String: [String]]?          // `t3ctl models`, by provider; nil until read
+    var toolCheck: [String: String] = [:]      // tool → version or problem, from Settings ▸ Advanced ▸ Check
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     private(set) var boardCards: [FeatureCard] = []
@@ -135,7 +142,7 @@ final class AppModel {
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
-    private static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
+    static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
     private let colorsFile = AppModel.support.appendingPathComponent("topic-colors.json")
     private let helperFile = AppModel.support.appendingPathComponent("conversations.json")
     private let watcherFile = AppModel.support.appendingPathComponent("notified.json")
@@ -201,6 +208,7 @@ final class AppModel {
         endTalks()
         followDeliverables()
         syncVaults()
+        settingsTick()
         watch()
         lastTick = Date()
     }
@@ -2158,6 +2166,7 @@ extension AppModel {
 
     fileprivate func startVaults() {
         if let data = try? Data(contentsOf: projectsFile), let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
+        loadAppSettings()
         #if os(macOS)
         let files: any VaultFileSystem = CoordinatedVaultFiles()
         #else
@@ -2190,7 +2199,9 @@ extension AppModel {
         let inputs = vaultInputs(lists, data)
         let features = Dictionary(grouping: book.deliverables, by: \.project).mapValues { ds in ds.map { VaultIndexFeature(name: $0.feature, status: $0.stageLine ?? $0.status.rawValue) } }
         let known = Array(Set(snapshot.tasks.map(\.project)).subtracting(["Other", ""]))
+        let folders = vaultFolders(), syncSettings = appSettings.vaultSync
         Task {
+            await sync.configure(folders: folders, settings: syncSettings)
             await sync.ensure(known)
             await sync.observe(inputs, features: features, now: Date())
             _ = await sync.drain(now: Date(), jitter: Double.random(in: 0...0.5))
@@ -2199,7 +2210,7 @@ extension AppModel {
             if status != vaultStatus { vaultStatus = status }
             vaultBusy = false
             offerRepo(status, asked: asked)
-            for card in digests { startDigest(card) }
+            if appSettings.vaultSync.digests { for card in digests { startDigest(card) } }
         }
     }
 

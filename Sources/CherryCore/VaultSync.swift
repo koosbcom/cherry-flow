@@ -43,7 +43,11 @@ public actor VaultSync {
         state = (try? JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))) ?? VaultSyncState()
     }
 
-    public func folder(_ project: String) -> URL { root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
+    public func folder(_ project: String) -> URL { folders[project] ?? root.appendingPathComponent(vaultFileName(project), isDirectory: true) }
+    /// Step 9: folders set in Settings, and the sync settings (push interval, paused projects).
+    public private(set) var folders: [String: URL] = [:]
+    public private(set) var settings = VaultSyncSettings()
+    public func configure(folders: [String: URL], settings: VaultSyncSettings) { self.folders = folders; self.settings = settings }
 
     /// New events from the board and the dispatcher. `features` fills the index block per project.
     public func observe(_ cards: [VaultCardInput], features: [String: [VaultIndexFeature]], now: Date) {
@@ -114,7 +118,8 @@ public actor VaultSync {
     @discardableResult public func push(now: Date, force: Bool = false) -> [String: VaultPushOutcome] {
         var out: [String: VaultPushOutcome] = [:]
         for (project, repo) in state.repos.sorted(by: { $0.key < $1.key }) {
-            if !force, let last = state.lastPush[project], now.timeIntervalSince(last) < Self.pushEvery { continue }
+            if settings.paused.contains(project) { continue }
+            if !force, let last = state.lastPush[project], now.timeIntervalSince(last) < TimeInterval(max(1, settings.pushMinutes) * 60) { continue }
             let r = VaultGit(vault: folder(project), runner: runner, home: home).push(repo: repo)
             out[project] = r
             state.lastPush[project] = now
