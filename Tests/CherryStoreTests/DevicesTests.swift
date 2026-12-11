@@ -62,6 +62,16 @@ private func mode(_ path: String) throws -> Int? { (try FileManager.default.attr
         #expect(try d.device(forToken: token) == nil)
     }
 
+    @Test("P2b a support folder reached through a symlink works and the real folder ends 0700") func symlinkedFolder() throws {
+        let parent = try tempFolder(), real = parent.appendingPathComponent("real"), link = parent.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let d = Devices(folder: link)
+        let token = try d.add(name: "Test iPad")
+        #expect(try d.device(forToken: token)?.name == "Test iPad")
+        #expect(try mode(real.path) == 0o700)
+    }
+
     @Test("P2 devices.json is private and holds no token") func fileIsPrivate() throws {
         let parent = try tempFolder(), folder = parent.appendingPathComponent("Cherry Flow")
         let d = Devices(folder: folder)

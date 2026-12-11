@@ -79,8 +79,11 @@ public final class Devices: @unchecked Sendable {
         }
     }
 
+    /// Follows symlinks, so a support folder reached through a link is judged by the real folder.
     static func mode(_ path: String) -> Int? {
-        (try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber)?.intValue
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return Int(st.st_mode) & 0o777
     }
 
     static func hash(_ token: String) -> String { PureSHA256.hash(Data(token.utf8)).map { String(format: "%02x", $0) }.joined() }
