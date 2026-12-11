@@ -128,6 +128,48 @@ private let listsReply = json("""
         #expect(RemoteBoard.commentMessage(status: nil, data: Data()) == "Not sent. Couldn't reach your Mac.")
     }
 
+    @Test("F2 A card in Backlog or Discarded is still found, with the moves it has from there")
+    func hiddenListsKnown() throws {
+        let b = try board()
+        let later = try #require(b.card("CF-9"))
+        #expect(later.list == .backlog)
+        #expect(b.moves(for: later) == [.ready, .discarded])
+        #expect(!b.columns.flatMap(\.cards).contains { $0.id == "CF-9" })
+    }
+
+    @Test("F2 A move that worked shows at once: the card leaves its column and its moves follow")
+    func applyMove() throws {
+        var b = try board()
+        b.applyMove("CF-5", to: .backlog)
+        #expect(b.card("CF-5")?.list == .backlog)
+        #expect(b.columns.first { $0.kind == .building }?.cards.isEmpty == true)
+        #expect(b.moveRequest(try #require(b.card("CF-5")), to: .backlog) == nil) // no second PUT to where it already is
+        b.applyMove("CF-5", to: .ready)
+        #expect(b.columns.first { $0.kind == .ready }?.cards.map(\.id) == ["CF-5"])
+    }
+
+    @Test("F3 Only destinations that are on the board are offered")
+    func missingDestination() throws {
+        let reply = json("""
+        [{"id":"l-b","name":"Building","cards":[{"id":"CF-5","shortLink":"sl5","name":"[S] A","desc":"","labels":[],"dateLastActivity":"2026-12-08T11:30:00.000Z"}]},
+         {"id":"l-r","name":"Ready","cards":[]}]
+        """)
+        let b = try RemoteBoard(lists: reply, now: noon)
+        let c = try #require(b.card("CF-5"))
+        #expect(RemoteBoard.moves(for: c) == [.ready, .backlog, .discarded])
+        #expect(b.moves(for: c) == [.ready])
+        #expect(b.moveRequest(c, to: .backlog) == nil)
+    }
+
+    @Test("F6 A drop is taken only when it carries this board's own drag token")
+    func dragPayload() {
+        let payload = RemoteBoard.dragPayload(card: "CF-5", token: "abc")
+        #expect(RemoteBoard.draggedCard(payload, token: "abc") == "CF-5")
+        #expect(RemoteBoard.draggedCard(payload, token: "other") == nil)
+        #expect(RemoteBoard.draggedCard("CF-5", token: "abc") == nil)
+        #expect(RemoteBoard.draggedCard("cherryflow-card:abc:", token: "abc") == nil)
+    }
+
     @Test("A reply that is not a board is an error, not an empty board")
     func badReply() {
         #expect(throws: (any Error).self) { try RemoteBoard(lists: json("{\"error\":\"nope\"}"), now: noon) }
