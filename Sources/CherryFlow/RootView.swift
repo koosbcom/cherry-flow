@@ -44,6 +44,7 @@ struct RootView: View {
         .animation(Motion.a(Motion.morph, still), value: open)
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
         .sheet(item: Binding(get: { model.groupEdit }, set: { model.groupEdit = $0 })) { GroupEditSheet(edit: $0).environment(model).preferredColorScheme(.dark) }
+        .sheet(item: Binding(get: { model.repoOffer }, set: { model.repoOffer = $0 })) { RepoOfferSheet(offer: $0).environment(model).preferredColorScheme(.dark) }
         .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 
@@ -176,4 +177,29 @@ private struct Sidebar: View {
     }
 
     private var pill: some View { RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.17)) }
+}
+
+/// Step 8: "Create private repo <owner>/<project>-vault?", once per project.
+private struct RepoOfferSheet: View {
+    let offer: RepoOffer
+    @Environment(AppModel.self) private var model
+    @State private var owner = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Keep the \(offer.project) vault on GitHub?").font(.system(size: 17, weight: .semibold))
+            Text("Cherry Flow creates a private repo and pushes the vault every 5 minutes. It never pushes to a repo that is not private.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                TextField("Owner", text: $owner).textFieldStyle(.roundedBorder).frame(width: 160)
+                Text("/ \(vaultRepoName(project: offer.project))").foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Not now") { model.answerRepoOffer(create: false, owner: owner) }
+                Button("Create private repo") { model.answerRepoOffer(create: true, owner: owner) }.keyboardShortcut(.defaultAction).disabled(owner.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(24).frame(width: 440)
+        .onAppear { owner = offer.owner }
+    }
 }

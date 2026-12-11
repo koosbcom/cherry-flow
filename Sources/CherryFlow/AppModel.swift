@@ -2289,6 +2289,14 @@ extension AppModel {
         }
     }
 
+    /// Where to open the stage waiting for him (its note's `Link:`), else the deliverable's own link.
+    func openURL(_ d: Deliverable) -> URL? {
+        if let card = d.awaiting?.card, let link = stageLinkIn(stageNote(card)), let url = URL(string: link), url.scheme != nil { return url }
+        return d.url
+    }
+    /// The stage agent's note on the stage waiting for him: link, steps, pins, evidence.
+    func stageEvidence(_ d: Deliverable) -> String? { d.awaiting?.card.map { stageNote($0).replacingOccurrences(of: "Builder | ", with: "") } }
+
     /// The note the stage agent left on its card, which the dispatcher posts as `Builder | …`.
     private func stageNote(_ card: String) -> String {
         let all = (comments[card] ?? []) + (details[card]?.comments ?? [])

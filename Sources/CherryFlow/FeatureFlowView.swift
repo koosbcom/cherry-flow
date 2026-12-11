@@ -47,10 +47,12 @@ func deliverableLine(_ d: DeliverableDraft, _ field: DeliverableField) -> String
     case .promise: d.promise
     case .scenarios: d.scenarios.map { "\($0.id)  \($0.text)" }.joined(separator: "\n")
     case .runsIn:
+        if let stages = d.stages { stagesText(stages) } else {
         switch d.runsIn {
         case .production: "Production"
         case .test(let env): "Test: \(env)"
         case nil: ""
+        }
         }
     case .outOfScope: d.outOfScope.joined(separator: "\n")
     case .steps: d.steps
@@ -63,7 +65,7 @@ func fieldName(_ field: DeliverableField) -> String {
     case .name: "Name"
     case .promise: "Promise"
     case .scenarios: "Scenarios"
-    case .runsIn: "Runs in"
+    case .runsIn: "Stages"
     case .outOfScope: "Out of scope"
     case .steps: "Steps to try it"
     case .link: "Link"

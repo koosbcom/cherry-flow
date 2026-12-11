@@ -68,7 +68,7 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
 }
 
 /// "local, dev (staging), prod (production)", then the stages that are off with why.
-func stagesText(_ stages: [StageChoice]) -> String {
+public func stagesText(_ stages: [StageChoice]) -> String {
     func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\($0))" } ?? c.kind.rawValue }
     let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason ?? "not chosen")" }
     return (on.isEmpty ? "none" : on.joined(separator: ", ")) + (off.isEmpty ? "" : " · off: " + off.joined(separator: "; "))

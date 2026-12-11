@@ -55,7 +55,7 @@ private struct StatusLine: View {
         let p = deliverable.progress, status = deliverable.status
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Text(deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
                 Spacer(minLength: 6)
                 Text(p.all == 0 ? "no cards" : "\(p.done) of \(p.all) done\(p.needYou > 0 ? ", \(p.needYou) need you" : "")").foregroundStyle(Color.soft)
             }
@@ -88,6 +88,7 @@ private struct DeliverableDetail: View {
                 Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                 StatusLine(deliverable: d).frame(maxWidth: 420)
+                if !d.stages.isEmpty { StageRows(deliverable: d) }
                 if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                 ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
@@ -190,7 +191,7 @@ private struct ComplaintView: View {
                 ScrollView { Text(fix).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 220)
                 HStack(spacing: 10) {
                     Button("Copy the card") { model.copy(fix) }.buttonStyle(.glass).controlSize(.large)
-                    Text("Create it on Trello with the feature \(deliverable.feature). It joins by itself.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Text(deliverable.stages.isEmpty || !model.onCherry ? "Create it on Trello with the feature \(deliverable.feature). It joins by itself." : "Cherry Flow put it in To Do. When it is done, the stages start again from the first one.").font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
             } else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .fix {
                 Waiting(text: "A helper is looking for the cause and writes the fix card")
@@ -217,11 +218,11 @@ private struct Verdict: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                if let url = deliverable.url {
+                if let url = model.openURL(deliverable) {
                     Button { model.open(url) } label: { Text("Open it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry)
                 }
-                Button("It's good") { model.accept(deliverable.id) }.buttonStyle(.glass)
+                Button(deliverable.awaiting.map { "Approve \($0.kind.rawValue)" } ?? "It's good") { model.accept(deliverable.id) }.buttonStyle(.glass)
                 Button("Something's wrong") { writing = true }.buttonStyle(.glass)
             }
             .controlSize(.large)
@@ -384,6 +385,53 @@ struct FeatureMenu: View {
             TextField("PI-33", text: $other)
             Button("Save") { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// Step 8: the feature's stages, in order, with what each ran and what was decided.
+private struct StageRows: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Stages").font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
+            ForEach(Array(deliverable.stages.enumerated()), id: \.offset) { _, s in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(title(s)).frame(width: 150, alignment: .leading)
+                    Text(state(s)).foregroundStyle(color(s)).frame(width: 150, alignment: .leading)
+                    Text(s.pins.isEmpty ? (s.reason ?? "") : s.pins.joined(separator: "  ")).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(2).textSelection(.enabled)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 12).frame(minHeight: 32)
+                .background(Color.white.opacity(deliverable.awaiting?.kind == s.kind ? 0.10 : 0.04), in: .rect(cornerRadius: 10))
+            }
+            if let note = model.stageEvidence(deliverable), !note.isEmpty {
+                Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            }
+        }
+    }
+
+    private func title(_ s: Stage) -> String {
+        let name = s.kind == .local ? "Local" : "\(s.kind == .dev ? "Dev" : "Prod") (\(s.environment ?? s.kind.rawValue))"
+        return s.round > 1 ? "\(name), round \(s.round)" : name
+    }
+    private func state(_ s: Stage) -> String {
+        switch s.decided {
+        case .approved: "Approved" + (s.at.map { " " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
+        case .rejected: "Rejected"
+        case .void: "Void"
+        case .skipped: "Skipped"
+        case nil: deliverable.awaiting?.kind == s.kind ? "Waiting for you" : s.card == nil ? "Not planned" : "Not ready yet"
+        }
+    }
+    private func color(_ s: Stage) -> Color {
+        switch s.decided {
+        case .approved: Color.live
+        case .rejected: Color.amber
+        default: deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft
         }
     }
 }

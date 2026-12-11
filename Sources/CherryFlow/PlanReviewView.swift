@@ -205,7 +205,8 @@ private struct PinnedDeliverable: View {
                 if created { Text("Planned").font(.system(size: 13, weight: .semibold)).transition(.opacity) }
                 if !d.promise.isEmpty { Text(d.promise).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
                 Spacer(minLength: 8)
-                if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                if let stages = d.stages { Text(stagesText(stages)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                else if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             .padding(.horizontal, 18).frame(height: 46)
