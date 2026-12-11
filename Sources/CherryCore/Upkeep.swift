@@ -13,26 +13,29 @@ public struct FeatureFilesFolder: Equatable, Sendable {
 }
 
 /// Folder names to remove: untouched for `days`, and their draft is gone or its cards were created. A draft still being worked on,
-/// or archived (it can be restored), keeps its folder. Nil drafts (some board's file could not be read) or days under 1: nothing.
+/// or archived (it can be restored), keeps its folder, as do the drafts in `keeping` (the start form's id). Nil drafts (some board's
+/// file could not be read) or days under 1: nothing.
 public func featureFoldersToClean(_ folders: [FeatureFilesFolder], drafts: [FeatureDraft]?, days: Int, now: Date, keeping: [String] = []) -> [String] {
-    guard let drafts, days >= 1 else { return [] }
+    guard let drafts, days >= 1, days <= 36_500 else { return [] }
     let root = URL(fileURLWithPath: "/")
-    let byFolder = Dictionary(grouping: drafts) { featureFileFolder(base: root, draft: $0.id).lastPathComponent }
+    func name(_ id: String) -> String { featureFileFolder(base: root, draft: id).lastPathComponent }
+    let byFolder = Dictionary(grouping: drafts) { name($0.id) }, kept = Set(keeping.map(name))
     let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
     return folders.filter { f in
         let owners = byFolder[f.name] ?? []
-        guard owners.allSatisfy({ $0.phase == .created }) else { return false }
+        guard !kept.contains(f.name), owners.allSatisfy({ $0.phase == .created && $0.archivedAt == nil }) else { return false }
         let last = owners.map(\.touchedAt).reduce(f.modified, max)
         return last < cutoff
     }.map(\.name).sorted()
 }
 
-/// The drafts of every board (`feature-drafts-<board>.json`). Nil when the folder or any board's file can't be read, so nothing is
-/// taken for gone by mistake. Files kept aside as unreadable are not boards.
+/// The drafts of every board (`feature-drafts-<board>.json`). Nil when the folder or any board's file can't be read, or while a
+/// file kept aside as unreadable is there (its drafts may come back), so nothing is taken for gone by mistake.
 public func loadAllFeatureDrafts(in folder: URL) -> [FeatureDraft]? {
     guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
     var all: [FeatureDraft] = []
-    for name in names where name.hasPrefix("feature-drafts-") && name.hasSuffix(".json") && !name.contains(".unreadable-") {
+    for name in names where name.hasPrefix("feature-drafts-") && name.hasSuffix(".json") {
+        if name.contains(".unreadable-") { return nil }
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)), let book = try? JSONDecoder().decode(FeatureDrafts.self, from: data) else { return nil }
         all += book.drafts.values
     }
@@ -46,8 +49,8 @@ public func featureFilesFolders(base: URL) -> [FeatureFilesFolder] {
     guard let names = try? files.contentsOfDirectory(atPath: root.path) else { return [] }
     return names.sorted().compactMap { name in
         let dir = root.appendingPathComponent(name)
-        var isDir: ObjCBool = false
-        guard files.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue, var newest = modified(dir.path) else { return nil }
+        // A real folder only: a link may point anywhere.
+        guard (try? files.attributesOfItem(atPath: dir.path))?[.type] as? FileAttributeType == .typeDirectory, var newest = modified(dir.path) else { return nil }
         for case let inside as String in files.enumerator(atPath: dir.path)?.allObjects ?? [] {
             if let m = modified(dir.appendingPathComponent(inside).path), m > newest { newest = m }
         }
@@ -66,8 +69,9 @@ public func graphifyPinned(config: Data?) -> String {
     return config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.graphify?.version ?? graphifyPin
 }
 
-/// Runs a program directly, never asking for input. Nil when it did not finish within `timeout` (it is then stopped);
-/// status 127 when it could not be started.
+/// Runs a program directly, never asking for input. Nil when it did not finish within `timeout`: it is then stopped, killed a second
+/// later if it ignores that, with the process group it leads. Status 127 when it could not be started. Output still held open by a
+/// child it left behind is not waited for past two seconds.
 public func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil) -> CommandResult? {
     let p = Process(), out = Pipe(), err = Pipe()
     p.executableURL = URL(fileURLWithPath: executable)
@@ -78,15 +82,35 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
     p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
     let finished = DispatchSemaphore(value: 0)
     p.terminationHandler = { _ in finished.signal() }
-    do { try p.run() } catch { return CommandResult(status: 127, out: "", err: "") }
-    final class Read: @unchecked Sendable { var data = Data() }
-    let o = Read(), e = Read(), reads = DispatchGroup(), oh = out.fileHandleForReading, eh = err.fileHandleForReading
-    DispatchQueue.global().async(group: reads) { o.data = oh.readDataToEndOfFile() }
-    DispatchQueue.global().async(group: reads) { e.data = eh.readDataToEndOfFile() }
-    guard finished.wait(timeout: .now() + timeout) == .success else { p.terminate(); return nil }
-    // A child it left behind may hold the pipes open; what was printed by then is enough.
-    let complete = reads.wait(timeout: .now() + 2) == .success
-    return CommandResult(status: p.terminationStatus, out: complete ? String(decoding: o.data, as: UTF8.self) : "", err: complete ? String(decoding: e.data, as: UTF8.self) : "")
+    final class Read: @unchecked Sendable {
+        let lock = NSLock(), ended = DispatchSemaphore(value: 0)
+        var data = Data()
+        func follow(_ h: FileHandle) {
+            h.readabilityHandler = { [self] h in
+                let d = h.availableData
+                lock.withLock { data.append(d) }
+                if d.isEmpty { h.readabilityHandler = nil; ended.signal() }
+            }
+        }
+        func stop(_ h: FileHandle) { h.readabilityHandler = nil; try? h.close() }
+        var text: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
+    }
+    let o = Read(), e = Read(), oh = out.fileHandleForReading, eh = err.fileHandleForReading
+    o.follow(oh); e.follow(eh)
+    do { try p.run() } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
+    let pid = p.processIdentifier
+    func signal(_ sig: Int32) { _ = getpgid(pid) == pid ? kill(-pid, sig) : kill(pid, sig) }
+    guard finished.wait(timeout: .now() + timeout) == .success else {
+        signal(SIGTERM)
+        if finished.wait(timeout: .now() + 1) != .success { signal(SIGKILL); p.waitUntilExit() }
+        else { signal(SIGKILL) } // what it started
+        o.stop(oh); e.stop(eh)
+        return nil
+    }
+    let limit = DispatchTime.now() + 2
+    _ = o.ended.wait(timeout: limit); _ = e.ended.wait(timeout: limit)
+    o.stop(oh); e.stop(eh)
+    return CommandResult(status: p.terminationStatus, out: o.text, err: e.text)
 }
 
 /// The first `x.y.z` in what a tool printed.

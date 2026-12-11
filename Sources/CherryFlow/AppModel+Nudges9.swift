@@ -27,10 +27,8 @@ extension AppModel {
             out.append((item, NudgeText(kind: .deliverable, card: d.id, body: body)))
         }
         for decision in allDecisions {
-            guard let card = decision.card, !stageCards.contains(card.id), !stageCards.contains(card.shortLink) else { continue }
+            guard let card = decision.card, !stageCards.contains(card.id), !stageCards.contains(card.shortLink), let item = waitingDecision(decision) else { continue }
             let facts = facts(for: decision)
-            guard let since = facts.waitingSince else { continue }
-            let item = WaitingItem(id: "decision-\(card.id)@\(Int(since.timeIntervalSince1970))", project: card.project, title: card.title, since: since)
             let place = ([facts.project] + [facts.deliverable ?? facts.feature].compactMap { $0 }).joined(separator: " · ")
             let more = facts.frees == 1 ? " 1 more task waits on it." : facts.frees > 1 ? " \(facts.frees) more tasks wait on it." : ""
             out.append((item, NudgeText(kind: .decision, card: card.id, body: "\(place). The task is stopped until you answer.\(more)")))
@@ -45,7 +43,9 @@ extension AppModel {
         guard !sample, trello.value != nil, at.timeIntervalSince(nudgesChecked) >= 60 else { return }
         nudgesChecked = at
         let waiting = waitingItems(), items = waiting.map(\.item)
-        let kept = nudgeBook.pruned(keeping: items)
+        // A question whose comments can't be read right now keeps its entry, so it is not taken for a new one when they can.
+        let holding = allDecisions.filter { $0.ask == nil }.compactMap { $0.card.map { decisionNudgePrefix(card: $0.id) } }
+        let before = nudgeBook, kept = nudgeBook.pruned(keeping: items, holding: holding, now: at)
         let stopped = nudgeBook.last.keys.filter { kept.last[$0] == nil }.map { "nudge-\($0)" }
         notifier?.remove(stopped) // answered or approved: its reminder goes too
         nudgeBook = kept
@@ -58,64 +58,22 @@ extension AppModel {
             }
             nudgeBook.record(due, at: at)
         }
-        if !due.isEmpty || !stopped.isEmpty { saveNudgeBook() }
+        if !due.isEmpty || !stopped.isEmpty || kept != before { saveNudgeBook() }
     }
 
-    /// Settings ▸ Advanced ▸ Check: t3ctl, graphify, git, gh, node — version or problem, into `toolCheck`. Runs off the main actor,
-    /// each tool with a 10-second limit, all at once.
+    /// Settings ▸ Advanced ▸ Check: t3ctl, graphify, git, gh, node — version or problem, into `toolCheck`. All at once, each on a
+    /// GCD thread (the calls block) with a 10-second limit.
     func checkTools() async {
-        let upkeep = appSettings.upkeep, base = URL(fileURLWithPath: folder)
-        let node = Node.find(dispatcher: folder)
-        let found = await Task.detached { () -> [String: String] in
-            let config = try? Data(contentsOf: base.appendingPathComponent("config.json"))
-            let home = NSHomeDirectory(), env = ProcessInfo.processInfo.environment
-            let dirs = toolSearchDirs(home: home, path: [node?.path, env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
-            let environment = env.merging(["PATH": dirs.joined(separator: ":")]) { $1 }
-            let files = FileManager.default
-            func run(_ path: String, _ args: [String]) -> CommandResult? { runTool(path, args, timeout: 10, environment: environment) }
-            func missing(_ path: String) -> String? { files.isExecutableFile(atPath: path) ? nil : "Not found at \(path)" }
-
-            func t3ctl() -> String {
-                struct C: Decodable { var t3ctl: String? }
-                let fromConfig = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.t3ctl
-                let set = upkeep.t3ctlPath.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-                guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else {
-                    return "Not set: the dispatcher's config.json names no t3ctl"
-                }
-                guard files.fileExists(atPath: path) else { return "Not found at \(path)" }
-                guard let node else { return "node was not found, and t3ctl runs on node" }
-                var r = run(node.tool, [path, "--help"])
-                // Some versions print their usage and exit 1 on --help: it still ran.
-                if let got = r, got.status != 0, (got.out + got.err).lowercased().contains("usage") { r?.status = 0 }
-                return toolReport("t3ctl", r)
+        let checks = ToolChecks(upkeep: appSettings.upkeep, config: try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
+                                node: Node.find(dispatcher: folder))
+        let found = await withTaskGroup(of: (String, String).self) { group -> [String: String] in
+            for name in ToolChecks.names {
+                group.addTask { await withCheckedContinuation { done in DispatchQueue.global().async { done.resume(returning: (name, checks.line(name))) } } }
             }
-            func graphify() -> String {
-                let pin = graphifyPinned(config: config)
-                guard let path = findTool("graphify", configured: upkeep.graphifyPath, dirs: dirs, home: home) else {
-                    return "Not installed. Install it with: uv tool install \"graphifyy[terraform]==\(pin)\""
-                }
-                return missing(path) ?? toolReport("graphify", run(path, ["--version"]), expected: pin)
-            }
-            func plain(_ name: String, at given: String? = nil) -> String {
-                guard let path = given ?? findTool(name, configured: nil, dirs: dirs, home: home) else { return "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH" }
-                return missing(path) ?? toolReport(name, run(path, ["--version"]))
-            }
-            func gh() -> String {
-                guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return "Not installed. Install it with: brew install gh" }
-                let version = run(path, ["--version"])
-                guard version?.status == 0 else { return ghReport(version: version, auth: nil) }
-                return ghReport(version: version, auth: run(path, ["auth", "status"]))
-            }
-
-            let checks: [(String, () -> String)] = [("t3ctl", t3ctl), ("graphify", graphify), ("git", { plain("git") }), ("gh", gh), ("node", { plain("node", at: node?.tool) })]
-            final class Results: @unchecked Sendable { let lock = NSLock(); var found: [String: String] = [:] }
-            let results = Results()
-            DispatchQueue.concurrentPerform(iterations: checks.count) { i in
-                let line = checks[i].1()
-                results.lock.withLock { results.found[checks[i].0] = line }
-            }
-            return results.found
-        }.value
+            var all: [String: String] = [:]
+            for await (name, line) in group { all[name] = line }
+            return all
+        }
         toolCheck = found
     }
 
@@ -123,15 +81,83 @@ extension AppModel {
     /// CherryCore picks the folders, from the drafts of every board, and nothing goes when one board's drafts can't be read.
     func cleanFeatureFiles() {
         let at = Date(), defaults = UserDefaults.standard
-        guard !sample, at.timeIntervalSince(defaults.object(forKey: featureFilesCleanedKey) as? Date ?? .distantPast) >= 86_400 else { return }
+        guard !sample else { return }
+        let last = defaults.object(forKey: featureFilesCleanedKey) as? Date ?? .distantPast
+        if last > at { defaults.set(at, forKey: featureFilesCleanedKey); return } // recorded while the clock was ahead: counts as now
+        guard at.timeIntervalSince(last) >= 86_400 else { return }
         defaults.set(at, forKey: featureFilesCleanedKey)
         let base = AppModel.support, days = appSettings.upkeep.featureFilesDays
         let open = featureDrafts.active + featureDrafts.archived // also those not saved yet
+        let form = [featureStartForm.id] // the start screen copies files before any draft exists
         Task.detached {
             let drafts = loadAllFeatureDrafts(in: base).map { $0 + open }
-            for name in featureFoldersToClean(featureFilesFolders(base: base), drafts: drafts, days: days, now: at) {
+            for name in featureFoldersToClean(featureFilesFolders(base: base), drafts: drafts, days: days, now: at, keeping: form) {
                 try? FileManager.default.removeItem(at: base.appendingPathComponent("feature-files").appendingPathComponent(name, isDirectory: true))
             }
         }
+    }
+}
+
+/// What Settings ▸ Advanced ▸ Check runs. Each `line` blocks while its tool runs.
+private struct ToolChecks: Sendable {
+    static let names = ["t3ctl", "graphify", "git", "gh", "node"]
+    var upkeep: UpkeepSettings
+    var config: Data?
+    var node: Node?
+    let home = NSHomeDirectory()
+    let dirs: [String]
+    let environment: [String: String]
+
+    init(upkeep: UpkeepSettings, config: Data?, node: Node?) {
+        self.upkeep = upkeep; self.config = config; self.node = node
+        let env = ProcessInfo.processInfo.environment
+        dirs = toolSearchDirs(home: home, path: [node?.path, env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
+        environment = env.merging(["PATH": dirs.joined(separator: ":")]) { $1 }
+    }
+
+    func line(_ name: String) -> String {
+        switch name {
+        case "t3ctl": t3ctl()
+        case "graphify": graphify()
+        case "gh": gh()
+        case "node": plain("node", at: node?.tool)
+        default: plain(name)
+        }
+    }
+
+    private func run(_ path: String, _ args: [String]) -> CommandResult? { runTool(path, args, timeout: 10, environment: environment) }
+    private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : "Not found at \(path)" }
+
+    private func t3ctl() -> String {
+        struct C: Decodable { var t3ctl: String? }
+        let fromConfig = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.t3ctl
+        let set = upkeep.t3ctlPath.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else { return "Not set: the dispatcher's config.json names no t3ctl" }
+        guard FileManager.default.fileExists(atPath: path) else { return "Not found at \(path)" }
+        guard let node else { return "node was not found, and t3ctl runs on node" }
+        var r = run(node.tool, [path, "--help"])
+        // Some versions print their usage and exit 1 on --help: it still ran.
+        if let got = r, got.status != 0, (got.out + got.err).lowercased().contains("usage") { r?.status = 0 }
+        return toolReport("t3ctl", r)
+    }
+
+    private func graphify() -> String {
+        let pin = graphifyPinned(config: config)
+        guard let path = findTool("graphify", configured: upkeep.graphifyPath, dirs: dirs, home: home) else {
+            return "Not installed. Install it with: uv tool install \"graphifyy[terraform]==\(pin)\""
+        }
+        return missing(path) ?? toolReport("graphify", run(path, ["--version"]), expected: pin)
+    }
+
+    private func plain(_ name: String, at given: String? = nil) -> String {
+        guard let path = given ?? findTool(name, configured: nil, dirs: dirs, home: home) else { return "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH" }
+        return missing(path) ?? toolReport(name, run(path, ["--version"]))
+    }
+
+    private func gh() -> String {
+        guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return "Not installed. Install it with: brew install gh" }
+        let version = run(path, ["--version"])
+        guard version?.status == 0 else { return ghReport(version: version, auth: nil) }
+        return ghReport(version: version, auth: run(path, ["auth", "status"]))
     }
 }
