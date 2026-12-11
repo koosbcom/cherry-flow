@@ -12,6 +12,7 @@ import SwiftUI
 @Observable final class AddProjectUI {
     /// What the last Lock refused, in his words.
     var problems: [String] = []
+    var showProblems = false
     var askCancel = false
 }
 
@@ -327,7 +328,7 @@ private struct InterviewSheetStage: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             }
         }
-        .onChange(of: draft.sheet) { _, _ in if !ui.problems.isEmpty { ui.problems = [] } } // they were about the sheet before
+        .onChange(of: draft.sheet) { _, _ in if !ui.problems.isEmpty { ui.problems = []; ui.showProblems = false } } // they were about the sheet before
     }
 
     /// Folder → the GitHub owner/name detection found. A repo in here keeps it; only the others can name and create one.
@@ -931,9 +932,13 @@ private struct AddProjectActionBar: View {
         cancelButton(d)
         Spacer(minLength: 12)
         if !ui.problems.isEmpty {
-            Text(ui.problems.count == 1 ? "Fix 1 first" : "Fix \(ui.problems.count) first")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
-                .help(ui.problems.joined(separator: "\n"))
+            Button { ui.showProblems.toggle() } label: {
+                Label(ui.problems.count == 1 ? "1 thing to fix" : "\(ui.problems.count) things to fix", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
+            }
+            .buttonStyle(.plain)
+            .help("Show what stops the lock")
+            .popover(isPresented: Bindable(ui).showProblems, arrowEdge: .top) { ProblemsPopover(problems: ui.problems) }
         } else if d.sheet == nil {
             missing("The sheet comes once the folders are read")
         } else if model.projectQuestion != nil {
@@ -946,6 +951,7 @@ private struct AddProjectActionBar: View {
     private func lockSheet() {
         guard let sheet = model.projectDraft?.sheet else { return }
         withAnimation(Motion.a(Motion.morph, still)) { ui.problems = model.lockProjectSheet(sheet) }
+        ui.showProblems = !ui.problems.isEmpty // shown where he is, not at the top of the sheet he has scrolled past
         if !ui.problems.isEmpty {
             AccessibilityNotification.Announcement(ui.problems.count == 1 ? "1 problem to fix before locking" : "\(ui.problems.count) problems to fix before locking").post()
         }
@@ -997,5 +1003,22 @@ private struct AddProjectActionBar: View {
             } message: {
                 Text("Steps already finished stay done: nothing is undone. The answers and the sheet are dropped.")
             }
+    }
+}
+
+
+/// What stops the lock, beside the Lock button: each problem in his words.
+private struct ProblemsPopover: View {
+    let problems: [String]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Before locking").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            ForEach(problems, id: \.self) { p in
+                Label(p, systemImage: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(Color.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(width: 360, alignment: .leading)
     }
 }

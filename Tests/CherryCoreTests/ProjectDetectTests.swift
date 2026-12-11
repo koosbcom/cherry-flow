@@ -322,10 +322,16 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(p == ["Notes is not a git repo."])
     }
 
-    @Test("a repo to create needs a valid GitHub owner/name", arguments: ["web", "acme/my web", "acme/café", "-acme/web", "acme/..", "acme/web/x", "/web"])
+    @Test("a repo to create needs a valid GitHub owner/name", arguments: ["acme/my web", "acme/café", "-acme/web", "acme/..", "acme/web/x", "/web"])
     func badName(_ name: String) {
         #expect(sheetProblems(sheet([r(name, folder: "/d/web", create: true)]), otherBusinesses: [], otherRepos: [:])
-                == ["\"\(name)\" is not a GitHub repo name: use owner/name with letters, digits, - . or _."])
+                == ["GitHub repo \"\(name)\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _."])
+    }
+
+    @Test("a repo to create with no owner names the empty Owner on GitHub field")
+    func noOwner() {
+        #expect(sheetProblems(sheet([r("web", folder: "/d/web", create: true)]), otherBusinesses: [], otherRepos: [:])
+                == ["Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/web."])
     }
 
     @Test("WIP 1 to 5 for a new business; an existing one keeps its own, at least 1")

@@ -187,6 +187,13 @@ public func requiredChecks(repo: String, branch: String, runner: any CommandRunn
 
 /// Whether `owner`'s GitHub plan is Free, where private repos can't require checks. Gh tells only for the signed-in user and
 /// organizations he belongs to; nil otherwise.
+/// The GitHub account gh is signed in as, or nil. The owner of new repos when no picked folder has a GitHub remote.
+public func ghLogin(runner: any CommandRunner) -> String? {
+    let r = runner.run(["gh", "api", "user", "--jq", ".login"], in: FileManager.default.temporaryDirectory)
+    let login = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return r.status == 0 && !login.isEmpty && !login.contains(where: \.isWhitespace) ? login : nil
+}
+
 public func ownerPlanLimited(owner: String, runner: any CommandRunner) -> Bool? {
     let here = FileManager.default.temporaryDirectory
     /// nil: gh couldn't tell for this path; .some(plan name or nil).

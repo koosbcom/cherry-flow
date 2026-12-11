@@ -120,10 +120,16 @@ extension AppModel {
         guard owns(token) else { return } // cancelled meanwhile
         let existing = sample ? ExistingProject() : await existingHere(name: name, folders: detected.map(\.folder))
         guard owns(token) else { return }
-        let owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
+        var owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
         // A repo to create on GitHub: can its owner's plan require checks on a private repo? Asked of gh off the main actor.
         var limited = false
         let lacksRemote = detected.flatMap { $0.isGit ? [$0] : $0.children }.contains { $0.isGit && $0.github == nil }
+        // No folder says who owns it on GitHub: the account gh is signed in as (he can change it on the sheet).
+        if !sample, lacksRemote, owner == nil {
+            let runner = setupRunner
+            owner = await Task.detached { ghLogin(runner: runner) }.value
+            guard owns(token) else { return }
+        }
         if !sample, lacksRemote, let owner {
             let runner = setupRunner
             limited = await Task.detached { ownerPlanLimited(owner: owner, runner: runner) }.value ?? false
@@ -161,6 +167,7 @@ extension AppModel {
         guard let old = projectDraft?.sheet, projectDraft?.locked == false else { return }
         var s = new
         s.name = old.name; s.business = old.business
+        if s.vaultOwner != old.vaultOwner { s = sheetWithOwner(s, from: old.vaultOwner) } // new repos follow the owner
         changeProjectDraft { d in
             if s.purpose != old.purpose { d.edited.insert("purpose") }
             if s.risk != old.risk { d.edited.insert("risk") }
@@ -178,7 +185,8 @@ extension AppModel {
             }
             d.sheet = s
         }
-        projectWarnings = s.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
+        // The interviewer's Check notes stay until he locks; the rule warnings follow his edits.
+        projectWarnings = projectWarnings.filter { $0.hasPrefix("Check: ") } + s.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
     }
 
     /// True when `retryProjectStep` has something to try again (the UI shows Try again only then).

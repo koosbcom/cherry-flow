@@ -172,7 +172,11 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
         if let p = others[key], !mine.contains(key) { add("\(r.github) is already used by \(p).") }
         else if let b = taken[key] { add("\(r.github) is already used by \(b).") }
         if let o = d?.otherRemote { add("\(n): origin points elsewhere: \(remoteParts(o)?.host ?? o).") }
-        if r.createRemote, !isGitHubRepoName(r.github) { add("\"\(r.github)\" is not a GitHub repo name: use owner/name with letters, digits, - . or _.") }
+        if r.createRemote, !r.github.contains("/") {
+            add("Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/\(r.github).")
+        } else if r.createRemote, !isGitHubRepoName(r.github) {
+            add("GitHub repo \"\(r.github)\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.")
+        }
         if !r.createRemote, let d, d.isGit, d.github == nil {
             add("\(n) has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.")
         }
@@ -210,6 +214,20 @@ public func normalizedBusiness(_ s: String) -> String {
 }
 
 private func shortName(_ folder: String) -> String { URL(fileURLWithPath: folder).lastPathComponent }
+
+/// The sheet after he changes "Owner on GitHub": every repo still to be created follows the owner (a name he typed by hand
+/// under another owner stays as it is).
+public func sheetWithOwner(_ sheet: ProjectSheet, from old: String?) -> ProjectSheet {
+    var s = sheet
+    let owner = (s.vaultOwner ?? "").trimmingCharacters(in: .whitespaces)
+    for i in s.repos.indices where s.repos[i].createRemote {
+        let g = s.repos[i].github, parts = g.split(separator: "/", maxSplits: 1).map(String.init)
+        let name = parts.count == 2 ? parts[1] : g
+        guard parts.count < 2 || parts[0].lowercased() == (old ?? "").lowercased() else { continue }
+        s.repos[i].github = owner.isEmpty ? name : "\(owner)/\(name)"
+    }
+    return s
+}
 
 /// "owner/name" GitHub accepts: an owner of letters, digits and single inner hyphens (up to 39), a name of letters, digits, - . _ (up to 100, not . or ..).
 func isGitHubRepoName(_ s: String) -> Bool {
