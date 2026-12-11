@@ -559,3 +559,10 @@ public func rewriteIDs(_ json: Data, store: Store, toTrello: Bool = false) throw
     let root = try walk(try JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed]))
     return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]), changed)
 }
+
+/// How many daily backups to keep: settings.json's `upkeep.backupsKept`. 14 without the file, the value, or one under 1.
+public func backupsKept(settings file: URL) -> Int {
+    struct S: Decodable { struct U: Decodable { var backupsKept: Int? }; var upkeep: U? }
+    guard let data = try? Data(contentsOf: file), let kept = (try? JSONDecoder().decode(S.self, from: data))?.upkeep?.backupsKept, kept >= 1 else { return 14 }
+    return kept
+}

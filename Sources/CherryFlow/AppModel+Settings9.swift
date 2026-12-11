@@ -72,5 +72,6 @@ extension AppModel {
     func settingsTick() {
         guard !sample else { return }
         checkNudges()
+        cleanFeatureFiles()
     }
 }
