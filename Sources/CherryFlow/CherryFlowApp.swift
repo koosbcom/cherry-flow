@@ -22,11 +22,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// Always on screen, so it can open the window for everyone else.
+/// The menu bar glyph: two cherries with their stems and a leaf, like the app icon. A template image, so macOS tints it
+/// for light and dark menu bars. Drawn in 18 × 18 points with y up; the shape was checked at 1× and 2× (2026-12-11).
+@MainActor enum MenuGlyph {
+    static let image: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            func p(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: y) }
+            func circle(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)) }
+            NSColor.black.set()
+            let stems = NSBezierPath()
+            stems.lineWidth = 1.2; stems.lineCapStyle = .round
+            stems.move(to: p(5.9, 9.1)); stems.curve(to: p(10.6, 15.2), controlPoint1: p(6.3, 12.4), controlPoint2: p(8.4, 14.4))
+            stems.move(to: p(12.6, 9.9)); stems.curve(to: p(10.6, 15.2), controlPoint1: p(12.4, 12.4), controlPoint2: p(11.6, 14.0))
+            stems.stroke()
+            let leaf = NSBezierPath()
+            leaf.move(to: p(10.8, 15.4))
+            leaf.curve(to: p(16.6, 16.4), controlPoint1: p(12.0, 17.9), controlPoint2: p(15.0, 17.6))
+            leaf.curve(to: p(10.8, 15.4), controlPoint1: p(15.0, 14.9), controlPoint2: p(12.4, 14.6))
+            leaf.fill()
+            circle(5.4, 5.2, 4.1).fill()
+            // A thin gap where the right cherry sits in front of the left one.
+            NSGraphicsContext.current?.compositingOperation = .clear
+            circle(12.2, 6.0, 5.0).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            circle(12.2, 6.0, 4.1).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Cherry Flow"
+        return image
+    }()
+}
+
 private struct MenuLabel: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @ViewBuilder var body: some View {
-        Image(systemName: model.warnings.isEmpty ? "circle.grid.2x1.fill" : "exclamationmark.triangle.fill")
+        if model.warnings.isEmpty { Image(nsImage: MenuGlyph.image) } else { Image(systemName: "exclamationmark.triangle.fill") }
         Text(model.loaded ? "\(model.allDecisions.count)" : "?")
             .onAppear { model.openMain = { openWindow(id: "main") } }
     }
