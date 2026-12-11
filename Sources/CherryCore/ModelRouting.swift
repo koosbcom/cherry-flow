@@ -56,13 +56,28 @@ public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pi
 /// `known` is `t3ctl models` by provider; nil when it could not be read. Only models set in Settings (not the defaults) on a
 /// provider the list names are checked: a provider missing from it may just be signed out in T3.
 /// `businessOf` (the dispatcher business of a project, when known) finds projects that feed one business and disagree.
+/// `configPicks` is config.json's own picks: repo → role ("builder", "verifier", "decider") → pick, a role missing when config.json
+/// has none (no decider). A role left on config.json counts as that pick in the reviewer check; when it is not empty, repos it
+/// does not list are skipped, and a repo with no decider there cannot get one here.
 public func modelSettingsProblems(_ settings: AppSettings, projects: [String: ProjectStep9], known: [String: [String]]?,
-                                  businessOf: ((String) -> String?)? = nil) -> [String] {
+                                  businessOf: ((String) -> String?)? = nil, configPicks: [String: [String: ModelPick]] = [:]) -> [String] {
     var problems: [String] = []
     func add(_ p: String) { if !problems.contains(p) { problems.append(p) } }
     let roleOrder = Dictionary(uniqueKeysWithValues: ModelRole.allCases.enumerated().map { ($1.rawValue, $0) })
     func sortedRoles<V>(_ d: [String: V]) -> [(String, V)] { d.sorted { (roleOrder[$0.key] ?? 99, $0.key) < (roleOrder[$1.key] ?? 99, $1.key) } }
-    let repos = settings.repos.sorted { $0.key < $1.key }, named = projects.sorted { $0.key < $1.key }
+    let repos = settings.repos.sorted { $0.key < $1.key }.filter { configPicks.isEmpty || configPicks[$0.key] != nil }, named = projects.sorted { $0.key < $1.key }
+
+    // Efforts the provider takes, on every pick set here (defaults included: they are valid).
+    var everyPick: [(String, ModelPick)] = []
+    for (role, p) in sortedRoles(settings.models.picks) { everyPick.append(("the \(role)", p)) }
+    for (role, list) in sortedRoles(settings.models.fallback) { for p in list { everyPick.append(("the \(role)'s fallback", p)) } }
+    for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { everyPick.append(("the \(role) of \(repo)", p)) } }
+    for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { everyPick.append(("the \(role) of \(name)", p)) } }
+    for (place, p) in everyPick {
+        guard let e = p.effort, !efforts(for: p.provider).contains(e) else { continue }
+        let allowed = efforts(for: p.provider)
+        add("\(p.provider) takes \(allowed.isEmpty ? "no effort setting" : "only the efforts " + allowed.map(\.rawValue).joined(separator: ", ")), not \(e.rawValue) (chosen for \(place)).")
+    }
 
     // Fallbacks: at most 3, each on a provider the chain does not use yet (a spent quota is per provider).
     for (role, list) in sortedRoles(settings.models.fallback) {
@@ -101,11 +116,15 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
 
     // The dispatcher never lets an author review their own code, so a verifier on the builder's provider is refused up front:
     // globally, and for every repo with every project (a repo's pick wins over a project's, role by role).
-    let repoScopes: [String?] = [nil] + repos.map { Optional($0.key) }
+    // A role left on config.json is config.json's pick for that repo; with config.json known, every scope is checked on each of its repos.
+    let repoScopes: [String?] = configPicks.isEmpty ? [nil] + repos.map { Optional($0.key) } : configPicks.keys.sorted().map { Optional($0) }
     let projectScopes: [(String, ProjectStep9)?] = [nil] + named.map { Optional(($0.key, $0.value)) }
     for repo in repoScopes {
         for project in projectScopes {
-            let b = modelPick(.builder, settings: settings, project: project?.1, repo: repo), v = modelPick(.verifier, settings: settings, project: project?.1, repo: repo)
+            func pick(_ role: ModelRole) -> ModelPick? {
+                modelPick(role, settings: settings, project: project?.1, repo: repo) ?? repo.flatMap { configPicks[$0]?[role.rawValue] }
+            }
+            let b = pick(.builder), v = pick(.verifier)
             guard let b, let v, b.provider == v.provider else { continue }
             let scope = switch (repo, project?.0) {
             case (nil, nil): "the global models"
@@ -114,6 +133,13 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
             case (let r?, let n?): "\(r) for the project \(n)"
             }
             add("In \(scope) the verifier runs on \(v.provider), the builder's provider. An author never reviews their own code: pick another provider for one of them.")
+        }
+    }
+
+    // A decider only for a repo whose config.json has one.
+    for (repo, r) in repos where r.models[ModelRole.decider.rawValue] != nil {
+        if let own = configPicks[repo], own[ModelRole.decider.rawValue] == nil {
+            add("\(repo) has no decider in the dispatcher's config.json, so it cannot get a decider model here.")
         }
     }
 
@@ -126,6 +152,8 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
                 let (a, x) = list[i], (c, y) = list[j]
                 func disagree(_ what: String) { add("\(a) and \(c) both feed the \(business) dispatcher business and disagree on \(what). Set it in one of them only, or the same in both.") }
                 if let w1 = x.wip, let w2 = y.wip, w1 != w2 { disagree("the WIP") }
+                if let g1 = x.graphify, let g2 = y.graphify, g1 != g2 { disagree("graphify") }
+                if let v1 = x.vaultPath, let v2 = y.vaultPath, v1 != v2 { disagree("the vault folder") }
                 for role in dispatcherRoles {
                     if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree("the \(role.rawValue)") }
                 }
@@ -133,6 +161,15 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
         }
     }
     return problems
+}
+
+/// The efforts a provider takes. Empty: none (leave the effort out).
+public func efforts(for provider: String) -> [Effort] {
+    switch provider {
+    case "claudeAgent": [.low, .medium, .high, .xhigh]
+    case "codex": [.low, .medium, .high]
+    default: []
+    }
 }
 
 // MARK: - The overrides file
@@ -145,14 +182,19 @@ private let dispatcherRoles = ModelRole.allCases.filter(\.isDispatcher)
 /// Projects with no business are left out, and so is every empty entry, so the file stays small and stable.
 public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String], businessOf: (String) -> String?) -> DispatcherOverrides {
     var o = DispatcherOverrides()
+    var vaultRank: [String: Int] = [:]
     for name in Set(projects.keys).union(vaultFolders.keys).sorted() {
         guard let business = businessOf(name) else { continue }
         let s = projects[name]
         // Two projects of one business: the one that sets a value gives it (Settings refuses two that disagree).
         if let wip = s?.wip, o.wip[business] == nil { o.wip[business] = wip }
-        // Per project, default on (Sergio). Off in any project of the business wins.
-        o.graphify[business] = (o.graphify[business] ?? true) && (s?.graphify ?? true)
-        if let folder = vaultFolders[name] { o.vaults[business] = folder }
+        // Per project, default on (Sergio): only off is written, and off in any project of the business wins.
+        if s?.graphify == false { o.graphify[business] = false }
+        // The folder chosen in Settings, else the project named like the business, else the first by name.
+        if let folder = vaultFolders[name] {
+            let rank = s?.vaultPath != nil ? 2 : name.lowercased() == business.lowercased() ? 1 : 0
+            if o.vaults[business] == nil || rank > (vaultRank[business] ?? 0) { o.vaults[business] = folder; vaultRank[business] = rank }
+        }
         for role in dispatcherRoles {
             if let p = s?.models?[role.rawValue], o.businessModels[business]?[role.rawValue] == nil { o.businessModels[business, default: [:]][role.rawValue] = resolved(p) }
         }
