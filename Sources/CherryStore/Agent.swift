@@ -57,9 +57,11 @@ public final class Router: @unchecked Sendable {
     let dispatcher: () -> DispatcherData?
     /// The dispatcher's businesses, from its config.json, for project renames. Nil when it can't be read.
     let businesses: () -> Set<String>?
+    /// The iPads' tokens. Its routes are for the Mac app on this socket only; the network listener must refuse them.
+    let devices: Devices?
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }) {
-        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil) {
+        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices
     }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
@@ -162,6 +164,27 @@ public final class Router: @unchecked Sendable {
             let card = try store.resolve(a.card)?.cf ?? a.card
             return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
         }
+        // iPad tokens: the token is in the answer to POST only, never in a list.
+        if route("POST", "agent/devices") != nil {
+            struct Add: Decodable { var name: String }
+            let name = try decode(Add.self, r.body).name
+            return try ok(["name": try Devices.checked(name), "token": try paired().add(name: name)])
+        }
+        if route("GET", "agent/devices") != nil {
+            let iso = ISO8601DateFormatter()
+            let rows: [[String: Any]] = try paired().list().map { d in
+                var row: [String: Any] = ["name": d.name, "created": iso.string(from: d.created)]
+                if let seen = d.lastSeen { row["lastSeen"] = iso.string(from: seen) }
+                return row
+            }
+            return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys]))
+        }
+        if route("POST", "agent/devices/remove") != nil {
+            struct Remove: Decodable { var name: String }
+            let name = try decode(Remove.self, r.body).name
+            try paired().remove(name: name)
+            return try ok(["removed": name])
+        }
         if let id = route("GET", "agent/cards/*")?.first { return HTTPResponse(status: 200, body: try store.status(id)) }
         if route("GET", "changes") != nil {
             guard let since = r.query["since"].flatMap(isoDate) else { throw BadRequest(message: "Send since as an ISO 8601 date.") }
@@ -171,6 +194,10 @@ public final class Router: @unchecked Sendable {
         return fail(404, "There is no \(r.method) \(r.path).")
     }
 
+    private func paired() throws -> Devices {
+        guard let devices else { throw StoreError.notAllowed("This agent keeps no devices.") }
+        return devices
+    }
     private func named(_ agent: String) throws -> String {
         let name = agent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 60, !name.contains("|"), !name.contains("\n") else { throw BadRequest(message: "Say which agent is asking, in up to 60 characters.") }
@@ -196,7 +223,8 @@ public final class AgentServer: @unchecked Sendable {
         signal(SIGPIPE, SIG_IGN)
         let dir = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        chmod(dir, 0o700)
+        // The folder is what keeps the socket private between bind and chmod. No umask: it is process-wide and would race other threads' files.
+        guard chmod(dir, 0o700) == 0 else { throw StoreError.notAllowed("Could not make \(dir) private (0700).") }
         guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else { throw StoreError.notAllowed("The socket path is too long: \(path)") }
         if FileManager.default.fileExists(atPath: path) {
             if AgentServer.answers(path) { throw StoreError.notAllowed("Another CherryAgent is already running on \(path).") }
@@ -205,9 +233,7 @@ public final class AgentServer: @unchecked Sendable {
         fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw StoreError.sqlite("could not make a socket") }
         var addr = AgentServer.address(path)
-        let old = umask(0o177)
         let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-        umask(old)
         guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 16) == 0 else { _ = sysClose(fd); throw StoreError.sqlite("could not listen on \(path)") }
     }
 
