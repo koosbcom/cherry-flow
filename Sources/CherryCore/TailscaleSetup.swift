@@ -135,6 +135,26 @@ public enum TailscaleSetup {
         return Pairing.encode(url: url, token: token)
     }
 
+    public enum ShareOutcome: Equatable, Sendable {
+        case shared
+        /// Serve printed how to turn on HTTPS (it can do so and still exit zero). The text is what it printed, trimmed.
+        case needsHTTPS(String)
+        case failed(String)
+    }
+
+    /// What a `tailscale serve --bg --https=443 …` run came to. Instructions to turn on HTTPS, or a run that was stopped for
+    /// taking too long, are failures whatever the exit code and whatever `serve status` shows (an older mapping can remain).
+    /// `configured` is `serveConfigured` read right after the run.
+    public static func shareOutcome(exit: Int32, timedOut: Bool, output: String, configured: Bool) -> ShareOutcome {
+        let text = String(output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+        if output.contains("HTTPS") && (output.lowercased().contains("enable") || output.contains("https://login.tailscale.com")) {
+            return .needsHTTPS(text)
+        }
+        if timedOut { return .failed(text.isEmpty ? "tailscale serve waited for something and was stopped." : text) }
+        if exit == 0 && configured { return .shared }
+        return .failed(text.isEmpty ? "tailscale serve did not set up the proxy." : text)
+    }
+
     /// A TCP port typed in a field, 1–65535.
     public static func port(_ text: String) -> Int? {
         guard let n = Int(text.trimmingCharacters(in: .whitespaces)), (1...65535).contains(n) else { return nil }

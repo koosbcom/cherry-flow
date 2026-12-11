@@ -132,6 +132,37 @@ private let stoppedStatus = """
         #expect(TailscaleSetup.pairingString(status: stopped, token: "tok-invented-123") == nil)
     }
 
+    @Test("CF-207 F4 HTTPS instructions with exit 0 and an old mapping are not success")
+    func shareNeedsHTTPS() {
+        let printed = """
+        Serve is not enabled on your tailnet.
+        To enable, visit:
+
+                 https://login.tailscale.com/f/serve?node=n1
+
+        HTTPS must be enabled for your tailnet.
+        """
+        guard case .needsHTTPS(let text) = TailscaleSetup.shareOutcome(exit: 0, timedOut: false, output: printed, configured: true) else {
+            Issue.record("expected needsHTTPS"); return
+        }
+        #expect(text.contains("https://login.tailscale.com"))
+        let long = "HTTPS must be enabled. " + String(repeating: "x", count: 2000)
+        guard case .needsHTTPS(let cut) = TailscaleSetup.shareOutcome(exit: 0, timedOut: false, output: long, configured: false) else {
+            Issue.record("expected needsHTTPS"); return
+        }
+        #expect(cut.count == 500)
+    }
+
+    @Test("CF-207 F4 a timed-out serve is a failure, a clean run with the mapping is shared")
+    func shareTimeoutAndClean() {
+        guard case .failed = TailscaleSetup.shareOutcome(exit: 15, timedOut: true, output: "", configured: true) else {
+            Issue.record("expected failed"); return
+        }
+        #expect(TailscaleSetup.shareOutcome(exit: 0, timedOut: false, output: "Available within your tailnet:\n\nhttps://mac.example.ts.net/\n|-- proxy http://127.0.0.1:47821\n", configured: true) == .shared)
+        #expect(TailscaleSetup.shareOutcome(exit: 0, timedOut: false, output: "", configured: false) != .shared)
+        #expect(TailscaleSetup.shareOutcome(exit: 1, timedOut: false, output: "error", configured: true) == .failed("error"))
+    }
+
     @Test("CF-207 port parsing for the remote port field")
     func port() {
         #expect(TailscaleSetup.port("47821") == 47821)

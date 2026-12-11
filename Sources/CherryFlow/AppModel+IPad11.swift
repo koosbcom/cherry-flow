@@ -147,22 +147,28 @@ final class IPadSetup {
 
     /// Needs this Mac's name with a certificate for it (HTTPS on), and confirms Serve took the proxy before saying so.
     func share(port: Int) async {
+        // Read the status again: HTTPS may have been turned off since the tab loaded.
+        await refresh()
         guard let path = cli.path, let s = status, s.running else { message = "Tailscale is not running."; return }
-        guard s.serveURL != nil else {
+        guard let url = s.serveURL else {
             message = "HTTPS is not on for your tailnet yet. Turn on MagicDNS and HTTPS certificates on the admin console's DNS page, then Check again."
             return
         }
         guard TailscaleSetup.port(String(port)) != nil else { message = "Type a port from 1 to 65535."; return }
         busy = true
         defer { busy = false }
-        let r = await tailscale(path, TailscaleSetup.serveArguments(port: port))
+        guard let r = await tailscale(path, TailscaleSetup.serveArguments(port: port)) else {
+            message = "Sharing did not turn on: tailscale serve could not be started."
+            await refresh()
+            return
+        }
         let check = await tailscale(path, ["serve", "status", "--json"], limit: 10)
-        if let check, check.status == 0, TailscaleSetup.serveConfigured(check.out, dnsName: s.dnsName, port: port) {
-            message = "Sharing with iPad at \(s.serveURL!.absoluteString)."
-        } else if r?.timedOut == true {
-            message = "tailscale serve waited for something and was stopped. \(r.flatMap(firstLine) ?? "Check that HTTPS is on for your tailnet.")"
-        } else {
-            message = "Sharing did not turn on. \(r.flatMap(firstLine) ?? "tailscale serve could not be started.")"
+        let configured = check.map { $0.status == 0 && TailscaleSetup.serveConfigured($0.out, dnsName: s.dnsName, port: port) } ?? false
+        let output = String(decoding: r.out + r.err, as: UTF8.self)
+        switch TailscaleSetup.shareOutcome(exit: r.status, timedOut: r.timedOut, output: output, configured: configured) {
+        case .shared: message = "Sharing with iPad at \(url.absoluteString)."
+        case .needsHTTPS(let text): message = "Sharing did not turn on: HTTPS is not on for your tailnet. Tailscale said: \(text)"
+        case .failed(let text): message = "Sharing did not turn on. \(text)"
         }
         await refresh()
     }
