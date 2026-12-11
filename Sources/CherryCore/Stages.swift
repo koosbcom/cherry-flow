@@ -71,8 +71,13 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
 
 /// "local, dev (staging), prod (production)", then the stages that are off with why.
 public func stagesText(_ stages: [StageChoice]) -> String {
-    func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\($0))" } ?? c.kind.rawValue }
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason ?? "not chosen")" }
+    // The environment only when it says more than the stage ("dev (dev)" says nothing twice).
+    func name(_ c: StageChoice) -> String {
+        guard let env = c.environment, env.lowercased() != c.kind.rawValue else { return c.kind.rawValue }
+        return "\(c.kind.rawValue) (\(env))"
+    }
+    // A stage that is off is named on its own; only a reason he gave is added.
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in c.reason.map { "\(name(c)): \($0)" } ?? name(c) }
     return (on.isEmpty ? "none" : on.joined(separator: ", ")) + (off.isEmpty ? "" : " · off: " + off.joined(separator: "; "))
 }
 

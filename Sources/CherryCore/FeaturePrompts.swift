@@ -468,7 +468,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - \(whereRule)
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
-    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
+    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. The panel shows your proposal and the lock saves it, so write every line in full: a line he answered keeps exactly what he decided, in complete sentences (his answer may be a short option label; spell out what it means, adding nothing he did not choose). Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
     - Write in plain English and keep it short.
 
     Rules
