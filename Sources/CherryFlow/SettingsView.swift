@@ -800,7 +800,7 @@ private struct GraphifySection: View {
                 get: { model.step9(project).graphify ?? true },
                 set: { on in var n = model.step9(project); n.graphify = on ? nil : false; model.setStep9(project, n) }))
             if let check, model.toolLooksFine(check) {
-                Caption(text: "graphify \(check) found. Applies to new cards.")
+                Caption(text: (check == "works" ? "graphify found." : "graphify \(check) found.") + " Applies to new cards.")
             } else if let check {
                 Text("Needs graphify installed: \(check). Cards build without it meanwhile.").font(.callout).foregroundStyle(Color.amber)
                 Caption(text: "Applies to new cards.")
@@ -1040,11 +1040,17 @@ private struct PathsSection: View {
 
 private struct UpkeepSection: View {
     @Environment(AppModel.self) private var model
+    /// Backups kept when the tab opened: going below it deletes older backups at the next daily backup.
+    @State private var keptBefore: Int?
     var body: some View {
         let u = model.appSettings.upkeep
         Section("Upkeep") {
             Stepper(value: model.setting(\.upkeep.backupsKept), in: 1...60) {
                 LabeledContent("Backups kept") { Text("\(u.backupsKept)").monospacedDigit() }
+            }
+            .onAppear { if keptBefore == nil { keptBefore = u.backupsKept } }
+            if let keptBefore, u.backupsKept < keptBefore {
+                Text("Older backups beyond \(u.backupsKept) are deleted at the next daily backup.").font(.callout).foregroundStyle(Color.amber)
             }
             Stepper(value: model.setting(\.upkeep.featureFilesDays), in: 1...365) {
                 LabeledContent("Remove feature drafts' files after") { Text("\(u.featureFilesDays) days").monospacedDigit() }

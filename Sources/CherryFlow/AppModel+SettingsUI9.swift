@@ -14,11 +14,11 @@ extension AppModel {
     /// The vault status line of one project, when its vault exists.
     func projectVaultStatus(_ project: String) -> VaultProjectStatus? { vaultStatus.first { $0.project == project } }
 
-    /// True when a `toolCheck` value is a bare version ("0.9.129"); a problem is a sentence ("not found",
-    /// "2.63.0, but not signed in: run gh auth login", "0.9.100, expected 0.9.129: …").
+    /// True when a `toolCheck` value is one of part 4's success lines (`toolReport`): a bare "x.y.z" version, or "works"
+    /// when the tool ran but printed no version (t3ctl). Anything else is a problem sentence.
     func toolLooksFine(_ value: String) -> Bool {
-        let v = value.trimmingCharacters(in: .whitespaces)
-        guard let first = v.first, first.isNumber || (first == "v" && v.dropFirst().first?.isNumber == true) else { return false }
-        return !v.contains { $0.isWhitespace || $0 == "," || $0 == ":" }
+        if value == "works" { return true }
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 3 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }
     }
 }
