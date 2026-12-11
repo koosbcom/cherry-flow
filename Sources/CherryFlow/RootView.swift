@@ -54,10 +54,15 @@ struct RootView: View {
 
     /// New Feature… on the trailing edge of every screen: one control, with the drafts in its menu when there are some (UI3 C7).
     /// Untinted: the red belongs to what needs him on the screen. No background of our own: the toolbar is glass already.
+    /// Add project… beside it: a symbol in its own glass group (a fixed spacer keeps it apart from the text-labelled New Feature…),
+    /// shown even when no feature can be planned yet, since adding the first project is how that starts. Both untinted (HIG:
+    /// one prominent action at most, and creating isn't it). The menu bar has both commands with their shortcuts.
     @ToolbarContentBuilder private func featureToolbar(can: Bool, drafts: Int) -> some ToolbarContent {
-        // On macOS `.primaryAction` sits at the leading edge; a flexible spacer first pushes it to the trailing edge.
+        // On macOS `.primaryAction` sits at the leading edge; a flexible spacer first pushes the items to the trailing edge.
+        ToolbarSpacer(.flexible)
+        ToolbarItem { AddProjectButton() }
         if can {
-            ToolbarSpacer(.flexible)
+            ToolbarSpacer(.fixed)
             ToolbarItem { NewFeatureButton() }
         }
     }
@@ -113,10 +118,9 @@ private struct Sidebar: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(spacing: 2) { ForEach(Screen.allCases) { screenRow($0) } }
             VStack(alignment: .leading, spacing: 2) {
-                Text("Projects").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft).padding(.leading, 10).padding(.bottom, 4)
+                projectsHeader
                 projectRow("All projects", nil)
                 ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
-                addProjectRow
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
@@ -181,15 +185,22 @@ private struct Sidebar: View {
         .contextMenu { if let value { GroupEditMenu(project: value) } }
     }
 
-    /// Step 10: Add project…, under the projects.
-    private var addProjectRow: some View {
-        Button { openAddProject(model) } label: {
-            Label("Add project…", systemImage: "plus").foregroundStyle(Color.soft)
-                .padding(.horizontal, 10).frame(height: 34)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    /// "Projects" with a "+" at its end: the macOS way to add to a sidebar list. Always visible rather than on hover
+    /// (`.sectionActions` shows it only on hover and needs a List; this sidebar is a custom pane).
+    private var projectsHeader: some View {
+        HStack(spacing: 0) {
+            Text("Projects").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            Button { openAddProject(model) } label: {
+                Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
+                    .frame(width: 24, height: 24).contentShape(.rect)
+            }
+            .buttonStyle(SoftButton(radius: 7))
+            .accessibilityLabel("Add project")
+            .help("Add a project from its folders (⇧⌘N)")
         }
-        .buttonStyle(SoftButton(radius: 10))
-        .help("Add a project from its folders (⇧⌘N)")
+        .padding(.leading, 10).padding(.trailing, 4).padding(.bottom, 2)
     }
 
     private var pill: some View { RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.17)) }

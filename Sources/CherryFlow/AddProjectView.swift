@@ -44,6 +44,18 @@ extension AppModel {
 }
 
 /// Opens Add project…: from the sidebar, File ▸ Add Project… (⇧⌘N) and Settings ▸ Projects' "+".
+/// Add project… in the toolbar: a symbol, its name for VoiceOver, the overflow menu and the tooltip. Says "Continue" when a
+/// draft waits (a half-done interview or checklist), like New Feature… does for its drafts.
+struct AddProjectButton: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let waiting = model.projectDraft.flatMap { $0.sheet?.name }.flatMap { $0.isEmpty ? nil : $0 }
+        Button(waiting.map { "Continue adding \($0)…" } ?? "Add Project…", systemImage: "folder.badge.plus") { openAddProject(model) }
+            .labelStyle(.iconOnly)
+            .help(waiting.map { "Continue adding \($0) (⇧⌘N)" } ?? "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)")
+    }
+}
+
 @MainActor func openAddProject(_ model: AppModel) {
     if model.featureOpen { model.closeFeatureFlow() } // one full-window flow at a time; New Feature's draft is kept
     model.openTask = nil
