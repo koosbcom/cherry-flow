@@ -13,7 +13,7 @@ extension AppModel {
 
     /// Saves settings.json and rewrites the overrides file. Problems (from `modelSettingsProblems`) refuse the change.
     @discardableResult func setAppSettings(_ new: AppSettings) -> [String] {
-        let problems = modelSettingsProblems(new, projects: step9ByProject, known: modelIDs)
+        let problems = modelSettingsProblems(new, projects: step9ByProject, known: modelIDs, businessOf: projectBusiness())
         settingsProblems = problems
         guard problems.isEmpty else { return problems }
         appSettings = new
@@ -30,13 +30,19 @@ extension AppModel {
 
     @discardableResult func setStep9(_ project: String, _ new: ProjectStep9) -> [String] {
         var projects = step9ByProject; projects[project] = new
-        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs)
+        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs, businessOf: projectBusiness())
         settingsProblems = problems
         guard problems.isEmpty else { return problems }
         var s = projectSettings(project); s.step9 = new
         setProjectSettings(project, s)
         writeOverrides()
         return []
+    }
+
+    /// Project → the dispatcher business that takes its cards, from config.json's `wip`.
+    func projectBusiness() -> (String) -> String? {
+        let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
+        return { dispatcherBusiness(project: $0, businesses: config) }
     }
 
     /// dispatcher-overrides.json, written atomically. Only Cherry Flow writes it; the dispatcher reads it (step 9 kit).

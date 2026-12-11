@@ -41,6 +41,13 @@ public struct RoleModels: Codable, Equatable, Sendable {
         get { picks[role.rawValue] }
         set { picks[role.rawValue] = newValue }
     }
+    // A hand-edited file naming only some roles keeps the defaults for the app's other roles.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        picks = RoleModels.defaults.picks.merging(try c.decodeIfPresent([String: ModelPick].self, forKey: .picks) ?? [:]) { _, saved in saved }
+        fallback = try c.decodeIfPresent([String: [ModelPick]].self, forKey: .fallback) ?? [:]
+    }
+    private enum CodingKeys: String, CodingKey { case picks, fallback }
 }
 
 /// Reminders about what waits for Sergio (decisions, stage approvals). Mac notifications only.

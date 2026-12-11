@@ -576,7 +576,7 @@ private struct QuotaSection: View {
             Stepper(value: model.setting(\.quota.coolDownMinutes), in: 1...240) {
                 LabeledContent("Wait at least") { Text("\(q.coolDownMinutes) min").monospacedDigit() }
             }
-            Caption(text: "Switches to the role's fallback, never to a provider the card already tried.")
+            Caption(text: "Cherry Flow's own helpers move to the fallback when a provider runs out, and back after the wait. The percentages are used only when quota data is available; the dispatcher keeps its own switch when a provider runs out.")
         }
     }
 }
@@ -773,9 +773,12 @@ private struct VaultMoveSheet: View {
     }
 
     private func recheck() {
-        problems = model.checkVaultFolder(project: project, url: url, mode: mode)
-        blockers = model.vaultMoveBlockers(project: project)
-        checked = true
+        checked = false
+        Task {
+            problems = await model.checkVaultFolder(project: project, url: url, mode: mode)
+            blockers = model.vaultMoveBlockers(project: project)
+            checked = true
+        }
     }
 
     private func go() {
