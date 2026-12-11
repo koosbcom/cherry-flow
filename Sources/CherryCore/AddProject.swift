@@ -129,7 +129,7 @@ public struct ProjectSheet: Codable, Equatable, Sendable {
 }
 
 /// Plain-English problems that block locking (empty name, a business clash, a repo another project uses, no repo…).
-public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, otherRepos: [String: String]) -> [String] { [] }
+public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, otherRepos: [String: String], detected: [DetectedRepo] = []) -> [String] { [] }
 
 /// The first sheet from detection and what exists (part 1).
 public func draftSheet(name: String, detected: [DetectedRepo], existing: ExistingProject, owner: String?) -> ProjectSheet {
