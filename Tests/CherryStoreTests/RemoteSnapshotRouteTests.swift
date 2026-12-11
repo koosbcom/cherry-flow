@@ -33,18 +33,27 @@ private let board = """
 
 private let state = """
 {"cards":{
-  "CF-1":{"shortLink":"Aaaa1111","repo":"acme/shop","phase":"asking","phaseAt":\(ms(10)),"askAt":\(ms(10)),"pr":"https://github.com/acme/shop/pull/7","resume":{"to":"building"}},
+  "CF-1":{"shortLink":"Aaaa1111","repo":"acme/shop","phase":"asking","phaseAt":\(ms(10) + 456),"askAt":\(ms(10) + 123),"pr":"https://github.com/acme/shop/pull/7","resume":{"to":"building"}},
   "CF-2":{"shortLink":"Bbbb2222","repo":"acme/shop","phase":"building","phaseAt":\(ms(20)),"builder":"thread-b"},
   "CF-3":{"shortLink":"Cccc3333","repo":"acme/shop","phase":"building","phaseAt":\(ms(40)),"builder":"thread-c","blocked":2}
 }}
 """
 
+private let question = "Builder asks: Stripe or Adyen for card payments?"
+
 /// The test board in a store, with the dispatcher's question on CF-1.
-private func filled() throws -> Store {
+private func filled(ask: String = question) throws -> Store {
     let s = try Store(path: ":memory:")
     _ = try s.importBoard(Data(board.utf8), actions: Data("[]".utf8))
-    try s.comment("CF-1", "Dispatcher | Sergio ask: Builder asks: Stripe or Adyen for card payments?\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-10 * 60))
+    try s.comment("CF-1", "Dispatcher | Sergio ask: \(ask)\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-10 * 60))
     return s
+}
+
+/// Milliseconds, as the dispatcher keeps its times.
+private func iso(_ date: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.string(from: date)
 }
 
 /// The dispatcher closure cherry-agent gives the router: state.json from a folder, nil when it can't be read.
@@ -63,13 +72,13 @@ private final class Running: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false, done = false
 
-    init(withState: Bool) throws {
+    init(withState: Bool, store: Store? = nil) throws {
         let folder = try tempFolder()
         if withState { try Data(state.utf8).write(to: folder.appendingPathComponent("state.json")) }
         let devices = Devices(folder: folder)
         token = try devices.add(name: "Test iPad")
         socket = folder.appendingPathComponent("a.sock").path
-        server = try AgentServer(socket: socket, router: Router(store: try filled(), dispatcher: dispatcher(folder), devices: devices, now: { noon }), remotePort: 0)
+        server = try AgentServer(socket: socket, router: Router(store: try store ?? filled(), dispatcher: dispatcher(folder), devices: devices, now: { noon }), remotePort: 0)
         Thread { [self] in
             while !self.isStopped { self.server.serveOne(waitingAtMost: 50) }
             self.lock.lock(); self.done = true; self.lock.unlock()
@@ -148,7 +157,13 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect((d["question"] as? String)?.contains("Stripe or Adyen") == true)
         #expect(((d["options"] as? [[String: Any]]) ?? []).isEmpty == false)
         let window = try #require(d["answerWindow"] as? [String: Any])
-        #expect(window["askAt"] as? String == ISO8601DateFormatter().string(from: noon.addingTimeInterval(-10 * 60)))
+        #expect(window["askAt"] as? String == iso(noon.addingTimeInterval(-10 * 60 + 0.123)))
+        #expect(window["phaseAt"] as? String == iso(noon.addingTimeInterval(-10 * 60 + 0.456)))
+        // Decoded back, it is the dispatcher's window to the millisecond.
+        let decoder = ISO8601DateFormatter()
+        decoder.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let askAt = try #require(decoder.date(from: window["askAt"] as? String ?? ""))
+        #expect(abs(askAt.timeIntervalSince1970 - Double(ms(10) + 123) / 1000) < 0.000_5)
     }
 
     @Test("S2 without state.json: 200, no decisions, dispatcher unreadable, columns still from the store") func unreadable() throws {
@@ -191,6 +206,35 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(try tcp(agent.port, raw("GET", "/remote/snapshot")).0 == 401)
         #expect(try tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)x"])).0 == 401)
         #expect(try unix(agent.socket, raw("GET", "/remote/snapshot")).0 == 200)
+    }
+
+    @Test("S6 newer comments do not hide the question: as many are read as the Mac reads") func manyComments() throws {
+        let store = try filled()
+        for n in 0..<60 { try store.comment("CF-1", "Dispatcher | note \(n): CI still running.", by: .dispatcher, at: noon.addingTimeInterval(-9 * 60 + Double(n))) }
+        let agent = try Running(withState: true, store: store)
+        defer { agent.stop() }
+        let snapshot = try object(tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)"])).1)
+        let d = try #require((snapshot["decisions"] as? [[String: Any]])?.first)
+        #expect((d["question"] as? String)?.contains("Stripe or Adyen") == true)
+        #expect(d["answerWindow"] is [String: Any])
+    }
+
+    @Test("S7 once the user has answered, no reply is offered, like on the Mac") func answered() throws {
+        func options(_ store: Store) throws -> (actions: [String], window: Any?) {
+            let agent = try Running(withState: true, store: store)
+            defer { agent.stop() }
+            let snapshot = try object(tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)"])).1)
+            let d = try #require((snapshot["decisions"] as? [[String: Any]])?.first)
+            return (((d["options"] as? [[String: Any]]) ?? []).compactMap { $0["action"] as? String }, d["answerWindow"])
+        }
+        let ask = "Verifier run failed: the run timed out."
+        let open = try options(try filled(ask: ask))
+        #expect(open.actions.contains("reply")) // the setup offers a reply while the question is open
+        let store = try filled(ask: ask)
+        try store.comment("CF-1", "Try again.", by: .user, at: noon.addingTimeInterval(-5 * 60))
+        let after = try options(store)
+        #expect(!after.actions.contains("reply"))
+        #expect(after.window is NSNull)
     }
 
     @Test("S5 the fixture file is the route's output for the test board") func fixtureMatches() throws {

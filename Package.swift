@@ -11,8 +11,7 @@ var targets: [Target] = [
     // Not "cherryflow": macOS file names ignore case, so it would share the app's folder and binary name.
     .executableTarget(name: "cherry-flow", dependencies: ["CherryStore"]),
     .testTarget(name: "CherryCoreTests", dependencies: ["CherryCore"]),
-    // Fixtures are read by path and shared with the iPad app's tests (CF-210), so they are not bundled.
-    .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"], exclude: ["Fixtures"]),
+    .testTarget(name: "CherryStoreTests", dependencies: ["CherryStore", "CherryCore"]),
 ]
 #if os(macOS)
 // The app needs SwiftUI. Everything else also builds and tests on Linux.

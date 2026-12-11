@@ -11,11 +11,12 @@ extension Router {
         let data = dispatcher()
         // The iPad is the user's, so it sees renamed businesses under their new names, like the app.
         let lists = try decodeLists(store.lists(shown: true))
-        // Only questions need comments, and only cards waiting for the user carry one.
+        // Only questions need comments, and only cards waiting for the user carry one. As many as the Mac reads from Trello,
+        // so a run of newer comments hides the question from neither.
         var comments: [String: [TrelloComment]] = [:], unread: Set<String> = []
         for list in lists where ListKind(listName: list.name) == .needsYou {
             for card in list.cards {
-                if let read = try? decodeComments(store.comments(card.id)) { comments[card.id] = read } else { unread.insert(card.id) }
+                if let read = try? decodeComments(store.comments(card.id, limit: Router.commentsRead)) { comments[card.id] = read } else { unread.insert(card.id) }
             }
         }
         let snapshot = buildSnapshot(trello: lists, dispatcher: data ?? DispatcherData(), t3: nil, comments: comments, unread: unread, now: now())
@@ -28,7 +29,9 @@ extension Router {
         // Without state.json nobody can tell whether a question is still open, so there are none to show.
         let decisions: [[String: Any]] = data == nil ? [] : snapshot.decisions.compactMap { d in
             guard let card = d.card else { return nil }
-            let options = (d.recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.map { Router.option($0, recommended: false) }
+            // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
+            let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
+            let options = (recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.filter(d.offers).map { Router.option($0, recommended: false) }
             var window: Any = NSNull()
             if case .yes(let w) = d.answer { window = Router.window(w) }
             return ["card": card.id, "title": card.title, "project": card.project, "question": d.question, "options": options, "answerWindow": window]
@@ -48,8 +51,13 @@ extension Router {
         return out
     }
 
+    /// The Mac's limit when it reads a card's comments from Trello (`TrelloReader.comments`).
+    static let commentsRead = 200
+
+    /// With milliseconds, like the dispatcher's own times, so the iPad's window is the dispatcher's.
     private static func window(_ w: AnswerWindow) -> [String: Any] {
         let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return ["askAt": iso.string(from: w.askAt), "phaseAt": w.phaseAt.map(iso.string) ?? NSNull(), "resumeTo": w.resumeTo ?? NSNull(), "questions": w.questions]
     }
 }

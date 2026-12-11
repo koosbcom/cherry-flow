@@ -63,8 +63,8 @@
   "decisions": [
     {
       "answerWindow": {
-        "askAt": "2026-12-08T11:50:00Z",
-        "phaseAt": "2026-12-08T11:50:00Z",
+        "askAt": "2026-12-08T11:50:00.123Z",
+        "phaseAt": "2026-12-08T11:50:00.456Z",
         "questions": 0,
         "resumeTo": "building"
       },
