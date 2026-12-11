@@ -4,12 +4,12 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Step 9: the Settings window. Toolbar tabs as the HIG asks (General, Models, Projects, Dispatcher, Advanced), each its own size,
+// Step 9: the Settings window. Toolbar tabs as the HIG asks (General, Models, Projects, Dispatcher, iPad, Advanced), each its own size,
 // reopening on the last tab. Plain grouped forms, no custom glass. Every change goes through `setAppSettings` or `setStep9`,
 // which refuse what is wrong and say why in `settingsProblems`.
 
 enum SettingsTab: String {
-    case general, models, projects, dispatcher, advanced
+    case general, models, projects, dispatcher, ipad, advanced
 }
 
 /// The keys the window keeps in UserDefaults: the last tab and the project picked in Projects.
@@ -27,6 +27,7 @@ struct SettingsView: View {
             Tab("Models", systemImage: "cpu", value: SettingsTab.models) { ModelsTab() }
             Tab("Projects", systemImage: "folder", value: SettingsTab.projects) { ProjectsTab() }
             Tab("Dispatcher", systemImage: "arrow.triangle.branch", value: SettingsTab.dispatcher) { DispatcherTab() }
+            Tab("iPad", systemImage: "ipad", value: SettingsTab.ipad) { IPadTab() }
             Tab("Advanced", systemImage: "wrench.and.screwdriver", value: SettingsTab.advanced) { AdvancedTab() }
         }
     }
@@ -1002,6 +1003,139 @@ private struct RepoSection: View {
 }
 
 // MARK: - Advanced
+
+// MARK: - iPad (CF-207)
+
+/// Tailscale Serve in front of CherryAgent's loopback port, and the iPads paired with it.
+private struct IPadTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var setup = IPadSetup()
+    @AppStorage(IPadKeys.port) private var port = IPadKeys.defaultPort
+    @State private var newName = ""
+
+    var body: some View {
+        Form {
+            tailscaleSection
+            serveSection
+            devicesSection
+            if let message = setup.message { Section { Text(message).font(.callout) } }
+        }
+        .settingsForm(width: 600, height: 680)
+        .task {
+            guard !model.sample else { return }
+            await setup.refresh()
+            await setup.checkPort(port)
+            await setup.loadDevices(store: model.store)
+        }
+        // The pairing string is shown once; leaving the tab drops it.
+        .onDisappear { setup.pairing = nil }
+    }
+
+    private var tailscaleSection: some View {
+        Section("Tailscale") {
+            switch setup.cli {
+            case .found(let path): LabeledContent("Command-line tool") { Text(path).font(.callout.monospaced()).textSelection(.enabled) }
+            case .both:
+                Text("Both the App Store and the standalone Tailscale are installed. Running both can break Tailscale's network extension: uninstall one.")
+                    .foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            case .none: Text("Tailscale is not installed. Install it from the App Store or tailscale.com, then log in.").foregroundStyle(Color.amber)
+            }
+            if setup.cli.path != nil {
+                if let problem = setup.statusProblem {
+                    Text(problem).foregroundStyle(Color.amber)
+                } else if let s = setup.status {
+                    LabeledContent("Running") { Text(s.running ? "Yes" : "No").foregroundStyle(s.running ? Color.primary : Color.amber) }
+                    LabeledContent("MagicDNS") { Text(s.magicDNS ? "On" : "Off").foregroundStyle(s.magicDNS ? Color.primary : Color.amber) }
+                    if !s.dnsName.isEmpty {
+                        LabeledContent("This Mac's tailnet name") { Text(s.dnsName).textSelection(.enabled) }
+                        Caption(text: "Turning on HTTPS publishes this name and your tailnet's DNS name to a public certificate log. Rename the Mac in Tailscale first if the name says more than you want public.")
+                        Link("Open the admin console's DNS page", destination: TailscaleSetup.adminDNSPage)
+                    }
+                    if let url = s.serveURL {
+                        LabeledContent("HTTPS address") { Text(url.absoluteString).textSelection(.enabled) }
+                    } else {
+                        Caption(text: "No HTTPS address yet: turn on MagicDNS and HTTPS certificates on the admin console's DNS page.")
+                    }
+                }
+            }
+            Button("Check again") { Task { await setup.refresh() } }
+        }
+    }
+
+    private var serveSection: some View {
+        Section("Share with iPad") {
+            LabeledContent("CherryAgent port") {
+                TextField("Port", value: $port, format: .number.grouping(.never)).labelsHidden().frame(width: 90)
+                    .onSubmit { Task { await setup.checkPort(port) } }
+            }
+            LabeledContent("127.0.0.1:\(String(port))") {
+                HStack {
+                    Text(portLine).foregroundStyle(setup.port == .silent ? Color.amber : .secondary)
+                    Button("Check again") { Task { await setup.checkPort(port) } }.disabled(setup.port == .checking)
+                }
+            }
+            if setup.port == .silent {
+                Caption(text: "Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:")
+                Text(TailscaleSetup.remotePortLine(port: port)).font(.body.monospaced()).textSelection(.enabled)
+            }
+            HStack {
+                Button("Share with iPad") { Task { await setup.share(port: port) } }
+                Button("Stop sharing") { Task { await setup.stopSharing() } }
+            }
+            .disabled(setup.busy || setup.cli.path == nil || model.sample || TailscaleSetup.port(String(port)) == nil)
+            Caption(text: "Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:\(String(port)). Only devices on your tailnet can reach it.")
+        }
+    }
+
+    private var portLine: String {
+        switch setup.port {
+        case .unknown: return "Not checked"
+        case .checking: return "Checking"
+        case .answers: return "CherryAgent answers"
+        case .silent: return "Nothing answers"
+        }
+    }
+
+    private var devicesSection: some View {
+        Section("iPads") {
+            if let problem = setup.devicesProblem { Text(problem).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(setup.devices) { d in
+                LabeledContent(d.name) {
+                    HStack {
+                        Text(d.lastSeen.map { "Seen \(shortDate($0))" } ?? "Not seen yet").font(.callout).foregroundStyle(.secondary)
+                        Button("Remove") { Task { await setup.removeDevice(d.name, store: model.store) } }
+                            .disabled(setup.busy).accessibilityLabel("Remove \(d.name)")
+                    }
+                }
+            }
+            if let pairing = setup.pairing {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Pairing string for \(pairing.name). It is shown only now.").font(.callout.bold())
+                    Text(pairing.text).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
+                    HStack {
+                        Button("Copy") { setup.copyPairing() }
+                        Button("Done") { setup.pairing = nil }
+                    }
+                }
+            } else {
+                HStack {
+                    TextField("iPad name", text: $newName)
+                    Button("Add an iPad") {
+                        let name = newName.trimmingCharacters(in: .whitespaces)
+                        Task { await setup.addDevice(name: name, store: model.store); if setup.pairing != nil { newName = "" } }
+                    }
+                    .disabled(setup.busy || model.sample || newName.trimmingCharacters(in: .whitespaces).isEmpty || setup.devicesProblem != nil && setup.devices.isEmpty)
+                }
+                Caption(text: "Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.")
+            }
+        }
+    }
+
+    private func shortDate(_ iso: String) -> String {
+        guard let date = ISO8601DateFormatter().date(from: iso) else { return iso }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
 
 private struct AdvancedTab: View {
     @Environment(AppModel.self) private var model
