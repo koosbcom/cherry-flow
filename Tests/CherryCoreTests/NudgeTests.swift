@@ -109,4 +109,54 @@ private func ids(_ items: [WaitingItem]) -> [String] { items.map(\.id) }
         #expect(nudgeTitle(item("a", hours: 47), now: noon) == "Waiting 47 h: Save the cart")
         #expect(nudgeTitle(item("a", hours: 75), now: noon) == "Waiting 3 days: Save the cart")
     }
+
+    // Review fixes (R2, R3, R5).
+
+    @Test("a decision is known by its ask's own time; while its question can't be read it is not nudged and its entry stays") func unreadAsk() {
+        let asked = noon.addingTimeInterval(-6 * 3600)
+        let q = TrelloComment(at: asked.addingTimeInterval(3), text: "Dispatcher | Sergio ask: Builder asks: per line or per invoice?\nReply with a comment on this card; I pass it on and resume.")
+        let c = card("AAAA1111"), lists = [TrelloList(name: "Needs Sergio", cards: [c])]
+        let d = DispatcherData(cards: [c.id: CardState(shortLink: "AAAA1111", phase: .asking, phaseAt: asked, askAt: asked)])
+        func decisions(unread: Bool) -> [Decision] {
+            buildSnapshot(trello: lists, dispatcher: d, t3: nil, comments: [c.id: [q]], unread: unread ? [c.id] : [], now: noon).decisions
+        }
+        #expect(decisions(unread: true).count == 1 && waitingDecision(decisions(unread: true)[0]) == nil)
+        let read = waitingDecision(decisions(unread: false)[0])
+        #expect(read?.id == "decision-\(c.id)@\(Int(q.at.timeIntervalSince1970))" && read?.since == q.at && read?.title == c.name.replacingOccurrences(of: "[Storefront] ", with: ""))
+        var book = NudgeBook(), nudged: [Date] = []
+        for minute in 0..<(13 * 60) {
+            let now = noon.addingTimeInterval(Double(minute) * 60), ds = decisions(unread: minute % 2 == 1)
+            let items = ds.compactMap(waitingDecision), holding = ds.filter { $0.ask == nil }.compactMap { $0.card.map { decisionNudgePrefix(card: $0.id) } }
+            book = book.pruned(keeping: items, holding: holding, now: now)
+            let due = nudgesDue(items, settings: always(), factors: [:], book: book, now: now, calendar: utc())
+            book.record(due, at: now)
+            if !due.isEmpty { nudged.append(now) }
+        }
+        #expect(nudged == [noon, noon.addingTimeInterval(12 * 3600)])
+    }
+
+    @Test("thresholds never go under half an hour first, an hour between, whatever the settings and factor") func floors() {
+        var s = always(); s.firstAfterHours = 0; s.repeatHours = 0
+        let factors = ["Storefront": 0.25]
+        #expect(nudgesDue([item("a", hours: 0.49)], settings: s, factors: factors, book: NudgeBook(), now: noon, calendar: utc()).isEmpty)
+        #expect(nudgesDue([item("a", hours: 0.5)], settings: s, factors: factors, book: NudgeBook(), now: noon, calendar: utc()).count == 1)
+        #expect(nudgesDue([item("a", hours: 9)], settings: s, factors: factors, book: book(["a": noon.addingTimeInterval(-59 * 60)]), now: noon, calendar: utc()).isEmpty)
+        #expect(nudgesDue([item("a", hours: 9)], settings: s, factors: factors, book: book(["a": noon.addingTimeInterval(-3600)]), now: noon, calendar: utc()).count == 1)
+        s.firstAfterHours = -5; s.repeatHours = .nan
+        #expect(nudgesDue([item("a", hours: 0.1)], settings: s, factors: [:], book: NudgeBook(), now: noon, calendar: utc()).isEmpty)
+        #expect(nudgesDue([item("a", hours: 9)], settings: s, factors: [:], book: book(["a": noon.addingTimeInterval(-60)]), now: noon, calendar: utc()).isEmpty)
+        #expect(nudgesDue([item("a", hours: 9)], settings: s, factors: [:], book: book(["a": noon.addingTimeInterval(-13 * 3600)]), now: noon, calendar: utc()).count == 1) // NaN: the default 12 h
+        #expect(nudgeFactor(.infinity) == 4 && nudgeFactor(-.infinity) == 0.25)
+    }
+
+    @Test("a nudge recorded while the clock was ahead counts as now, so reminders resume one repeat later") func clockBack() {
+        var b = book(["a": noon.addingTimeInterval(365 * 86_400)])
+        let a = item("a", hours: 100)
+        #expect(nudgesDue([a], settings: always(), factors: [:], book: b, now: noon, calendar: utc()).isEmpty)
+        b = b.pruned(keeping: [a], now: noon)
+        #expect(b.last["a"] == noon)
+        let later = noon.addingTimeInterval(12 * 3600)
+        #expect(nudgesDue([item("a", hours: 112, now: later)], settings: always(), factors: [:], book: b.pruned(keeping: [a], now: later), now: later, calendar: utc()).count == 1)
+        #expect(nudgeTitle(WaitingItem(id: "z", project: "P", title: "t", since: noon.addingTimeInterval(5 * 3600)), now: noon) == "Waiting 0 min: t")
+    }
 }

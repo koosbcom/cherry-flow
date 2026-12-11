@@ -31,7 +31,7 @@ public func nudgesDue(_ items: [WaitingItem], settings: NudgeSettings, factors: 
 
 extension NudgeBook {
     /// Only the items still waiting: one that stopped and comes back later starts over.
-    public func pruned(keeping items: [WaitingItem]) -> NudgeBook {
+    public func pruned(keeping items: [WaitingItem], holding: [String] = [], now: Date? = nil) -> NudgeBook {
         let ids = Set(items.map(\.id))
         var b = self
         b.last = last.filter { ids.contains($0.key) }
@@ -49,3 +49,6 @@ public func nudgeTitle(_ item: WaitingItem, now: Date) -> String {
     let span = minutes < 60 ? "\(minutes) min" : minutes < 48 * 60 ? "\(minutes / 60) h" : "\(minutes / (24 * 60)) days"
     return "Waiting \(span): \(item.title)"
 }
+
+public func waitingDecision(_ d: Decision) -> WaitingItem? { nil }
+public func decisionNudgePrefix(card: String) -> String { "" }

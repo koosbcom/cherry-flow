@@ -14,7 +14,7 @@ public struct FeatureFilesFolder: Equatable, Sendable {
 
 /// Folder names to remove: untouched for `days`, and their draft is gone or its cards were created. A draft still being worked on,
 /// or archived (it can be restored), keeps its folder. Nil drafts (some board's file could not be read) or days under 1: nothing.
-public func featureFoldersToClean(_ folders: [FeatureFilesFolder], drafts: [FeatureDraft]?, days: Int, now: Date) -> [String] {
+public func featureFoldersToClean(_ folders: [FeatureFilesFolder], drafts: [FeatureDraft]?, days: Int, now: Date, keeping: [String] = []) -> [String] {
     guard let drafts, days >= 1 else { return [] }
     let root = URL(fileURLWithPath: "/")
     let byFolder = Dictionary(grouping: drafts) { featureFileFolder(base: root, draft: $0.id).lastPathComponent }

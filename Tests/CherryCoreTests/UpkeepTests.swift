@@ -44,9 +44,13 @@ private func folder(_ id: String, daysOld: Double) -> FeatureFilesFolder { Featu
         var two = FeatureDrafts(); two.save(draft("y", phase: .created, touched: noon))
         try saveFeatureDrafts(one, to: featureDraftsFile(folder: support, board: "Main"))
         try saveFeatureDrafts(two, to: featureDraftsFile(folder: support, board: "Side"))
-        try Data("not json".utf8).write(to: support.appendingPathComponent("feature-drafts-Old.unreadable-17.json")) // kept aside earlier: not a board
         try Data("{}".utf8).write(to: support.appendingPathComponent("settings.json"))
         #expect(loadAllFeatureDrafts(in: support)?.map(\.id).sorted() == ["x", "y"])
+        // A board's file kept aside as unreadable still holds drafts he may bring back: while one is there, nothing is gone.
+        let aside = support.appendingPathComponent("feature-drafts-Old.unreadable-17.json")
+        try Data("not json".utf8).write(to: aside)
+        #expect(loadAllFeatureDrafts(in: support) == nil)
+        try FileManager.default.removeItem(at: aside)
         try Data("{".utf8).write(to: featureDraftsFile(folder: support, board: "Broken"))
         #expect(loadAllFeatureDrafts(in: support) == nil)
         #expect(loadAllFeatureDrafts(in: support.appendingPathComponent("missing")) == nil)
@@ -114,5 +118,26 @@ private func folder(_ id: String, daysOld: Double) -> FeatureFilesFolder { Featu
         #expect(graphifyPinned(config: Data(#"{"graphify":{"version":"0.9.140","script":"x"}}"#.utf8)) == "0.9.140")
         #expect(graphifyPinned(config: Data(#"{"t3ctl":"/x"}"#.utf8)) == "0.9.129")
         #expect(graphifyPinned(config: nil) == "0.9.129")
+    }
+
+    // Review fixes (R6, R8, R10).
+
+    @Test("an archived draft keeps its folder even once created; the start form's folder is never picked") func archivedAndForm() {
+        let a = draft("arch", phase: .created, touched: noon.addingTimeInterval(-60 * day), archived: noon.addingTimeInterval(-40 * day))
+        #expect(featureFoldersToClean([folder("arch", daysOld: 60)], drafts: [a], days: 30, now: noon).isEmpty)
+        #expect(featureFoldersToClean([folder("FORM-ID", daysOld: 2), folder("gone", daysOld: 2)], drafts: [], days: 1, now: noon, keeping: ["FORM-ID"]) == ["gone"])
+        #expect(featureFoldersToClean([folder("x", daysOld: 9_000)], drafts: [], days: Int.max, now: noon).isEmpty)
+    }
+
+    @Test("a tool that ignores SIGTERM is killed, with what it started; one that leaves a child holding its output still returns") func stubborn() {
+        var start = Date()
+        #expect(runTool("/bin/sh", ["-c", "trap '' TERM; sleep 3.37"], timeout: 0.3) == nil)
+        #expect(Date().timeIntervalSince(start) < 2.5)
+        let left = runTool("/bin/sh", ["-c", "ps -eo args | grep 'sleep 3.37' | grep -v grep || true"], timeout: 2)
+        #expect(left?.out == "")
+        start = Date()
+        let g = runTool("/bin/sh", ["-c", "echo 1.2.3; (sleep 6 &) ; exit 0"], timeout: 5)
+        #expect(g?.status == 0 && g?.out == "1.2.3\n")
+        #expect(Date().timeIntervalSince(start) < 4)
     }
 }
