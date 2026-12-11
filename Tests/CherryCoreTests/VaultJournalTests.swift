@@ -11,10 +11,11 @@ private func event(_ id: String, project: String = "Storefront", at: Date = noon
 @Suite struct VaultJournalTests {
     @Test("R140 an event id already applied or already waiting is not added again") func idempotent() {
         var j = VaultJournal()
-        #expect(j.add(event("CF-1/done")))
-        #expect(!j.add(event("CF-1/done")))
+        let first = j.add(event("CF-1/done")), second = j.add(event("CF-1/done"))
+        #expect(first && !second)
         j.done("CF-1/done")
-        #expect(!j.add(event("CF-1/done")))
+        let after = j.add(event("CF-1/done"))
+        #expect(!after)
         #expect(j.pendingCount(project: "Storefront") == 0)
     }
 

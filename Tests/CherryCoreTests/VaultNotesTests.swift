@@ -78,7 +78,7 @@ private func facts(reviews: [VaultReviewLine] = [], decisions: [String] = [], ph
         let line = decisionLine(at: Date(timeIntervalSince1970: 1_796_731_260), card: "CF-301", what: "answered: Fix only these", text: String(repeating: "x", count: 200), id: "CF-301/answer/1", zone: TimeZone(identifier: "UTC")!)
         #expect(line.hasPrefix("- 2026-12-08 12:01 · CF-301 · answered: Fix only these — "))
         #expect(line.hasSuffix(" %%CF-301/answer/1%%"))
-        #expect(line.filter { $0 == "x" }.count == 140)
+        #expect(line.components(separatedBy: " — ")[1].filter { $0 == "x" }.count == 140)
         let once = try #require(appendLogLine(to: "# Decisions log\n", line: line, id: "CF-301/answer/1"))
         #expect(once == "# Decisions log\n" + line + "\n")
         #expect(appendLogLine(to: once, line: line, id: "CF-301/answer/1") == nil)
