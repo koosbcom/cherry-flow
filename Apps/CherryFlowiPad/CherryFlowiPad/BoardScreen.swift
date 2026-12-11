@@ -127,8 +127,8 @@ private struct ColumnView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 10))
                             .onTapGesture { open(card) }
                         // Drag is an extra: allowed only from a card that has somewhere to go, and the buttons stay the main way.
-                        if draggable && !RemoteBoard.moves(for: card).isEmpty && !model.busyCards.contains(card.id) {
-                            tile.draggable(card.id)
+                        if draggable && !model.moves(for: card).isEmpty && !model.busyCards.contains(card.id) {
+                            tile.draggable(RemoteBoard.dragPayload(card: card.id, token: model.dragToken))
                         } else {
                             tile
                         }
@@ -147,8 +147,8 @@ private struct ColumnView: View {
         }
     }
 
-    /// Only Ready, Backlog and Discarded take cards by hand; which card it is is checked on the drop.
-    private var acceptsDrop: Bool { [.ready, .backlog, .discarded].contains(column.kind) }
+    /// Only Ready, Backlog and Discarded take cards by hand, and only lists on the board; the card and the token are checked on the drop.
+    private var acceptsDrop: Bool { [.ready, .backlog, .discarded].contains(column.kind) && model.board?.listIDs[column.kind] != nil }
 }
 
 /// A card's face, with the Move menu as its context menu.
@@ -168,7 +168,7 @@ struct CardTile: View {
             Text(card.id).font(.caption2.monospaced()).foregroundStyle(.tertiary)
         }
         .contextMenu {
-            let moves = RemoteBoard.moves(for: card)
+            let moves = model.moves(for: card)
             ForEach(moves, id: \.self) { kind in
                 Button("Move to \(kind.rawValue)") { model.move(card, to: kind) }
             }

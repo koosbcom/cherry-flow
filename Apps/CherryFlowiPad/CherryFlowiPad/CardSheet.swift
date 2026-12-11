@@ -7,8 +7,8 @@ struct CardSheet: View {
     @Bindable var model: RemoteBoardModel
     @Environment(\.dismiss) private var dismiss
 
-    /// The card as the board now has it, so a move shows its new column and buttons.
-    private var current: RemoteCard { model.board?.card(card.id) ?? card }
+    /// The card as the board now has it, Backlog and Discarded included, so a move shows its new column and buttons.
+    private var current: RemoteCard { model.current(card) }
 
     var body: some View {
         let card = current, busy = model.busyCards.contains(card.id)
@@ -21,7 +21,7 @@ struct CardSheet: View {
                     if let topic = card.topic { LabeledContent("Topic", value: topic) }
                 }
 
-                let moves = RemoteBoard.moves(for: card)
+                let moves = model.moves(for: card)
                 if !moves.isEmpty || model.notices[card.id] != nil {
                     Section {
                         if !moves.isEmpty {
@@ -46,6 +46,7 @@ struct CardSheet: View {
 
                 Section {
                     TextField("Add a comment", text: draft, axis: .vertical).lineLimit(2...8)
+                        .disabled(busy) // what was sent is what gets cleared
                     Button {
                         model.sendComment(on: card.id)
                     } label: {

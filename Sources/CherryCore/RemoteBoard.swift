@@ -25,6 +25,8 @@ public struct RemoteColumn: Equatable, Sendable {
 public struct RemoteBoard: Equatable, Sendable {
     /// The Mac's columns, in the Mac's order.
     public var columns: [RemoteColumn]
+    /// Cards in Backlog and Discarded: not shown as columns, as on the Mac, but a card moved there is still found.
+    public var offBoard: [RemoteCard]
     /// List ids by kind, Backlog and Discarded included, for moves.
     public var listIDs: [ListKind: String]
 
@@ -36,7 +38,7 @@ public struct RemoteBoard: Equatable, Sendable {
         let lists = try decodeLists(data)
         var byKind: [ListKind: [RemoteCard]] = [:]
         for l in lists {
-            guard let kind = ListKind(listName: l.name), ListKind.columns.contains(kind), byKind[kind] == nil else { continue }
+            guard let kind = ListKind(listName: l.name), byKind[kind] == nil else { continue }
             byKind[kind] = l.cards.compactMap { c in
                 if kind == .done, now.timeIntervalSince(c.lastActivity) > Self.doneDays * 86_400 { return nil }
                 let (project, title) = parseTitle(c.name)
@@ -45,10 +47,36 @@ public struct RemoteBoard: Equatable, Sendable {
             }
         }
         columns = ListKind.columns.map { RemoteColumn(kind: $0, cards: byKind[$0] ?? []) }
+        offBoard = byKind.filter { !ListKind.columns.contains($0.key) }.sorted { $0.key.rawValue < $1.key.rawValue }.flatMap(\.value)
         listIDs = CherryCore.listIDs(data)
     }
 
-    public func card(_ id: String) -> RemoteCard? { columns.lazy.flatMap(\.cards).first { $0.id == id } }
+    public func card(_ id: String) -> RemoteCard? { columns.lazy.flatMap(\.cards).first { $0.id == id } ?? offBoard.first { $0.id == id } }
+
+    /// The moves this board can make: `moves(for:)` with only the lists it has.
+    public func moves(for card: RemoteCard) -> [ListKind] { Self.moves(for: card).filter { listIDs[$0] != nil } }
+
+    /// Shows a move that CherryAgent took before the board is read again: the card goes to the top of its new list.
+    public mutating func applyMove(_ id: String, to kind: ListKind) {
+        guard var moved = card(id) else { return }
+        for i in columns.indices { columns[i].cards.removeAll { $0.id == id } }
+        offBoard.removeAll { $0.id == id }
+        moved.list = kind
+        if let i = columns.firstIndex(where: { $0.kind == kind }) { columns[i].cards.insert(moved, at: 0) } else { offBoard.insert(moved, at: 0) }
+    }
+
+    // MARK: Dragging
+
+    /// What a card carries while dragged: a token only this board knows, so text dropped from another app moves nothing.
+    public static func dragPayload(card: String, token: String) -> String { "cherryflow-card:\(token):\(card)" }
+
+    /// The card a drop names, or nil when it is not this board's own drag.
+    public static func draggedCard(_ payload: String, token: String) -> String? {
+        let prefix = "cherryflow-card:\(token):"
+        guard !token.isEmpty, payload.hasPrefix(prefix) else { return nil }
+        let id = String(payload.dropFirst(prefix.count))
+        return id.isEmpty ? nil : id
+    }
 
     /// Where a card may be moved by hand, the Mac's Move buttons: Ready, Backlog or Discarded, never from Done.
     public static func moves(for card: RemoteCard) -> [ListKind] { [ListKind.ready, .backlog, .discarded].filter { canMove(from: card.list, to: $0) } }
@@ -73,8 +101,8 @@ public struct RemoteBoard: Equatable, Sendable {
 
     /// `CherryWriter().move`, unchanged. Nil when the move is not one of `moves(for:)` or the board has no such list.
     public func moveRequest(_ card: RemoteCard, to kind: ListKind) -> AgentRequest? {
-        guard Self.moves(for: card).contains(kind), let list = listIDs[kind] else { return nil }
-        return agentRoute(CherryWriter().move(card: card.id, toList: list))
+        guard let current = self.card(card.id), moves(for: current).contains(kind), let list = listIDs[kind] else { return nil }
+        return agentRoute(CherryWriter().move(card: current.id, toList: list))
     }
 
     /// `CherryWriter().comment` with the trimmed text, unchanged. Nil when `commentProblem` refuses it.

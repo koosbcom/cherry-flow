@@ -35,10 +35,22 @@ final class Connection {
         start(url: pair.url, token: pair.token, save: true)
     }
 
+    /// One agent per pairing, so the board's requests share one URLSession. A new pairing or Disconnect frees the old one.
+    private var client: (url: URL, token: String, agent: RemoteAgent)?
+
     /// The saved pairing as an agent to send requests to, or nil when there is none.
     func agent() -> RemoteAgent? {
-        guard let url = savedURL, let token = Keychain.readToken() else { return nil }
-        return RemoteAgent(base: url, token: token)
+        guard let url = savedURL, let token = Keychain.readToken() else { dropClient(); return nil }
+        if let client, client.url == url, client.token == token { return client.agent }
+        dropClient()
+        guard let agent = RemoteAgent(base: url, token: token) else { return nil }
+        client = (url, token, agent)
+        return agent
+    }
+
+    private func dropClient() {
+        client?.agent.invalidate()
+        client = nil
     }
 
     /// Checks the saved pairing, if there is one: on launch and from Try again.
@@ -53,6 +65,7 @@ final class Connection {
         cancelRunning()
         guard Keychain.deleteToken() else { message = .forgetFailed; return }
         hasToken = false
+        dropClient()
         UserDefaults.standard.removeObject(forKey: Self.urlKey)
         savedURL = nil
         message = nil
@@ -72,6 +85,7 @@ final class Connection {
         isChecking = true
         running = Task {
             let health = await agent.check()
+            agent.invalidate() // a check's agent is used once
             guard mine == generation, !Task.isCancelled else { return }
             var result = ConnectionMessage(health)
             if result.connected && save {

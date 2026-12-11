@@ -23,8 +23,15 @@ final class RemoteBoardModel {
     private(set) var commentsProblem: [String: String] = [:]
     var commentDrafts: [String: String] = [:]
 
+    /// Known only to this run of the app: a drop that does not carry it came from somewhere else.
+    let dragToken = UUID().uuidString
+
     private let agent: @MainActor () -> RemoteAgent?
     private var noticeTask: Task<Void, Never>?
+    /// A refresh asked for while one was running: that one reads again when it finishes, so the newer state is shown.
+    private var refreshAgain = false
+    /// Bumped by each comment read and each comment sent, per card; a read whose number is no longer current is dropped.
+    private var commentReads: [String: Int] = [:]
 
     init(agent: @escaping @MainActor () -> RemoteAgent?) { self.agent = agent }
 
@@ -37,10 +44,17 @@ final class RemoteBoardModel {
     }
 
     func refresh() async {
-        guard !refreshing else { return }
-        guard let agent = agent() else { problem = "Couldn't reach your Mac"; return }
+        guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         defer { refreshing = false }
+        repeat {
+            refreshAgain = false
+            await readBoard()
+        } while refreshAgain
+    }
+
+    private func readBoard() async {
+        guard let agent = agent() else { problem = "Couldn't reach your Mac"; return }
         let r = await Self.send(agent, RemoteBoard.boardRequest)
         switch r.status {
         case 200?:
@@ -53,10 +67,19 @@ final class RemoteBoardModel {
         }
     }
 
+    /// The card as the board has it now, Backlog and Discarded included.
+    func current(_ card: RemoteCard) -> RemoteCard { board?.card(card.id) ?? card }
+
+    /// The moves offered for a card: the Mac's rules, from where the card is now, to lists the board has.
+    func moves(for card: RemoteCard) -> [ListKind] { board?.moves(for: current(card)) ?? [] }
+
     /// The card's latest 50 comments, read each time its sheet opens.
     func loadComments(_ card: String) async {
         guard let agent = agent() else { commentsProblem[card] = "Couldn't reach your Mac"; return }
+        let mine = (commentReads[card] ?? 0) + 1
+        commentReads[card] = mine
         let r = await Self.send(agent, RemoteBoard.commentsRequest(card: card))
+        guard commentReads[card] == mine else { return } // a comment was sent meanwhile: this read may not have it
         if r.status == 200, let found = try? decodeComments(r.data) {
             comments[card] = found; commentsProblem[card] = nil
         } else {
@@ -65,23 +88,32 @@ final class RemoteBoardModel {
     }
 
     /// The Move buttons, the menu and a drop all end here, so they send the same request and say the same thing.
-    func move(_ card: RemoteCard, to kind: ListKind) {
-        guard !busyCards.contains(card.id), let board, let request = board.moveRequest(card, to: kind) else { return }
-        guard let agent = agent() else { say("Not moved. Couldn't reach your Mac.", card: card.id); return }
+    /// Returns whether a move was sent.
+    @discardableResult func move(_ card: RemoteCard, to kind: ListKind) -> Bool {
+        let card = current(card)
+        guard !busyCards.contains(card.id), let board else { return false }
+        guard let request = board.moveRequest(card, to: kind) else {
+            if RemoteBoard.moves(for: card).contains(kind) { say("Not moved. \(kind.rawValue) is not on the board.", card: card.id) }
+            return false
+        }
+        guard let agent = agent() else { say("Not moved. Couldn't reach your Mac.", card: card.id); return false }
         busyCards.insert(card.id)
         Task {
             let r = await Self.send(agent, request)
+            if r.status == 200 { self.board?.applyMove(card.id, to: kind) }
             busyCards.remove(card.id)
             say(RemoteBoard.moveMessage(status: r.status, data: r.data, to: kind), card: card.id)
             if r.status == 200 { await refresh() }
         }
+        return true
     }
 
-    /// A drop on a column: taken only when the column is one of the card's moves. Anything else does nothing.
-    @discardableResult func dropped(_ ids: [String], on kind: ListKind) -> Bool {
-        guard let board, let id = ids.first, let card = board.card(id), RemoteBoard.moves(for: card).contains(kind) else { return false }
-        move(card, to: kind)
-        return true
+    /// A drop on a column: taken only when it is this board's own drag and the column is one of the card's moves.
+    /// Anything else does nothing.
+    func dropped(_ payloads: [String], on kind: ListKind) -> Bool {
+        guard payloads.count == 1, let id = RemoteBoard.draggedCard(payloads[0], token: dragToken), let card = board?.card(id),
+              moves(for: card).contains(kind) else { return false }
+        return move(card, to: kind)
     }
 
     func sendComment(on card: String) {
@@ -93,11 +125,13 @@ final class RemoteBoardModel {
         busyCards.insert(card)
         Task {
             let r = await Self.send(agent, request)
-            busyCards.remove(card)
             if r.status == 200 {
-                commentDrafts[card] = nil
+                commentReads[card, default: 0] += 1 // a read still on its way started before this comment
+                // Only the text that was sent is cleared; anything typed since stays.
+                if commentDrafts[card] == text { commentDrafts[card] = nil }
                 comments[card, default: []].insert(TrelloComment(at: Date(), text: text.trimmingCharacters(in: .whitespacesAndNewlines)), at: 0)
             }
+            busyCards.remove(card)
             say(RemoteBoard.commentMessage(status: r.status, data: r.data), card: card)
         }
     }
