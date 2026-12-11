@@ -148,6 +148,8 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     /// The dispatcher business that takes this project's cards, kept when a business is shown under a new name (step 5):
     /// CherryAgent keeps the business in titles, so the shown name no longer says it. Nil: found from the name.
     public var business: String?
+    /// Step 10: what Add project… registered with the dispatcher (a new business and its repos). Nil: none.
+    public var added: AddedProject?
     public init() {}
 }
 
@@ -170,6 +172,9 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var fallbackWaitMinutes: Int?
     /// Global builder/verifier/decider picks (resolved ids), under businessModels and repos. Nil (left out) when none is set.
     public var models: [String: ResolvedPick]?
+    /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
+    /// business or repo of that name (config.json always wins). Nil (left out) when there is none.
+    public var added: AddedSection?
     public init() {}
 }
 

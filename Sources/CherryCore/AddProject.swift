@@ -1,0 +1,211 @@
+import Foundation
+
+// Step 10: Add project… (decisions: specs/step-10-add-project-decisions.md, spec: specs/step-10-add-project.md).
+// Detect what the picked folders already say, interview for the rest, lock a sheet, then run a checklist of setup steps.
+// Shared shapes for the five parts; each part fills its own stubs.
+
+// MARK: - What the dispatcher gets (overrides file, `added` section). Read by the step 10 kit.
+
+/// One repo Add project… registered. Field names match config.json's repo entries.
+public struct AddedRepo: Codable, Equatable, Sendable {
+    public var business: String
+    public var t3Project: String
+    public var localPath: String
+    public var baseBranch: String
+    /// Always "C" from Add project… (only Sergio merges); kept as a field so the kit can refuse anything else.
+    public var level: String = "C"
+    public var autoMerge: Bool = false
+    /// Nil: threads create their own worktree (a folder holding several repos, like today's multi-repo projects).
+    public var worktree: String?
+    public var converge: Bool = true
+    public var requireCi: Bool
+    public var builder: ResolvedPick
+    public var verifier: ResolvedPick
+    public var decider: ResolvedPick?
+    /// Decider authority: "technical" by default.
+    public var authority: String = "technical"
+    public var repoRules: String?
+    public var verifierRules: String?
+    public init(business: String, t3Project: String, localPath: String, baseBranch: String, worktree: String? = nil, requireCi: Bool,
+                builder: ResolvedPick, verifier: ResolvedPick, decider: ResolvedPick? = nil) {
+        self.business = business; self.t3Project = t3Project; self.localPath = localPath; self.baseBranch = baseBranch
+        self.worktree = worktree; self.requireCi = requireCi; self.builder = builder; self.verifier = verifier; self.decider = decider
+    }
+}
+
+/// `added` in dispatcher-overrides.json.
+public struct AddedSection: Codable, Equatable, Sendable {
+    /// Business → WIP.
+    public var businesses: [String: Int] = [:]
+    /// "owner/name" → repo.
+    public var repos: [String: AddedRepo] = [:]
+    public init() {}
+}
+
+/// Kept per project in projects.json (`ProjectStep9.added`): the business and repos this project added.
+public struct AddedProject: Codable, Equatable, Sendable {
+    public var business: String
+    public var wip: Int
+    public var repos: [String: AddedRepo]
+    /// False after "Stop building": kept for a later restart, not written to the overrides file.
+    public var building: Bool = true
+    public init(business: String, wip: Int, repos: [String: AddedRepo]) { self.business = business; self.wip = wip; self.repos = repos }
+}
+
+// MARK: - Detection (part 1)
+
+/// What one picked folder says about itself.
+public struct DetectedRepo: Codable, Equatable, Sendable {
+    public var folder: String
+    /// "owner/name" from the GitHub origin; nil when the folder has no GitHub remote.
+    public var github: String?
+    public var otherRemote: String?          // a non-GitHub origin, shown, not used
+    public var baseBranch: String            // origin's HEAD, else the current branch, else "main"
+    public var isGit: Bool
+    public var dirty: Bool
+    public var stack: [String]               // e.g. ["Swift", "SwiftPM"], ["TypeScript", "pnpm"], ["Python", "uv"]
+    public var ciFiles: [String]             // .github/workflows/*.yml etc.
+    public var hasAgentsFile: Bool           // AGENTS.md or CLAUDE.md
+    public var hasPrivacyCheck: Bool         // scripts/check-private.sh
+    /// Required checks on the base branch from GitHub (rulesets + classic protection). Nil: not known (no remote or gh failed).
+    public var requiredChecks: [String]?
+    /// Repos inside a folder that holds several (each also detected).
+    public var children: [DetectedRepo]
+    public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
+                stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
+                children: [DetectedRepo] = []) {
+        self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
+        self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
+        self.requiredChecks = requiredChecks; self.children = children
+    }
+}
+
+/// What already exists for a project name: upgrade in place shows these as "already there".
+public struct ExistingProject: Codable, Equatable, Sendable {
+    public var cards: Int = 0
+    public var vaultFolder: String?
+    public var vaultRepo: String?
+    public var business: String?             // a config.json business, or one added before
+    public var repos: [String] = []          // repos config.json or an earlier Add project… already serves for it
+    public var t3Projects: [String: String] = [:] // folder → T3 project id already in T3
+    public init() {}
+}
+
+// MARK: - The sheet he locks (parts 1, 3, 5)
+
+public struct SheetRepo: Codable, Equatable, Sendable {
+    public var folder: String
+    /// "owner/name". When `createRemote`, the repo Add project… will create (private).
+    public var github: String
+    public var createRemote: Bool
+    public var baseBranch: String
+    public var requireCi: Bool
+    /// True when GitHub showed no required check: an onboarding card asks for one.
+    public var needsRequiredCheck: Bool
+    /// An existing T3 project id for this folder; nil: one is created.
+    public var t3Project: String?
+    public var worktree: String?
+    public var repoRules: String
+    public var verifierRules: String
+    public init(folder: String, github: String, createRemote: Bool, baseBranch: String, requireCi: Bool, needsRequiredCheck: Bool,
+                t3Project: String? = nil, worktree: String? = nil, repoRules: String = "", verifierRules: String = "") {
+        self.folder = folder; self.github = github; self.createRemote = createRemote; self.baseBranch = baseBranch; self.requireCi = requireCi
+        self.needsRequiredCheck = needsRequiredCheck; self.t3Project = t3Project; self.worktree = worktree; self.repoRules = repoRules; self.verifierRules = verifierRules
+    }
+}
+
+public struct ProjectSheet: Codable, Equatable, Sendable {
+    public var name: String
+    public var business: String              // name lower-cased by default
+    public var wip: Int = 2
+    public var purpose: String = ""          // from the interview, one short paragraph
+    public var risk: String = ""             // what can go wrong, in his words
+    public var repos: [SheetRepo] = []
+    public var stages: Set<StageKind> = [.prod]
+    public var devName: String?, devURL: String?, prodName: String?, prodURL: String?
+    public var vaultOwner: String?           // GitHub owner for the vault repo and new repos
+    public var existing = ExistingProject()
+    public init(name: String, business: String) { self.name = name; self.business = business }
+}
+
+/// Plain-English problems that block locking (empty name, a business clash, a repo another project uses, no repo…).
+public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, otherRepos: [String: String]) -> [String] { [] }
+
+/// The first sheet from detection and what exists (part 1).
+public func draftSheet(name: String, detected: [DetectedRepo], existing: ExistingProject, owner: String?) -> ProjectSheet {
+    ProjectSheet(name: name, business: name.lowercased())
+}
+
+// MARK: - Setup checklist (part 2)
+
+public enum SetupStepKind: Codable, Equatable, Hashable, Sendable {
+    case settings                    // projects.json: stages, environments, vault owner, step 9 defaults
+    case vault                       // vault folder (existing kept) and its private repo offer (step 8 flow)
+    case createRemote(repo: String)  // gh repo create --private (asks)
+    case push(repo: String)          // add origin, push the base branch (asks; check-private first when present)
+    case t3Project(folder: String)   // `t3 project add <folder>`, then the id from `t3ctl projects`
+    case dispatcher                  // ProjectStep9.added → overrides file
+    case onboardingCards             // AGENTS.md / CLAUDE.md per repo, required check where missing
+    case starterNote                 // vault "Project Overview.md"
+}
+
+public enum SetupStepState: Codable, Equatable, Sendable {
+    case waiting, needsApproval, running, done(String), failed(String), skipped(String)
+}
+
+public struct SetupStep: Codable, Equatable, Sendable, Identifiable {
+    public var kind: SetupStepKind
+    public var state: SetupStepState = .waiting
+    public var id: String { "\(kind)" }
+    public init(kind: SetupStepKind, state: SetupStepState = .waiting) { self.kind = kind; self.state = state }
+}
+
+/// The steps a locked sheet needs, in order, skipping what already exists (part 2).
+public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] { [] }
+
+/// Add project… as saved in Application Support (project-drafts.json), so a half-done setup survives a restart.
+public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var folders: [String]
+    public var detected: [DetectedRepo] = []
+    public var sheet: ProjectSheet?
+    public var asked: [String] = []          // interviewer questions so far (part 3 shapes these)
+    public var answers: [String] = []
+    public var locked = false
+    public var steps: [SetupStep] = []
+    public var thread: String?               // the interviewer's T3 thread
+    public var created: Date
+    public init(id: String, folders: [String], created: Date) { self.id = id; self.folders = folders; self.created = created }
+}
+
+// MARK: - Interview (part 3)
+
+/// One interviewer question, shown like New Feature's: the question, why it matters, suggested answers.
+public struct ProjectQuestion: Codable, Equatable, Sendable {
+    public var question: String
+    public var why: String
+    public var options: [String]
+    public init(question: String, why: String = "", options: [String] = []) { self.question = question; self.why = why; self.options = options }
+}
+
+/// What the interviewer replied this turn: a question, or a proposal to lock with sheet changes.
+public enum ProjectInterviewTurn: Equatable, Sendable {
+    case ask(ProjectQuestion)
+    /// Ready to lock: purpose, risk, rules per repo ("owner/name" → (repoRules, verifierRules)), stages and names it proposes.
+    case propose(purpose: String, risk: String, rules: [String: [String]], stages: Set<StageKind>, devName: String?, prodName: String?)
+}
+
+/// The interviewer's first prompt: detection, what exists, what to ask and the reply format (part 3).
+public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo]) -> String { "" }
+
+/// The next turn's prompt after his answer (part 3).
+public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet) -> String { answer }
+
+/// The interviewer's reply, read from between `=== REPLY ===` and `=== END ===` (part 3). Nil: not readable; ask once to fix.
+public func parseProjectTurn(_ reply: String) -> ProjectInterviewTurn? { nil }
+
+/// The vault's "Project Overview.md" from the locked sheet (part 3).
+public func projectOverviewNote(_ sheet: ProjectSheet, now: Date) -> String { "" }
+
+/// Onboarding cards for a locked sheet: (title, description) in the board's card format (part 3).
+public func onboardingCards(_ sheet: ProjectSheet) -> [(title: String, desc: String)] { [] }

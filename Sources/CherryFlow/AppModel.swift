@@ -62,6 +62,10 @@ final class AppModel {
     var vaultMoves: [String: String] = [:]     // project → what its move or adoption is doing now
     var modelIDs: [String: [String]]?          // `t3ctl models`, by provider; nil until read
     var toolCheck: [String: String] = [:]      // tool → version or problem, from Settings ▸ Advanced ▸ Check
+    // Step 10: Add project… (AppModel+AddProject10.swift, project-drafts.json). One draft at a time.
+    var projectDraft: ProjectDraft?
+    var addingProject = false                  // the Add project… window is open
+    var projectBusy: String?                   // what Add project… is doing now ("Reading the folders", "Creating acme/x"…)
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     private(set) var boardCards: [FeatureCard] = []
