@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# Usage: python3 scripts/make-icon.py Assets/AppIcon-source.png Assets/AppIcon.png Assets/AppIcon.icns  (needs Pillow)
+# Usage: python3 scripts/make-icon.py Assets/AppIcon-source.png Assets/AppIcon.png Assets/AppIcon.icns [cx cy side]  (needs Pillow)
+# cx, cy, side: the square of the source picture to use, in its pixels. Defaults frame the cherry of the current source.
 # Builds the macOS icon from the source picture: the Big Sur grid (824 px tile on a 1024 canvas), a continuous-corner tile, a soft shadow.
 import sys
 from PIL import Image, ImageDraw, ImageFilter
 src, out_png, out_icns = sys.argv[1:4]
 im = Image.open(src).convert("RGB")
-cx, cy, side = 607, 621, 940                     # around the cherry
+cx, cy, side = (int(v) for v in sys.argv[4:7]) if len(sys.argv) >= 7 else (620, 575, 880)  # around the cherry (source of 2026-12-11)
 art = im.crop((cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2)).resize((824, 824), Image.LANCZOS)
 S, n, a = 4, 5.0, 412 * 4                         # supersampled superellipse
 m = Image.new("L", (824 * S, 824 * S), 0)
