@@ -278,8 +278,8 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
     @Test func configJSONWinsOnAClash() {
         let projects = ["Garden": added("garden", ["acme/garden-app", "acme/shared"]), "Store": added("stores", ["acme/store-app"])]
         let o = dispatcherOverrides(settings: AppSettings(), projects: projects, vaultFolders: [:], configBusinesses: ["store"], configRepos: ["acme/shared"]) { _ in nil }
-        #expect(o.added?.businesses == ["garden": 2])            // "stores" is config.json's "store" with a final s
-        #expect(Set(o.added?.repos.keys.map { $0 } ?? []) == ["acme/garden-app", "acme/store-app"])
+        #expect(o.added?.businesses == ["garden": 2])            // "stores" is config.json's "store" with a final s: dropped, as the kit does
+        #expect(Set(o.added?.repos.keys.map { $0 } ?? []) == ["acme/garden-app"]) // and so are the dropped business's repos
     }
 
     @Test func notBuildingIsLeftOut() {

@@ -7,7 +7,9 @@ import Foundation
 /// Why a setup step failed, in words he can act on.
 public struct SetupFailure: Error, CustomStringConvertible, Equatable, Sendable {
     public var description: String
-    public init(_ description: String) { self.description = description }
+    /// True when `t3 project add` ran before the failure: the app records it, so a Retry only looks the project up.
+    public var afterAdd = false
+    public init(_ description: String, afterAdd: Bool = false) { self.description = description; self.afterAdd = afterAdd }
 }
 
 private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -28,12 +30,27 @@ private func notPrivate(_ repo: String, _ v: String) -> SetupFailure {
     SetupFailure("GitHub says \(repo) is \(v.lowercased()), not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.")
 }
 
-/// `gh repo create <repo> --private`, then GitHub must say PRIVATE. A repo that already exists and is private counts as done
-/// (a retry); one that exists and is not private is refused.
-public func createPrivateRepo(_ repo: String, runner: any CommandRunner, in dir: URL = FileManager.default.temporaryDirectory) throws -> String {
+/// `gh repo create <repo> --private`, then GitHub must say PRIVATE. A repo that already exists counts as done only when it is
+/// private and either Cherry Flow created it (`createdByUs`, kept in the draft) or it is empty and has the expected owner;
+/// anything else is refused, so the push never goes into someone else's repo.
+public func createPrivateRepo(_ repo: String, runner: any CommandRunner, createdByUs: Bool = false,
+                              in dir: URL = FileManager.default.temporaryDirectory) throws -> String {
     if let v = visibility(repo, runner: runner, in: dir) {
         guard v == "PRIVATE" else { throw notPrivate(repo, v) }
-        return "\(repo) is already on GitHub, private."
+        if createdByUs { return "\(repo) is on GitHub, private (created by Cherry Flow)." }
+        let r = runner.run(["gh", "repo", "view", repo, "--json", "isEmpty,owner"], in: dir)
+        struct V: Decodable { struct O: Decodable { var login: String }; var isEmpty: Bool; var owner: O }
+        guard r.status == 0, let info = try? JSONDecoder().decode(V.self, from: Data(r.out.utf8)) else {
+            throw SetupFailure("\(repo) already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers.")
+        }
+        let owner = repo.split(separator: "/").first.map(String.init) ?? ""
+        guard info.owner.login.caseInsensitiveCompare(owner) == .orderedSame else {
+            throw SetupFailure("\(repo) already exists on GitHub and belongs to \(info.owner.login), so Cherry Flow will not push to it. Pick another name.")
+        }
+        guard info.isEmpty else {
+            throw SetupFailure("\(repo) already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself.")
+        }
+        return "\(repo) is already on GitHub, private and empty."
     }
     let c = runner.run(["gh", "repo", "create", repo, "--private"], in: dir)
     guard c.status == 0 else { throw SetupFailure("GitHub did not create \(repo): \(said(c))") }
@@ -44,12 +61,36 @@ public func createPrivateRepo(_ repo: String, runner: any CommandRunner, in dir:
     return "Created \(repo) on GitHub, private."
 }
 
+/// "owner/name" from a GitHub remote URL (https, ssh://, git@; optional .git and trailing slash), lower-cased. Nil for any other host.
+private func strictGitHubRepo(_ url: String) -> String? {
+    var u = trimmed(url)
+    for prefix in ["https://github.com/", "http://github.com/", "ssh://git@github.com/", "git://github.com/", "git@github.com:", "https://www.github.com/"]
+    where u.lowercased().hasPrefix(prefix) {
+        u = String(u.dropFirst(prefix.count))
+        while u.hasSuffix("/") { u.removeLast() }
+        if u.lowercased().hasSuffix(".git") { u.removeLast(4) }
+        let parts = u.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return u.lowercased()
+    }
+    return nil
+}
+
 /// Pushes the base branch to `origin` (added when missing) after GitHub says the repo is private and, for a repo with
-/// `scripts/check-private.sh`, after that check passes. The check reads tracked files as they are on disk, so uncommitted
-/// changes to tracked files stop the push: the check would not read what is pushed. Never forces.
+/// `scripts/check-private.sh`, after that check passes. `origin`, when there, must name exactly the approved repo. The check reads
+/// the checked-out files, so the branch pushed must be checked out with no uncommitted changes to tracked files. The branch name is
+/// validated and pushed with an explicit refspec. Never forces.
 public func pushBase(folder: String, repo: String, branch: String, hasPrivacyCheck: Bool, runner: any CommandRunner) throws -> String {
     let dir = URL(fileURLWithPath: folder, isDirectory: true)
+    guard !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
+          runner.run(["git", "check-ref-format", "--branch", branch], in: dir).status == 0 else {
+        throw SetupFailure("\"\(branch)\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.")
+    }
     if hasPrivacyCheck {
+        let head = trimmed(runner.run(["git", "symbolic-ref", "--short", "HEAD"], in: dir).out)
+        guard head == branch else {
+            throw SetupFailure("\(folder) has \(head.isEmpty ? "no branch" : head) checked out, and its privacy check reads the checked-out files, not \(branch). Check out \(branch), then Retry.")
+        }
         let dirty = runner.run(["git", "status", "--porcelain", "--untracked-files=no"], in: dir)
         if dirty.status == 0, !trimmed(dirty.out).isEmpty {
             throw SetupFailure("\(folder) has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry.")
@@ -64,11 +105,16 @@ public func pushBase(folder: String, repo: String, branch: String, hasPrivacyChe
         throw SetupFailure("GitHub could not say whether \(repo) is private, so nothing was pushed. Retry when GitHub answers.")
     }
     guard v == "PRIVATE" else { throw notPrivate(repo, v) }
-    if runner.run(["git", "remote", "get-url", "origin"], in: dir).status != 0 {
+    let origin = runner.run(["git", "remote", "get-url", "origin"], in: dir)
+    if origin.status == 0 {
+        guard strictGitHubRepo(origin.out) == repo.lowercased() else {
+            throw SetupFailure("\(folder)'s origin is \(trimmed(origin.out)), not \(repo), so nothing was pushed. Point origin at \(repo) or take it off the sheet, then Retry.")
+        }
+    } else {
         let add = runner.run(["git", "remote", "add", "origin", "https://github.com/\(repo).git"], in: dir)
         guard add.status == 0 else { throw SetupFailure("Could not add origin to \(folder): \(said(add))") }
     }
-    let push = runner.run(["git", "push", "-u", "origin", branch], in: dir)
+    let push = runner.run(["git", "push", "-u", "origin", "refs/heads/\(branch):refs/heads/\(branch)"], in: dir)
     guard push.status == 0 else { throw SetupFailure("Pushing \(branch) to \(repo) failed: \(said(push))") }
     return "Pushed \(branch) to \(repo) (private)."
 }
@@ -80,26 +126,40 @@ public func findTool(_ name: String, path: String?, home: URL, isExecutable: (St
     return dirs.lazy.map { ($0.hasSuffix("/") ? $0 : $0 + "/") + name }.first(where: isExecutable)
 }
 
-private func samePath(_ a: String, _ b: String) -> Bool {
-    func norm(_ p: String) -> String { var p = trimmed(p); while p.count > 1 && p.hasSuffix("/") { p.removeLast() }; return p }
-    return norm(a) == norm(b)
+/// One folder as the file system sees it: symlinks resolved, no trailing slash, macOS's /private prefix dropped, case folded on macOS.
+func realPath(_ p: String) -> String {
+    var path = URL(fileURLWithPath: trimmed(p)).resolvingSymlinksInPath().standardizedFileURL.path
+    while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+    for pre in ["/private/tmp", "/private/var", "/private/etc"] where path == pre || path.hasPrefix(pre + "/") { path = String(path.dropFirst("/private".count)) }
+    #if os(macOS)
+    path = path.lowercased()
+    #endif
+    return path
 }
 
+/// The folder whose T3 project a repo uses: the picked parent folder for a repo inside a folder holding several, else its own.
+public func t3Folder(for folder: String, detected: [DetectedRepo]) -> String {
+    detected.first { !$0.children.isEmpty && $0.children.contains { $0.folder == folder } }?.folder ?? folder
+}
 
-/// `t3 project add <folder>` (skipped when T3 already has it), then the id whose workspace root is the folder, from
-/// `node <t3ctl> projects`. Without `t3`, he adds the folder in T3 himself.
-public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any CommandRunner) throws -> (id: String, done: String) {
-    let dir = URL(fileURLWithPath: folder, isDirectory: true)
-    func lookup() -> String? {
+/// `t3 project add <folder>` (skipped when T3 already has it, and never run again once `alreadyAdded`), then the id whose
+/// workspace root is the folder (as real paths), from `node <t3ctl> projects`. A t3ctl that cannot list projects fails the step,
+/// so nothing is added blind. Without `t3`, he adds the folder in T3 himself.
+public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any CommandRunner, alreadyAdded: Bool = false) throws -> (id: String, done: String) {
+    let dir = URL(fileURLWithPath: folder, isDirectory: true), want = realPath(folder)
+    func lookup() throws -> String? {
         let r = runner.run(["node", t3ctl, "projects"], in: dir)
-        guard r.status == 0 else { return nil }
-        return parseT3Projects(r.out).first { samePath($0.root, folder) }?.id
+        guard r.status == 0 else { throw SetupFailure("T3's project list could not be read (\(said(r))). Is T3 running? Retry when it is.") }
+        return parseT3Projects(r.out).first { realPath($0.root) == want }?.id
     }
-    if let id = lookup() { return (id, "T3 already has this folder as project \(id).") }
+    if let id = try lookup() { return (id, alreadyAdded ? "Added \(folder) to T3 as project \(id)." : "T3 already has this folder as project \(id).") }
+    if alreadyAdded { throw SetupFailure("T3 was asked to add \(folder), but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry") }
     guard let t3 else { throw SetupFailure("Add the folder in T3 (Add project in its sidebar), then Retry") }
     let add = runner.run([t3, "project", "add", folder], in: dir)
     guard add.status == 0 else { throw SetupFailure("T3 could not add \(folder): \(said(add)). Add the folder in T3 (Add project in its sidebar), then Retry") }
-    guard let id = lookup() else { throw SetupFailure("T3 added \(folder), but t3ctl does not list it yet. Retry in a moment.") }
+    let found: String?
+    do { found = try lookup() } catch let f as SetupFailure { throw SetupFailure(f.description, afterAdd: true) }
+    guard let id = found else { throw SetupFailure("T3 added \(folder), but t3ctl does not list it yet. Retry in a moment.", afterAdd: true) }
     return (id, "Added \(folder) to T3 as project \(id).")
 }
 
@@ -139,19 +199,88 @@ public func addedProject(from sheet: ProjectSheet, settings: AppSettings, config
     let decider = addedPick(.decider, settings: settings, configPicks: configPicks).map(resolved)
     var repos: [String: AddedRepo] = [:]
     for r in sheet.repos where !r.github.isEmpty {
-        var a = AddedRepo(business: sheet.business, t3Project: r.t3Project ?? sheet.existing.t3Projects[r.folder] ?? "", localPath: r.folder,
+        var a = AddedRepo(business: addedBusinessName(sheet.business), t3Project: r.t3Project ?? sheet.existing.t3Projects[r.folder] ?? "", localPath: r.folder,
                           baseBranch: r.baseBranch, worktree: r.worktree, requireCi: r.requireCi, builder: builder, verifier: verifier, decider: decider)
         a.repoRules = trimmed(r.repoRules).isEmpty ? nil : r.repoRules
         a.verifierRules = trimmed(r.verifierRules).isEmpty ? nil : r.verifierRules
         repos[r.github] = a
     }
-    return AddedProject(business: sheet.business, wip: sheet.wip, repos: repos)
+    return AddedProject(business: addedBusinessName(sheet.business), wip: sheet.wip, repos: repos)
 }
 
-/// Business names as the dispatcher matches them: case-insensitive, with or without a final s.
-func businessKey(_ b: String) -> String {
-    let n = trimmed(b).lowercased()
-    return n.count > 1 && n.hasSuffix("s") ? String(n.dropLast()) : n
+/// A business name as the dispatcher kit compares it: trimmed, inner whitespace collapsed to one space, lower-cased.
+public func addedBusinessName(_ b: String) -> String {
+    trimmed(b).split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+}
+
+/// Names the kit takes as one business: equal, or one is the other with a final s.
+private func kin(_ a: String, _ b: String) -> Bool { a == b || a + "s" == b || a == b + "s" }
+
+private let reservedNames: Set<String> = ["__proto__", "constructor", "prototype"]
+private let providers: Set<String> = ["claudeAgent", "codex", "antigravity"]
+
+/// "owner/name" as the kit takes it: letters, digits, `_ . -`, no `.`/`..` part, no final .git.
+private func isRepoName(_ r: String) -> Bool {
+    let parts = r.split(separator: "/", omittingEmptySubsequences: false)
+    let ok = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_.-"))
+    return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." && $0.unicodeScalars.allSatisfy { ok.contains($0) && $0.isASCII } }
+        && !r.lowercased().hasSuffix(".git") && !reservedNames.contains(r)
+}
+
+/// Why the kit would refuse an added business (normalised name `n`); empty when it takes it. `earlier`: added names already accepted.
+private func businessProblems(_ n: String, wip: Int, config: [String], earlier: [String], sameName: Int) -> [String] {
+    var out: [String] = []
+    if n.isEmpty || reservedNames.contains(n) { out.append("the business name is empty or not usable") }
+    if n.contains("]") || n.contains("\n") { out.append("the business \"\(n)\" cannot be carried in a card title (no ])") }
+    if !(1...5).contains(wip) { out.append("the WIP of \(n) must be a whole number from 1 to 5 (it is \(wip))") }
+    if sameName > 1 { out.append("another added project also has the business \(n)") }
+    if let c = config.first(where: { kin($0, n) }) { out.append("config.json already has the business \(c) (with or without a final s), and keeps it") }
+    if let e = earlier.first(where: { kin($0, n) }) { out.append("the business \(e) was added before, and \(n) is the same with or without a final s") }
+    return out
+}
+
+/// Why the kit would refuse an added repo; empty when it takes it. `others`: other added repo names (any case clash refuses both).
+private func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
+    var out: [String] = []
+    if !isRepoName(repo) { out.append("\(repo) is not an owner/name repo") }
+    if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append("config.json already has \(repo), and keeps it") }
+    if others.contains(where: { $0 != repo && $0.lowercased() == repo.lowercased() }) { out.append("another added repo is also named \(repo) but for case") }
+    if trimmed(r.t3Project).isEmpty { out.append("\(repo) has no T3 project yet") }
+    if !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append("\(repo)'s folder \(r.localPath) is not an absolute path") }
+    if trimmed(r.baseBranch).isEmpty { out.append("\(repo) has no base branch") }
+    if configTaken.contains(r.t3Project) { out.append("\(repo)'s T3 project \(r.t3Project) is one config.json's repos use") }
+    if configTaken.contains(r.localPath) { out.append("\(repo)'s folder \(r.localPath) is one config.json's repos use") }
+    for p in [r.builder, r.verifier] + (r.decider.map { [$0] } ?? []) where !providers.contains(p.provider) || p.model.isEmpty {
+        out.append("\(repo) has no usable model on \(p.provider.isEmpty ? "any provider" : p.provider)"); break
+    }
+    if r.builder.provider == r.verifier.provider { out.append("\(repo)'s builder and verifier are both on \(r.builder.provider); an author never reviews their own code") }
+    return out
+}
+
+/// config.json's t3Project ids and localPaths, which no added repo may reuse.
+public func configTaken(_ config: Data?) -> Set<String> {
+    struct C: Decodable { struct R: Decodable { var t3Project: String?; var localPath: String? }; var repos: [String: R]? }
+    guard let config, let c = try? JSONDecoder().decode(C.self, from: config) else { return [] }
+    return Set((c.repos ?? [:]).values.flatMap { [$0.t3Project, $0.localPath].compactMap { $0 } })
+}
+
+/// Plain-English problems that would make the kit drop this project's added business or repos (shown before Lock and checked again
+/// by the dispatcher step). `projects`: every project's step 9 settings; this project's own entry is ignored.
+public func addedProblems(_ added: AddedProject, project: String, projects: [String: ProjectStep9], configBusinesses: Set<String>,
+                          configRepos: Set<String>, configTaken: Set<String>) -> [String] {
+    let config = configBusinesses.map(addedBusinessName).filter { !reservedNames.contains($0) }
+    let others = projects.filter { $0.key != project }.compactMap { $0.value.added?.building == true ? $0.value.added : nil }
+    let n = addedBusinessName(added.business)
+    var problems: [String] = []
+    if !config.contains(n) {
+        let same = others.filter { addedBusinessName($0.business) == n }.count + 1
+        problems += businessProblems(n, wip: added.wip, config: config, earlier: others.map { addedBusinessName($0.business) }, sameName: same)
+    }
+    let otherRepos = others.flatMap { $0.repos.keys }
+    for (repo, r) in added.repos.sorted(by: { $0.key < $1.key }) {
+        problems += repoProblems(repo, r, configRepos: configRepos, configTaken: configTaken, others: otherRepos + added.repos.keys)
+    }
+    return problems.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
 }
 
 /// The repos of every project still building, config.json's or not (first project by name wins a repo).
@@ -164,18 +293,38 @@ public func addedRepos(_ projects: [String: ProjectStep9]) -> [String: AddedRepo
     return out
 }
 
-/// The overrides file's `added` section: projects still building, without a business or repo config.json already has.
-/// Nil when nothing is left.
-func addedSection(projects: [String: ProjectStep9], configBusinesses: Set<String>, configRepos: Set<String>) -> AddedSection? {
-    var section = AddedSection()
-    let own = Set(configBusinesses.map(businessKey))
-    var taken = own
-    for (_, s) in projects.sorted(by: { $0.key < $1.key }) {
-        guard let a = s.added, a.building else { continue }
-        if taken.insert(businessKey(a.business)).inserted { section.businesses[a.business.lowercased()] = a.wip }
+/// The overrides file's `added` section, as the dispatcher kit will take it: projects still building, businesses normalised, and
+/// nothing the kit would drop (a business config.json has or its kin, two projects with one name, WIP outside 1…5, a repo
+/// config.json has in any case, a T3 project or folder config.json uses, a repo of a dropped business). Nil when nothing is left.
+func addedSection(projects: [String: ProjectStep9], configBusinesses: Set<String>, configRepos: Set<String>, configTaken: Set<String> = []) -> AddedSection? {
+    let config = configBusinesses.map(addedBusinessName).filter { !reservedNames.contains($0) }
+    let building = projects.sorted(by: { $0.key < $1.key }).compactMap { $0.value.added?.building == true ? $0.value.added : nil }
+    var count: [String: Int] = [:]
+    for a in building { count[addedBusinessName(a.business), default: 0] += 1 }
+    var section = AddedSection(), usable = Set(config)
+    for a in building {
+        let n = addedBusinessName(a.business)
+        guard !config.contains(n) else { continue } // config.json's own business: its repos may still be added
+        if businessProblems(n, wip: a.wip, config: config, earlier: Array(section.businesses.keys), sameName: count[n] ?? 0).isEmpty {
+            section.businesses[n] = a.wip; usable.insert(n)
+        }
     }
-    for (repo, r) in addedRepos(projects) where !configRepos.contains(repo) { section.repos[repo] = r }
+    let names = building.flatMap { $0.repos.keys }
+    var seen: Set<String> = []
+    for a in building where usable.contains(addedBusinessName(a.business)) {
+        for (repo, r) in a.repos.sorted(by: { $0.key < $1.key }) where seen.insert(repo).inserted {
+            guard repoProblems(repo, r, configRepos: configRepos, configTaken: configTaken, others: names).isEmpty else { continue }
+            var entry = r
+            entry.business = addedBusinessName(a.business)
+            section.repos[repo] = entry
+        }
+    }
     return section.businesses.isEmpty && section.repos.isEmpty ? nil : section
+}
+
+/// The added repos the dispatcher kit will take: what the app serves, so New Feature… plans only for repos that get built.
+public func acceptedAddedRepos(_ projects: [String: ProjectStep9], configBusinesses: Set<String>, configRepos: Set<String>, configTaken: Set<String>) -> [String: AddedRepo] {
+    addedSection(projects: projects, configBusinesses: configBusinesses, configRepos: configRepos, configTaken: configTaken)?.repos ?? [:]
 }
 
 // MARK: - Vault

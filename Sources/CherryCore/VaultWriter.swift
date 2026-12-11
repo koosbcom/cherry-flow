@@ -24,11 +24,13 @@ public enum VaultWriteError: Error, Equatable, CustomStringConvertible {
     case keptChanging(String)
     case noCardNote(String)
     case notEmpty(String)
+    case outsideVault(String)
     public var description: String {
         switch self {
         case .keptChanging(let p): "\(p) kept changing while Cherry Flow wrote it; it will try again."
         case .noCardNote(let c): "No note for \(c) yet; its digest waits for it."
         case .notEmpty(let p): "\(p) already holds notes, so the old vault is not copied over it."
+        case .outsideVault(let p): "\(p) is not a path inside the vault, so it was not written."
         }
     }
 }
@@ -127,6 +129,11 @@ public func applyVaultEvent(_ e: VaultEvent, vault: URL, fs: any VaultFileSystem
                 return out.text
             })
         case .note(let path, let text):
+            // Only a relative path inside the vault: no absolute path, no `..`, and the standardized file must stay inside.
+            let inside = vault.appendingPathComponent(path).standardizedFileURL.path, root = vault.standardizedFileURL.path
+            guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~"), !path.split(separator: "/").contains(".."), inside.hasPrefix(root + "/") else {
+                throw VaultWriteError.outsideVault(path)
+            }
             note(path, try edit(path, in: vault, fs: fs) { old in old == nil ? text : nil })
         }
     }

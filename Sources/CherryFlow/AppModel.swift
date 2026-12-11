@@ -67,6 +67,7 @@ final class AppModel {
     var addingProject = false                  // the Add project… window is open
     var projectBusy: String?                   // what Add project… is doing now ("Reading the folders", "Creating acme/x"…)
     var projectProblem: String?                // what failed before Lock (detection, an interviewer turn); retryProjectStep tries again
+    var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
@@ -258,9 +259,12 @@ final class AppModel {
 
     /// The repos the app serves and the helpers' T3 projects: config.json's, plus those Add project… added (step 10, building).
     func readServedRepos() {
-        let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), added = addedRepos(step9ByProject)
+        let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
-        repos = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys).union(added.keys) }
+        let own = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
+        // Only the added repos the dispatcher kit will take (same rules as the overrides file).
+        let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
+        repos = own.map { $0.union(added.keys) }
         helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 
@@ -1082,7 +1086,8 @@ final class AppModel {
         troubles.append(AnswerTrouble(title: title, message: "Your text did not reach the builder. \(why) \(where_)", card: card))
     }
 
-    private func hurryTrello() { if !schedule.backingOff { nextTrello = .distantPast } }
+    /// Internal for step 10's onboarding cards, which read the board fresh first.
+    func hurryTrello() { if !schedule.backingOff { nextTrello = .distantPast } }
 
     private func saveOutbox() {
         guard !sample else { return }

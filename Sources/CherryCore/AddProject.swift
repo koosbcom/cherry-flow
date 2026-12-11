@@ -212,7 +212,8 @@ public struct SetupStep: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// The steps a locked sheet needs, in order, skipping what already exists (part 2).
-public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] {
+/// `detected`: a repo inside a picked folder holding several gets that folder's one T3 project (`t3Folder`).
+public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [SetupStep] {
     let e = sheet.existing
     var steps = [SetupStep(kind: .settings)]
     if let folder = e.vaultFolder, let repo = e.vaultRepo {
@@ -225,11 +226,13 @@ public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] {
         steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
     }
     var folders: Set<String> = []
-    for r in sheet.repos where r.t3Project == nil && folders.insert(r.folder).inserted {
-        if let id = e.t3Projects[r.folder] {
-            steps.append(SetupStep(kind: .t3Project(folder: r.folder), state: .skipped("T3 already has this folder as project \(id).")))
+    for r in sheet.repos where r.t3Project == nil {
+        let folder = t3Folder(for: r.folder, detected: detected)
+        guard folders.insert(folder).inserted else { continue }
+        if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
+            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped("T3 already has this folder as project \(id).")))
         } else {
-            steps.append(SetupStep(kind: .t3Project(folder: r.folder)))
+            steps.append(SetupStep(kind: .t3Project(folder: folder)))
         }
     }
     let served = Set(e.repos)
@@ -257,6 +260,9 @@ public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
     /// Sheet fields he edited ("purpose", "risk", "stages", "devName", "prodName", "repos.<folder>.repoRules", …): the interviewer's
     /// proposal never overwrites them.
     public var edited: Set<String> = []
+    /// Repos Cherry Flow created on GitHub, and folders it asked T3 to add: a Retry trusts the first and only looks the second up.
+    public var createdRepos: Set<String> = []
+    public var t3Added: Set<String> = []
     public var created: Date
     public init(id: String, folders: [String], created: Date) { self.id = id; self.folders = folders; self.created = created }
 }

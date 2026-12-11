@@ -4,14 +4,33 @@ import CherryCore
 // Step 10: Add project…, the app side (part 2). The UI (part 5) calls these. One draft at a time, saved in project-drafts.json so a
 // half-done setup survives a restart. Detection is part 1's, the interviewer's prompts part 3's; this file runs them and the checklist.
 
-/// The running interview or checklist, so Cancel can stop it.
+/// The running interview, so Cancel and Lock can stop it.
 @MainActor private var projectWork: Task<Void, Never>?
 @MainActor private var projectDraftRead = false
 /// What `retryProjectStep` runs again: the detection or interviewer turn that failed before Lock.
 @MainActor private var projectRetry: (() -> Void)?
+/// Which run owns `projectBusy`: a run clears or changes it only while it still owns it (Cancel starts a new token).
+@MainActor private var projectRun = UUID()
 
 extension AppModel {
     private var projectDraftsFile: URL { AppModel.support.appendingPathComponent("project-drafts.json") }
+    private var configData: Data? { try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")) }
+
+    // MARK: Busy
+
+    /// Takes `projectBusy` for one run, synchronously. Nil when something else is running.
+    private func claimProject(_ text: String) -> UUID? {
+        guard projectBusy == nil else { return nil }
+        let token = UUID()
+        projectRun = token
+        projectBusy = text
+        return token
+    }
+    private func projectSays(_ text: String, _ token: UUID) { if projectRun == token { projectBusy = text } }
+    private func releaseProject(_ token: UUID) { if projectRun == token { projectBusy = nil } }
+    private func owns(_ token: UUID) -> Bool { projectRun == token }
+
+    // MARK: The draft file
 
     /// Reads project-drafts.json once (the UI calls this when it opens; `startAddProject` too).
     func loadProjectDraft() {
@@ -39,6 +58,12 @@ extension AppModel {
         saveProjectDraft()
     }
 
+    /// Sets one step's state by its id, in whatever draft is there now (never an index taken before an await).
+    private func setStep(_ id: String, _ state: SetupStepState, draft: String) {
+        guard projectDraft?.id == draft else { return }
+        changeProjectDraft { d in if let i = d.steps.firstIndex(where: { $0.id == id }) { d.steps[i].state = state } }
+    }
+
     /// GUI apps get a short PATH: git, gh, t3 and node live in Homebrew's folders, ~/.local/bin or the dispatcher's node folder.
     private var setupRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
@@ -53,21 +78,29 @@ extension AppModel {
     /// Repos (and their business) config.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
         struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
-              let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
+        guard let data = configData, let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
         return (c.repos ?? [:]).mapValues { $0.business ?? "the dispatcher" }
     }
+
+    /// True when a locked draft still has steps to finish.
+    private var unfinishedSetup: Bool { projectDraft.map { $0.locked && !$0.steps.allSatisfy { isFinished($0.state) } } ?? false }
 
     // MARK: Start and interview
 
     /// Starts Add project… for the picked folders: detection, what exists for `name`, the first sheet, the interviewer.
+    /// Refused while a locked checklist is unfinished: he resumes or cancels it first.
     func startAddProject(name: String, folders: [URL]) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard projectBusy == nil, !name.isEmpty, !folders.isEmpty else { return }
-        projectBusy = "Reading the folders"
+        guard !name.isEmpty, !folders.isEmpty, let token = claimProject("Reading the folders") else { return }
         loadProjectDraft()
+        if unfinishedSetup, let d = projectDraft {
+            projectProblem = "Add project… for \(d.sheet?.name ?? "another project") is not finished. Resume its checklist, or cancel it, before starting another."
+            addingProject = true
+            releaseProject(token)
+            return
+        }
         projectWork?.cancel()
-        projectProblem = nil; projectRetry = nil
+        projectProblem = nil; projectRetry = nil; projectWarnings = []
         projectStartForm = ("", [])
         addingProject = true
         let paths = folders.map(\.path)
@@ -82,15 +115,17 @@ extension AppModel {
                 paths.map { detectFolder(URL(fileURLWithPath: $0, isDirectory: true), runner: runner) } // also reads required checks
             }.value
         }
+        guard owns(token) else { return } // cancelled meanwhile
         let existing = sample ? ExistingProject() : await existingHere(name: name, folders: detected.map(\.folder))
+        guard owns(token) else { return }
         let owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
         draft.detected = detected
         draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner)
         projectDraft = draft
         saveProjectDraft()
-        projectBusy = "The interviewer is reading the folders"
+        projectSays("The interviewer is reading the folders", token)
         let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected)
-        projectWork = Task { await interview(first: prompt) }
+        projectWork = Task { await interview(first: prompt, token: token) }
     }
 
     /// The interviewer's current question, nil while it thinks or once it proposes the sheet. Questions are kept in the draft's
@@ -103,12 +138,11 @@ extension AppModel {
     /// His answer to the current question.
     func answerProjectQuestion(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard projectBusy == nil, !text.isEmpty, projectQuestion != nil, let sheet = projectDraft?.sheet else { return }
-        projectBusy = "The interviewer is thinking"
+        guard !text.isEmpty, projectQuestion != nil, let sheet = projectDraft?.sheet, let token = claimProject("The interviewer is thinking") else { return }
         projectProblem = nil
         changeProjectDraft { $0.answers.append(text) }
-        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet)
-        projectWork = Task { await interview(next: prompt) }
+        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet, asked: projectDraft?.asked.count ?? 0)
+        projectWork = Task { await interview(next: prompt, token: token) }
     }
 
     /// He edited the sheet: saved, and the fields he changed are his (the interviewer's proposal leaves them alone).
@@ -134,6 +168,7 @@ extension AppModel {
             }
             d.sheet = s
         }
+        projectWarnings = s.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
     }
 
     /// Tries again what failed before Lock: the detection or the interviewer's last turn.
@@ -148,14 +183,15 @@ extension AppModel {
     func finishAddProject() {
         guard let d = projectDraft, d.locked, projectBusy == nil, d.steps.allSatisfy({ isFinished($0.state) }) else { return }
         projectDraft = nil
-        projectProblem = nil; projectRetry = nil
+        projectProblem = nil; projectRetry = nil; projectWarnings = []
         addingProject = false
         saveProjectDraft()
     }
 
     /// Starts the interviewer's thread (`first`) or sends the next turn (`next`), reads the reply (one fix request if it can't be
-    /// read) and shows the question or fills the sheet.
-    private func interview(first: String? = nil, next: String? = nil) async {
+    /// read) and shows the question or fills the sheet. `token` owns `projectBusy`.
+    private func interview(first: String? = nil, next: String? = nil, token: UUID) async {
+        let draftID = projectDraft?.id
         do {
             let turn: ProjectInterviewTurn
             if sample {
@@ -167,10 +203,11 @@ extension AppModel {
                 turn = try await interviewTurn(first: first, next: next)
             }
             try Task.checkCancellation()
+            guard owns(token), projectDraft?.id == draftID else { return }
             switch turn {
             case .ask(let q):
                 let shown = (try? JSONEncoder().encode(q)).map { String(decoding: $0, as: UTF8.self) } ?? q.question
-                changeProjectDraft { $0.asked.append(shown) }
+                changeProjectDraft { if !$0.locked { $0.asked.append(shown) } }
             case .propose(let purpose, let risk, let rules, let stages, let devName, let prodName):
                 changeProjectDraft { d in
                     // After Lock the sheet is his; before, only fields he has not edited take the proposal.
@@ -189,18 +226,19 @@ extension AppModel {
                     }
                     d.sheet = s
                 }
+                projectWarnings = (projectDraft?.sheet?.repos ?? []).flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
                 if let t = projectDraft?.thread, !sample { settleHelper(t) }
             }
-            projectBusy = nil
+            releaseProject(token)
         } catch is CancellationError {
         } catch {
-            projectBusy = nil
+            guard owns(token) else { return }
+            releaseProject(token)
             // He can try the same turn again, or fill the sheet himself and lock it.
             projectProblem = "The interviewer stopped: \(error)"
             projectRetry = { [weak self] in
-                guard let self, self.projectBusy == nil else { return }
-                self.projectBusy = "The interviewer is thinking"
-                projectWork = Task { await self.interview(first: first, next: next) }
+                guard let self, let again = self.claimProject("The interviewer is thinking") else { return }
+                projectWork = Task { await self.interview(first: first, next: next, token: again) }
             }
         }
     }
@@ -213,6 +251,7 @@ extension AppModel {
             throw Problem(description: "The dispatcher has no T3 project to run the interviewer in")
         }
         let name = projectDraft?.sheet?.name ?? "project"
+        let repos = projectDraft?.sheet?.repos.map(\.github) ?? []
         var thread = projectDraft?.thread, turn = 1
         if let next, let t = thread {
             turn = ((await readTalk(t))?.turns.count ?? 0) + 1
@@ -228,65 +267,89 @@ extension AppModel {
         }
         guard let thread else { throw Problem(description: "The interviewer has no thread") }
         let reply = try await featureAnswer(in: thread, turn: turn)
-        if let parsed = parseProjectTurn(reply) { return parsed }
-        let fix = "Your last reply could not be read. Send the same reply again as one JSON object between a line `=== REPLY ===` and a line `=== END ===`, in the shape you were given at the start. Change nothing else."
+        if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
+        let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
         let fixTurn = ((await readTalk(thread))?.turns.count ?? turn) + 1
-        _ = try await node.run(prompt: fix) { helperSend(helper, thread: thread, promptFile: $0) }
+        _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
         let again = try await featureAnswer(in: thread, turn: fixTurn)
-        guard let parsed = parseProjectTurn(again) else { throw Problem(description: "The interviewer answered twice in a way Cherry Flow could not read") }
+        guard let parsed = parseProjectTurn(again, repos: repos) else {
+            throw Problem(description: "The interviewer answered twice in a way Cherry Flow could not read (\(projectTurnProblem(again, repos: repos) ?? problem))")
+        }
         return parsed
     }
 
     // MARK: Lock and checklist
 
-    /// Problems that block locking. Empty: locked, and the checklist is planned.
+    /// What would make the dispatcher kit drop this sheet's business or repos: WIP 1…5, a T3 project or folder config.json's repos
+    /// use, a business config.json or another added project has (names normalised, with or without a final s), a repo config.json has
+    /// in any case. Repos config.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
+    func addedProblems(sheet: ProjectSheet, configData: Data?) -> [String] {
+        let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
+        var added = addedProject(from: sheet, settings: appSettings, configPicks: configPicks())
+        added.repos = added.repos.filter { !own.contains($0.key.lowercased()) }
+        for (k, r) in added.repos where r.t3Project.isEmpty { added.repos[k]?.t3Project = "to be made in T3" }
+        return CherryCore.addedProblems(added, project: sheet.name, projects: step9ByProject,
+                                        configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
+                                        configRepos: Set(configRepoBusinesses().keys), configTaken: configTaken(configData))
+    }
+
+    /// Problems that block locking. Empty: locked, and the checklist is planned. Warnings about loosened rules go to `projectWarnings`.
     func lockProjectSheet(_ sheet: ProjectSheet) -> [String] {
-        let configData = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-        var businesses = configData.flatMap { dispatcherBusinesses(config: $0) } ?? []
+        guard projectBusy == nil else { return ["Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done."] }
+        guard projectDraft?.locked != true else { return ["This sheet is already locked."] }
+        let data = configData
+        var businesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         var repos = configRepoBusinesses()
         for (name, s) in step9ByProject where name != sheet.name {
             guard let a = s.added, a.building else { continue }
-            businesses.insert(a.business.lowercased())
+            businesses.insert(addedBusinessName(a.business))
             for r in a.repos.keys where repos[r] == nil { repos[r] = name }
         }
         // Upgrade in place: what this project already has is not a clash.
-        if let own = sheet.existing.business?.lowercased() { businesses.remove(own) }
+        if let own = sheet.existing.business { businesses.remove(addedBusinessName(own)); businesses.remove(own.lowercased()) }
         for r in sheet.existing.repos { repos[r] = nil }
-        let problems = sheetProblems(sheet, otherBusinesses: businesses, otherRepos: repos)
-            + (sample ? [] : addedPicksProblems(settings: appSettings, configPicks: configPicks()))
+        let detected = projectDraft?.detected ?? []
+        // A repo inside a folder holding several uses that folder's T3 project, when T3 already has it.
+        var sheet = sheet
+        for i in sheet.repos.indices where sheet.repos[i].t3Project == nil {
+            sheet.repos[i].t3Project = sheet.existing.t3Projects[t3Folder(for: sheet.repos[i].folder, detected: detected)] ?? sheet.existing.t3Projects[sheet.repos[i].folder]
+        }
+        let secrets = sheet.repos.flatMap { ruleSecrets($0.repoRules + "\n" + $0.verifierRules) }
+            .map { "The rules for agents hold what looks like a secret (\($0)). Take it out: rules go to the dispatcher and the vault." }
+        var problems = sheetProblems(sheet, otherBusinesses: businesses, otherRepos: repos, detected: detected) + secrets
+        if !sample { problems += addedPicksProblems(settings: appSettings, configPicks: configPicks()) + addedProblems(sheet: sheet, configData: data) }
+        projectWarnings = sheet.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
         guard problems.isEmpty else { return problems }
-        projectWork?.cancel(); projectWork = nil; projectBusy = nil // locking ends the interview
+        projectWork?.cancel(); projectWork = nil
         if projectDraft == nil { projectDraft = ProjectDraft(id: UUID().uuidString, folders: sheet.repos.map(\.folder), created: Date()) }
-        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = setupPlan(sheet) }
+        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = setupPlan(sheet, detected: detected) }
         if let t = projectDraft?.thread, !sample { settleHelper(t) }
         return []
     }
 
     /// Runs every waiting step it may run without asking; stops at a step that needs his approval, or one that failed.
     func runProjectSetup() async {
-        guard projectBusy == nil else { return } // one run at a time
-        projectBusy = "Setting up"
-        await runSteps()
+        guard let token = claimProject("Setting up") else { return } // one run at a time
+        await runSteps(token)
     }
 
-    /// The checklist, in order, with `projectBusy` already set by the caller; clears it at the end.
-    private func runSteps() async {
-        while let d = projectDraft, d.locked, let i = d.steps.firstIndex(where: { !isFinished($0.state) }) {
-            guard d.steps[i].state == .waiting else { break } // needs his approval, or failed: he decides
-            let step = d.steps[i]
-            changeProjectDraft { $0.steps[i].state = .running }
-            projectBusy = "Setting up: \(stepTitle(step.kind))"
+    /// The checklist, in order, with `projectBusy` held by `token`; clears it at the end if this run still owns it.
+    private func runSteps(_ token: UUID) async {
+        defer { releaseProject(token) }
+        while owns(token), let d = projectDraft, d.locked, let step = d.steps.first(where: { !isFinished($0.state) }) {
+            guard step.state == .waiting else { break } // needs his approval, or failed: he decides
+            setStep(step.id, .running, draft: d.id)
+            projectSays("Setting up: \(stepTitle(step.kind))", token)
             let state: SetupStepState
             if sample {
                 try? await Task.sleep(for: .seconds(0.6))
                 state = .done("Sample: nothing was written.")
             } else {
-                do { state = .done(try await run(step.kind)) } catch { state = .failed("\(error)") }
+                do { state = .done(try await run(step.kind, draft: d.id, token: token)) } catch { state = .failed("\(error)") }
             }
-            guard projectDraft?.id == d.id else { break } // cancelled meanwhile
-            changeProjectDraft { $0.steps[i].state = state }
+            guard owns(token), projectDraft?.id == d.id else { break } // cancelled meanwhile
+            setStep(step.id, state, draft: d.id)
         }
-        projectBusy = nil
     }
 
     private func isFinished(_ s: SetupStepState) -> Bool {
@@ -308,27 +371,26 @@ extension AppModel {
 
     /// His yes to a step that asks (create a GitHub repo, the first push).
     func approveSetupStep(_ id: String) async {
-        guard projectBusy == nil, let i = projectDraft?.steps.firstIndex(where: { $0.id == id }), projectDraft?.steps[i].state == .needsApproval else { return }
-        projectBusy = "Setting up"
-        changeProjectDraft { $0.steps[i].state = .waiting }
-        await runSteps()
+        guard let d = projectDraft, d.steps.first(where: { $0.id == id })?.state == .needsApproval, let token = claimProject("Setting up") else { return }
+        setStep(id, .waiting, draft: d.id)
+        await runSteps(token)
     }
 
     /// Runs one failed step again.
     func retrySetupStep(_ id: String) async {
-        guard projectBusy == nil, let i = projectDraft?.steps.firstIndex(where: { $0.id == id }), case .failed? = projectDraft?.steps[i].state else { return }
-        projectBusy = "Setting up"
-        changeProjectDraft { $0.steps[i].state = .waiting }
-        await runSteps()
+        guard let d = projectDraft, case .failed? = d.steps.first(where: { $0.id == id })?.state, let token = claimProject("Setting up") else { return }
+        setStep(id, .waiting, draft: d.id)
+        await runSteps(token)
     }
 
     /// Drops the draft. Steps already done stay done (nothing is undone).
     func cancelAddProject() {
         projectWork?.cancel(); projectWork = nil
+        projectRun = UUID() // whatever still runs no longer owns projectBusy
         if let t = projectDraft?.thread, !sample, projectDraft?.locked == false { settleHelper(t) }
         projectDraft = nil
         projectBusy = nil
-        projectProblem = nil; projectRetry = nil
+        projectProblem = nil; projectRetry = nil; projectWarnings = []
         addingProject = false
         saveProjectDraft()
     }
@@ -358,8 +420,8 @@ extension AppModel {
         return all.first { $0.folder == folder }
     }
 
-    private func run(_ kind: SetupStepKind) async throws -> String {
-        guard let sheet = projectDraft?.sheet else { throw Problem(description: "The sheet is gone") }
+    private func run(_ kind: SetupStepKind, draft: String, token: UUID) async throws -> String {
+        guard let d = projectDraft, d.id == draft, let sheet = d.sheet else { throw Problem(description: "The sheet is gone") }
         let name = sheet.name, runner = setupRunner
         switch kind {
         case .settings:
@@ -369,7 +431,7 @@ extension AppModel {
             s.prodName = sheet.prodName ?? s.prodName; s.prodURL = sheet.prodURL ?? s.prodURL
             s.vaultOwner = sheet.vaultOwner ?? s.vaultOwner
             var step9 = s.step9 ?? ProjectStep9()
-            if step9.business == nil { step9.business = sheet.existing.business ?? sheet.business.lowercased() }
+            if step9.business == nil { step9.business = sheet.existing.business ?? addedBusinessName(sheet.business) }
             s.step9 = step9
             setProjectSettings(name, s)
             return "Saved \(name)'s stages, environments and vault owner."
@@ -385,45 +447,77 @@ extension AppModel {
             return "The vault is at \(folder). Cherry Flow offers its private repo now."
 
         case .createRemote(let repo):
-            projectBusy = "Creating \(repo)"
-            return try await Task.detached { try createPrivateRepo(repo, runner: runner) }.value
+            projectSays("Creating \(repo)", token)
+            let ours = d.createdRepos.contains(repo)
+            let line = try await Task.detached { try createPrivateRepo(repo, runner: runner, createdByUs: ours) }.value
+            if line.hasPrefix("Created") { changeProjectDraft { $0.createdRepos.insert(repo) } }
+            return line
 
         case .push(let repo):
-            let r = try sheetRepo(repo), check = detectedRepo(r.folder)?.hasPrivacyCheck
-                ?? FileManager.default.fileExists(atPath: URL(fileURLWithPath: r.folder).appendingPathComponent("scripts/check-private.sh").path)
+            let r = try sheetRepo(repo)
+            // Detection's answer, or the file on disk now: either one means the check runs.
+            let check = detectedRepo(r.folder)?.hasPrivacyCheck == true
+                || FileManager.default.fileExists(atPath: URL(fileURLWithPath: r.folder).appendingPathComponent("scripts/check-private.sh").path)
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
         case .t3Project(let folder):
             guard let t3ctl = t3ctlPath else { throw Problem(description: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.") }
             let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
-            let found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner) }.value
+            let added = d.t3Added.contains(folder)
+            let found: (id: String, done: String)
+            do { found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner, alreadyAdded: added) }.value }
+            catch let f as SetupFailure {
+                if f.afterAdd { changeProjectDraft { $0.t3Added.insert(folder) } } // a Retry only looks it up
+                throw f
+            }
+            // The folder's repos, and the repos inside a folder holding several, share this one T3 project.
+            let detected = d.detected
             changeProjectDraft { d in
+                d.t3Added.insert(folder)
                 guard var s = d.sheet else { return }
-                for i in s.repos.indices where s.repos[i].folder == folder { s.repos[i].t3Project = found.id }
+                for i in s.repos.indices where s.repos[i].folder == folder || t3Folder(for: s.repos[i].folder, detected: detected) == folder { s.repos[i].t3Project = found.id }
                 d.sheet = s
             }
             return found.done
 
         case .dispatcher:
-            let missing = sheet.repos.filter { ($0.t3Project ?? sheet.existing.t3Projects[$0.folder]) == nil }.map(\.github)
+            let detected = d.detected
+            let missing = sheet.repos.filter { ($0.t3Project ?? sheet.existing.t3Projects[$0.folder] ?? sheet.existing.t3Projects[t3Folder(for: $0.folder, detected: detected)]) == nil }.map(\.github)
             if !missing.isEmpty { throw Problem(description: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.") }
-            let picks = configPicks()
+            let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
+            let kitProblems = addedProblems(sheet: sheet, configData: data)
+            if !kitProblems.isEmpty { throw Problem(description: kitProblems.joined(separator: " ")) }
+            let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
+            var added = addedProject(from: sheet, settings: appSettings, configPicks: picks)
+            added.repos = added.repos.filter { !own.contains($0.key.lowercased()) } // config.json serves those already
             var s = step9(name)
-            s.added = addedProject(from: sheet, settings: appSettings, configPicks: picks)
+            s.added = added
             let refused = setStep9(name, s) // also rewrites the overrides file
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
             readServedRepos()
             let applied = overridesApplied ? "" : " The dispatcher takes them once its step 9 and 10 kits are applied."
-            return "The dispatcher gets the \(sheet.business) business (WIP \(sheet.wip)) and \(sheet.repos.map(\.github).joined(separator: ", ")).\(applied)"
+            let list = added.repos.keys.sorted().joined(separator: ", ")
+            return "The dispatcher gets the \(added.business) business (WIP \(added.wip))\(list.isEmpty ? "" : " and \(list)").\(applied)"
 
         case .onboardingCards:
-            let cards = onboardingCards(sheet)
+            // Repos whose GitHub steps are done or not needed: their cards can point at GitHub.
+            let pending = Set(d.steps.compactMap { s -> String? in
+                switch s.kind { case .createRemote(let r), .push(let r): isFinished(s.state) ? nil : r; default: nil }
+            })
+            let cards = onboardingCards(sheet, detected: d.detected, ready: Set(sheet.repos.map(\.github)).subtracting(pending))
             if cards.isEmpty { return "No onboarding cards were needed." }
             guard onCherry else { throw Problem(description: "Cards can be created only on Cherry Flow's own board.") }
-            // A retry creates only the cards not on the board yet.
-            let names = Set((trello.value ?? []).flatMap(\.cards).map(\.name))
+            // A fresh read of the board first, so a Retry creates only the cards not on it yet.
+            let asked = Date()
+            hurryTrello()
+            var waited = 0.0
+            while (trello.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
+            guard (trello.lastGood ?? .distantPast) >= asked, let lists = trello.value else {
+                throw Problem(description: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.")
+            }
+            let names = Set(lists.flatMap(\.cards).map(\.name))
             var made = 0
             for c in cards where !names.contains(c.title) {
                 guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: "\"\(c.title)\" could not be created. Retry creates the cards still missing.") }
@@ -433,7 +527,7 @@ extension AppModel {
 
         case .starterNote:
             guard let sync = vaultSync else { throw Problem(description: "The vaults are not ready yet. Retry in a moment.") }
-            let text = projectOverviewNote(sheet, now: Date())
+            let text = projectOverviewNote(sheet, detected: d.detected, now: Date())
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Problem(description: "There is no overview to write yet.") }
             await sync.add(starterNoteEvent(project: name, text: text, at: Date()))
             return "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept)."
@@ -449,11 +543,10 @@ extension AppModel {
             let out = await Task.detached { runner.run(["node", t3ctl, "projects"], in: FileManager.default.temporaryDirectory) }.value
             t3 = parseT3Projects(out.out)
         }
-        let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
         var e = existingProject(name: name, cards: snapshot.tasks.filter { $0.project.caseInsensitiveCompare(name) == .orderedSame }.count,
                                 vaultFolder: FileManager.default.fileExists(atPath: vault.path) ? vault.path : nil,
                                 vaultRepo: vaultStatus.first { $0.project == name }?.repo,
-                                configData: config, added: step9ByProject, t3Projects: t3, folders: folders)
+                                configData: configData, added: step9ByProject, t3Projects: t3, folders: folders)
         if e.business == nil { e.business = projectBusiness()(name) }
         return e
     }

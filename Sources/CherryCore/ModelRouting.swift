@@ -186,11 +186,14 @@ private let dispatcherRoles = ModelRole.allCases.filter(\.isDispatcher)
 /// Step 10: `configBusinesses` and `configRepos` are what config.json already has; `added` holds the businesses and repos of
 /// projects still building that config.json does not have, and a project with no config.json business uses its added one.
 public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String],
-                                configBusinesses: Set<String> = [], configRepos: Set<String> = [], businessOf: (String) -> String?) -> DispatcherOverrides {
+                                configBusinesses: Set<String> = [], configRepos: Set<String> = [], configTaken: Set<String> = [],
+                                businessOf: (String) -> String?) -> DispatcherOverrides {
     var o = DispatcherOverrides()
     var vaultRank: [String: Int] = [:]
+    o.added = addedSection(projects: projects, configBusinesses: configBusinesses, configRepos: configRepos, configTaken: configTaken)
     for name in Set(projects.keys).union(vaultFolders.keys).sorted() {
-        let added = projects[name]?.added.flatMap { $0.building ? $0.business.lowercased() : nil }
+        // A business the kit takes from this project's `added` (not a dropped one).
+        let added = projects[name]?.added.flatMap { $0.building ? addedBusinessName($0.business) : nil }.flatMap { o.added?.businesses[$0] != nil ? $0 : nil }
         guard let business = businessOf(name) ?? added else { continue }
         let s = projects[name]
         // Two projects of one business: the one that sets a value gives it (Settings refuses two that disagree).
@@ -220,7 +223,6 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }
     o.models = global.isEmpty ? nil : global
-    o.added = addedSection(projects: projects, configBusinesses: configBusinesses, configRepos: configRepos)
     // `fallbackWaitMinutes` stays nil: the dispatcher's wait means something else than the app's cool-down.
     return o
 }
