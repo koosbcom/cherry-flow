@@ -307,7 +307,7 @@ private struct InterviewSheetStage: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             if let sheet = model.editableSheet {
-                SheetPanel(sheet: sheet, problems: ui.problems, detectedGitHub: detectedGitHub, lock: lock)
+                SheetPanel(sheet: sheet, problems: ui.problems, detected: draft.detected, detectedGitHub: detectedGitHub, lock: lock)
                     .frame(width: 440)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
@@ -541,8 +541,16 @@ private struct ExistingPanel: View {
 private struct SheetPanel: View {
     @Binding var sheet: ProjectSheet
     let problems: [String]
+    let detected: [DetectedRepo]
     let detectedGitHub: [String: String]
     let lock: Namespace.ID
+
+    /// Never block locking: uncommitted changes, plan limits, and drafted rules that would loosen a safety rule.
+    private var notes: [String] {
+        sheetNotes(sheet, detected: detected) + sheet.repos.flatMap { r in
+            ruleWarnings(r.repoRules + "\n" + r.verifierRules).map { "\(r.github): \($0)" }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -552,6 +560,7 @@ private struct SheetPanel: View {
                     Text("The sheet").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 }
                 if !problems.isEmpty { problemList }
+                if !notes.isEmpty { noteList }
                 ProjectFields(sheet: $sheet)
                 ForEach($sheet.repos, id: \.folder) { $repo in RepoFields(repo: $repo, detected: detectedGitHub[repo.folder]) }
                 StageFields(sheet: $sheet)
@@ -562,6 +571,17 @@ private struct SheetPanel: View {
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 22))
         .surface(22, id: "sheet", in: lock, morph: true)
+    }
+
+    private var noteList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(notes, id: \.self) { n in
+                Label(n, systemImage: "info.circle").font(.system(size: 13)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Notes")
     }
 
     private var problemList: some View {
@@ -623,7 +643,7 @@ private struct ProjectFields: View {
             // Settled at Start: a new name means a new Add project….
             SheetValue(title: "Name", value: sheet.name)
             SheetValue(title: "Dispatcher business", value: sheet.business)
-            Stepper("Cards at once (WIP): \(sheet.wip)", value: $sheet.wip, in: 1...20)
+            Stepper("Cards at once (WIP): \(sheet.wip)", value: $sheet.wip, in: 1...5)
                 .font(.system(size: 14))
                 .accessibilityLabel("Cards at once, WIP")
                 .accessibilityValue("\(sheet.wip)")

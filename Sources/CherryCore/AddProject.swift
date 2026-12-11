@@ -150,7 +150,7 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
     else if isNew {
         if otherBusinesses.contains(where: { let o = normalizedBusiness($0); return o == business || o + "s" == business || business + "s" == o }) {
             add("Another project already uses the business \"\(sheet.business)\".")
-        } else if name != business && name != business + "s" {
+        } else if name != business { // a new business matches card titles by its exact name (step 10 kit: no plural rule)
             add("The business must be the project name: the dispatcher finds cards by [\(sheet.name.trimmingCharacters(in: .whitespaces))].")
         }
     }
