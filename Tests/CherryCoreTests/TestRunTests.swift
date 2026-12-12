@@ -208,4 +208,15 @@ private func check(_ b: DeliverableBook, _ s: String) -> ScenarioCheck? { b.deli
         Works: none. Not tried: S1.
         """)
     }
+
+    @Test("screenshots before any result start the run; the scenario stays Not tested") func screenshotsFirst() {
+        var b = devWaiting()
+        let id = b.deliverables[0].id, p = plan(b)
+        b.setScreenshots(id, scenario: "S2", paths: ["/shots/x.png"], plan: p)
+        let run = b.deliverables[0].testRun
+        #expect(run?.stage == .dev && run?.pins == ["acme/cherry-flow@abc1234aaaa"] && run?.checks.map(\.scenario) == ["S1", "S2", "S3"])
+        #expect(check(b, "S2") == ScenarioCheck(scenario: "S2", screenshots: ["/shots/x.png"]))
+        b.record(id, scenario: "S2", result: .doesntWork, saw: "Empty", plan: p, now: noon)
+        #expect(check(b, "S2")?.screenshots == ["/shots/x.png"])
+    }
 }

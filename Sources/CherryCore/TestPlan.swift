@@ -82,7 +82,8 @@ public func parseStageNote(_ text: String) -> StageNote {
             let link = value.trimmingCharacters(in: CharacterSet(charactersIn: "`<>"))
             if !link.isEmpty { note.link = link }
         case "needs":
-            if !value.isEmpty, !note.needs.contains(where: { $0.lowercased() == value.lowercased() }) { note.needs.append(value) }
+            let none = ["none", "none.", "n/a", "-", "nothing", "nothing."].contains(value.lowercased())
+            if !value.isEmpty, !none, !note.needs.contains(where: { $0.lowercased() == value.lowercased() }) { note.needs.append(value) }
         case "steps":
             var found = splitSteps(value)
             while i < lines.count {
