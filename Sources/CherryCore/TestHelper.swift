@@ -19,3 +19,6 @@ public func scenariosPrompt(_ d: Deliverable, cards: [HelperCard]) -> String { "
 
 /// S1… with their sentences, at most 4. Empty when nothing usable.
 public func parseSuggestedScenarios(_ answer: String) -> [AcceptanceScenario] { [] }
+
+/// FNV-1a 64 of the text, as 16 hex digits. The same in every launch, unlike `Hasher`.
+func fnv1a64(_ text: String) -> String { "" }
