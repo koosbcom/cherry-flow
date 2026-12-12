@@ -64,7 +64,7 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
         var c = c
         let was = c.on
         c.on = named(c)
-        c.reason = c.on ? nil : was ? (reason.flatMap { $0.isEmpty ? nil : $0 } ?? "Dropped in the interview: \(answer)") : c.reason
+        c.reason = c.on ? nil : was ? (reason.flatMap { $0.isEmpty ? nil : $0 } ?? droppedPrefix + answer) : c.reason
         return c
     }
 }
@@ -75,10 +75,21 @@ public func stagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, s
 /// The same line for the screen, in the app's language. Stage kinds, environment names and reasons stay as written.
 public func shownStagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, shown: true) }
 
+/// What `stageChoices` writes when a stage is dropped without a typed reason. Stored and sent in English.
+private let droppedPrefix = "Dropped in the interview: "
+
 private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
-    func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\($0))" } ?? c.kind.rawValue }
+    // On screen, the words Cherry Flow wrote are translated: the default "production" name and the dropped reason.
+    // A name or reason he typed stays as written.
+    func environment(_ c: StageChoice, _ env: String) -> String {
+        shown && c.kind == .prod && env == "production" ? coreText("production", table: "Feature") : env
+    }
+    func reason(_ r: String) -> String {
+        shown && r.hasPrefix(droppedPrefix) ? coreText("Dropped in the interview: %@", table: "Feature", String(r.dropFirst(droppedPrefix.count))) : r
+    }
+    func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\(environment(c, $0)))" } ?? c.kind.rawValue }
     let notChosen = shown ? coreText("not chosen", table: "Feature") : "not chosen"
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason ?? notChosen)" }
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason.map(reason) ?? notChosen)" }
     let list = on.isEmpty ? (shown ? coreText("none", table: "Feature") : "none") : on.joined(separator: ", ")
     if off.isEmpty { return list }
     let offList = off.joined(separator: "; ")

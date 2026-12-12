@@ -64,6 +64,50 @@ import Testing
         #expect(prompt == "local · off: dev (staging): not chosen")
     }
 
+    @Test("CF-224 the stage line translates what Cherry Flow wrote and keeps what he typed") func stageWords() {
+        let allOn = defaultStageChoices(ProjectSettings(stages: [.local, .dev, .prod]))
+        let dropped = stageChoices(from: "local", current: allOn, typedReason: nil)
+        let typed = [StageChoice(kind: .prod, on: false, reason: "no prod yet", environment: "live-eu")]
+        let shown = withCoreText(Self.pt) { [shownStagesText(allOn), shownStagesText(dropped), shownStagesText(typed)] }
+        #expect(shown[0] == "local, dev (dev), prod (PT:production)")
+        #expect(shown[1] == "PT:local · off: dev (dev): PT:Dropped in the interview: local; prod (PT:production): PT:Dropped in the interview: local")
+        #expect(shown[2] == "PT:PT:none · off: prod (live-eu): no prod yet")
+        // Stored and sent to the agents in English.
+        #expect(dropped[2].reason == "Dropped in the interview: local")
+        #expect(withCoreText(Self.pt) { stagesText(dropped) } == "local · off: dev (dev): Dropped in the interview: local; prod (production): Dropped in the interview: local")
+    }
+
+    /// The app's catalog: pt-BR numbers and words, as `Bundle.cherry` would give them.
+    static let ptBR: CoreTextHook = { key, table in
+        guard table == "Feature" else { return key }
+        switch key {
+        case "number-locale": return "pt_BR"
+        case "Likely %@ h": return "Provável %@ h"
+        case "85%% sure by %@ h": return "85%% de certeza até %@ h"
+        case "from %lld past cards": return "de %lld cartões anteriores"
+        default: return key
+        }
+    }
+
+    @Test("CF-224 numbers follow the catalog's locale; English and no hook keep the old form") func numbers() {
+        let e = FeatureEstimate(total: Range85(p50: 1.5 * 3600, p85: 12 * 3600), agents: 0, you: 0, perCard: [:], criticalPath: [], sample: 3, lowConfidence: false)
+        #expect(withCoreText(Self.ptBR) { estimateSentence(e) } == "Provável 1,5 h · 85% de certeza até 12 h · de 3 cartões anteriores")
+        #expect(estimateSentence(e) == "Likely 1.5 h · 85% sure by 12 h · from 3 past cards")
+        // The same rounding as hoursText: 0.35 h is 0.3 or 0,3.
+        #expect(withCoreText(Self.ptBR) { shownHours(0.35 * 3600) } == hoursText(0.35 * 3600).replacingOccurrences(of: ".", with: ","))
+        let long = CardDraft(ref: "D1", title: "[Shop] Card D1", repo: "acme/shop-api",
+                             desc: "Topic: Saved carts\nRepo: acme/shop-api\nDepends on: none\n## Acceptance criteria\n- ok\n" + String(repeating: "x", count: 8_000))
+        let sizes = { toDoProblems(long, feature: "Saved carts", project: "Shop", repos: ["acme/shop-api"]).filter { $0.contains("characters") } }
+        #expect(withCoreText(Self.ptBR) { sizes() }.first?.hasPrefix("The description is 8.0") == true)
+        #expect(sizes().first?.hasPrefix("The description is 80") == true)
+    }
+
+    @Test("CF-224 one key for past cards: English singular with no catalog") func pastCards() {
+        let one = FeatureEstimate(total: Range85(p50: 3600, p85: 3600), agents: 0, you: 0, perCard: [:], criticalPath: [], sample: 1, lowConfidence: false)
+        #expect(estimateSentence(one).hasSuffix("from 1 past card"))
+        #expect(withCoreText(Self.pt) { estimateSentence(one) }.hasSuffix("PT:from 1 past cards")) // the catalog's plural form picks "card"
+    }
+
     // MARK: FeaturePlanChecks.swift
 
     let deliverable = DeliverableDraft(feature: "Saved carts", name: "Saved carts", promise: "Carts survive a restart",

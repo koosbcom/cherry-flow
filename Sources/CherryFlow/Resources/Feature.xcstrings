@@ -26,7 +26,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ preenchido"
+            "value" : "Linha %@ preenchida"
           }
         }
       }
@@ -86,7 +86,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@: ainda não definido"
+            "value" : "%@: ainda sem definição"
           }
         }
       }
@@ -120,6 +120,24 @@
               }
             }
           }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards drafted"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards drafted"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -131,19 +149,37 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld cartão em To Do"
+                  "value" : "%lld cartão em A fazer"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld cartões em To Do"
+                  "value" : "%lld cartões em A fazer"
                 }
               },
               "zero" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld cartões em To Do"
+                  "value" : "%lld cartões em A fazer"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards in To Do"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards in To Do"
                 }
               }
             }
@@ -217,6 +253,12 @@
                   "state" : "translated",
                   "value" : "%lld arquivos"
                 }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivos"
+                }
               }
             }
           }
@@ -286,7 +328,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld em To Do"
+            "value" : "%lld em A fazer"
           }
         }
       }
@@ -316,6 +358,24 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld problemas"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problems"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problems"
                 }
               }
             }
@@ -353,16 +413,6 @@
         }
       }
     },
-    "0 files" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nenhum arquivo"
-          }
-        }
-      }
-    },
     "85%% sure by %@ h" : {
       "localizations" : {
         "pt-BR" : {
@@ -378,7 +428,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Todos os cartões são criados juntos em To Do, ou nenhum é (⌘↩)."
+            "value" : "Todos os cartões são criados juntos em A fazer, ou nenhum é (⌘↩)."
           }
         }
       }
@@ -658,7 +708,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cria todos os cartões em To Do e depois a entrega"
+            "value" : "Cria todos os cartões em A fazer e depois a entrega"
           }
         }
       }
@@ -668,7 +718,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Criando os cartões… A janela fecha sozinha quando eles estiverem em To Do."
+            "value" : "Criando os cartões… A janela fecha sozinha quando eles estiverem em A fazer."
           }
         }
       }
@@ -823,6 +873,16 @@
         }
       }
     },
+    "Dropped in the interview: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirada na entrevista: %@"
+          }
+        }
+      }
+    },
     "end-to-end" : {
       "localizations" : {
         "pt-BR" : {
@@ -955,16 +1015,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "from 1 past card" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "de 1 cartão anterior"
           }
         }
       }
@@ -1329,6 +1379,16 @@
         }
       }
     },
+    "number-locale" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pt_BR"
+          }
+        }
+      }
+    },
     "One more thing for the interviewer" : {
       "localizations" : {
         "pt-BR" : {
@@ -1492,6 +1552,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Produção"
+          }
+        }
+      }
+    },
+    "production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "produção"
           }
         }
       }
@@ -2052,12 +2122,12 @@
         }
       }
     },
-    "The description is %lld characters once ids are filled in; at most 8,000." : {
+    "The description is %@ characters once ids are filled in; at most 8,000." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A descrição tem %lld caracteres com os ids preenchidos; o máximo é 8.000."
+            "value" : "A descrição tem %@ caracteres com os ids preenchidos; o máximo é 8.000."
           }
         }
       }

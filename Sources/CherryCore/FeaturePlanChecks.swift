@@ -83,7 +83,7 @@ func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<S
         if topic.lowercased() != feature.lowercased() { out.append(coreText("The Topic: line says %@, but the feature is %@.", table: "Feature", String(topic), feature)) }
     } else { out.append(coreText("It needs a Topic: %@ line.", table: "Feature", feature)) }
     let size = c.desc.replacing(placeholder) { _ in "CF-9999999" }.utf16.count
-    if size > 8_000 { out.append(coreText("The description is %lld characters once ids are filled in; at most 8,000.", table: "Feature", size)) }
+    if size > 8_000 { out.append(coreText("The description is %@ characters once ids are filled in; at most 8,000.", table: "Feature", shownCount(size))) }
     return out
 }
 

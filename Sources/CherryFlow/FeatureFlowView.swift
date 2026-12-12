@@ -356,7 +356,7 @@ struct FeatureFlowView: View {
         }
         .buttonStyle(IconButton(size: 32))
         .help(count == 0 ? String(localized: "Files for the helpers", table: "Feature", bundle: .cherry) : String(localized: "\(count) files for the helpers", table: "Feature", bundle: .cherry))
-        .accessibilityLabel(count == 0 ? String(localized: "0 files", table: "Feature", bundle: .cherry) : String(localized: "\(count) files", table: "Feature", bundle: .cherry))
+        .accessibilityLabel(String(localized: "\(count) files", table: "Feature", bundle: .cherry))
         .popover(isPresented: $showFiles, arrowEdge: .bottom) {
             if let d { FeatureFilesBox(draft: d) } else { StartFiles().padding(18).frame(width: 380, alignment: .leading) }
         }

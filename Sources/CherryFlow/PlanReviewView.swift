@@ -319,8 +319,10 @@ func elapsed(_ since: Date, _ now: Date) -> String {
 
 func hours(_ t: TimeInterval) -> String {
     let h = t / 3600
-    // In the user's locale: 6.0 in English, 6,0 in pt-BR.
-    return h < 10 ? h.formatted(.number.precision(.fractionLength(1))) : "\(Int(h.rounded()))"
+    // Rounded as before (String(format:)); only the separator follows the app's language: 6.0 in English, 6,0 in pt-BR.
+    guard h < 10 else { return "\(Int(h.rounded()))" }
+    let text = String(format: "%.1f", h)
+    return AppLanguage.current == .ptBR ? text.replacingOccurrences(of: ".", with: ",") : text
 }
 
 /// Where each card sits, for the dependency lines.

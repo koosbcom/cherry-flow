@@ -46,14 +46,34 @@ private func title(_ step: PlanStep, round: Int) -> String {
 
 /// The estimate in one line for the review's footer: "Likely 6 h · 85% sure by 9 h · from 14 past cards".
 public func estimateSentence(_ e: FeatureEstimate) -> String {
-    var parts = [coreText("Likely %@ h", table: "Feature", hoursText(e.total.p50)),
-                 coreText("85%% sure by %@ h", table: "Feature", hoursText(e.total.p85)),
-                 // Two keys, so English stays right with no hook (Linux, tests); the app's catalog also varies the second by plural.
-                 e.sample == 1 ? coreText("from 1 past card", table: "Feature") : coreText("from %lld past cards", table: "Feature", e.sample)]
+    // One key whose catalog forms vary by count; with no catalog (Linux, tests) the English singular is written here.
+    let past = e.sample == 1 && CoreText.current == nil ? "from 1 past card" : coreText("from %lld past cards", table: "Feature", e.sample)
+    var parts = [coreText("Likely %@ h", table: "Feature", shownHours(e.total.p50)),
+                 coreText("85%% sure by %@ h", table: "Feature", shownHours(e.total.p85)),
+                 past]
     if e.lowConfidence { parts.append(coreText("low confidence", table: "Feature")) }
     return parts.joined(separator: " · ")
 }
 
+
+/// The locale the app's Feature catalog names for numbers (`pt_BR` in pt-BR). Nil with no catalog or in English, where numbers
+/// keep their old form (`8013`, `1.5`).
+func shownNumberLocale() -> Locale? {
+    let id = coreText("number-locale", table: "Feature")
+    return id.wholeMatch(of: /[a-z]{2}_[A-Z]{2}/) == nil ? nil : Locale(identifier: id)
+}
+
+/// A count as the reader writes it: `8013`, or `8.013` in pt-BR.
+func shownCount(_ n: Int) -> String {
+    shownNumberLocale().map { n.formatted(.number.locale($0)) } ?? String(n)
+}
+
+/// `hoursText` with the reader's decimal separator, rounded exactly as before: `1.5`, or `1,5` in pt-BR.
+func shownHours(_ seconds: TimeInterval) -> String {
+    let text = hoursText(seconds)
+    guard let separator = shownNumberLocale()?.decimalSeparator else { return text }
+    return text.replacingOccurrences(of: ".", with: separator)
+}
 
 extension FeatureDraft {
     /// "Back to the deliverable" in the review: the draft is open again with every answer, and the plan and its estimate are dropped,
