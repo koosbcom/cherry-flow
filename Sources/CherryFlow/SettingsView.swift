@@ -207,13 +207,14 @@ private struct OptionalCount: View {
     }
 }
 
-/// config.json / On / Off.
+/// config.json (or another default) / On / Off.
 private struct TriState: View {
     let title: String
     @Binding var value: Bool?
+    var unset = "config.json"
     var body: some View {
         Picker(title, selection: $value) {
-            Text("config.json").tag(Bool?.none)
+            Text(unset).tag(Bool?.none)
             Text("On").tag(Bool?.some(true))
             Text("Off").tag(Bool?.some(false))
         }
@@ -963,8 +964,8 @@ private struct DispatcherTab: View {
             if !applied { OverridesBanner() }
             SettingsProblems()
             Section("Reviews") {
-                TriState(title: "The reviewer fixes what it finds", value: model.setting(\.reviewerFixes))
-                Caption(text: "On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.")
+                TriState(title: "The reviewer fixes what it finds", value: model.setting(\.reviewerFixes), unset: "Default (On)")
+                Caption(text: "On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.")
             }
             if repos.isEmpty {
                 Section { Caption(text: "No repos yet: they come from the dispatcher's config.json.") }

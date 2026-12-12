@@ -179,7 +179,7 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
     /// business or repo of that name (config.json always wins). Nil (left out) when there is none.
     public var added: AddedSection?
-    /// Step 11: written only when Settings sets it; absent keeps config.json's `reviewerFixes`.
+    /// Step 11: written only when Settings sets it; absent keeps config.json's `reviewerFixes`, which is on unless false.
     public var reviewerFixes: Bool?
     public init() {}
 }
