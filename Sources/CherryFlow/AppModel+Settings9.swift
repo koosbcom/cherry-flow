@@ -71,9 +71,9 @@ extension AppModel {
     func keptAside(_ file: URL) -> String {
         let aside = file.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
         guard !sample, (try? FileManager.default.moveItem(at: file, to: aside)) != nil else {
-            return "\(file.lastPathComponent) could not be read; Cherry Flow uses defaults until it can."
+            return String(localized: "\(file.lastPathComponent) could not be read; Cherry Flow uses defaults until it can.", table: "Settings", bundle: .cherry)
         }
-        return "\(file.lastPathComponent) could not be read, so Cherry Flow kept it as \(aside.lastPathComponent) and uses defaults. Your next change starts a new file; copy values back from the kept one if you need them."
+        return String(localized: "\(file.lastPathComponent) could not be read, so Cherry Flow kept it as \(aside.lastPathComponent) and uses defaults. Your next change starts a new file; copy values back from the kept one if you need them.", table: "Settings", bundle: .cherry)
     }
 
     /// After a project is renamed: its step 8 and 9 settings and its paused vault follow the new name, and the

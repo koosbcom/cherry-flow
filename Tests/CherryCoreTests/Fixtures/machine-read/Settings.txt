@@ -1,0 +1,1 @@
+# CF-222: Settings window text that stays English. Each line: <string> # <reason>.
