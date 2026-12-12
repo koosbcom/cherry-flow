@@ -1744,7 +1744,9 @@ final class AppModel {
             let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
-            var found = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
+            // The planner reads these findings, so they stay in English whatever language the app shows.
+            var found = withCoreText({ key, _ in key }) { blockingProblems(planProblems(checked)) }
+                .map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
             if case .verdict(let v) = reply { found = v.findings + found }
             if found.isEmpty || round == 2 { break }
             featureWork[id] = "Fixing what the check found"

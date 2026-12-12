@@ -69,11 +69,20 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
     }
 }
 
-/// "local, dev (staging), prod (production)", then the stages that are off with why.
-public func stagesText(_ stages: [StageChoice]) -> String {
+/// "local, dev (staging), prod (production)", then the stages that are off with why. In English always: prompts read it.
+public func stagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, shown: false) }
+
+/// The same line for the screen, in the app's language. Stage kinds, environment names and reasons stay as written.
+public func shownStagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, shown: true) }
+
+private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
     func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\($0))" } ?? c.kind.rawValue }
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason ?? "not chosen")" }
-    return (on.isEmpty ? "none" : on.joined(separator: ", ")) + (off.isEmpty ? "" : " · off: " + off.joined(separator: "; "))
+    let notChosen = shown ? coreText("not chosen", table: "Feature") : "not chosen"
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason ?? notChosen)" }
+    let list = on.isEmpty ? (shown ? coreText("none", table: "Feature") : "none") : on.joined(separator: ", ")
+    if off.isEmpty { return list }
+    let offList = off.joined(separator: "; ")
+    return shown ? coreText("%@ · off: %@", table: "Feature", list, offList) : list + " · off: " + offList
 }
 
 /// `feature/saved-cart-eu` for "Saved cart / EU".

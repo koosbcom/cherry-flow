@@ -33,7 +33,7 @@ struct PlanReviewView: View {
                 if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
                     CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
                 } else {
-                    Text("Select a card to edit its text.").font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
+                    Text("Select a card to edit its text.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
                 }
             }
             .inspectorColumnWidth(min: 320, ideal: 420, max: 640)
@@ -64,7 +64,7 @@ struct PlanReviewView: View {
                     ResearchNotes(notes: research).padding(20).frame(maxWidth: 720, alignment: .leading).contentPanel(18)
                 }
                 if let cards = draft.plan?.cards, !cards.isEmpty {
-                    Text("\(cards.count) cards drafted").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 4)
+                    Text("\(cards.count) cards drafted", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 4)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,7 +80,7 @@ struct PlanReviewView: View {
                 EstimateHeader(estimate: draft.estimate, after: landing)
                 if !plan.objections.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("The check still objects").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
+                        Text("The check still objects", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
                         ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
                             Button { ui.editing = f.card } label: {
                                 Text(objectionLine(f)).font(.system(size: 13)).foregroundStyle(Color.amber)
@@ -93,8 +93,8 @@ struct PlanReviewView: View {
                 }
                 if !plan.checkChanges.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("What the check changed").font(.system(size: 14, weight: .semibold))
-                        ForEach(plan.checkChanges, id: \.self) { Text("• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                        Text("What the check changed", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                        ForEach(plan.checkChanges, id: \.self) { Text(verbatim: "• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
                 WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, flown: ui.create?.flown ?? [], armed: ui.creating, settleAfter: landing)
@@ -133,13 +133,13 @@ private struct EstimateHeader: View {
     @State private var p85: Double = 0
 
     private func source(_ e: FeatureEstimate) -> String {
-        let past = e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards"
-        return " · " + past + (e.lowConfidence ? " · low confidence" : "")
+        let past = String(localized: "from \(e.sample) past cards", table: "Feature", bundle: .cherry)
+        return " · " + past + (e.lowConfidence ? " · " + String(localized: "low confidence", table: "Feature", bundle: .cherry) : "")
     }
 
     private func detail(_ e: FeatureEstimate) -> String {
-        let path = e.criticalPath.isEmpty ? "" : " · critical path " + e.criticalPath.joined(separator: " → ")
-        return "\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you" + path + ". A forecast from past cards, not a promise."
+        let path = e.criticalPath.isEmpty ? "" : String(localized: " · critical path \(e.criticalPath.joined(separator: " → "))", table: "Feature", bundle: .cherry)
+        return String(localized: "\(hours(e.agents)) h agents, \(hours(e.you)) h waiting for you\(path). A forecast from past cards, not a promise.", table: "Feature", bundle: .cherry)
     }
 
     var body: some View {
@@ -154,7 +154,7 @@ private struct EstimateHeader: View {
                 Text(detail(e))
                     .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("No estimate: there are no past cards to draw from yet.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("No estimate: there are no past cards to draw from yet.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
@@ -180,7 +180,7 @@ struct CountingHours: View, Animatable {
         set { p50 = newValue.first; p85 = newValue.second }
     }
     var body: some View {
-        Text("Likely \(hours(p50)) h · 85% sure by \(hours(p85)) h").monospacedDigit()
+        Text("Likely \(hours(p50)) h · 85% sure by \(hours(p85)) h", tableName: "Feature", bundle: .cherry).monospacedDigit()
     }
 }
 
@@ -200,12 +200,12 @@ private struct PinnedDeliverable: View {
                 Image(systemName: !sealed ? "lock.open" : created ? "checkmark.seal.fill" : "lock.fill")
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                     .contentTransition(.symbolEffect(.replace))
-                    .accessibilityLabel(created ? "Planned" : "Locked")
+                    .accessibilityLabel(created ? String(localized: "Planned", table: "Feature", bundle: .cherry) : String(localized: "Locked", table: "Feature", bundle: .cherry))
                 Text(d.name.isEmpty ? d.feature : d.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
-                if created { Text("Planned").font(.system(size: 13, weight: .semibold)).transition(.opacity) }
+                if created { Text("Planned", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).transition(.opacity) }
                 if !d.promise.isEmpty { Text(d.promise).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
                 Spacer(minLength: 8)
-                if let stages = d.stages { Text(stagesText(stages)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                if let stages = d.stages { Text(shownStagesText(stages)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 else if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
@@ -215,8 +215,8 @@ private struct PinnedDeliverable: View {
         }
         .buttonStyle(PlainButton(radius: 23))
         .surface(23, id: "deliverable", in: lock, morph: true)
-        .help("The locked deliverable. Click to read all of it.")
-        .accessibilityHint("Shows the whole deliverable")
+        .help(String(localized: "The locked deliverable. Click to read all of it.", table: "Feature", bundle: .cherry))
+        .accessibilityHint(String(localized: "Shows the whole deliverable", table: "Feature", bundle: .cherry))
         .popover(isPresented: $full, arrowEdge: .bottom) { whole(d) }
         .animation(Motion.a(Motion.snap, still), value: created)
         .task {
@@ -257,7 +257,7 @@ private struct PlanChecklist: View {
     var body: some View {
         let rows = model.planChecklist(draft)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Planning the cards").font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text("Planning the cards", tableName: "Feature", bundle: .cherry).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(rows, id: \.step) { row($0) }
             }
@@ -303,10 +303,10 @@ private struct PlanChecklist: View {
 
     private func stateWord(_ s: PlanStepRow.State) -> String {
         switch s {
-        case .pending: "Not started"
-        case .active: "In progress"
-        case .done: "Done"
-        case .failed: "Failed"
+        case .pending: String(localized: "Not started", table: "Feature", bundle: .cherry)
+        case .active: String(localized: "In progress", table: "Feature", bundle: .cherry)
+        case .done: String(localized: "Done", table: "Feature", bundle: .cherry)
+        case .failed: String(localized: "Failed", table: "Feature", bundle: .cherry)
         }
     }
 }
@@ -319,7 +319,8 @@ func elapsed(_ since: Date, _ now: Date) -> String {
 
 func hours(_ t: TimeInterval) -> String {
     let h = t / 3600
-    return h < 10 ? String(format: "%.1f", h) : "\(Int(h.rounded()))"
+    // In the user's locale: 6.0 in English, 6,0 in pt-BR.
+    return h < 10 ? h.formatted(.number.precision(.fractionLength(1))) : "\(Int(h.rounded()))"
 }
 
 /// Where each card sits, for the dependency lines.
@@ -408,8 +409,8 @@ private struct WaveBoard: View {
     }
 
     private func waveTitle(_ w: Int, count: Int) -> String {
-        let name = w == 0 ? "Starts first" : "Wave \(w + 1)"
-        return count > 1 ? "\(name) · \(count) side by side" : name
+        let name = w == 0 ? String(localized: "Starts first", table: "Feature", bundle: .cherry) : String(localized: "Wave \(w + 1)", table: "Feature", bundle: .cherry)
+        return count > 1 ? String(localized: "\(name) · \(count) side by side", table: "Feature", bundle: .cherry) : name
     }
 
     /// The focused card, what it needs and what needs it.
@@ -473,19 +474,19 @@ private struct PlanCard: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     Text(card.ref).font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                    if card.isEndToEnd { tag("end-to-end") }
-                    if card.isRollout { tag("rollout") }
+                    if card.isEndToEnd { tag(String(localized: "end-to-end", table: "Feature", bundle: .cherry)) }
+                    if card.isRollout { tag(String(localized: "rollout", table: "Feature", bundle: .cherry)) }
                     Spacer(minLength: 2)
-                    if problems > 0 { Text("\(problems)").font(.system(size: 11, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 6).background(Color.amber, in: .capsule).accessibilityLabel("\(problems) problems") }
+                    if problems > 0 { Text("\(problems)").font(.system(size: 11, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 6).background(Color.amber, in: .capsule).accessibilityLabel(String(localized: "\(problems) problems", table: "Feature", bundle: .cherry)) }
                 }
                 Text(card.title).font(.system(size: 14)).lineLimit(3).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     Text(card.repo).lineLimit(1)
                     Spacer(minLength: 4)
-                    if let range { Text("\(hours(range.p50))–\(hours(range.p85)) h").monospacedDigit() }
+                    if let range { Text("\(hours(range.p50))–\(hours(range.p85)) h", tableName: "Feature", bundle: .cherry).monospacedDigit() }
                 }
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-                if !card.dependsOn.isEmpty { Text("needs " + card.dependsOn.joined(separator: ", ")).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary) }
+                if !card.dependsOn.isEmpty { Text(String(localized: "needs \(card.dependsOn.joined(separator: ", "))", table: "Feature", bundle: .cherry)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary) }
                 if !card.scenarios.isEmpty { Text(card.scenarios.joined(separator: " ")).font(.system(size: 12)).foregroundStyle(.secondary) }
                 ForEach(warnings, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(2).multilineTextAlignment(.leading) }
             }
@@ -499,7 +500,7 @@ private struct PlanCard: View {
             if inside { hovered = card.ref } else if hovered == card.ref { hovered = nil }
         }
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(card.dependsOn.isEmpty ? "Opens its text" : "Needs \(card.dependsOn.joined(separator: ", ")). Opens its text")
+        .accessibilityHint(card.dependsOn.isEmpty ? String(localized: "Opens its text", table: "Feature", bundle: .cherry) : String(localized: "Needs \(card.dependsOn.joined(separator: ", ")). Opens its text", table: "Feature", bundle: .cherry))
     }
 
     private func tag(_ s: String) -> some View {
@@ -520,28 +521,28 @@ private struct CardEditor: View {
         let live = liveProblems
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("\(card.ref)  \(card.title)").font(.system(size: 15, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
+                Text(verbatim: "\(card.ref)  \(card.title)").font(.system(size: 15, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark").font(.system(size: 12, weight: .bold)) }
                     .buttonStyle(IconButton(size: 26))
-                    .help("Close the card (Esc)")
-                    .accessibilityLabel("Close the card")
+                    .help(String(localized: "Close the card (Esc)", table: "Feature", bundle: .cherry))
+                    .accessibilityLabel(String(localized: "Close the card", table: "Feature", bundle: .cherry))
             }
             TextEditor(text: $text)
                 .font(.system(size: 12, design: .monospaced))
                 .frame(maxHeight: .infinity)
                 .scrollContentBackground(.hidden).padding(8)
                 .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
-                .accessibilityLabel("Text of \(card.ref)")
+                .accessibilityLabel(String(localized: "Text of \(card.ref)", table: "Feature", bundle: .cherry))
             HStack {
-                Text("\(text.utf16.count) of 8,000").font(.system(size: 12)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.secondary)
+                Text("\(text.utf16.count) of 8,000", tableName: "Feature", bundle: .cherry).font(.system(size: 12)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.secondary)
                 Spacer()
             }
             ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                PaneButton("Close", action: close)
+                PaneButton(String(localized: "Close", table: "Common", bundle: .cherry), action: close)
                 Spacer()
-                PaneButton("Save the text", disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
+                PaneButton(String(localized: "Save the text", table: "Feature", bundle: .cherry), disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
                     model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.editing = nil
                 }
                 .keyboardShortcut("s", modifiers: .command)
@@ -565,7 +566,7 @@ private struct ResearchNotes: View {
     let notes: [ResearchNote]
     @State private var open = false
     var body: some View {
-        DisclosureGroup("Research, \(notes.count) \(notes.count == 1 ? "note" : "notes")", isExpanded: $open) {
+        DisclosureGroup(String(localized: "Research, \(notes.count) notes", table: "Feature", bundle: .cherry), isExpanded: $open) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(notes.enumerated()), id: \.offset) { _, n in
                     VStack(alignment: .leading, spacing: 2) {

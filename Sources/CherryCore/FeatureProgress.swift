@@ -37,17 +37,20 @@ public func planChecklist(phase: FeaturePhase, current: PlanStep?, working: Bool
 
 private func title(_ step: PlanStep, round: Int) -> String {
     switch step {
-    case .research: "Researching current practice"
-    case .cards: "Writing the cards"
-    case .check: round > 0 ? "Checking the plan (round \(round))" : "Checking the plan"
-    case .estimate: "Estimating"
+    case .research: coreText("Researching current practice", table: "Feature")
+    case .cards: coreText("Writing the cards", table: "Feature")
+    case .check: round > 0 ? coreText("Checking the plan (round %lld)", table: "Feature", round) : coreText("Checking the plan", table: "Feature")
+    case .estimate: coreText("Estimating", table: "Feature")
     }
 }
 
 /// The estimate in one line for the review's footer: "Likely 6 h · 85% sure by 9 h · from 14 past cards".
 public func estimateSentence(_ e: FeatureEstimate) -> String {
-    var parts = ["Likely \(hoursText(e.total.p50)) h", "85% sure by \(hoursText(e.total.p85)) h", e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards"]
-    if e.lowConfidence { parts.append("low confidence") }
+    var parts = [coreText("Likely %@ h", table: "Feature", hoursText(e.total.p50)),
+                 coreText("85%% sure by %@ h", table: "Feature", hoursText(e.total.p85)),
+                 // Two keys, so English stays right with no hook (Linux, tests); the app's catalog also varies the second by plural.
+                 e.sample == 1 ? coreText("from 1 past card", table: "Feature") : coreText("from %lld past cards", table: "Feature", e.sample)]
+    if e.lowConfidence { parts.append(coreText("low confidence", table: "Feature")) }
     return parts.joined(separator: " · ")
 }
 
