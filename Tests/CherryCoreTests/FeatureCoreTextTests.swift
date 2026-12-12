@@ -67,14 +67,24 @@ import Testing
     @Test("CF-224 the stage line translates what Cherry Flow wrote and keeps what he typed") func stageWords() {
         let allOn = defaultStageChoices(ProjectSettings(stages: [.local, .dev, .prod]))
         let dropped = stageChoices(from: "local", current: allOn, typedReason: nil)
-        let typed = [StageChoice(kind: .prod, on: false, reason: "no prod yet", environment: "live-eu")]
-        let shown = withCoreText(Self.pt) { [shownStagesText(allOn), shownStagesText(dropped), shownStagesText(typed)] }
-        #expect(shown[0] == "local, dev (dev), prod (PT:production)")
-        #expect(shown[1] == "PT:local · off: dev (dev): PT:Dropped in the interview: local; prod (PT:production): PT:Dropped in the interview: local")
-        #expect(shown[2] == "PT:PT:none · off: prod (live-eu): no prod yet")
-        // Stored and sent to the agents in English.
+        let localOnly = [StageChoice(kind: .local, on: true)]
+        // A name set in Settings that happens to be "production", and a typed reason that starts like the generated one.
+        let custom = stageChoices(from: "local", current: defaultStageChoices(ProjectSettings(stages: [.local, .prod], prodName: "production")),
+                                  typedReason: "Dropped in the interview: we ship later")
+        let shown = withCoreText(Self.pt) { [shownStagesText(allOn), shownStagesText(dropped), shownStagesText(localOnly), shownStagesText(custom)] }
+        #expect(shown[0] == "PT:local, dev (PT:dev), prod (PT:production)")
+        #expect(shown[1] == "PT:local · off: dev (PT:dev): PT:Dropped in the interview: local; prod (PT:production): PT:Dropped in the interview: local")
+        #expect(shown[2] == "PT:local")
+        #expect(shown[3] == "PT:local · off: dev (PT:dev): not chosen; prod (production): Dropped in the interview: we ship later"
+            .replacingOccurrences(of: "not chosen", with: "PT:not chosen"))
+        // Stored and sent to the agents in English, as before.
         #expect(dropped[2].reason == "Dropped in the interview: local")
         #expect(withCoreText(Self.pt) { stagesText(dropped) } == "local · off: dev (dev): Dropped in the interview: local; prod (production): Dropped in the interview: local")
+        // A typed reason on the panel is his.
+        var d = FeatureDraft(project: "Shop", description: "x", at: Date())
+        d.deliverable.stages = dropped
+        d.setStage(.prod, on: false, reason: "Dropped in the interview: mine", now: Date())
+        #expect(withCoreText(Self.pt) { shownStagesText(d.deliverable.stages!) }.hasSuffix("prod (PT:production): Dropped in the interview: mine"))
     }
 
     /// The app's catalog: pt-BR numbers and words, as `Bundle.cherry` would give them.

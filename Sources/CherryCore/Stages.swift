@@ -14,8 +14,15 @@ public struct StageChoice: Codable, Equatable, Sendable {
     public var reason: String?
     /// The environment's name, such as "staging": dev and prod only.
     public var environment: String?
-    public init(kind: StageKind, on: Bool, reason: String? = nil, environment: String? = nil) {
+    /// The environment name is Cherry Flow's default ("dev", "production"), not one set in Settings or by a helper.
+    /// The screen translates it; nil in drafts from before.
+    public var defaultEnvironment: Bool?
+    /// The reason is the one Cherry Flow wrote when the interview dropped the stage, not one he typed. The screen translates it.
+    public var droppedInInterview: Bool?
+    public init(kind: StageKind, on: Bool, reason: String? = nil, environment: String? = nil,
+                defaultEnvironment: Bool? = nil, droppedInInterview: Bool? = nil) {
         self.kind = kind; self.on = on; self.reason = reason; self.environment = environment
+        self.defaultEnvironment = defaultEnvironment; self.droppedInInterview = droppedInInterview
     }
 }
 
@@ -42,8 +49,8 @@ public struct ProjectBook: Codable, Equatable, Sendable {
 public func defaultStageChoices(_ s: ProjectSettings?) -> [StageChoice] {
     let on = s?.stages ?? [.prod]
     return [StageChoice(kind: .local, on: on.contains(.local)),
-            StageChoice(kind: .dev, on: on.contains(.dev), environment: s?.devName ?? "dev"),
-            StageChoice(kind: .prod, on: on.contains(.prod), environment: s?.prodName ?? "production")]
+            StageChoice(kind: .dev, on: on.contains(.dev), environment: s?.devName ?? "dev", defaultEnvironment: s?.devName == nil ? true : nil),
+            StageChoice(kind: .prod, on: on.contains(.prod), environment: s?.prodName ?? "production", defaultEnvironment: s?.prodName == nil ? true : nil)]
 }
 
 /// The stages an answer names ("local and production", "staging, prod"), read against the current choices. A stage that was on
@@ -64,7 +71,9 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
         var c = c
         let was = c.on
         c.on = named(c)
-        c.reason = c.on ? nil : was ? (reason.flatMap { $0.isEmpty ? nil : $0 } ?? droppedPrefix + answer) : c.reason
+        let typed = reason.flatMap { $0.isEmpty ? nil : $0 }
+        if c.on { c.reason = nil; c.droppedInInterview = nil }
+        else if was { c.reason = typed ?? droppedPrefix + answer; c.droppedInInterview = typed == nil ? true : nil }
         return c
     }
 }
@@ -79,19 +88,21 @@ public func shownStagesText(_ stages: [StageChoice]) -> String { stagesLine(stag
 private let droppedPrefix = "Dropped in the interview: "
 
 private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
-    // On screen, the words Cherry Flow wrote are translated: the default "production" name and the dropped reason.
-    // A name or reason he typed stays as written.
+    // On screen, only the words Cherry Flow wrote are translated: a default environment name and the reason it wrote when the
+    // interview dropped a stage. A name or reason set in Settings, typed by him or written by a helper stays as written.
     func environment(_ c: StageChoice, _ env: String) -> String {
-        shown && c.kind == .prod && env == "production" ? coreText("production", table: "Feature") : env
+        shown && c.defaultEnvironment == true ? coreText(env == "production" ? "production" : "dev", table: "Feature") : env
     }
-    func reason(_ r: String) -> String {
-        shown && r.hasPrefix(droppedPrefix) ? coreText("Dropped in the interview: %@", table: "Feature", String(r.dropFirst(droppedPrefix.count))) : r
+    func reason(_ c: StageChoice, _ r: String) -> String {
+        guard shown, c.droppedInInterview == true else { return r }
+        return coreText("Dropped in the interview: %@", table: "Feature", r.hasPrefix(droppedPrefix) ? String(r.dropFirst(droppedPrefix.count)) : r)
     }
     func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\(environment(c, $0)))" } ?? c.kind.rawValue }
     let notChosen = shown ? coreText("not chosen", table: "Feature") : "not chosen"
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { "\(name($0)): \($0.reason.map(reason) ?? notChosen)" }
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in "\(name(c)): \(c.reason.map { reason(c, $0) } ?? notChosen)" }
     let list = on.isEmpty ? (shown ? coreText("none", table: "Feature") : "none") : on.joined(separator: ", ")
-    if off.isEmpty { return list }
+    // Every shown line is the catalog's, so a language can reorder or punctuate it.
+    if off.isEmpty { return shown ? coreText("%@", table: "Feature", list) : list }
     let offList = off.joined(separator: "; ")
     return shown ? coreText("%@ · off: %@", table: "Feature", list, offList) : list + " · off: " + offList
 }
@@ -108,7 +119,7 @@ extension FeatureDraft {
     @discardableResult public mutating func setStage(_ kind: StageKind, on: Bool, reason: String?, now: Date) -> Bool {
         let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !locked, var stages = deliverable.stages, let i = stages.firstIndex(where: { $0.kind == kind }), on || !why.isEmpty else { return false }
-        stages[i].on = on; stages[i].reason = on ? nil : why
+        stages[i].on = on; stages[i].reason = on ? nil : why; stages[i].droppedInInterview = nil
         deliverable.stages = stages
         revision += 1; touchedAt = now
         return true

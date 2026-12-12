@@ -11,6 +11,16 @@
         }
       }
     },
+    "%@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@"
+          }
+        }
+      }
+    },
     "%@ depends on the rollout card %@, which must be last." : {
       "localizations" : {
         "pt-BR" : {
@@ -789,6 +799,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Descreva a funcionalidade. Um entrevistador pergunta sobre a entrega, uma pergunta por vez, e depois um planejador escreve todos os cartões."
+          }
+        }
+      }
+    },
+    "dev" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dev"
           }
         }
       }
