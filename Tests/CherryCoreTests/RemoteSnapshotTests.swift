@@ -1,0 +1,170 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Testing
+@testable import CherryCore
+
+// The iPad's Decisions screen (CF-212): GET remote/snapshot as CherryAgent serves it, and answers sent like the Mac's.
+// Every sample is invented.
+
+/// D7's own example, kept up to date by RemoteSnapshotRouteTests.
+private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("../CherryStoreTests/Fixtures/remote-snapshot.json").standardizedFileURL
+
+@Suite struct RemoteSnapshotTests {
+    private func snapshot() throws -> RemoteSnapshot { try RemoteSnapshot(data: Data(contentsOf: fixture)) }
+    private func decision() throws -> RemoteSnapshot.Decision { try #require(try snapshot().decisions.first) }
+
+    @Test("Decoding D7's fixture gives its columns, decisions and running/stuck flags")
+    func decodesFixture() throws {
+        let s = try snapshot()
+        #expect(s.dispatcherReadable)
+        #expect(s.columns.map(\.kind) == [.toDo, .ready, .building, .verifying, .needsYou, .done])
+        #expect(s.columns.map(\.cards.count) == [1, 0, 2, 0, 1, 0])
+
+        #expect(s.card("CF-2")?.running == true)
+        #expect(s.card("CF-2")?.stuck == nil)
+        #expect(s.card("CF-3")?.running == false)
+        #expect(s.card("CF-3")?.stuck == "Blocked 2 times")
+        #expect(s.card("CF-4")?.stuck == "Depends on a card that was not found")
+        #expect(s.card("CF-9") == nil)
+
+        #expect(s.decisions.count == 1)
+        let d = try decision()
+        #expect(d.card == "CF-1")
+        #expect(d.title == "Pick a payment provider")
+        #expect(d.project == "Shop")
+        #expect(d.question == "Builder asks: Stripe or Adyen for card payments?")
+        #expect(d.options.map(\.label) == ["Look at the pull request", "Open the card"])
+        #expect(d.options.map(\.action) == [.openPR, .openCard])
+        #expect(d.options.first?.url == URL(string: "https://github.com/acme/shop/pull/7"))
+        #expect(d.replies.isEmpty) // no reply options, so the screen shows a text field
+
+        let w = try #require(d.answerWindow)
+        #expect(abs(w.askAt.timeIntervalSince1970 - 1_796_730_600.123) < 0.0005) // milliseconds kept, like the dispatcher's
+        #expect(abs((w.phaseAt?.timeIntervalSince1970 ?? 0) - 1_796_730_600.456) < 0.0005)
+        #expect(w.resumeTo == "building")
+        #expect(w.questions == 0)
+    }
+
+    @Test("A reply option and a decision nobody can answer decode too")
+    func replyOptionsAndClosedWindow() throws {
+        let s = try RemoteSnapshot(data: json("""
+        {"columns":[],"dispatcher":"unreadable","decisions":[
+          {"card":"CF-7","title":"Start again","project":"Garden","question":"It failed to start.","answerWindow":null,
+           "options":[{"action":"reply","label":"Retry","detail":"Starts it again.","recommended":true,"text":"retry"}]}
+        ]}
+        """))
+        #expect(!s.dispatcherReadable)
+        let d = try #require(s.decisions.first)
+        #expect(d.answerWindow == nil)
+        #expect(d.replies.map(\.text) == ["retry"])
+        #expect(d.options.first?.recommended == true)
+        #expect(d.answerProblem("retry") == "The dispatcher is not waiting for an answer right now.")
+    }
+
+    @Test("Text the Mac's answerProblem refuses is refused on the iPad with the same message", arguments: [
+        "", "   \n ", "Builder | done", "override: use Adyen", String(repeating: "a", count: 16_385),
+    ])
+    func refusedLikeTheMac(_ text: String) throws {
+        let d = try decision()
+        let mac = try #require(answerProblem(text, try #require(d.answerWindow)))
+        #expect(d.answerProblem(text) == mac)
+
+        var answers = RemoteAnswers()
+        #expect(answers.add(text, typed: true, to: d, now: noon) == mac)
+        #expect(answers.outbox.items.isEmpty)
+    }
+
+    @Test("Only retry is taken where the dispatcher waits to start, as on the Mac")
+    func startingTakesOnlyRetry() throws {
+        var d = try decision()
+        d.answerWindow?.resumeTo = "starting"
+        #expect(d.answerProblem("Use Adyen") == "Here the dispatcher only understands the word retry.")
+        #expect(d.answerProblem(" retry ") == nil)
+    }
+
+    @Test("The answer request is CherryWriter().comment(card:text:) for the same card and text")
+    func answerRequestIsTheMacsComment() throws {
+        for text in ["Adyen", "  Stripe, because it is cheaper\nand we know it  ", "50% & more = yes?"] {
+            let request = RemoteSnapshot.answerRequest(card: "CF-1", text: text)
+            #expect(request == agentRoute(CherryWriter().comment(card: "CF-1", text: text)))
+            #expect(request?.method == "POST")
+            #expect(request?.target == "/1/cards/CF-1/actions/comments")
+            #expect(request?.headers["X-Cherry-Author"] == "user")
+        }
+    }
+
+    @Test("Send waits 5 s in the outbox; Undo gives the typed text back; when due it is handed over once and posted as the comment")
+    func outboxRoundTrip() throws {
+        let d = try decision()
+        var answers = RemoteAnswers()
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        #expect(answers.pending("CF-1")?.sendAt == noon.addingTimeInterval(Outbox.delay))
+        #expect(answers.add("Stripe", typed: true, to: d, now: noon) == "An answer to this card is already on its way.")
+
+        #expect(answers.undo("CF-1")?.text == "Use Adyen")
+        #expect(answers.pending("CF-1") == nil)
+
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        #expect(answers.begin("CF-1", now: noon.addingTimeInterval(4)) == nil) // not due yet
+        let due = try #require(answers.begin("CF-1", now: noon.addingTimeInterval(5)))
+        #expect(answers.begin("CF-1", now: noon.addingTimeInterval(6)) == nil) // handed over once
+        #expect(answers.undo("CF-1") == nil) // too late to take back
+        #expect(RemoteSnapshot.answerRequest(card: due.id, text: due.text) == agentRoute(CherryWriter().comment(card: "CF-1", text: "Use Adyen")))
+
+        answers.finished("CF-1", sent: true, window: try #require(d.answerWindow))
+        #expect(answers.pending("CF-1") == nil)
+    }
+
+    @Test("A sent decision leaves the list; it comes back when the dispatcher asks something new")
+    func sentDecisionLeaves() throws {
+        let s = try snapshot()
+        let d = try decision()
+        var answers = RemoteAnswers()
+        #expect(answers.waiting(s).map(\.card) == ["CF-1"])
+        answers.finished("CF-1", sent: true, window: try #require(d.answerWindow))
+        #expect(answers.waiting(s).isEmpty)
+
+        var asked = s
+        asked.decisions[0].answerWindow?.askAt = noon
+        #expect(answers.waiting(asked).map(\.card) == ["CF-1"])
+        // A failure keeps it in the list.
+        var failed = RemoteAnswers()
+        failed.finished("CF-1", sent: false, window: try #require(d.answerWindow))
+        #expect(failed.waiting(s).map(\.card) == ["CF-1"])
+    }
+
+    @Test("Leaving the app takes back answers not handed over yet, and keeps one already being sent")
+    func leavingTakesBack() throws {
+        let d = try decision()
+        var other = d
+        other.card = "CF-8"
+        var answers = RemoteAnswers()
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        #expect(answers.add("Stripe", typed: false, to: other, now: noon) == nil)
+        _ = answers.begin("CF-8", now: noon.addingTimeInterval(5))
+        #expect(answers.takeBackAll().map(\.id) == ["CF-1"])
+        #expect(answers.outbox.items.map(\.id) == ["CF-8"])
+    }
+
+    @Test("The idea request is POST remote/feature-ideas with the project, title and idea")
+    func ideaRequest() throws {
+        let r = RemoteSnapshot.ideaRequest(project: "Shop", title: "Gift cards", idea: "Let people buy a gift card.")
+        #expect(r.method == "POST")
+        #expect(r.target == "/remote/feature-ideas")
+        #expect(r.headers["Content-Type"] == "application/json")
+        let body = try #require(try JSONSerialization.jsonObject(with: r.body) as? [String: String])
+        #expect(body == ["project": "Shop", "title": "Gift cards", "idea": "Let people buy a gift card."])
+        #expect(RemoteSnapshot.ideaProblem(title: "  ", idea: "x") == "Give the idea a title of 1 to 120 characters.")
+        #expect(RemoteSnapshot.ideaProblem(title: "Gift cards", idea: String(repeating: "a", count: 8_001)) == "Keep the idea to 8000 characters.")
+        #expect(RemoteSnapshot.ideaProblem(title: "Gift cards", idea: "Let people buy one.") == nil)
+    }
+
+    @Test("The snapshot is read with GET remote/snapshot")
+    func snapshotRequest() {
+        #expect(RemoteSnapshot.request.method == "GET")
+        #expect(RemoteSnapshot.request.target == "/remote/snapshot")
+    }
+}
