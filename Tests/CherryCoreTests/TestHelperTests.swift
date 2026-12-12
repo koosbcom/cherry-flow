@@ -162,6 +162,64 @@ private let good = #"{"needs": ["The iPad on Tailscale", "The test buyer account
         #expect(list.count >= 4)
     }
 
+    // MARK: Refuter's findings
+
+    @Test("B6 links and commit ids in the note's lines never reach the model") func promptScrubbed() {
+        var n = note
+        n.needs = ["Open www.example.org/admin first", "Tailscale on"]
+        n.steps = ["Go to https://staging.example.com/cart?x=1", "Open staging.example.com/cart", "Check shop.example.com"]
+        n.scenarios["S1"]?.tryText = "Deploy abc1234 then open http://10.0.0.5:8080/cart"
+        n.scenarios["S2"]?.expect = "Build 9f8e7d6c5b shows on api.example.io"
+        let p = testWordingPrompt(waiting(), note: n, cards: [])
+        for never in ["www.example.org", "staging.example.com", "shop.example.com", "10.0.0.5", "abc1234", "9f8e7d6c5b", "api.example.io"] {
+            #expect(!p.contains(never), "\(never)")
+        }
+        #expect(p.contains("(link)") && p.contains("(commit)") && p.contains("Tailscale on") && p.contains("Go to (link)"))
+    }
+
+    @Test("B7 result claims are caught, UI text and quotes are not") func claims() {
+        func line(_ s: String) -> [String] { parseTestWording(reply(#"{"needs": [], "lookFor": {"S1": "\#(s)", "S2": "b"}}"#), scenarios: ids, key: "k").problems }
+        for fine in ["You should see 'Payment passed' at the top", "The verified badge shows next to your name", "The banner says it works",
+                     "You see “Tests passed” in green", "It's the label \\\"Confirmed\\\" in the corner", "Don't reload, the cart's count stays at 1"] {
+            #expect(line(fine) == [], "\(fine)")
+        }
+        for claim in ["It works now", "This passes", "I tested it and it is fixed", "Tested and working", "Confirmed: the shoe stays",
+                      "It already works", "Confirmed working on staging", "It passed", "This was verified"] {
+            #expect(has(line(claim), "result"), "\(claim)")
+        }
+    }
+
+    @Test("B8 bare host names count as addresses, sentence ends do not") func bareHosts() {
+        func line(_ s: String) -> [String] { parseTestWording(reply(#"{"needs": [], "lookFor": {"S1": "\#(s)", "S2": "b"}}"#), scenarios: ids, key: "k").problems }
+        for host in ["Open example.com", "Open staging.example.com/cart", "Go to shop.example.io", "Open app.internal/cart"] {
+            #expect(has(line(host), "address"), "\(host)")
+        }
+        for fine in ["The cart shows the shoe.", "Reload.Then the shoe stays", "The file report.pdf appears", "The total is 12.50 in the cart", "e.g. the red shoe"] {
+            #expect(line(fine) == [], "\(fine)")
+        }
+    }
+
+    @Test("B9 hostile replies do not crash: too long, or nested too deep") func hostile() {
+        let deep = String(repeating: "[", count: 10_000)
+        _ = jsonPlace(deep)
+        _ = jsonPlace(String(repeating: "{\"a\":", count: 10_000))
+        let r = parseTestWording(reply(deep), scenarios: ids, key: "k")
+        #expect(r.wording == nil && !r.problems.isEmpty)
+        #expect(parseSuggestedScenarios(reply(deep)) == [])
+        let long = parseTestWording(reply(#"{"needs": [], "lookFor": {"S1": "a", "S2": "b"}, "pad": "\#(String(repeating: "x", count: 25_000))"}"#), scenarios: ids, key: "k")
+        #expect(long.wording == nil && has(long.problems, "too long"))
+        #expect(parseSuggestedScenarios(reply(#"{"scenarios": ["a"], "pad": "\#(String(repeating: "x", count: 25_000))"}"#)) == [])
+    }
+
+    @Test("B10 small things: one-line fence, line breaks, repeated needs, junk suggestions") func nits() {
+        #expect(parseTestWording(reply("```json " + good + "```"), scenarios: ids, key: "k").wording != nil)
+        #expect(parseSuggestedScenarios(reply(#"```json {"scenarios": ["one"]}```"#)).map(\.text) == ["one"])
+        #expect(has(parseTestWording(reply(#"{"needs": [], "lookFor": {"S1": "one\ntwo", "S2": "b"}}"#), scenarios: ids, key: "k").problems, "S1", "line break"))
+        #expect(parseTestWording(reply(#"{"needs": ["The iPad", "the ipad ", "A Mac"], "lookFor": {"S1": "a", "S2": "b"}}"#), scenarios: ids, key: "k").wording?.needs == ["The iPad", "A Mac"])
+        let s = parseSuggestedScenarios(reply(#"{"scenarios": ["I open https://a.example.com, I see it", "I open shop.example.com", "Build abc1234 shows", "I open the cart", "i open the cart ", "I reload"]}"#))
+        #expect(s == [AcceptanceScenario(id: "S1", text: "I open the cart"), AcceptanceScenario(id: "S2", text: "I reload")])
+    }
+
     // MARK: Fix request
 
     @Test("B4 the fix request quotes the problems and asks for the same shape") func fix() {
