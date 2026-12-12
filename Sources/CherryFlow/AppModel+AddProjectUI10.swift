@@ -4,11 +4,11 @@ import CherryCore
 // Step 10, part 5: the words the Add project… window shows. Plain functions over the shared shapes, with no SwiftUI: the Linux
 // check (linux-check/make.sh) copies every AppModel+*.swift file, so it compiles these too. AddProjectView.swift is not compiled there.
 
-extension Locale {
-    /// For counts in this window's sentences: plural forms in the app's language, digits in the user's region.
-    static var addProjectCounts: Locale {
-        countLocale(language: Bundle.cherry.preferredLocalizations.first ?? "en", region: Locale.current.region)
-    }
+/// A count sentence from the AddProject catalog: `text` gets the locale whose plural rules to use (the app's language), and
+/// the count is then written in the user's own number format (١٬٢٣٤ in ar_EG), as CF-220's `countText` does.
+func addProjectCounted(_ n: Int, _ text: (Locale) -> String) -> String {
+    let language = Bundle.cherry.preferredLocalizations.first ?? "en"
+    return withUserDigits(text(Locale(identifier: language)), n, language: language)
 }
 
 /// A folder as he knows it: ~ for his home.
@@ -33,7 +33,7 @@ func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     let t3 = DetectionFact(label: String(localized: "T3 project", table: "AddProject", bundle: .cherry), value: t3Project.map { String(localized: "found (\($0))", table: "AddProject", bundle: .cherry) } ?? String(localized: "will be created", table: "AddProject", bundle: .cherry))
     // A folder holding several repos: each repo has its own row, so this one only says what it holds and its T3 project.
     if !r.isGit && !r.children.isEmpty {
-        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)), t3]
+        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: addProjectCounted(r.children.count) { String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry, locale: $0) }), t3]
     }
     if !r.isGit && r.children.isEmpty { facts.append(DetectionFact(label: "Git", value: String(localized: "not a git repository", table: "AddProject", bundle: .cherry), warn: true)) }
     if let gh = r.github {
@@ -71,7 +71,7 @@ func detectedRows(_ detected: [DetectedRepo]) -> [DetectedRepo] {
 func alreadyThere(_ sheet: ProjectSheet) -> [String] {
     let e = sheet.existing
     var lines: [String] = []
-    if e.cards > 0 { lines.append(String(localized: "\(e.cards) cards on the board", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)) }
+    if e.cards > 0 { lines.append(addProjectCounted(e.cards) { String(localized: "\(e.cards) cards on the board", table: "AddProject", bundle: .cherry, locale: $0) }) }
     if let v = e.vaultFolder { lines.append(String(localized: "Vault folder \(shortFolder(v))", table: "AddProject", bundle: .cherry)) }
     if let r = e.vaultRepo { lines.append(String(localized: "Vault repo \(r)", table: "AddProject", bundle: .cherry)) }
     if let b = e.business { lines.append(String(localized: "Dispatcher business \(b)", table: "AddProject", bundle: .cherry)) }

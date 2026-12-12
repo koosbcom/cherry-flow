@@ -195,7 +195,9 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
 public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo], waiting: Int = 0) -> [String] {
     let all = detected.flatMap { [$0] + $0.children }
     var notes: [String] = []
-    if waiting > 0 { notes.append(waiting == 1 ? coreText("1 waiting card of this project becomes buildable.", table: "AddProject") : coreText("%lld waiting cards of this project become buildable.", table: "AddProject", waiting)) }
+    if waiting > 0 {
+        notes.append(addProjectCount("%lld waiting cards of this project become buildable.", one: "%lld waiting card of this project becomes buildable.", waiting))
+    }
     for r in sheet.repos {
         let d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
         if r.createRemote, d?.dirty == true { notes.append(coreText("%@ has uncommitted changes; only commits are pushed.", table: "AddProject", n)) }
@@ -212,12 +214,20 @@ public func waitingBuildable(_ tasks: [TaskItem], sheet: ProjectSheet) -> Int {
     return tasks.filter { [.toDo, .ready].contains($0.list) && normalizedBusiness($0.project) == name && $0.repo.map { repos.contains($0.lowercased()) } == true }.count
 }
 
-/// The locale for a count in a translated sentence: the plural form follows the app's language (`en`, `pt-BR`), the digits the
-/// user's region. Formatting with the region's own locale would pick another language's plural rule (Russian 21 is "one").
-public func countLocale(language: String, region: Locale.Region?) -> Locale {
-    var c = Locale.Components(identifier: language)
-    if let region { c.region = region }
-    return Locale(components: c)
+/// `text`, written with `language`'s plural rules and digits, with the count `n` rewritten the way `numbers` writes it
+/// (١٬٢٣٤ in ar_EG, 1 234 in ru_RU). Formatting with the user's own locale instead would pick that locale's plural rule
+/// (Russian 21 is "one"). Same approach as CF-220's `countText`.
+public func withUserDigits(_ text: String, _ n: Int, language: String, numbers: Locale = .current) -> String {
+    let asLanguage = shownNumber(n, Locale(identifier: language)), asUser = shownNumber(n, numbers)
+    guard asLanguage != asUser, let range = text.range(of: asLanguage) else { return text }
+    return text.replacingCharacters(in: range, with: asUser)
+}
+
+/// One plural key (`%lld`, one/other in the catalog): the plural form follows `language`, the count `numbers`' digits.
+/// The app's hook returns the catalog's plural format; with no hook, English picks `one` for 1 here, as before.
+func addProjectCount(_ key: String, one: String, _ n: Int, language: String = Deliverable.appLanguage, numbers: Locale = .current) -> String {
+    let format = CoreText.current?(key, "AddProject") ?? (n == 1 ? one : key)
+    return withUserDigits(String(format: format, locale: Locale(identifier: language), arguments: [n]), n, language: language, numbers: numbers)
 }
 
 /// A business key as the dispatcher compares it: trimmed, inner spaces collapsed, lower-cased.

@@ -572,7 +572,7 @@ extension AppModel {
                 guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: String(localized: "\"\(c.title)\" could not be created. Retry creates the cards still missing.", table: "AddProject", bundle: .cherry)) }
                 made += 1
             }
-            return made == cards.count ? String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: .addProjectCounts) : String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)
+            return made == cards.count ? addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: $0) } : addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: $0) }
 
         case .starterNote:
             guard let sync = vaultSync else { throw Problem(description: String(localized: "The vaults are not ready yet. Retry in a moment.", table: "AddProject", bundle: .cherry)) }

@@ -937,7 +937,7 @@ private struct AddProjectActionBar: View {
         Spacer(minLength: 12)
         if !ui.problems.isEmpty {
             Button { ui.showProblems.toggle() } label: {
-                Label(String(localized: "\(ui.problems.count) things to fix", table: "AddProject", bundle: .cherry, locale: .addProjectCounts), systemImage: "exclamationmark.triangle.fill")
+                Label(addProjectCounted(ui.problems.count) { String(localized: "\(ui.problems.count) things to fix", table: "AddProject", bundle: .cherry, locale: $0) }, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
             }
             .buttonStyle(.plain)
@@ -957,7 +957,7 @@ private struct AddProjectActionBar: View {
         withAnimation(Motion.a(Motion.morph, still)) { ui.problems = model.lockProjectSheet(sheet) }
         ui.showProblems = !ui.problems.isEmpty // shown where he is, not at the top of the sheet he has scrolled past
         if !ui.problems.isEmpty {
-            AccessibilityNotification.Announcement(String(localized: "\(ui.problems.count) problems to fix before locking", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)).post()
+            AccessibilityNotification.Announcement(addProjectCounted(ui.problems.count) { String(localized: "\(ui.problems.count) problems to fix before locking", table: "AddProject", bundle: .cherry, locale: $0) }).post()
         }
     }
 

@@ -158,20 +158,26 @@ public func requiredChecks(repo: String, branch: String, runner: any CommandRunn
 }
 
 /// The stand-in `requiredChecks` lists for a `workflows` rule that names no workflow. A real check can carry the same name, so
-/// `DetectedRepo.unnamedRequiredWorkflows` says when detection added it.
+/// `DetectedRepo.unnamedRequiredWorkflows` says when detection added it. When both are there the list holds the name twice:
+/// once as the stand-in, once as GitHub's check.
 public let unnamedRequiredWorkflowsName = "required workflows"
 
 /// `requiredChecks`, and whether its list holds `unnamedRequiredWorkflowsName` as detection's stand-in.
 public func requiredChecksDetail(repo: String, branch: String, runner: any CommandRunner) -> (checks: RequiredChecks, unnamedWorkflows: Bool) {
     var unnamed = false
     let checks = requiredChecksList(repo: repo, branch: branch, runner: runner, unnamed: &unnamed)
-    return (checks, unnamed && checks.checks?.contains(unnamedRequiredWorkflowsName) == true)
+    return (checks, unnamed)
 }
 
 /// The required checks as the window shows them: detection's stand-in in his language, GitHub's check names as GitHub gives them.
 public func shownRequiredChecks(_ d: DetectedRepo) -> [String]? {
     d.requiredChecks.map { list in
-        list.map { $0 == unnamedRequiredWorkflowsName && d.unnamedRequiredWorkflows == true ? coreText("required workflows", table: "AddProject") : $0 }
+        var standIn = d.unnamedRequiredWorkflows == true // one entry is detection's; any other with the name is GitHub's
+        return list.map { name in
+            guard standIn, name == unnamedRequiredWorkflowsName else { return name }
+            standIn = false
+            return coreText("required workflows", table: "AddProject")
+        }
     }
 }
 
@@ -182,14 +188,19 @@ private func requiredChecksList(repo: String, branch: String, runner: any Comman
     guard rules.status == 0, let pages = (try? JSONSerialization.jsonObject(with: Data(rules.out.utf8))) as? [Any] else { return .unknown }
     let list = pages.flatMap { ($0 as? [Any]) ?? [$0] }.compactMap { $0 as? [String: Any] }
     var checks: [String] = []
-    func add(_ c: Any?) { if let c = c as? String, !c.isEmpty, !checks.contains(c) { checks.append(c) } }
+    // GitHub's checks, each once; the stand-in is kept apart, so a check GitHub names "required workflows" stays listed beside it.
+    func add(_ c: Any?) {
+        guard let c = c as? String, !c.isEmpty else { return }
+        let seen = checks.filter { $0 == c }.count - (c == unnamedRequiredWorkflowsName && unnamed ? 1 : 0)
+        if seen == 0 { checks.append(c) }
+    }
     for rule in list {
         let params = rule["parameters"] as? [String: Any]
         switch rule["type"] as? String {
         case "required_status_checks": for c in (params?["required_status_checks"] as? [[String: Any]]) ?? [] { add(c["context"]) }
         case "workflows":
             let flows = (params?["workflows"] as? [[String: Any]]) ?? []
-            if flows.isEmpty, !checks.contains(unnamedRequiredWorkflowsName) { add(unnamedRequiredWorkflowsName); unnamed = true }
+            if flows.isEmpty, !unnamed { checks.append(unnamedRequiredWorkflowsName); unnamed = true }
             for w in flows { add(w["path"]) }
         default: break
         }

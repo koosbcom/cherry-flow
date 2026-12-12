@@ -262,9 +262,18 @@ import Testing
         #expect(b.checks == .known(["required workflows"]) && !b.unnamedWorkflows)
         let standIn = DetectedRepo(folder: "/w/a", github: "acme/app", isGit: true, requiredChecks: a.checks.checks, unnamedRequiredWorkflows: true)
         let real = DetectedRepo(folder: "/w/b", github: "acme/app", isGit: true, requiredChecks: b.checks.checks)
+        // Both at once: an unnamed workflows rule and a check GitHub names "required workflows".
+        let both = Runner([(rules, Self.ok(#"[{"type":"workflows","parameters":{"workflows":[]}}]"#)), (protection, Self.ok(#"{"contexts":["required workflows","build"]}"#))])
+        let c = requiredChecksDetail(repo: "acme/app", branch: "main", runner: both)
+        #expect(c.checks == .known(["required workflows", "required workflows", "build"]) && c.unnamedWorkflows)
+        let mixed = DetectedRepo(folder: "/w/c", github: "acme/app", isGit: true, requiredChecks: c.checks.checks, unnamedRequiredWorkflows: true)
+        // A real check first, the rule after: still one of each.
+        let realFirst = Runner([(rules, Self.ok(#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"required workflows"}]}},{"type":"workflows","parameters":{"workflows":[]}}]"#)), (protection, Self.ok(#"{"contexts":["required workflows"]}"#))])
+        #expect(requiredChecksDetail(repo: "acme/app", branch: "main", runner: realFirst).checks == .known(["required workflows", "required workflows"]))
         withCoreText(Self.pt) {
             #expect(shownRequiredChecks(standIn) == ["PT:required workflows", "build"])
             #expect(shownRequiredChecks(real) == ["required workflows"])
+            #expect(shownRequiredChecks(mixed) == ["PT:required workflows", "required workflows", "build"])
         }
         #expect(shownRequiredChecks(standIn) == ["required workflows", "build"]) // English unchanged
         // A draft saved before the flag decodes, and shows the name as it is.
@@ -299,22 +308,43 @@ import Testing
         return try #require(Bundle(url: root))
     }
 
-    @Test("CF-223 Russian region: English says 21 repos and pt-BR 21 repositórios, with the region's digits") func mixed() throws {
-        let ru = Locale.Region("RU")
+    /// What the app does (`addProjectCounted`): the plural form in the app's language, then the user's digits.
+    static func repos(_ n: Int, _ b: Bundle, _ language: String, user: String) -> String {
+        withUserDigits(String(localized: "\(n) repos", table: "AddProject", bundle: b, locale: Locale(identifier: language)), n,
+                       language: language, numbers: Locale(identifier: user))
+    }
+
+    @Test("CF-223 plural forms follow the app's language, digits the user's locale (ru_RU, ar_EG)", arguments: ["ru_RU", "ar_EG", "en_US", "pt_BR"])
+    func mixed(_ user: String) throws {
         let en = try Self.bundle("en"), pt = try Self.bundle("pt-BR")
-        func repos(_ n: Int, _ b: Bundle, _ language: String) -> String {
-            String(localized: "\(n) repos", table: "AddProject", bundle: b, locale: countLocale(language: language, region: ru))
-        }
-        #expect(repos(21, en, "en") == "21 repos")
-        #expect(repos(21, pt, "pt-BR") == "21 repositórios")
-        #expect(repos(1, en, "en") == "1 repo")
-        #expect(repos(1, pt, "pt-BR") == "1 repositório")
-        // The region's grouping (Russian: a space), not the language's comma or dot.
-        let digits = 1234.formatted(.number.locale(Locale(identifier: "ru_RU")))
-        #expect(repos(1234, en, "en") == "\(digits) repos")
-        #expect(repos(1234, pt, "pt-BR") == "\(digits) repositórios")
-        // The region's own locale would read 21 as Russian "one": the bug countLocale avoids.
+        let numbers = Locale(identifier: user)
+        func digits(_ n: Int) -> String { n.formatted(.number.locale(numbers)) }
+        #expect(Self.repos(21, en, "en", user: user) == "\(digits(21)) repos")
+        #expect(Self.repos(21, pt, "pt-BR", user: user) == "\(digits(21)) repositórios")
+        #expect(Self.repos(1, en, "en", user: user) == "\(digits(1)) repo")
+        #expect(Self.repos(1, pt, "pt-BR", user: user) == "\(digits(1)) repositório")
+        #expect(Self.repos(1234, en, "en", user: user) == "\(digits(1234)) repos")
+        #expect(Self.repos(1234, pt, "pt-BR", user: user) == "\(digits(1234)) repositórios")
+    }
+
+    @Test("CF-223 the user's own locale would pick its plural rule (Russian 21 is “one”); Arabic digits are the user's") func why() throws {
+        let en = try Self.bundle("en")
         #expect(String(localized: "\(21) repos", table: "AddProject", bundle: en, locale: Locale(identifier: "ru_RU")) == "21 repo")
+        #expect(Self.repos(1234, en, "en", user: "ar_EG") == "١٬٢٣٤ repos")
+    }
+
+    @Test("CF-223 the waiting-card note is one plural key: catalog forms through the hook, digits the user's, English unchanged without a hook")
+    func waitingNote() throws {
+        let pt = try Self.bundle("pt-BR")
+        let hook: CoreTextHook = { key, table in pt.localizedString(forKey: key, value: key, table: table) }
+        let key = "%lld waiting cards of this project become buildable.", one = "%lld waiting card of this project becomes buildable."
+        withCoreText(hook) {
+            #expect(addProjectCount(key, one: one, 1, language: "pt-BR", numbers: Locale(identifier: "pt_BR")) == "1 cartão pendente deste projeto passa a poder ser construído.")
+            #expect(addProjectCount(key, one: one, 21, language: "pt-BR", numbers: Locale(identifier: "ru_RU")) == "21 cartões pendentes deste projeto passam a poder ser construídos.")
+            #expect(addProjectCount(key, one: one, 1234, language: "pt-BR", numbers: Locale(identifier: "ar_EG")) == "١٬٢٣٤ cartões pendentes deste projeto passam a poder ser construídos.")
+        }
+        #expect(addProjectCount(key, one: one, 1, language: "en", numbers: Locale(identifier: "en_US")) == "1 waiting card of this project becomes buildable.")
+        #expect(addProjectCount(key, one: one, 2, language: "en", numbers: Locale(identifier: "en_US")) == "2 waiting cards of this project become buildable.")
     }
 }
 #endif

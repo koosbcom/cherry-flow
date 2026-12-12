@@ -756,31 +756,39 @@
     "%lld waiting cards of this project become buildable." : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld waiting cards of this project become buildable."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld waiting card of this project becomes buildable."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld waiting cards of this project become buildable."
+                }
+              }
+            }
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cartões pendentes deste projeto passam a poder ser construídos."
-          }
-        }
-      }
-    },
-    "1 waiting card of this project becomes buildable." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 waiting card of this project becomes buildable."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 cartão pendente deste projeto passa a poder ser construído."
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão pendente deste projeto passa a poder ser construído."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões pendentes deste projeto passam a poder ser construídos."
+                }
+              }
+            }
           }
         }
       }

@@ -33,6 +33,7 @@ let addProjectFiles = [
         "%lld problems to fix before locking",
         "Created %lld onboarding cards in To Do.",
         "Created %lld onboarding cards in To Do; the others were already there.",
+        "%lld waiting cards of this project become buildable.",
     ]
 
     static func plural(_ key: String, _ language: String) throws -> [String: Any]? {
@@ -61,6 +62,7 @@ let addProjectFiles = [
         #expect(try Self.value("%lld cards on the board", "en", "one") == "%lld card on the board")
         #expect(try Self.value("%lld things to fix", "en", "one") == "%lld thing to fix")
         #expect(try Self.value("%lld problems to fix before locking", "en", "one") == "%lld problem to fix before locking")
+        #expect(try Self.value("%lld waiting cards of this project become buildable.", "en", "one") == "%lld waiting card of this project becomes buildable.")
         #expect(try Self.value("Created %lld onboarding cards in To Do.", "en", "one") == "Created %lld onboarding card in To Do.")
         // Today's English says "cards" here for any count, 0 and 1 included.
         let partly = "Created %lld onboarding cards in To Do; the others were already there."
