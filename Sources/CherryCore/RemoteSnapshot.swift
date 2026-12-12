@@ -152,7 +152,7 @@ public struct RemoteSnapshot: Decodable, Equatable, Sendable {
         switch status {
         case 200?: "Answer sent. The dispatcher reads it within a minute."
         // Nothing came back in time, so it may be on the card all the same.
-        case nil: "Your Mac did not confirm this answer. It may have arrived, so look at the card before you answer again."
+        case nil: "Your Mac did not confirm this answer. It may have arrived. Check the card's comments before answering again."
         default: "This answer was not sent. \(RemoteBoard.problem(status: status, data: data))"
         }
     }
@@ -201,6 +201,12 @@ public struct RemoteAnswers: Sendable {
     public mutating func finished(_ card: String, sent ok: Bool, window: AnswerWindow?) {
         outbox.finish(card)
         if ok { sent[card] = window?.askAt ?? .distantPast }
+    }
+
+    /// Why a due answer must not be posted. The read made just before sending always decides; a cached snapshot from a newer
+    /// read can add a refusal (it saw the question close), but never lift one the send-time read shows.
+    public func sendProblem(_ item: PendingAnswer, fresh: RemoteSnapshot, freshIsNewest: Bool, cached: RemoteSnapshot?) -> String? {
+        problem(item, now: fresh) ?? (freshIsNewest ? nil : cached.flatMap { problem(item, now: $0) })
     }
 
     /// Every answer not handed over yet, taken back: the app is leaving the front and may not run again for a while.

@@ -262,16 +262,17 @@ final class RemoteBoardModel {
             giveBack(item, "This answer was not sent. Your Mac could not show whether the question is still open.")
             return
         }
-        // Judged on the newest question this iPad has seen: this read, or one sent after it that came back first.
-        if snapshotReads.take(mine) { show(fresh) }
-        let latest = snapshot ?? fresh
-        if let problem = answers.problem(item, now: latest) {
+        // The send-time read decides; a newer read already shown can only add a refusal.
+        let newest = snapshotReads.take(mine)
+        let cached = snapshot
+        if newest { show(fresh) }
+        if let problem = answers.sendProblem(item, fresh: fresh, freshIsNewest: newest, cached: cached) {
             answers.finished(item.id, sent: false, window: nil)
             giveBack(item, "This answer was not sent. \(problem)")
             await refresh()
             return
         }
-        let window = latest.decisions.first { $0.card == item.id }?.answerWindow
+        let window = fresh.decisions.first { $0.card == item.id }?.answerWindow
         guard let request = RemoteSnapshot.answerRequest(card: item.id, text: item.text) else {
             answers.finished(item.id, sent: false, window: nil)
             return

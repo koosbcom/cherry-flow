@@ -23,7 +23,7 @@ struct DecisionsScreen: View {
                 } else {
                     List {
                         if !model.returned.isEmpty {
-                            Section("Not sent") {
+                            Section("Answers to check") {
                                 ForEach(model.returned) { r in ReturnedRow(returned: r) { model.dismiss(r) } }
                             }
                         }
