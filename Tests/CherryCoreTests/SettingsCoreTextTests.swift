@@ -167,14 +167,46 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
         let plain = await VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake()).status().compactMap(\.problem)
         #expect(plain == [english])
 
-        // A file from before problems were facts: its English push lines become facts, anything else stays as written.
-        let old = #"{"problems":{"A":"Conflict with GitHub: resolve it in the vault folder; pushes wait until then.","B":"Push failed: rejected","C":"acme/v is public, not private: nothing is pushed to it.","D":"INDEX.md had no usable block"}}"#
+        // A file from before problems were facts holds text in the language shown then. Cherry Flow's own problems are read
+        // back as facts and written in today's language; other text shows as it was saved.
+        let old = #"{"problems":{"A":"Conflict with GitHub: resolve it in the vault folder; pushes wait until then.","B":"Push failed: rejected","C":"acme/v is public, not private: nothing is pushed to it.","D":"/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.","E":"INDEX.md had no usable block"}}"#
         let state = try JSONDecoder().decode(VaultSyncState.self, from: Data(old.utf8))
-        #expect(state.problems == ["A": .conflict, "B": .pushFailed("rejected"), "C": .notPrivate(repo: "acme/v", visibility: "public"), "D": .text("INDEX.md had no usable block")])
+        #expect(state.problems["A"] == .conflict && state.problems["E"] == .saved("INDEX.md had no usable block"))
         let again = try JSONDecoder().decode(VaultSyncState.self, from: JSONEncoder().encode(state))
         #expect(again.problems == state.problems)
-        allMarked(withCoreText(marked) { ["A", "B", "C"].compactMap { state.problems[$0]?.text } })
-        #expect(state.problems["B"]?.text == "Push failed: rejected")
+        let inPT = withCoreText(marked) { state.problems.mapValues(\.text) }
+        #expect(inPT["A"] == "PT:Conflict with GitHub: resolve it in the vault folder; pushes wait until then.")
+        #expect(inPT["B"] == "PT:Push failed: rejected")
+        #expect(inPT["C"] == "PT:acme/v is PT:public, not private: nothing is pushed to it.")
+        #expect(inPT["D"] == "PT:/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
+        #expect(inPT["E"] == "INDEX.md had no usable block")
+        #expect(state.problems["D"]?.text == "/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
+
+        // Saved in Portuguese by a build that wrote text: read back as facts and shown in English with no hook.
+        let pt: CoreTextHook = { key, table in
+            guard table == "Settings" else { return key }
+            switch key {
+            case "%@ is %@, not private: nothing is pushed to it.": return "%@ é %@, não privado: nada é enviado para ele."
+            case "public": return "público"
+            case "Push failed: %@": return "O envio falhou: %@"
+            case "The vault folder %@ is missing. Pick it again in Settings.": return "A pasta do vault %@ sumiu. Escolha-a de novo em Configurações."
+            default: return key
+            }
+        }
+        let written = ["acme/v é público, não privado: nada é enviado para ele.", "O envio falhou: rejected",
+                       "A pasta do vault /v sumiu. Escolha-a de novo em Configurações."]
+        let facts: [VaultProblem] = withCoreText(pt) { written.compactMap { VaultProblem.fact(saved: $0) } }
+        #expect(facts == [.notPrivate(repo: "acme/v", visibility: "public"), .pushFailed("rejected"),
+                          .message(key: "The vault folder %@ is missing. Pick it again in Settings.", args: ["/v"])])
+        let shownPT: [String] = withCoreText(pt) { written.map { VaultProblem.saved($0).text } }
+        #expect(shownPT == written)
+        // With no hook at all (English), Portuguese text saved earlier is still read back, and shown in English.
+        #expect(written.map { VaultProblem.saved($0).text } == ["acme/v is public, not private: nothing is pushed to it.", "Push failed: rejected",
+                                                                 "The vault folder /v is missing. Pick it again in Settings."])
+        let ptFile = #"{"problems":{"A":"O envio falhou: rejected"}}"#
+        #expect(try JSONDecoder().decode(VaultSyncState.self, from: Data(ptFile.utf8)).problems == ["A": .pushFailed("rejected")])
+        #expect(facts.map(\.text) == ["acme/v is public, not private: nothing is pushed to it.", "Push failed: rejected",
+                                       "The vault folder /v is missing. Pick it again in Settings."])
     }
 
     @Test("CF-222 F1 a problem the vault itself raises is kept as a fact") func readyProblem() async throws {
@@ -248,5 +280,15 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
         #expect(withCoreText(marked) { shownCount(12345, key) } == shownNumber(12345))
         #expect(withCoreText({ _, _ in "A cópia tem %@ arquivos e pastas; a pasta antiga, %@." }) { shownCount(12345, key) }
                 == shownNumber(12345))
+    }
+
+    @Test("CF-222 F1 the Portuguese forms used to read old files match the Settings catalog") func savedInPortugueseMatchesCatalog() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Settings.xcstrings")
+        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
+        for (key, value) in VaultProblem.savedInPortuguese {
+            let unit = (((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            #expect(unit?["value"] as? String == value, "\(key)")
+        }
+        #expect(Set(VaultProblem.savedKeys).isSubset(of: Set(VaultProblem.savedInPortuguese.keys)))
     }
 }

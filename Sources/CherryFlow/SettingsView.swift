@@ -92,10 +92,14 @@ private func percent(_ share: Binding<Double>) -> Binding<Int> {
     Binding(get: { Int((share.wrappedValue * 100).rounded()) }, set: { share.wrappedValue = Double($0) / 100 })
 }
 
-/// Hours in the user's locale ("1.5 h", "1,5 h"), with one decimal unless whole, as before ("1.0 h" for 1.04).
+/// Hours as before ("%.1f h" unless whole, so 1.05 reads "1.1 h"), with the user's decimal separator ("1,1 h" in pt-BR).
 private func hoursText(_ h: Double) -> String {
-    let digits = h == h.rounded() ? 0 : 1
-    return h.formatted(.number.precision(.fractionLength(digits)).grouping(.never)) + " h"
+    (h == h.rounded() ? "\(Int(h))" : localSeparator(String(format: "%.1f", h))) + " h"
+}
+
+/// A number written by `String(format:)` (rounding and `%g`'s scientific notation kept), with the user's decimal separator.
+private func localSeparator(_ posix: String) -> String {
+    posix.replacingOccurrences(of: ".", with: Locale.current.decimalSeparator ?? ".")
 }
 
 // MARK: - Shared pieces
@@ -975,7 +979,7 @@ private struct UrgencySection: View {
                 Text("Twice as urgent", tableName: "Settings", bundle: .cherry).tag(0.5)
                 Text("Normal", tableName: "Settings", bundle: .cherry).tag(1.0)
                 Text("Half as urgent", tableName: "Settings", bundle: .cherry).tag(2.0)
-                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(factor.formatted(.number.precision(.significantDigits(1...6)).grouping(.never)))", tableName: "Settings", bundle: .cherry).tag(factor) }
+                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(localSeparator(String(format: "%g", factor)))", tableName: "Settings", bundle: .cherry).tag(factor) }
             }
         }
     }
