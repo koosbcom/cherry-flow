@@ -169,4 +169,54 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(RemoteSnapshot.request.method == "GET")
         #expect(RemoteSnapshot.request.target == "/remote/snapshot")
     }
+
+    @Test("F1: a due answer is posted only while its question is still the one open; otherwise it comes back with why")
+    func dueAnswerChecksTheQuestion() throws {
+        let s = try snapshot()
+        let d = try decision()
+        var answers = RemoteAnswers()
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        let item = try #require(answers.pending("CF-1"))
+        #expect(answers.problem(item, now: s) == nil)
+
+        var closed = s
+        closed.decisions = []
+        #expect(answers.problem(item, now: closed) == "The question was answered or closed, so nobody would read this answer.")
+
+        var notWaiting = s
+        notWaiting.decisions[0].answerWindow = nil
+        #expect(answers.problem(item, now: notWaiting) == "The dispatcher is not waiting for an answer right now.")
+
+        var changed = s
+        changed.decisions[0].answerWindow?.askAt = noon
+        #expect(answers.problem(item, now: changed) == "The question on the card changed.")
+
+        var starting = s
+        starting.decisions[0].answerWindow?.resumeTo = "starting"
+        #expect(answers.problem(item, now: starting) == "Here the dispatcher only understands the word retry.")
+    }
+
+    @Test("F2: once a POST came back 200, that question takes no second answer, even before a refresh")
+    func noSecondAnswerAfterA200() throws {
+        let d = try decision()
+        var answers = RemoteAnswers()
+        #expect(!answers.answered(d))
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        _ = answers.begin("CF-1", now: noon.addingTimeInterval(5))
+        answers.finished("CF-1", sent: true, window: d.answerWindow)
+        #expect(answers.answered(d))
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == "You already answered this. The dispatcher has not picked it up yet.")
+        #expect(answers.outbox.items.isEmpty)
+        // A new question on the card can be answered again.
+        var asked = d
+        asked.answerWindow?.askAt = noon
+        #expect(!answers.answered(asked))
+        #expect(answers.add("Stripe", typed: true, to: asked, now: noon) == nil)
+    }
+
+    @Test("F8: an idea nobody confirmed is reported as unconfirmed, not as not sent")
+    func ideaUnconfirmed() {
+        #expect(RemoteSnapshot.ideaMessage(status: nil, data: Data()) == "Your Mac did not confirm this idea. It may have arrived, so look in New feature on your Mac before you send it again.")
+        #expect(RemoteSnapshot.ideaMessage(status: 400, data: json(#"{"error":"Give the idea a title of 1 to 120 characters."}"#)) == "Not sent. Give the idea a title of 1 to 120 characters.")
+    }
 }
