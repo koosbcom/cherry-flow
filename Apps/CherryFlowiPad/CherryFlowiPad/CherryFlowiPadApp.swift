@@ -8,7 +8,7 @@ struct CherryFlowiPadApp: App {
         WindowGroup {
             Group {
                 if connection.isConnected {
-                    BoardPlaceholderView()
+                    BoardScreen(connection: connection)
                 } else {
                     ConnectView()
                 }

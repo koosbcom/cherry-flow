@@ -60,6 +60,9 @@ public struct RemoteAgent: Sendable {
         return c.url
     }
 
+    /// Lets requests already sent finish, then frees the session. Call it when this agent is no longer used.
+    public func invalidate() { session.finishTasksAndInvalidate() }
+
     /// `GET /health`, the one call that changes nothing.
     public func check() async -> Health {
         let (status, _) = await send(AgentRequest(method: "GET", target: "/health", headers: ["Accept": "application/json"], body: Data()))
