@@ -2,7 +2,6 @@
 # Builds "Cherry Flow.app" into ~/Applications. Use --open to start it, --sample for the invented board,
 # --dest <dir> to build into another folder (a test run that leaves the installed app alone).
 set -euo pipefail
-cd "$(dirname "$0")/.."
 DEST="$HOME/Applications"
 ACTION=""
 while [ $# -gt 0 ]; do
@@ -12,6 +11,9 @@ while [ $# -gt 0 ]; do
     *) echo "Unknown option: $1"; exit 2 ;;
   esac
 done
+# A relative --dest is the caller's folder, so resolve it before moving to the repo root.
+case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
+cd "$(dirname "$0")/.."
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."

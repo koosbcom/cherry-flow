@@ -22,7 +22,7 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 |---|---|---|
 | Install | `swift package resolve` | No package dependencies, so it only checks the manifest. Needs Swift 6.2+ (tools version) and macOS 26 for the app target |
 | Build | `swift build` | About 15 s. Builds every target, the SwiftUI app `CherryFlow` included |
-| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 636 tests in 79 suites (CherryCoreTests). Run the whole suite before you push |
+| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 640 tests in 79 suites (CherryCoreTests). Run the whole suite before you push |
 | One suite | `swift test --filter StuckTests` | Use while you work on one area |
 | Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
 | App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications` (`--dest <dir>` builds elsewhere). Only when a card asks for the app; `swift build` is enough to prove a change compiles |
@@ -59,7 +59,7 @@ The app ships in English and Brazilian Portuguese (pt-BR). The language follows 
 
 - **New worktrees have no `.private-words`.** The file is gitignored, so `scripts/check-private.sh` exits 2 in a fresh worktree. Copy it from the main clone (`cp ../cherry-flow/.private-words .`) without printing it. Never commit it, edit it or show its words.
 - **One SwiftPM at a time per `.build`.** A second `swift build` or `swift test` in the same folder waits with "Another instance of SwiftPM is already running". Wait for it, and leave SwiftPM's lock file `.build/.lock` in place.
-- **"Executed 0 tests" is normal.** `swift test` first prints empty XCTest summaries, then one Swift Testing summary per test target. Check both lines: `Test run with 46 tests in 8 suites passed` (store) and `Test run with 636 tests in 79 suites passed` (core).
+- **"Executed 0 tests" is normal.** `swift test` first prints empty XCTest summaries, then one Swift Testing summary per test target. Check both lines: `Test run with 46 tests in 8 suites passed` (store) and `Test run with 640 tests in 79 suites passed` (core).
 - **Slow suites.** `VaultRelocateAttackTests` takes about 19 s (real git repos and file copies); `ProjectDetectTests` and `VaultRelocateTests` about 5 s each. None was flaky in two full runs.
 - **SwiftUI only compiles on the Mac.** On Linux, `swift build` skips `CherryFlow`, so a change to `Sources/CherryFlow/` is only proven by a build on macOS.
 - **Generated files.** `Assets/AppIcon.png` and `Assets/AppIcon.icns` come from `Assets/AppIcon-source.png` through `scripts/make-icon.py` (needs Pillow). Regenerate them; don't edit them by hand. `.build/` and `.swiftpm/` are build output.
