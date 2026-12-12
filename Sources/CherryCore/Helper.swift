@@ -222,7 +222,7 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
 /// before them, or a short note when there is none. JSON and marker lines never reach the screen.
 public func shownText(_ reply: String) -> String {
     guard hasReplyMarkers(reply) else { return reply }
-    return readablePart(reply) ?? "The helper's reply could not be shown. Ask again, or look at it in T3."
+    return readablePart(reply) ?? coreText("The helper's reply could not be shown. Ask again, or look at it in T3.", table: "Decisions")
 }
 
 private func hasReplyMarkers(_ text: String) -> Bool {

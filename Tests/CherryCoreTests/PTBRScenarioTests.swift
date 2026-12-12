@@ -11,7 +11,7 @@ import Testing
 let userVisibleCoreFiles: [String: [String]] = [
     "Shell": ["BoardSnapshot"],
     "Deliverables": ["Deliverables"],
-    "Decisions": ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk"],
+    "Decisions": ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk", "Helper"],
     "Settings": ["VaultRelocate", "VaultSync", "ModelRouting"],
     "Alerts": ["Watcher", "Nudges"],
     "AddProject": ["AddProject", "ProjectSetup", "CardParsing", "ProjectDetect", "ProjectPrompts"],
@@ -19,8 +19,7 @@ let userVisibleCoreFiles: [String: [String]] = [
 ].mapValues { $0.map { "Sources/CherryCore/\($0).swift" } }
 
 /// The invented board `--sample` opens. Its card titles, comments and decisions stand in for the user's own cards and agents'
-/// words, which arrive in whatever language they were written in, so its sentences are data rather than screen text. Its
-/// SwiftUI literals are still checked.
+/// words, so its sentences are listed in their own allowlist, `machine-read/SampleBoard.txt`, which exempts nothing elsewhere.
 let sampleData = "Sources/CherryFlow/SampleBoard.swift"
 
 /// Keys whose English deliberately differs from the key, with why. Everything else reads in English exactly as its key.
@@ -47,11 +46,36 @@ func catalogHook(_ language: String) throws -> CoreTextHook {
     return { key, table in frozen[table]?[key] ?? key }
 }
 
-/// Every machine-read allowlist together: a string listed with a reason in any table is text written for machines.
+/// Every table's machine-read allowlist together, for the app's files: a string listed with a reason in any table is text
+/// written for machines. The test fixture and the sample board's own list are left out.
 func allMachineRead() throws -> Set<String> {
     let dir = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read")
-    return try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".txt") && $0 != "LocalizationFixture.txt" }
+    return try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        .filter { $0.hasSuffix(".txt") && !["LocalizationFixture.txt", "SampleBoard.txt"].contains($0) }
         .reduce(into: Set<String>()) { $0.formUnion(machineReadStrings(String($1.dropLast(4)))) }
+}
+
+/// Every English `stringUnit` of a catalog entry by its path through the variations: `-` for a plain value, `plural.one` …
+func englishVariants(_ entry: Any?) -> [String: String] {
+    var out: [String: String] = [:]
+    func walk(_ node: Any?, _ path: [String]) {
+        guard let o = node as? [String: Any] else { return }
+        if let unit = o["stringUnit"] as? [String: Any], let v = unit["value"] as? String { out[path.isEmpty ? "-" : path.joined(separator: ".")] = v; return }
+        for (k, v) in o { walk(v, k == "variations" ? path : path + [k]) }
+    }
+    walk(((entry as? [String: Any])?["localizations"] as? [String: Any])?["en"], [])
+    return out
+}
+
+/// The keys and tables a coreText hook was asked for.
+final class AskedKeys: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: Set<String> = []
+    private(set) var all: [(key: String, table: String)] = []
+    func add(_ key: String, _ table: String) {
+        lock.lock(); defer { lock.unlock() }
+        if seen.insert(table + "\u{1}" + key).inserted { all.append((key, table)) }
+    }
 }
 
 /// The `.swift` files under a source folder, relative to the package root.
@@ -110,6 +134,54 @@ func unescaped(_ text: String) -> String {
     return out
 }
 
+/// Every kind of alert the watcher sends, in a fixed order: one decision, many decisions, an access list, a stuck task, the
+/// dispatcher crashing, failing and silent, and a full disk. Built in whatever language the current coreText hook gives.
+func watcherAlerts() -> [Alert] {
+    func at(_ seconds: Double) -> Date { noon.addingTimeInterval(seconds) }
+    func questions(_ links: [String]) -> [Alert] {
+        var w = Watcher()
+        _ = w.look(Sighting(now: noon, awakeSince: ago(60), dispatcher: DispatcherData(cards: [:], readiness: [:]), stateSaved: noon))
+        let data = DispatcherData(cards: Dictionary(uniqueKeysWithValues: links.map { ("id-\($0)", CardState(shortLink: $0, phase: .asking, phaseAt: at(5), askAt: at(5))) }), readiness: [:])
+        _ = w.look(Sighting(now: at(10), awakeSince: ago(60), dispatcher: data, stateSaved: at(10)))
+        return w.look(Sighting(now: at(120), awakeSince: ago(60), dispatcher: data, stateSaved: at(120))).show
+    }
+    var out = questions(["A"]) + questions(["A", "B", "C", "D"])
+
+    let empty = DispatcherData(cards: [:], readiness: [:])
+    let needs = [TrelloList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
+    func board(_ comments: [String: [TrelloComment]]) -> BoardSnapshot { buildSnapshot(trello: needs, dispatcher: empty, t3: nil, comments: comments, now: at(300)) }
+    var w = Watcher()
+    _ = w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: empty, stateSaved: at(300), board: board([:])))
+    let ask = "these cards wait in To Do for access that does not exist on this Mac yet:\n- A task: a key"
+    out += w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: empty, stateSaved: at(300),
+                           board: board(["id-X": [TrelloComment(at: at(299), text: "Dispatcher | Sergio ask: \(ask)")]]))).show
+
+    let building = [TrelloList(name: "Building", cards: [card("NEW", "[Storefront] Slow one")])]
+    let start = DispatcherData(cards: ["id-NEW": CardState(shortLink: "NEW", phase: .building, phaseAt: ago(20), builder: "t-NEW")], readiness: [:])
+    let t3 = T3Activity([T3Thread(id: "t-NEW", updatedAt: ago(20), active: true)])
+    var s = Watcher()
+    _ = s.look(Sighting(now: noon, awakeSince: ago(600), dispatcher: start, stateSaved: noon, board: buildSnapshot(trello: building, dispatcher: start, t3: t3, comments: [:], now: noon)))
+    out += s.look(Sighting(now: at(660), awakeSince: ago(600), dispatcher: start, stateSaved: at(660),
+                           board: buildSnapshot(trello: building, dispatcher: start, t3: t3, comments: [:], now: at(660)))).show
+
+    func fault(_ minutes: Double, fatal: Bool) -> DispatcherFault { DispatcherFault(at: ago(minutes), message: "fetch failed", fatal: fatal) }
+    for (faults, saved) in [((1...3).map { fault(Double($0), fatal: true) }, noon), ((1...10).map { fault(Double($0) / 2, fatal: false) }, noon), ([], ago(5))] {
+        var d = Watcher()
+        out += d.look(Sighting(now: noon, awakeSince: ago(60), stateSaved: saved, faults: faults)).show
+    }
+    var disk = Watcher()
+    out += disk.look(Sighting(now: noon, awakeSince: ago(60), stateSaved: noon, freeBytes: 5_000_000_000)).show
+    return out
+}
+
+/// The `## Goal` line of each card in `ptbr/planner-reply.txt`, as the planner wrote it.
+let ptBRGoals = [
+    "D1": "O carrinho sobrevive a um reinício do app.",
+    "D2": "O app mostra o carrinho que o servidor guardou.",
+    "D3": "Cada cenário vira um teste de ponta a ponta.",
+    "D4": "O carrinho salvo chega à produção.",
+]
+
 private func fixture(_ path: String) throws -> String {
     try String(contentsOf: packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/\(path)"), encoding: .utf8)
 }
@@ -127,8 +199,8 @@ private func fixture(_ path: String) throws -> String {
         for file in app {
             let lines = try sourceLines(file)
             unlocalized += unlocalizedLiterals(in: lines).map { "\(file): \($0)" }
-            if file == sampleData { continue }
-            untranslated += untranslatedSentences(in: lines, allow: "None").filter { !machine.contains($0) }.map { "\(file): \($0)" }
+            let allowed = file == sampleData ? machineReadStrings("SampleBoard") : machine
+            untranslated += untranslatedSentences(in: lines, allow: "None").filter { !allowed.contains($0) }.map { "\(file): \($0)" }
         }
         #expect(unlocalized == [])
         #expect(untranslated == [])
@@ -147,19 +219,38 @@ private func fixture(_ path: String) throws -> String {
         #expect(used.count > 100)
         #expect(used.filter { !allKeys.contains($0.key) }.map { "\($0.file): \($0.key)" } == [])
 
-        // The user-visible core files: each English sentence is a coreText key or listed as machine-read with a reason.
-        // A literal kept in a variable and translated later (`coreText(text, table:)`) passes as a key of its table.
+        // The user-visible core files: each English sentence is a coreText key or listed, with a reason, in its own table's
+        // machine-read list. A literal kept in a variable and translated later (`coreText(text, table:)`) passes as a key of
+        // its table; the keys asked for that way are checked below.
         var coreUntranslated: [String] = []
         for (table, files) in userVisibleCoreFiles {
-            let keys = Set(tables[table]?.keys.map { $0 } ?? [])
+            let keys = Set(tables[table]?.keys.map { $0 } ?? []), listed = machineReadStrings(table)
             for file in files {
                 coreUntranslated += untranslatedSentences(in: try sourceLines(file), allow: "None")
-                    .filter { !machine.contains($0) && !keys.contains(unescaped($0)) }.map { "\(file): \($0)" }
+                    .filter { !listed.contains($0) && !keys.contains(unescaped($0)) }.map { "\(file): \($0)" }
             }
         }
         #expect(coreUntranslated == [])
 
-        // Every notification the watcher builds has a pt-BR value.
+        // Keys that reach coreText through a variable: run the code that builds them and check every key it asks for.
+        let pt = try catalogHook("pt-BR"), asked = AskedKeys()
+        withCoreText({ key, table in asked.add(key, table); return pt(key, table) }) {
+            _ = ListKind.allCases.map(\.title) + [notPickedUp] + DeliverableStatus.allCases.map(\.shown)
+            let phases: [Phase?] = [.starting, .building, .ci, .verifying, .deciding, .waiting, .asking, .approval, .done, .stopped, nil]
+            for p in phases { for l in ListKind.allCases { _ = taskStatus(p, in: l) } }
+            _ = watcherAlerts()
+        }
+        #expect(asked.all.count > 40)
+        #expect(asked.all.filter { allValues(tables[$0.table]?[$0.key], "pt-BR").isEmpty }.map { "\($0.table): \($0.key)" } == [])
+
+        // Every notification the watcher builds reads in pt-BR: what Cherry Flow wrote differs from English. An access alert's
+        // body is the board's own words and a stuck task's title is its name, so only the other part of those is compared.
+        let english = watcherAlerts(), shown = withCoreText(pt) { watcherAlerts() }
+        #expect(english.count == 8 && shown.count == english.count)
+        for (e, p) in zip(english, shown) {
+            if e.kind != .stuck { #expect(p.title != e.title, "\(e.title)") }
+            if !e.id.hasPrefix("access") { #expect(p.body != e.body, "\(e.body)") }
+        }
         let alerts = try #require(tables["Alerts"])
         let templates = try coreKeys(in: ["Sources/CherryCore/Watcher.swift"]).map(\.key)
         #expect(templates.count >= 8)
@@ -183,6 +274,22 @@ private func fixture(_ path: String) throws -> String {
             }
         }
         #expect(differs == [])
+
+        // Every English variant, singular and zero forms included, is as it was: compared with a golden copy of the catalogs.
+        let golden = try JSONSerialization.jsonObject(with: Data(fixture("catalog-en.json").utf8)) as? [String: [String: [String: String]]] ?? [:]
+        var now: [String: [String: [String: String]]] = [:]
+        for (table, strings) in try catalogStrings() {
+            for (key, entry) in strings {
+                let variants = englishVariants(entry)
+                if !variants.isEmpty { now[table, default: [:]][key] = variants }
+            }
+        }
+        #expect(golden.count == 9)
+        for table in Set(golden.keys).union(now.keys).sorted() {
+            let g = golden[table] ?? [:], n = now[table] ?? [:]
+            let changed = Set(g.keys).union(n.keys).filter { g[$0] != n[$0] }.sorted()
+            #expect(changed == [], "\(table): \(changed.map { "\($0): \(g[$0] ?? [:]) → \(n[$0] ?? [:])" })")
+        }
         let hook = try catalogHook("en")
         for (key, kept) in englishNotKey where key != "probe" { #expect(hook(key, "Shell") == kept.english) }
 
@@ -307,6 +414,11 @@ private func fixture(_ path: String) throws -> String {
             #expect(!c.desc.contains("{{"), "\(c.id)")
             #expect(parseTitle(c.title + " · to do").project == "Loja", "\(c.id)")
             for d in dependencies(c.desc) { #expect(d == "CF-12" || created.contains { $0.id == d }, "\(c.id) waits for \(d)") }
+        }
+        // His pt-BR prose comes through creation as the planner wrote it, under the English headings.
+        for (ref, goal) in ptBRGoals {
+            let c = try #require(created.first { $0.id == ids[ref] })
+            #expect(c.desc.contains("## Goal\n\(goal)\n"), "\(ref)")
         }
         let d2 = try #require(created.first { $0.title == "[Loja] Mostrar o carrinho salvo no app" })
         #expect(dependencies(d2.desc) == [ids["D1"]!, "CF-12"])
