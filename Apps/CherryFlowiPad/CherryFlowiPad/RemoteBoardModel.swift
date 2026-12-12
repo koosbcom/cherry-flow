@@ -104,7 +104,7 @@ final class RemoteBoardModel {
         Task {
             let r = await Self.send(agent, request)
             if r.status == 200 {
-                confirmed.confirm(card.id, to: kind)
+                confirmed.confirm(card.id, from: card.list, to: kind)
                 self.board?.applyMove(card.id, to: kind)
             }
             busyCards.remove(card.id)

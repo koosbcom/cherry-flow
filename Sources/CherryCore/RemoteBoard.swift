@@ -131,22 +131,24 @@ public struct RemoteBoard: Equatable, Sendable {
 }
 
 /// Moves CherryAgent confirmed, held until a board read that started after them comes back. A read sent before a move was
-/// confirmed may still show the card where it was, so the move is put back on top of that read.
+/// confirmed may still show the card where it was, so the move is put back on top of that read; a read that shows the card
+/// anywhere else (or not at all) knows something newer and is kept as it is.
 public struct ConfirmedMoves: Sendable {
-    private var moves: [String: (kind: ListKind, readsStarted: Int)] = [:]
+    private var moves: [String: (from: ListKind, kind: ListKind, readsStarted: Int)] = [:]
     private var readsStarted = 0
     public init() {}
 
     /// Call when a board read is sent; pass the number back to `settle` with its reply.
     public mutating func startRead() -> Int { readsStarted += 1; return readsStarted }
 
-    public mutating func confirm(_ card: String, to kind: ListKind) { moves[card] = (kind, readsStarted) }
+    /// `from` is the card's list as checked against the board when the move was built.
+    public mutating func confirm(_ card: String, from: ListKind, to kind: ListKind) { moves[card] = (from, kind, readsStarted) }
 
     /// The board to show for the reply of read `read`: confirmed moves it may predate are applied, and moves it saw are let go.
     public mutating func settle(_ board: RemoteBoard, read: Int) -> RemoteBoard {
         var b = board
         for (id, m) in moves {
-            if read > m.readsStarted { moves[id] = nil } else { b.applyMove(id, to: m.kind) }
+            if read <= m.readsStarted, board.card(id)?.list == m.from { b.applyMove(id, to: m.kind) } else { moves[id] = nil }
         }
         return b
     }
