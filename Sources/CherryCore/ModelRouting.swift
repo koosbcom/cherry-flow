@@ -69,28 +69,28 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
 
     // Efforts the provider takes, on every pick set here (defaults included: they are valid).
     var everyPick: [(String, ModelPick)] = []
-    for (role, p) in sortedRoles(settings.models.picks) { everyPick.append((coreText("the %@", table: "Settings", role), p)) }
-    for (role, list) in sortedRoles(settings.models.fallback) { for p in list { everyPick.append((coreText("the %@'s fallback", table: "Settings", role), p)) } }
-    for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { everyPick.append((coreText("the %@ of %@", table: "Settings", role, repo), p)) } }
-    for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { everyPick.append((coreText("the %@ of %@", table: "Settings", role, name), p)) } }
+    for (role, p) in sortedRoles(settings.models.picks) { everyPick.append((coreText("the %@", table: "Settings", roleWord(role)), p)) }
+    for (role, list) in sortedRoles(settings.models.fallback) { for p in list { everyPick.append((coreText("the %@'s fallback", table: "Settings", roleWord(role)), p)) } }
+    for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { everyPick.append((coreText("the %@ of %@", table: "Settings", roleWord(role), repo), p)) } }
+    for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { everyPick.append((coreText("the %@ of %@", table: "Settings", roleWord(role), name), p)) } }
     for (place, p) in everyPick {
         guard let e = p.effort, !efforts(for: p.provider).contains(e) else { continue }
         let allowed = efforts(for: p.provider)
         let takes = allowed.isEmpty ? coreText("no effort setting", table: "Settings")
-            : coreText("only the efforts %@", table: "Settings", allowed.map(\.rawValue).joined(separator: ", "))
-        add(coreText("%@ takes %@, not %@ (chosen for %@).", table: "Settings", p.provider, takes, e.rawValue, place))
+            : coreText("only the efforts %@", table: "Settings", allowed.map(effortWord).joined(separator: ", "))
+        add(coreText("%@ takes %@, not %@ (chosen for %@).", table: "Settings", p.provider, takes, effortWord(e), place))
     }
 
     // Fallbacks: at most 3, each on a provider the chain does not use yet (a spent quota is per provider).
     for (role, list) in sortedRoles(settings.models.fallback) {
-        if list.count > 3 { add(coreText("The fallback order for the %@ lists %lld models; at most 3 are allowed.", table: "Settings", role, list.count)) }
+        if list.count > 3 { add(coreText("The fallback order for the %@ lists %lld models; at most 3 are allowed.", table: "Settings", roleWord(role), list.count)) }
         var heads: [(String, ModelPick?)] = [("", settings.models.picks[role])]
         for (name, s) in named { if let p = s.models?[role] { heads.append((coreText(" in the project %@", table: "Settings", name), p)) } }
         if ModelRole(rawValue: role)?.isDispatcher == true { for (repo, r) in repos { if let p = r.models[role] { heads.append((coreText(" in %@", table: "Settings", repo), p)) } } }
         for (scope, head) in heads {
             var used = Set(head.map { [$0.provider] } ?? [])
             for p in list where !used.insert(p.provider).inserted {
-                add(coreText("The fallback order for the %@%@ uses %@ twice. Quota runs out per provider, so each fallback must be on another provider.", table: "Settings", role, scope, p.provider))
+                add(coreText("The fallback order for the %@%@ uses %@ twice. Quota runs out per provider, so each fallback must be on another provider.", table: "Settings", roleWord(role), scope, p.provider))
             }
         }
     }
@@ -98,10 +98,10 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
     if let known {
         let defaults = RoleModels.defaults
         var picks: [(String, ModelPick)] = []
-        for (role, p) in sortedRoles(settings.models.picks) where defaults.picks[role] != p { picks.append((coreText("the %@", table: "Settings", role), p)) }
-        for (role, list) in sortedRoles(settings.models.fallback) { for p in list { picks.append((coreText("the %@'s fallback", table: "Settings", role), p)) } }
-        for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append((coreText("the %@ of %@", table: "Settings", role, repo), p)) } }
-        for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append((coreText("the %@ of %@", table: "Settings", role, name), p)) } }
+        for (role, p) in sortedRoles(settings.models.picks) where defaults.picks[role] != p { picks.append((coreText("the %@", table: "Settings", roleWord(role)), p)) }
+        for (role, list) in sortedRoles(settings.models.fallback) { for p in list { picks.append((coreText("the %@'s fallback", table: "Settings", roleWord(role)), p)) } }
+        for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), repo), p)) } }
+        for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), name), p)) } }
         for (place, p) in picks {
             guard let ids = known[p.provider] else { continue }
             if !ids.contains(resolveModelID(p)) && !ids.contains(p.model) { add(coreText("%@ has no model \"%@\" (chosen for %@).", table: "Settings", p.provider, resolveModelID(p), place)) }
@@ -161,12 +161,41 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
                 if let g1 = x.graphify, let g2 = y.graphify, g1 != g2 { disagree(coreText("graphify", table: "Settings")) }
                 if let v1 = x.vaultPath, let v2 = y.vaultPath, v1 != v2 { disagree(coreText("the vault folder", table: "Settings")) }
                 for role in dispatcherRoles {
-                    if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree(coreText("the %@", table: "Settings", role.rawValue)) }
+                    if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree(coreText("the %@", table: "Settings", roleWord(role.rawValue))) }
                 }
             } }
         }
     }
     return problems
+}
+
+/// A role's name inside a models problem: its raw value in English ("planner", "newTask"), as before; translated through the
+/// Settings table. A name Cherry Flow does not know stays as it is.
+func roleWord(_ raw: String) -> String {
+    switch raw {
+    case "interviewer": coreText("interviewer", table: "Settings")
+    case "researcher": coreText("researcher", table: "Settings")
+    case "planner": coreText("planner", table: "Settings")
+    case "refuter": coreText("refuter", table: "Settings")
+    case "question": coreText("question", table: "Settings")
+    case "brief": coreText("brief", table: "Settings")
+    case "digest": coreText("digest", table: "Settings")
+    case "newTask": coreText("newTask", table: "Settings")
+    case "builder": coreText("builder", table: "Settings")
+    case "verifier": coreText("verifier", table: "Settings")
+    case "decider": coreText("decider", table: "Settings")
+    default: raw
+    }
+}
+
+/// An effort inside a models problem: its raw value in English ("xhigh"), as before; translated through the Settings table.
+func effortWord(_ e: Effort) -> String {
+    switch e {
+    case .low: coreText("low", table: "Settings")
+    case .medium: coreText("medium", table: "Settings")
+    case .high: coreText("high", table: "Settings")
+    case .xhigh: coreText("xhigh", table: "Settings")
+    }
 }
 
 /// The efforts a provider takes. Empty: none (leave the effort out).

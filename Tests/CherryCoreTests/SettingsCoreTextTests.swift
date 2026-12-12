@@ -12,7 +12,10 @@ private let marked: CoreTextHook = { key, table in table == "Settings" ? "PT:" +
 /// Answers git and gh without running them: there is an origin, `gh repo view` says PUBLIC, `git clone` fails, anything else
 /// works quietly.
 private final class Fake: CommandRunner, @unchecked Sendable {
+    /// `git fsck` fails with no words, so the check falls back to its exit status.
+    var failFsck = false
     func run(_ args: [String], in dir: URL) -> CommandResult {
+        if failFsck, args.prefix(2) == ["git", "fsck"] { return CommandResult(status: 1, out: "", err: "") }
         if args.prefix(3) == ["gh", "repo", "view"] { return CommandResult(status: 0, out: "PUBLIC\n", err: "") }
         if args == ["git", "remote"] { return CommandResult(status: 0, out: "origin\n", err: "") }
         if args.prefix(2) == ["git", "clone"] { return CommandResult(status: 128, out: "", err: "fatal: repository not found") }
@@ -113,7 +116,7 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
         // A repo that is not private: the push refuses, and the status line says why.
         #expect(await sync.createRepo(project: "Storefront", owner: "acme") == nil)
         await withCoreText(marked) { _ = await sync.push(now: Date(), force: true) }
-        allMarked(await sync.status().compactMap(\.problem))
+        allMarked(await withCoreText(marked) { await sync.status().compactMap(\.problem) })
     }
 
     @Test("CF-222 every kind of models problem") func models() {
@@ -145,5 +148,105 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
         s = AppSettings(); s.quota.down = 0.5; s.quota.up = 0.4
         #expect(modelSettingsProblems(s, projects: [:], known: nil)
                 == ["The quota band must switch down below a smaller share than the one it comes back above (now 50 % and 40 %)."])
+    }
+
+    @Test("CF-222 F1 a saved vault problem shows in the language of whoever reads it, old English files included") func savedProblems() async throws {
+        let root = try temp("vaults"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        let sync = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
+        await sync.ensure(["Storefront"])
+        #expect(await sync.createRepo(project: "Storefront", owner: "acme") == nil)
+        _ = await sync.push(now: Date(), force: true) // English, no hook
+        let saved = await sync.status().compactMap(\.problem)
+        #expect(saved.count == 1)
+        let english = try #require(saved.first)
+        #expect(english.hasSuffix(" is public, not private: nothing is pushed to it."))
+        let repo = String(english[..<(try #require(english.range(of: " is public"))).lowerBound])
+        let reopened = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
+        let shown = await withCoreText(marked) { await reopened.status().compactMap(\.problem) }
+        #expect(shown == ["PT:\(repo) is PT:public, not private: nothing is pushed to it."])
+        let plain = await VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake()).status().compactMap(\.problem)
+        #expect(plain == [english])
+
+        // A file from before problems were facts: its English push lines become facts, anything else stays as written.
+        let old = #"{"problems":{"A":"Conflict with GitHub: resolve it in the vault folder; pushes wait until then.","B":"Push failed: rejected","C":"acme/v is public, not private: nothing is pushed to it.","D":"INDEX.md had no usable block"}}"#
+        let state = try JSONDecoder().decode(VaultSyncState.self, from: Data(old.utf8))
+        #expect(state.problems == ["A": .conflict, "B": .pushFailed("rejected"), "C": .notPrivate(repo: "acme/v", visibility: "public"), "D": .text("INDEX.md had no usable block")])
+        let again = try JSONDecoder().decode(VaultSyncState.self, from: JSONEncoder().encode(state))
+        #expect(again.problems == state.problems)
+        allMarked(withCoreText(marked) { ["A", "B", "C"].compactMap { state.problems[$0]?.text } })
+        #expect(state.problems["B"]?.text == "Push failed: rejected")
+    }
+
+    @Test("CF-222 F1 a problem the vault itself raises is kept as a fact") func readyProblem() async throws {
+        let root = try temp("vaults"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        let sync = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
+        let folder = await sync.folder("Storefront")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("loose.md")) // files, no git: not made a vault
+        await sync.ensure(["Storefront"])
+        let english = await sync.status().first { $0.project == "Storefront" }?.problem
+        #expect(english?.hasSuffix("holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.") == true)
+        allMarked(await withCoreText(marked) { await sync.status().compactMap(\.problem) })
+    }
+
+    @Test("CF-222 F2 a move, an adoption and a busy vault through VaultSync keep the hook in their file work") func throughSync() async throws {
+        let root = try temp("vaults"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        let sync = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
+        await sync.ensure(["Storefront"])
+        let old = await sync.folder("Storefront")
+        try FileManager.default.createDirectory(at: old.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: old.appendingPathComponent("note.md"))
+        let lines = Lines()
+        _ = try await withCoreText(marked) {
+            try await sync.relocate("Storefront", to: try temp("other").appendingPathComponent("v"), mode: .move, obsidianRunning: false,
+                                    sameVolume: false) { lines.add($0) }
+        }
+        #expect(lines.all.count >= 4) // set aside, copy, check, remove
+        allMarked(lines.all)
+
+        let adopted = Lines()
+        let notes = try await withCoreText(marked) {
+            try await sync.relocate("Storefront", to: try temp("adopt").appendingPathComponent("v"), mode: .adopt, obsidianRunning: false) { adopted.add($0) }
+        }
+        allMarked(notes) // no repo: the old vault stays where it is
+
+        await sync.pause("Storefront")
+        let busy = await withCoreText(marked) { await sync.createRepo(project: "Storefront", owner: "acme") }
+        allMarked([busy ?? ""])
+        await sync.resume("Storefront")
+    }
+
+    @Test("CF-222 F4 role and effort names in a models problem follow the language; providers and models do not") func roleWords() {
+        var s = AppSettings()
+        s.models[.planner] = ModelPick(provider: "codex", model: "gpt-6.2-sol", effort: .xhigh)
+        let pt = withCoreText(marked) { modelSettingsProblems(s, projects: [:], known: nil) }
+        #expect(pt.count == 1)
+        #expect(pt[0].contains("PT:xhigh") && pt[0].contains("PT:planner") && pt[0].contains("PT:low, PT:medium, PT:high") && pt[0].hasPrefix("PT:"))
+        #expect(pt[0].contains("codex"))
+        #expect(modelSettingsProblems(s, projects: [:], known: nil)
+                == ["codex takes only the efforts low, medium, high, not xhigh (chosen for the planner)."])
+    }
+
+    @Test("CF-222 F5 a visibility and git's missing words are translated; git's own words are not") func fragments() throws {
+        let p = VaultProblem.notPrivate(repo: "acme/v", visibility: "internal")
+        #expect(withCoreText(marked) { p.text } == "PT:acme/v is PT:internal, not private: nothing is pushed to it.")
+        #expect(p.text == "acme/v is internal, not private: nothing is pushed to it.")
+        #expect(VaultProblem.notPrivate(repo: "acme/v", visibility: "secret").text.contains("secret"))
+
+        let runner = Fake(); runner.failFsck = true
+        let old = try temp("old"), new = try temp("parent").appendingPathComponent("vault")
+        try FileManager.default.createDirectory(at: old.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let said = withCoreText(marked) { () -> String in
+            do { _ = try VaultRelocator(runner: runner, sameVolume: true).place(from: old, to: new) { _ in }; return "" } catch { return "\(error)" }
+        }
+        #expect(said.hasPrefix("PT:") && said.contains("PT:git fsck found a problem: PT:status 1"))
+    }
+
+    @Test("CF-222 F7 the copy-check counts are grouped by locale once translated, plain digits in English") func counts() {
+        let key = "The copy has %@ files and folders, the old folder %@."
+        #expect(shownCount(12345, key) == "12345")
+        #expect(withCoreText(marked) { shownCount(12345, key) } == shownNumber(12345))
+        #expect(withCoreText({ _, _ in "A cópia tem %@ arquivos e pastas; a pasta antiga, %@." }) { shownCount(12345, key) }
+                == shownNumber(12345))
     }
 }

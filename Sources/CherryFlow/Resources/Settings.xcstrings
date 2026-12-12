@@ -2005,12 +2005,12 @@
         }
       }
     },
-    "The copy has %lld files and folders, the old folder %lld.": {
+    "The copy has %@ files and folders, the old folder %@.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A cópia tem %lld arquivos e pastas; a pasta antiga, %lld."
+            "value": "A cópia tem %@ arquivos e pastas; a pasta antiga, %@."
           }
         }
       }
@@ -2475,6 +2475,56 @@
         }
       }
     },
+    "brief": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resumo de decisão"
+          }
+        }
+      }
+    },
+    "builder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "builder"
+          }
+        }
+      }
+    },
+    "decider": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "decisor"
+          }
+        }
+      }
+    },
+    "dev": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dev"
+          }
+        }
+      }
+    },
+    "digest": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resumo do vault"
+          }
+        }
+      }
+    },
     "extra high": {
       "localizations": {
         "pt-BR": {
@@ -2575,6 +2625,26 @@
         }
       }
     },
+    "internal": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "interno"
+          }
+        }
+      }
+    },
+    "interviewer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "entrevistador"
+          }
+        }
+      }
+    },
     "it conflicts with GitHub": {
       "localizations": {
         "pt-BR": {
@@ -2591,6 +2661,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "não há remote"
+          }
+        }
+      }
+    },
+    "local": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "local"
           }
         }
       }
@@ -2645,6 +2725,16 @@
         }
       }
     },
+    "newTask": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nova tarefa"
+          }
+        }
+      }
+    },
     "no effort setting": {
       "localizations": {
         "pt-BR": {
@@ -2675,6 +2765,16 @@
         }
       }
     },
+    "planner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "planejador"
+          }
+        }
+      }
+    },
     "private ✓ %@": {
       "localizations": {
         "pt-BR": {
@@ -2697,6 +2797,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "prod": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "produção"
+          }
+        }
+      }
+    },
+    "public": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "público"
+          }
+        }
+      }
+    },
+    "question": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "perguntas"
+          }
+        }
+      }
+    },
+    "refuter": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "refutador"
+          }
+        }
+      }
+    },
+    "researcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pesquisador"
+          }
+        }
+      }
+    },
+    "status %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "status %lld"
           }
         }
       }
@@ -2767,6 +2927,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "a pasta do vault"
+          }
+        }
+      }
+    },
+    "verifier": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "verificador"
+          }
+        }
+      }
+    },
+    "works": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "funciona"
+          }
+        }
+      }
+    },
+    "xhigh": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "extra alto"
           }
         }
       }

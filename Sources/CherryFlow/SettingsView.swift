@@ -92,8 +92,11 @@ private func percent(_ share: Binding<Double>) -> Binding<Int> {
     Binding(get: { Int((share.wrappedValue * 100).rounded()) }, set: { share.wrappedValue = Double($0) / 100 })
 }
 
-/// Hours in the user's locale ("1.5 h", "1,5 h"); a whole number shows no decimals.
-private func hoursText(_ h: Double) -> String { h.formatted(.number.precision(.fractionLength(0...1)).grouping(.never)) + " h" }
+/// Hours in the user's locale ("1.5 h", "1,5 h"), with one decimal unless whole, as before ("1.0 h" for 1.04).
+private func hoursText(_ h: Double) -> String {
+    let digits = h == h.rounded() ? 0 : 1
+    return h.formatted(.number.precision(.fractionLength(digits)).grouping(.never)) + " h"
+}
 
 // MARK: - Shared pieces
 
@@ -848,6 +851,15 @@ private struct GraphifySection: View {
     }
 }
 
+/// A stage's name on its switch. The stored value stays `local`, `dev` or `prod`.
+private func stageTitle(_ k: StageKind) -> String {
+    switch k {
+    case .local: String(localized: "local", table: "Settings", bundle: .cherry)
+    case .dev: String(localized: "dev", table: "Settings", bundle: .cherry)
+    case .prod: String(localized: "prod", table: "Settings", bundle: .cherry)
+    }
+}
+
 /// Step 8: a project's default stages and its environments.
 private struct StageDefaults: View {
     let project: String
@@ -858,7 +870,7 @@ private struct StageDefaults: View {
         Section(String(localized: "Stages", table: "Settings", bundle: .cherry)) {
             HStack(spacing: 14) {
                 ForEach(StageKind.allCases, id: \.self) { k in
-                    Toggle(k.rawValue, isOn: Binding(get: { s.stages.contains(k) }, set: { on in
+                    Toggle(stageTitle(k), isOn: Binding(get: { s.stages.contains(k) }, set: { on in
                         var n = model.projectSettings(project)
                         if on { n.stages.insert(k) } else { n.stages.remove(k) }
                         model.setProjectSettings(project, n)
@@ -963,7 +975,7 @@ private struct UrgencySection: View {
                 Text("Twice as urgent", tableName: "Settings", bundle: .cherry).tag(0.5)
                 Text("Normal", tableName: "Settings", bundle: .cherry).tag(1.0)
                 Text("Half as urgent", tableName: "Settings", bundle: .cherry).tag(2.0)
-                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(factor.formatted(.number.grouping(.never)))", tableName: "Settings", bundle: .cherry).tag(factor) }
+                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(factor.formatted(.number.precision(.significantDigits(1...6)).grouping(.never)))", tableName: "Settings", bundle: .cherry).tag(factor) }
             }
         }
     }
@@ -1092,7 +1104,7 @@ private struct PathsSection: View {
             ForEach(model.toolCheck.keys.sorted(), id: \.self) { name in
                 let value = model.toolCheck[name] ?? ""
                 LabeledContent(name) {
-                    Text(value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text(value == "works" ? String(localized: "works", table: "Settings", bundle: .cherry) : value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

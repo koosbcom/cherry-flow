@@ -197,13 +197,22 @@ public func vaultMoveBlockers(vault: URL, obsidianRunning: Bool, pushing: Bool) 
     return out
 }
 
+/// A count inside the Settings message `key`: grouped the way the user's locale writes it once the message is translated
+/// (12.345 in pt-BR); the English text keeps today's plain digits.
+func shownCount(_ n: Int, _ key: String) -> String {
+    (CoreText.current?(key, "Settings") ?? key) == key ? "\(n)" : shownNumber(n)
+}
+
 public enum VaultRelocateError: Error, Equatable, CustomStringConvertible {
     /// Something is busy with the vault now: try again later.
     case busy([String])
     case refused([VaultFolderProblem])
     case failed(String)
+    /// A Settings key and its `%@` arguments, kept as a fact so a saved problem shows in the reader's language.
+    case message(String, [String])
     public var description: String {
         switch self {
+        case .message(let key, let args): settingsText(key, args)
         case .busy(let why): why.joined(separator: " ")
         case .refused(let problems): problems.map(\.explanation).joined(separator: " ")
         case .failed(let why): why
@@ -353,7 +362,7 @@ public struct VaultRelocator: Sendable {
         guard fm.fileExists(atPath: url.appendingPathComponent(".git").path) else { return nil }
         let fsck = runner.run(["git", "fsck", "--connectivity-only"], in: url)
         if fsck.status != 0 {
-            let said = (fsck.err.isEmpty ? fsck.out : fsck.err).split(separator: "\n").first.map(String.init) ?? "status \(fsck.status)"
+            let said = (fsck.err.isEmpty ? fsck.out : fsck.err).split(separator: "\n").first.map(String.init) ?? coreText("status %lld", table: "Settings", Int(fsck.status))
             return coreText("git fsck found a problem: %@", table: "Settings", said)
         }
         let origin = vaultOrigin(url, runner: runner)
@@ -392,7 +401,8 @@ public struct VaultRelocator: Sendable {
     /// Why `copy` is not `source` (paths, kinds, permissions, link targets, every byte), or nil.
     private func compareTrees(_ source: URL, _ copy: URL) -> String? {
         let fs = (try? fm.subpathsOfDirectory(atPath: source.path)) ?? [], fc = (try? fm.subpathsOfDirectory(atPath: copy.path)) ?? []
-        if Set(fs) != Set(fc) { return coreText("The copy has %lld files and folders, the old folder %lld.", table: "Settings", fc.count, fs.count) }
+        if Set(fs) != Set(fc) { let key = "The copy has %@ files and folders, the old folder %@."
+            return coreText(key, table: "Settings", shownCount(fc.count, key), shownCount(fs.count, key)) }
         for rel in [""] + fs {
             let a = rel.isEmpty ? source : source.appendingPathComponent(rel), b = rel.isEmpty ? copy : copy.appendingPathComponent(rel)
             guard let x = try? fm.attributesOfItem(atPath: a.path), let y = try? fm.attributesOfItem(atPath: b.path) else { return coreText("%@ could not be read.", table: "Settings", rel) }
