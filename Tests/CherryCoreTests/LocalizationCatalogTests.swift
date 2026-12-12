@@ -16,7 +16,7 @@ func catalogFiles(in dir: URL = packageRoot.appendingPathComponent("Sources/Cher
 /// The lines of a source file, for the two helpers below.
 func sourceLines(_ relativePath: String) throws -> [String] {
     try String(contentsOf: packageRoot.appendingPathComponent(relativePath), encoding: .utf8)
-        .components(separatedBy: "\n")
+        .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
 }
 
 // MARK: - Catalogs
@@ -25,8 +25,7 @@ func sourceLines(_ relativePath: String) throws -> [String] {
 /// `translated` whose format arguments match English by position and type. Empty means it is fine.
 ///
 /// Each pt-BR branch (plain, plural or device) is compared with the English branch at the same place, then with English's
-/// `other` form there, then with the key. A pt-BR plural form other than `other` that English does not define may leave
-/// arguments out ("um cartão"); a branch both languages define must use the same arguments.
+/// `other` form there, then with the key. Every branch must use the same arguments as its English counterpart.
 func catalogProblems(_ data: Data) -> [String] {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["does not parse as JSON"] }
     var problems: [String] = []
@@ -45,9 +44,7 @@ func catalogProblems(_ data: Data) -> [String] {
             guard let en = formatArguments(source) else { problems.append("\(key)\(place): English reads one argument as two types"); continue }
             guard let pt = formatArguments(unit.value) else { problems.append("\(key)\(place): pt-BR reads one argument as two types"); continue }
             // Only a Portuguese plural form English lacks (or that English leaves to the key) may drop arguments.
-            let lenient = unit.path.dropLast().last == "plural" && unit.path.last != "other" && english[unit.path] == nil
-            let matches = lenient ? pt.allSatisfy { en[$0.key] == $0.value } : pt == en
-            if !matches { problems.append("\(key)\(place): pt-BR arguments \(describe(pt)) differ from en \(describe(en))") }
+            if pt != en { problems.append("\(key)\(place): pt-BR arguments \(describe(pt)) differ from en \(describe(en))") }
         }
     }
     return problems
@@ -158,7 +155,7 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
     /// The index after a comment that starts at `i`, nested block comments included; nil when none starts there.
     func skipComment(_ i: Int) -> Int? {
         var i = i
-        if starts("//", i) { while i < chars.count, chars[i] != "\n" { i += 1 }; return i }
+        if starts("//", i) { while i < chars.count, !chars[i].isNewline { i += 1 }; return i }
         guard starts("/*", i) else { return nil }
         var depth = 0
         while i < chars.count {
@@ -288,7 +285,7 @@ func machineReadStrings(_ table: String) -> Set<String> {
 /// A line with no reason exempts nothing and is reported.
 func parseMachineRead(_ text: String) -> (allowed: Set<String>, missingReason: [String]) {
     var allowed: Set<String> = [], missing: [String] = []
-    for line in text.components(separatedBy: "\n") {
+    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
         guard let cut = trimmed.range(of: " # ", options: .backwards),
@@ -386,8 +383,9 @@ private func isSentence(_ text: String) -> Bool {
         func plural(_ one: String, _ other: String, state: String = "translated") -> String {
             #"{ "variations" : { "plural" : { "one" : { "stringUnit" : { "state" : "\#(state)", "value" : "\#(one)" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "\#(other)" } } } } }"#
         }
-        let ok = Self.catalog(#""%lld cards" : { "localizations" : { "pt-BR" : \#(plural("um cartão", "%lld cartões")) } }"#)
-        #expect(catalogProblems(ok).isEmpty)
+        // English (the key) has the count in every form, so pt-BR one may not drop it.
+        let dropped = Self.catalog(#""%lld cards" : { "localizations" : { "pt-BR" : \#(plural("um cartão", "%lld cartões")) } }"#)
+        #expect(catalogProblems(dropped).count == 1)
         let bad = Self.catalog(#""%lld cards" : { "localizations" : { "pt-BR" : \#(plural("%@ cartão", "%lld cartões", state: "new")) } }"#)
         #expect(catalogProblems(bad).count == 2)
         // English and pt-BR plurals whose branches use different arguments, matched branch by branch.
@@ -399,6 +397,9 @@ private func isSentence(_ text: String) -> Bool {
         // A branch both languages define keeps every argument, even in a plural form.
         let both = Self.catalog(#""cards" : { "localizations" : { "en" : \#(plural("%1$lld card in %2$@", "%1$lld cards in %2$@")), "pt-BR" : \#(plural("%1$lld cartão", "%1$lld cartões em %2$@")) } }"#)
         #expect(catalogProblems(both).count == 1)
+        // A pt-BR-only plural form is held to English's other form and may not drop an argument.
+        let manyDrops = Self.catalog(#""cards" : { "localizations" : { "en" : \#(plural("%1$lld card in %2$@", "%1$lld cards in %2$@")), "pt-BR" : { "variations" : { "plural" : { "one" : { "stringUnit" : { "state" : "translated", "value" : "%1$lld cartão em %2$@" } }, "many" : { "stringUnit" : { "state" : "translated", "value" : "%1$lld cartões" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "%1$lld cartões em %2$@" } } } } } } }"#)
+        #expect(catalogProblems(manyDrops).count == 1)
         // A device variant may not drop an argument.
         let device = Self.catalog(#""Open %@" : { "localizations" : { "pt-BR" : { "variations" : { "device" : { "mac" : { "stringUnit" : { "state" : "translated", "value" : "Abrir" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "Abrir %@" } } } } } } }"#)
         #expect(catalogProblems(device).count == 1)
@@ -449,6 +450,21 @@ private func isSentence(_ text: String) -> Bool {
         // The literal must be the whole key, not the start of a longer expression.
         #expect(untranslatedSentences(in: [#"coreText("The board could not be read".lowercased(), table: "Common")"#], allow: "None").count == 1)
         #expect(untranslatedSentences(in: [#"Text("The board could not be read" + suffix, bundle: .cherry)"#], allow: "None").count == 1)
+    }
+
+    @Test("CF-218 a // comment ends at a CRLF line end") func crlfLineEnds() {
+        let source = [
+            "let prompt = \"\"\"",
+            #"    Count: \(count // a comment"#,
+            "    )",
+            "    \"\"\"",
+            #"Text("Hello")"#,
+            #"problems.append("The board could not be read")"#,
+        ].joined(separator: "\r\n")
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        #expect(unlocalizedLiterals(in: [source]) == [#"Text("Hello")"#])
+        #expect(untranslatedSentences(in: [source], allow: "None") == ["The board could not be read"])
+        #expect(unlocalizedLiterals(in: lines) == [#"Text("Hello")"#])
     }
 
     @Test("CF-218 untranslatedSentences skips strings in the machine-read allowlist") func allowlist() {
