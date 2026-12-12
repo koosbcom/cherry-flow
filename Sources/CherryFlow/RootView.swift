@@ -1,6 +1,20 @@
 import CherryCore
 import SwiftUI
 
+extension Screen {
+    /// The screen's name in the sidebar and the Go menu. `rawValue` stays the English id.
+    var title: String {
+        switch self {
+        case .overview: String(localized: "Overview", table: "Shell", bundle: .cherry)
+        case .decisions: String(localized: "Decisions", table: "Shell", bundle: .cherry)
+        case .board: String(localized: "Board", table: "Shell", bundle: .cherry)
+        case .deliverables: String(localized: "Deliverables", table: "Shell", bundle: .cherry)
+        case .backlog: String(localized: "Backlog", table: "Shell", bundle: .cherry)
+        case .discarded: String(localized: "Discarded", table: "Shell", bundle: .cherry)
+        }
+    }
+}
+
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -76,8 +90,8 @@ struct RootView: View {
             case .decisions: DecisionsView()
             case .board: BoardView()
             case .deliverables: DeliverablesView()
-            case .backlog: TaskListView(kind: .backlog, hint: "Ideas and work that waits on someone else. Nothing here starts by itself.")
-            case .discarded: TaskListView(kind: .discarded, hint: "Dropped tasks. You can still open them.")
+            case .backlog: TaskListView(kind: .backlog, hint: String(localized: "Ideas and work that waits on someone else. Nothing here starts by itself.", table: "Shell", bundle: .cherry))
+            case .discarded: TaskListView(kind: .discarded, hint: String(localized: "Dropped tasks. You can still open them.", table: "Shell", bundle: .cherry))
             }
         }
     }
@@ -98,11 +112,11 @@ private struct Waiting: View {
         VStack(spacing: 14) {
             if model.problems.isEmpty {
                 ProgressView()
-                Text("Reading your board")
+                Text("Reading your board", tableName: "Shell", bundle: .cherry)
             } else {
-                Text("The board could not be read").font(.system(size: 28, weight: .semibold))
+                Text("The board could not be read", tableName: "Shell", bundle: .cherry).font(.system(size: 28, weight: .semibold))
                 ForEach(model.problems, id: \.self) { Text($0).foregroundStyle(Color.soft) }
-                SettingsLink { Text("Open Settings").padding(.horizontal, 8) }.buttonStyle(.glass).controlSize(.large)
+                SettingsLink { Text("Open Settings", tableName: "Shell", bundle: .cherry).padding(.horizontal, 8) }.buttonStyle(.glass).controlSize(.large)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -119,13 +133,13 @@ private struct Sidebar: View {
             VStack(spacing: 2) { ForEach(Screen.allCases) { screenRow($0) } }
             VStack(alignment: .leading, spacing: 2) {
                 projectsHeader
-                projectRow("All projects", nil)
+                projectRow(String(localized: "All projects", table: "Shell", bundle: .cherry), nil)
                 ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                Text("Answers are posted on Trello as you").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Answers are posted on Trello as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 10)
         }
@@ -154,7 +168,7 @@ private struct Sidebar: View {
         let n = count(s), alert = (s == .decisions && (n ?? 0) > 0) || (s == .deliverables && !model.readyDeliverables.isEmpty)
         return Button { model.screen = s; model.openTask = nil } label: {
             HStack {
-                Text(s.rawValue).fontWeight(.medium)
+                Text(s.title).fontWeight(.medium)
                 Spacer()
                 if let n {
                     Text("\(n)").font(.system(size: 12)).monospacedDigit().foregroundStyle(alert ? Color.white : Color.soft)
@@ -175,7 +189,7 @@ private struct Sidebar: View {
                 Text(name).lineLimit(1)
                 Spacer()
                 let n = model.snapshot.running(project: value).count
-                if value != nil, n > 0 { Text("\(n) running").font(.system(size: 12)).foregroundStyle(Color.soft) }
+                if value != nil, n > 0 { Text("\(n) running", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft) }
             }
             .padding(.horizontal, 10).frame(height: 34)
         }
@@ -189,7 +203,7 @@ private struct Sidebar: View {
     /// (`.sectionActions` shows it only on hover and needs a List; this sidebar is a custom pane).
     private var projectsHeader: some View {
         HStack(spacing: 0) {
-            Text("Projects").font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+            Text("Projects", tableName: "Shell", bundle: .cherry).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             Button { openAddProject(model) } label: {
@@ -197,8 +211,8 @@ private struct Sidebar: View {
                     .frame(width: 24, height: 24).contentShape(.rect)
             }
             .buttonStyle(SoftButton(radius: 7))
-            .accessibilityLabel("Add project")
-            .help("Add a project from its folders (⇧⌘N)")
+            .accessibilityLabel(Text("Add project", tableName: "Shell", bundle: .cherry))
+            .help(String(localized: "Add a project from its folders (⇧⌘N)", table: "Shell", bundle: .cherry))
         }
         .padding(.leading, 10).padding(.trailing, 4).padding(.bottom, 2)
     }
@@ -214,16 +228,16 @@ private struct RepoOfferSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Keep the \(offer.project) vault on GitHub?").font(.system(size: 17, weight: .semibold))
-            Text("Cherry Flow creates a private repo and pushes the vault every 5 minutes. It never pushes to a repo that is not private.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Keep the \(offer.project) vault on GitHub?", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold))
+            Text("Cherry Flow creates a private repo and pushes the vault every 5 minutes. It never pushes to a repo that is not private.", tableName: "Shell", bundle: .cherry).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
-                TextField("Owner", text: $owner).textFieldStyle(.roundedBorder).frame(width: 160)
-                Text("/ \(vaultRepoName(project: offer.project))").foregroundStyle(.secondary)
+                TextField(String(localized: "Owner", table: "Shell", bundle: .cherry), text: $owner).textFieldStyle(.roundedBorder).frame(width: 160)
+                Text(verbatim: "/ \(vaultRepoName(project: offer.project))").foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("Not now") { model.answerRepoOffer(create: false, owner: owner) }
-                Button("Create private repo") { model.answerRepoOffer(create: true, owner: owner) }.keyboardShortcut(.defaultAction).disabled(owner.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button(String(localized: "Not now", table: "Shell", bundle: .cherry)) { model.answerRepoOffer(create: false, owner: owner) }
+                Button(String(localized: "Create private repo", table: "Shell", bundle: .cherry)) { model.answerRepoOffer(create: true, owner: owner) }.keyboardShortcut(.defaultAction).disabled(owner.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(24).frame(width: 440)

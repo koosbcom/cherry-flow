@@ -1,0 +1,2 @@
+# Text in the Overview, Board, sidebar, menu bar panel and app menus that stays English. Each line: <string> # <reason>.
+# None yet: everything these screens show is translated in Shell.xcstrings.
