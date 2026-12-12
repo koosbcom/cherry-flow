@@ -108,10 +108,11 @@ func jsonPlace(_ body: String) -> String {
     return " near line \(line), column \(column)" + (near.isEmpty ? " (the end of the text or of the line)" : ": `\(near)`")
 }
 
-/// The byte offset of the first thing that is not valid JSON, or nil when the text is one valid value.
+/// The byte offset of the first thing that is not valid JSON, or nil when the text is one valid value or nests deeper than 64.
 private func firstJSONError(_ b: [UInt8]) -> Int? {
-    var i = 0
+    var i = 0, depth = 0
     struct Bad: Error { var at: Int }
+    struct TooDeep: Error {}
     func skip() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
     func expect(_ c: UInt8) throws { skip(); guard i < b.count, b[i] == c else { throw Bad(at: i) }; i += 1 }
     func string() throws {
@@ -130,6 +131,8 @@ private func firstJSONError(_ b: [UInt8]) -> Int? {
         skip()
         guard i < b.count else { throw Bad(at: i) }
         let start = i
+        if b[i] == UInt8(ascii: "{") || b[i] == UInt8(ascii: "[") { depth += 1; guard depth <= 64 else { throw TooDeep() } }
+        defer { if b[start] == UInt8(ascii: "{") || b[start] == UInt8(ascii: "[") { depth -= 1 } }
         switch b[i] {
         case UInt8(ascii: "{"):
             i += 1; skip()
