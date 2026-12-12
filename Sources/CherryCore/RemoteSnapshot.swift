@@ -223,3 +223,18 @@ public struct RemoteAnswers: Sendable {
         sent = sent.filter { open.contains($0.key) }
     }
 }
+
+/// Snapshot reads in the order they were sent. A reply is shown only when no read sent after it was shown already, so a slow
+/// older reply never brings back a question a newer one showed closed.
+public struct SnapshotReads: Sendable {
+    private var started = 0, shown = 0
+    public init() {}
+    /// Call when a read is sent; pass the number to `take` with its reply.
+    public mutating func start() -> Int { started += 1; return started }
+    /// Whether this reply is the newest seen, and so the one to show.
+    public mutating func take(_ read: Int) -> Bool {
+        guard read > shown else { return false }
+        shown = read
+        return true
+    }
+}

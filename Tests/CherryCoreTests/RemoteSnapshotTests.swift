@@ -239,9 +239,12 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
     func latestSnapshotWins() throws {
         var reads = SnapshotReads()
         let early = reads.start(), late = reads.start()
-        #expect(reads.take(late))
-        #expect(!reads.take(early)) // came back after a newer read was shown: dropped
+        let lateShown = reads.take(late)
+        let earlyShown = reads.take(early) // came back after a newer read was shown: dropped
         let next = reads.start()
-        #expect(reads.take(next))
+        let nextShown = reads.take(next)
+        #expect(lateShown)
+        #expect(!earlyShown)
+        #expect(nextShown)
     }
 }

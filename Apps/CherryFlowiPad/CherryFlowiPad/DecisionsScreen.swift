@@ -11,7 +11,7 @@ struct DecisionsScreen: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.decisions.isEmpty {
+                if model.decisions.isEmpty && model.returned.isEmpty {
                     ContentUnavailableView {
                         Label(model.snapshot == nil && model.refreshing ? "Reading decisions…" : "Nothing waits for you",
                               systemImage: "checkmark.bubble")
@@ -21,8 +21,17 @@ struct DecisionsScreen: View {
                         Button("Refresh") { Task { await model.refresh() } }.disabled(model.refreshing)
                     }
                 } else {
-                    List(model.decisions) { decision in
-                        DecisionRow(decision: decision, model: model, open: { openCard = $0 })
+                    List {
+                        if !model.returned.isEmpty {
+                            Section("Not sent") {
+                                ForEach(model.returned) { r in ReturnedRow(returned: r) { model.dismiss(r) } }
+                            }
+                        }
+                        Section {
+                            ForEach(model.decisions) { decision in
+                                DecisionRow(decision: decision, model: model, open: { openCard = $0 })
+                            }
+                        }
                     }
                     .refreshable { await model.refresh() }
                 }
@@ -58,6 +67,8 @@ private struct DecisionRow: View {
     let decision: RemoteSnapshot.Decision
     @Bindable var model: RemoteBoardModel
     let open: (RemoteCard) -> Void
+    @State private var opening = false
+    @State private var openProblem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -98,9 +109,15 @@ private struct DecisionRow: View {
                 HStack(spacing: 12) {
                     ForEach(links, id: \.label) { o in
                         if o.action == .openCard {
-                            let card = model.board?.card(decision.card)
-                            Button(o.label) { if let card { open(card) } }
-                                .font(.callout).buttonStyle(.borderless).disabled(card == nil)
+                            // From the board, or read by id when the board read failed.
+                            Button(o.label) {
+                                opening = true
+                                Task {
+                                    if let card = await model.card(for: decision) { open(card) } else { openProblem = "The card could not be read from your Mac." }
+                                    opening = false
+                                }
+                            }
+                            .font(.callout).buttonStyle(.borderless).disabled(opening)
                         } else if let url = o.url {
                             Link(o.label, destination: url).font(.callout)
                         }
@@ -108,6 +125,7 @@ private struct DecisionRow: View {
                 }
             }
 
+            if let openProblem { Text(openProblem).font(.callout).foregroundStyle(.orange) }
             if let note = model.answerNotes[decision.card] {
                 Text(note).font(.callout).foregroundStyle(note.hasPrefix("Answer sent") ? Color.secondary : Color.orange)
             }
@@ -161,5 +179,26 @@ private struct FlowButtons: View {
                 }
             }
         }
+    }
+}
+
+/// An answer that came back after its question left the list: what was written, and why it was not sent.
+private struct ReturnedRow: View {
+    let returned: ReturnedAnswer
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(returned.title).font(.callout.weight(.semibold))
+                Spacer()
+                Button("Dismiss", action: dismiss).buttonStyle(.borderless).font(.callout)
+            }
+            Text(returned.why).font(.callout).foregroundStyle(.orange)
+            if !returned.text.isEmpty {
+                Text("“\(returned.text)”").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

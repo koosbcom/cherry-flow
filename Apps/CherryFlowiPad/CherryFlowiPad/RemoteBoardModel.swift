@@ -36,6 +36,11 @@ final class RemoteBoardModel {
     /// The latest word per decision: a refusal, "Answer sent…", or why an answer came back.
     private(set) var answerNotes: [String: String] = [:]
     private(set) var ideaSending = false
+    /// Answers given back after their question left the list: shown apart until dismissed.
+    private(set) var returned: [ReturnedAnswer] = []
+    /// Cards whose note says why an answer came back (rather than that it went).
+    private var givenBack: Set<String> = []
+    private var snapshotReads = SnapshotReads()
 
     /// Known only to this run of the app: a drop that does not carry it came from somewhere else.
     let dragToken = UUID().uuidString
@@ -75,21 +80,39 @@ final class RemoteBoardModel {
 
     private func readSnapshot() async {
         guard let agent = agent() else { snapshotProblem = "Couldn't reach your Mac"; return }
+        let mine = snapshotReads.start()
         let r = await Self.send(agent, RemoteSnapshot.request)
+        // A reply that comes back after a newer one was shown says nothing new.
+        guard snapshotReads.take(mine) else { return }
         switch r.status {
         case 200?:
-            if let s = try? RemoteSnapshot(data: r.data) {
-                snapshot = s; snapshotProblem = nil
-                answers.seen(s)
-                decisions = answers.waiting(s)
-                // Notes about answers that went out belong to questions no longer shown.
-                answerNotes = answerNotes.filter { id, _ in decisions.contains { $0.card == id } }
-            } else { snapshotProblem = "Your Mac sent decisions this iPad could not read" }
+            if let s = try? RemoteSnapshot(data: r.data) { show(s) } else { snapshotProblem = "Your Mac sent decisions this iPad could not read" }
         case 401?: snapshotProblem = "Your Mac no longer accepts this iPad. Pair it again."
         case nil: snapshotProblem = "Couldn't reach your Mac"
         case let s?: snapshotProblem = "Your Mac answered with error \(s)"
         }
     }
+
+    /// Shows the newest snapshot. An answer given back on a question that has now left the list moves to `returned`, with its
+    /// text and why, so neither is lost with the row.
+    private func show(_ s: RemoteSnapshot) {
+        let before = decisions
+        snapshot = s; snapshotProblem = nil
+        answers.seen(s)
+        decisions = answers.waiting(s)
+        for d in before where !decisions.contains(where: { $0.card == d.card }) {
+            // A reason it came back, or text typed and not sent yet: both stay readable once the row is gone.
+            let draft = answerDrafts[d.card] ?? ""
+            let why = givenBack.contains(d.card) ? answerNotes[d.card] : nil
+            if why != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                returned.append(ReturnedAnswer(card: d.card, title: d.title, question: d.question, text: draft,
+                                               why: why ?? "The question left the list before this answer was sent."))
+            }
+            answerNotes[d.card] = nil; answerDrafts[d.card] = nil; givenBack.remove(d.card)
+        }
+    }
+
+    func dismiss(_ r: ReturnedAnswer) { returned.removeAll { $0.id == r.id } }
 
     /// The running and stuck flags the Mac shows for a card.
     /// Nil while the last snapshot read failed, so no badge from an older read is shown as current.
@@ -199,6 +222,7 @@ final class RemoteBoardModel {
         if let problem = answers.add(text, typed: typed, to: decision, now: Date()) { answerNotes[decision.card] = problem; return }
         if typed { answerDrafts[decision.card] = nil }
         answerNotes[decision.card] = nil
+        givenBack.remove(decision.card)
         let card = decision.card
         Task {
             while let item = answers.pending(card), !item.sending {
@@ -231,19 +255,23 @@ final class RemoteBoardModel {
             giveBack(item, "This answer was not sent, because this iPad was disconnected or paired again.")
             return
         }
+        let mine = snapshotReads.start()
         let read = await Self.send(queued, RemoteSnapshot.request)
         guard read.status == 200, let fresh = try? RemoteSnapshot(data: read.data) else {
             answers.finished(item.id, sent: false, window: nil)
             giveBack(item, "This answer was not sent. Your Mac could not show whether the question is still open.")
             return
         }
-        if let problem = answers.problem(item, now: fresh) {
+        // Judged on the newest question this iPad has seen: this read, or one sent after it that came back first.
+        if snapshotReads.take(mine) { show(fresh) }
+        let latest = snapshot ?? fresh
+        if let problem = answers.problem(item, now: latest) {
             answers.finished(item.id, sent: false, window: nil)
             giveBack(item, "This answer was not sent. \(problem)")
             await refresh()
             return
         }
-        let window = fresh.decisions.first { $0.card == item.id }?.answerWindow
+        let window = latest.decisions.first { $0.card == item.id }?.answerWindow
         guard let request = RemoteSnapshot.answerRequest(card: item.id, text: item.text) else {
             answers.finished(item.id, sent: false, window: nil)
             return
@@ -254,6 +282,7 @@ final class RemoteBoardModel {
         let message = RemoteSnapshot.answerMessage(status: r.status, data: r.data)
         if r.status == 200 {
             answerNotes[item.id] = message
+            givenBack.remove(item.id)
             await refresh()
         } else {
             giveBack(item, message)
@@ -261,8 +290,25 @@ final class RemoteBoardModel {
     }
 
     private func giveBack(_ item: PendingAnswer, _ why: String) {
+        guard decisions.contains(where: { $0.card == item.id }) else {
+            // Its row is gone already: keep the text and the reason where they can still be read.
+            returned.append(ReturnedAnswer(card: item.id, title: item.title, question: item.ask.text, text: item.text, why: why))
+            return
+        }
         if item.typed, (answerDrafts[item.id] ?? "").isEmpty { answerDrafts[item.id] = item.text }
         answerNotes[item.id] = why
+        givenBack.insert(item.id)
+    }
+
+    // MARK: Cards for decisions
+
+    /// The card behind a decision: from the board, or read by id when the board does not have it (its read failed).
+    func card(for decision: RemoteSnapshot.Decision) async -> RemoteCard? {
+        if let card = board?.card(decision.card) { return card }
+        guard let agent = agent() else { return nil }
+        let r = await Self.send(agent, RemoteBoard.cardRequest(card: decision.card))
+        guard r.status == 200 else { return nil }
+        return try? RemoteBoard.card(reply: r.data, topic: snapshot?.card(decision.card)?.topic)
     }
 
     // MARK: Feature ideas
@@ -296,4 +342,14 @@ final class RemoteBoardModel {
             return first ?? (nil, Data())
         }
     }
+}
+
+/// An answer that came back after its question left the list.
+struct ReturnedAnswer: Identifiable {
+    let id = UUID()
+    let card: String
+    let title: String
+    let question: String
+    let text: String
+    let why: String
 }

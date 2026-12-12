@@ -99,6 +99,20 @@ public struct RemoteBoard: Equatable, Sendable {
         AgentRequest(method: "GET", target: "/1/cards/\(strict(card))/actions?filter=commentCard&limit=50", headers: readHeaders, body: Data())
     }
 
+    /// One card by id, for a card the board read does not have (it failed, or is older than the snapshot).
+    public static func cardRequest(card: String) -> AgentRequest {
+        AgentRequest(method: "GET", target: "/1/cards/\(strict(card))", headers: readHeaders, body: Data())
+    }
+
+    /// The card from `cardRequest`'s reply: its title parsed as the Mac parses it, and the topic the snapshot gave.
+    public static func card(reply data: Data, topic: String?) throws -> RemoteCard {
+        struct C: Decodable { struct L: Decodable { var name: String }; var id: String; var name: String; var shortLink: String?; var list: L }
+        let c = try JSONDecoder().decode(C.self, from: data)
+        guard let kind = ListKind(listName: c.list.name) else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Unknown list \(c.list.name)")) }
+        let (project, title) = parseTitle(c.name)
+        return RemoteCard(id: c.id, shortLink: c.shortLink ?? "", project: project, title: title, topic: topic, desc: "", list: kind, lastActivity: .distantPast)
+    }
+
     /// `CherryWriter().move`, unchanged. Nil when the move is not one of `moves(for:)` or the board has no such list.
     public func moveRequest(_ card: RemoteCard, to kind: ListKind) -> AgentRequest? {
         guard let current = self.card(card.id), moves(for: current).contains(kind), let list = listIDs[kind] else { return nil }
