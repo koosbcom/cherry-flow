@@ -54,7 +54,7 @@ struct Node {
             let data = out.fileHandleForReading.readDataToEndOfFile(), wrong = errors.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             guard process.terminationStatus == 0 else {
-                let line = String(decoding: wrong, as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init) ?? "t3ctl failed"
+                let line = String(decoding: wrong, as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init) ?? String(localized: "t3ctl failed", table: "AppMessages", bundle: .cherry)
                 throw Problem(description: String(line.prefix(200)))
             }
             return String(decoding: data, as: UTF8.self)

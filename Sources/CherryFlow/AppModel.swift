@@ -987,7 +987,7 @@ final class AppModel {
                 guard let due = self.outbox.begin(card, now: Date()) else { return nil }
                 return await self.post(due)
             })
-            for item in outbox.undoTogether(id) { giveBack(item, String(localized: "This answer was not sent. \(trelloBusy)", table: "AppMessages", bundle: .cherry)) }
+            for item in outbox.undoTogether(id) { giveBack(item, Self.trelloBusyNotice) }
             if !result.sent.isEmpty, !sample { say(result.sent.count == added.count ? String(localized: "Sent to all \(added.count) tasks.", table: "AppMessages", bundle: .cherry) : String(localized: "Sent to \(result.sent.count) of \(added.count) tasks.", table: "AppMessages", bundle: .cherry)) }
         }
     }
@@ -1026,7 +1026,7 @@ final class AppModel {
             }
             vaultAnswer(card: item.id, title: item.title, text: item.text)
             say(String(localized: "Answer sent. The dispatcher reads it within a minute.", table: "AppMessages", bundle: .cherry))
-        case .notSent(let why): giveBack(item, String(localized: "This answer was not sent. \(why)", table: "AppMessages", bundle: .cherry))
+        case .notSent(let why): giveBack(item, why == trelloBusy ? Self.trelloBusyNotice : String(localized: "This answer was not sent. \(why)", table: "AppMessages", bundle: .cherry))
         case .unsure(let why): giveBack(item, why)
         }
         outbox.finish(item.id)
@@ -1149,13 +1149,13 @@ final class AppModel {
 
     func move(_ task: TaskItem, to kind: ListKind) {
         guard onCherry, canMove(from: task.list, to: kind), !busyCards.contains(task.id) else { return }
-        if sample { say(String(localized: "Sample board: \(task.title) would move to \(kind.rawValue)", table: "AppMessages", bundle: .cherry)); return }
-        guard let list = lists[kind] else { say(String(localized: "\(kind.rawValue) is not on the board", table: "AppMessages", bundle: .cherry)); return }
+        if sample { say(String(localized: "Sample board: \(task.title) would move to \(kind.displayName)", table: "AppMessages", bundle: .cherry)); return }
+        guard let list = lists[kind] else { say(String(localized: "\(kind.displayName) is not on the board", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(task.id)
         Task {
             defer { busyCards.remove(task.id) }
             let r = await Web.load(CherryWriter().move(card: task.id, toList: list))
-            say(r.status == 200 ? String(localized: "Moved to \(kind.rawValue)", table: "AppMessages", bundle: .cherry) : String(localized: "Not moved. \(agentError(r))", table: "AppMessages", bundle: .cherry))
+            say(r.status == 200 ? String(localized: "Moved to \(kind.displayName)", table: "AppMessages", bundle: .cherry) : String(localized: "Not moved. \(agentError(r))", table: "AppMessages", bundle: .cherry))
             hurryTrello()
         }
     }
@@ -1164,7 +1164,7 @@ final class AppModel {
     func comment(on card: String) {
         let text = (commentDrafts[card] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, !text.isEmpty, !busyCards.contains(card) else { return }
-        if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most 16,384 characters", table: "AppMessages", bundle: .cherry)); return }
+        if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return }
         if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
         Task {
@@ -1231,17 +1231,20 @@ final class AppModel {
     func createTask(title: String, desc: String, in kind: ListKind) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, [.toDo, .backlog].contains(kind), !title.isEmpty else { return false }
-        if desc.utf16.count > 16_384 { say(String(localized: "A description takes at most 16,384 characters", table: "AppMessages", bundle: .cherry)); return false }
+        if desc.utf16.count > 16_384 { say(String(localized: "A description takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return false }
         if sample { say(String(localized: "Sample board: nothing was created", table: "AppMessages", bundle: .cherry)); return true }
-        guard let list = lists[kind] else { say(String(localized: "\(kind.rawValue) is not on the board", table: "AppMessages", bundle: .cherry)); return false }
+        guard let list = lists[kind] else { say(String(localized: "\(kind.displayName) is not on the board", table: "AppMessages", bundle: .cherry)); return false }
         let r = await Web.load(CherryWriter().create(list: list, name: title, desc: desc))
         guard r.status == 200 else { say(String(localized: "Not created. \(agentError(r))", table: "AppMessages", bundle: .cherry)); return false }
         let id = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["id"] as? String ?? ""
-        say(String(localized: "Created \(id) in \(kind.rawValue)", table: "AppMessages", bundle: .cherry))
+        say(String(localized: "Created \(id) in \(kind.displayName)", table: "AppMessages", bundle: .cherry))
         taskDraft = TaskDraftState()
         hurryTrello()
         return true
     }
+
+    /// The whole notice for answers Trello held back. `trelloBusy` itself stays English: CherryCore matches on it.
+    static let trelloBusyNotice = String(localized: "This answer was not sent. Trello is asking for fewer requests. Try again in a few minutes.", table: "AppMessages", bundle: .cherry)
 
     private func agentError(_ r: (status: Int?, data: Data)) -> String {
         if let message = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["error"] as? String { return message }
@@ -2032,7 +2035,7 @@ final class AppModel {
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
-            guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.rawValue)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
+            guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.displayName)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
             turn = talk.turns.count + 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
             thread = t
@@ -2059,7 +2062,7 @@ final class AppModel {
             case .success(let reply):
                 received(files, by: role, for: id, couldNotRead: parseCouldNotRead(second) + parseCouldNotRead(answer))
                 return reply
-            case .failure(let again): throw Problem(description: String(localized: "The \(role.rawValue) answered twice in a way Cherry Flow could not read: \(again.message)", table: "AppMessages", bundle: .cherry))
+            case .failure(let again): throw Problem(description: String(localized: "The \(role.displayName) answered twice in a way Cherry Flow could not read: \(again.message)", table: "AppMessages", bundle: .cherry))
             }
         }
     }
@@ -2425,6 +2428,34 @@ extension AppModel {
             }
             say(String(localized: "The fix is done: \(d.feature) starts again from its first stage.", table: "AppMessages", bundle: .cherry))
             hurryTrello()
+        }
+    }
+}
+
+extension ListKind {
+    /// The column's name as shown. `rawValue` stays the Trello list name the app reads and writes.
+    var displayName: String {
+        switch self {
+        case .toDo: String(localized: "To Do", table: "AppMessages", bundle: .cherry)
+        case .ready: String(localized: "Ready", table: "AppMessages", bundle: .cherry)
+        case .building: String(localized: "Building", table: "AppMessages", bundle: .cherry)
+        case .verifying: String(localized: "Verifying", table: "AppMessages", bundle: .cherry)
+        case .needsYou: String(localized: "Needs you", table: "AppMessages", bundle: .cherry)
+        case .done: String(localized: "Done", table: "AppMessages", bundle: .cherry)
+        case .backlog: String(localized: "Backlog", table: "AppMessages", bundle: .cherry)
+        case .discarded: String(localized: "Discarded", table: "AppMessages", bundle: .cherry)
+        }
+    }
+}
+
+extension FeatureRole {
+    /// The helper's name as shown. `rawValue` stays English for prompts and thread titles.
+    var displayName: String {
+        switch self {
+        case .interviewer: String(localized: "interviewer", table: "AppMessages", bundle: .cherry)
+        case .researcher: String(localized: "researcher", table: "AppMessages", bundle: .cherry)
+        case .planner: String(localized: "planner", table: "AppMessages", bundle: .cherry)
+        case .refuter: String(localized: "refuter", table: "AppMessages", bundle: .cherry)
         }
     }
 }

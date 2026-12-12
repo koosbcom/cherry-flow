@@ -6,7 +6,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ aceita."
+            "value": "Aceite registrado: %@."
           }
         }
       }
@@ -66,7 +66,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ excluído"
+            "value": "Exclusão concluída: %@"
           }
         }
       }
@@ -97,19 +97,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%@ excluído: %lld cartão movido para Discarded"
+                  "value": "Exclusão concluída: %@. %lld cartão foi para Descartados"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%@ excluído: %lld cartões movidos para Discarded"
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartados"
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%@ excluído: %lld cartões movidos para Discarded"
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartados"
                 }
               }
             }
@@ -162,7 +162,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ já está anexado."
+            "value": "O arquivo %@ já está anexado."
           }
         }
       }
@@ -172,7 +172,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ não está no board"
+            "value": "A lista %@ não está no board"
           }
         }
       }
@@ -192,7 +192,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ está pronta para revisão"
+            "value": "Já dá para revisar %@"
           }
         }
       }
@@ -202,7 +202,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ está pronta para testar"
+            "value": "Já dá para testar %@"
           }
         }
       }
@@ -309,22 +309,22 @@
         }
       }
     },
-    "A comment takes at most 16,384 characters": {
+    "A comment takes at most %@ characters": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Um comentário aceita no máximo 16.384 caracteres"
+            "value": "Um comentário aceita no máximo %@ caracteres"
           }
         }
       }
     },
-    "A description takes at most 16,384 characters": {
+    "A description takes at most %@ characters": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uma descrição aceita no máximo 16.384 caracteres"
+            "value": "Uma descrição aceita no máximo %@ caracteres"
           }
         }
       }
@@ -339,12 +339,32 @@
         }
       }
     },
+    "Backlog": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backlog"
+          }
+        }
+      }
+    },
+    "Building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em construção"
+          }
+        }
+      }
+    },
     "Cards go by hand only to Ready, Backlog or Discarded": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "À mão, os cartões só vão para Ready, Backlog ou Discarded"
+            "value": "À mão, os cartões só vão para Pronto, Backlog ou Descartados"
           }
         }
       }
@@ -454,7 +474,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ criado em %@"
+            "value": "Cartão %@ criado em %@"
           }
         }
       }
@@ -467,19 +487,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld cartão criado em To Do"
+                  "value": "%lld cartão criado em A fazer"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld cartões criados em To Do"
+                  "value": "%lld cartões criados em A fazer"
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld cartões criados em To Do"
+                  "value": "%lld cartões criados em A fazer"
                 }
               }
             }
@@ -517,6 +537,16 @@
         }
       }
     },
+    "Discarded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descartados"
+          }
+        }
+      }
+    },
     "Disk: %@": {
       "localizations": {
         "pt-BR": {
@@ -543,6 +573,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Dispatcher: %@"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluído"
           }
         }
       }
@@ -632,7 +672,17 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Movido para %@"
+            "value": "Cartão movido para %@"
+          }
+        }
+      }
+    },
+    "Needs you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa de você"
           }
         }
       }
@@ -682,7 +732,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi criado. %@"
+            "value": "Não foi possível criar. %@"
           }
         }
       }
@@ -692,7 +742,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi excluído. %@"
+            "value": "Não foi possível excluir. %@"
           }
         }
       }
@@ -702,7 +752,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi movido. %@"
+            "value": "Não foi possível mover. %@"
           }
         }
       }
@@ -712,7 +762,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi renomeado. %@"
+            "value": "Não foi possível renomear. %@"
           }
         }
       }
@@ -732,7 +782,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi enviado para %@: %@."
+            "value": "Não foi possível enviar para %@: %@."
           }
         }
       }
@@ -742,7 +792,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi enviado para %@: erro %lld."
+            "value": "Não foi possível enviar para %@: erro %lld."
           }
         }
       }
@@ -752,7 +802,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi enviado para %@: sem resposta."
+            "value": "Não foi possível enviar para %@: sem resposta."
           }
         }
       }
@@ -762,7 +812,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi enviado. %@"
+            "value": "Não foi possível enviar. %@"
           }
         }
       }
@@ -772,7 +822,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nada foi criado, até onde o Cherry Flow sabe. %@ Confira To Do antes de tentar de novo."
+            "value": "Nada foi criado, até onde o Cherry Flow sabe. %@ Confira A fazer antes de tentar de novo."
           }
         }
       }
@@ -813,6 +863,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Projetos só podem ser renomeados no Cherry Flow."
+          }
+        }
+      }
+    },
+    "Ready": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto"
           }
         }
       }
@@ -863,19 +923,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Board de exemplo: %@ seria excluído, %lld cartão descartado"
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartão"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Board de exemplo: %@ seria excluído, %lld cartões descartados"
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartões"
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Board de exemplo: %@ seria excluído, %lld cartões descartados"
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartões"
                 }
               }
             }
@@ -1511,6 +1571,36 @@
         }
       }
     },
+    "This answer was not sent. Trello is asking for fewer requests. Try again in a few minutes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta resposta não foi enviada. O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
+          }
+        }
+      }
+    },
+    "To Do": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A fazer"
+          }
+        }
+      }
+    },
+    "Verifying": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em verificação"
+          }
+        }
+      }
+    },
     "Writing the cards": {
       "localizations": {
         "pt-BR": {
@@ -1581,6 +1671,26 @@
         }
       }
     },
+    "interviewer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "entrevistador"
+          }
+        }
+      }
+    },
+    "planner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "planejador"
+          }
+        }
+      }
+    },
     "probe": {
       "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations": {
@@ -1598,12 +1708,42 @@
         }
       }
     },
+    "refuter": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "refutador"
+          }
+        }
+      }
+    },
+    "researcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pesquisador"
+          }
+        }
+      }
+    },
     "state.json could not be understood": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível entender o state.json"
+          }
+        }
+      }
+    },
+    "t3ctl failed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O t3ctl falhou"
           }
         }
       }
