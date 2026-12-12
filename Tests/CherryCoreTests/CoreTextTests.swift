@@ -66,7 +66,7 @@ import Testing
 
     @Test("CF-217 output language from locale") func outputLanguage() {
         for id in ["pt-BR", "pt_BR", "pt"] { #expect(OutputLanguage(localeIdentifier: id) == .ptBR) }
-        for id in ["en", "fr", ""] { #expect(OutputLanguage(localeIdentifier: id) == .en) }
+        for id in ["en", "fr", "", "PT", "pt-br", "pt_br", "pt-PT"] { #expect(OutputLanguage(localeIdentifier: id) == .en) }
         #expect(OutputLanguage.ptBR.promptName == "Brazilian Portuguese")
         #expect(OutputLanguage.en.promptName == "English")
         #expect(OutputLanguage.ptBR.rawValue == "pt-BR")

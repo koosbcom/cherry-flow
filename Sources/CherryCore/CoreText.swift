@@ -16,8 +16,10 @@ public enum OutputLanguage: String, Codable, Sendable, CaseIterable {
 
     /// `pt-BR`, `pt_BR` and `pt` give `.ptBR`; anything else gives `.en`.
     public init(localeIdentifier: String) {
-        let id = localeIdentifier.replacingOccurrences(of: "_", with: "-").lowercased()
-        self = (id == "pt" || id == "pt-br") ? .ptBR : .en
+        switch localeIdentifier {
+        case "pt-BR", "pt_BR", "pt": self = .ptBR
+        default: self = .en
+        }
     }
 }
 
@@ -34,9 +36,9 @@ public enum CoreText {
     private static let installed = Mutex<CoreTextHook?>(nil)
     @TaskLocal static var override: CoreTextHook?
 
-    /// Sets the app-wide hook. Call once at launch, from the app only.
+    /// Sets the app-wide hook. Call once at launch, from the app only; later calls are ignored so the first hook stays.
     public static func install(_ hook: @escaping CoreTextHook) {
-        installed.withLock { $0 = hook }
+        installed.withLock { if $0 == nil { $0 = hook } }
     }
 
     /// The hook in effect: a `withCoreText` scope wins over the installed one.
