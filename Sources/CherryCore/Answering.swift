@@ -109,7 +109,7 @@ public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKi
     let length = joinedLength(text)
     if window.questions > 0 {
         if window.questions > 1 { notes.append(coreText("This answer is recorded for all %lld questions.", table: "Decisions", window.questions)) }
-        if length > 600 { notes.append(coreText("Only the first 600 characters are recorded. This has %lld.", table: "Decisions", length)) }
+        if length > 600 { notes.append(coreText("Only the first 600 characters are recorded. This has %@.", table: "Decisions", length.formatted())) }
         return notes
     }
     if [.retryStart, .retryAgent, .checkAgain].contains(kind) { return [] }
@@ -117,7 +117,7 @@ public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKi
     if ["retry", "re-run"].contains(where: word.hasPrefix) || word.contains(/^go(?![a-z0-9_])/) {
         notes.append(coreText("Agents that start later will not see this answer, because it begins with retry, re-run or go.", table: "Decisions"))
     } else if length > 700 {
-        notes.append(coreText("Agents that start later only see the first 700 characters. This has %lld.", table: "Decisions", length))
+        notes.append(coreText("Agents that start later only see the first 700 characters. This has %@.", table: "Decisions", length.formatted()))
     }
     return notes
 }

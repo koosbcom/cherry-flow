@@ -5,12 +5,26 @@ public enum DecisionKind: Equatable, Sendable { case merge, retryStart, retryAge
 public struct DecisionOption: Equatable, Sendable {
     /// `copyAndOpen` is a reply with exactly this text. It got its name when the app could not send yet, and locked tests use it.
     public enum Action: Equatable, Sendable { case copyAndOpen(String), openPR(URL), openCard }
+    /// What the screen shows, in the app's language.
     public var label: String
     public var detail: String
     public var action: Action
+    /// The label in English. The helper's brief names choices by it, so a brief written in one language still matches in another.
+    public var key: String
+
+    public init(label: String, detail: String, action: Action, key: String? = nil) {
+        self.label = label; self.detail = detail; self.action = action; self.key = key ?? label
+    }
 
     /// Its label and detail are shown, so they follow the app's language.
-    static var openCard: DecisionOption { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on Trello.", table: "Decisions"), action: .openCard) }
+    static var openCard: DecisionOption { keyed { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on Trello.", table: "Decisions"), action: .openCard) } }
+}
+
+/// An option built twice: as shown, and in English for its `key`.
+func keyed(_ make: () -> DecisionOption) -> DecisionOption {
+    var o = make()
+    o.key = inEnglish(make).label
+    return o
 }
 
 public struct Decision: Equatable, Sendable {
@@ -47,7 +61,16 @@ public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
 /// The kind comes only from how the dispatcher itself starts the ask. What follows can quote an agent,
 /// and a quote must never make a decision look low-risk. Each option says only what the dispatcher really does with that reply.
 public func classify(ask: String, pr: URL?) -> Decision {
-    // Questions, labels and details are shown on the screen; the reply texts are read by the dispatcher and stay English.
+    // Questions, labels and details are shown in the app's language; each option keeps its English label as its key.
+    var d = classified(ask: ask, pr: pr)
+    let english = inEnglish { classified(ask: ask, pr: pr) }
+    if let key = english.recommended?.key { d.recommended?.key = key }
+    for i in d.alternatives.indices where i < english.alternatives.count { d.alternatives[i].key = english.alternatives[i].key }
+    return d
+}
+
+private func classified(ask: String, pr: URL?) -> Decision {
+    // The reply texts are read by the dispatcher and stay English.
     // Set by the dispatcher in front of a block when it gives up.
     var start = ask[...]
     if let m = start.prefixMatch(of: /Stopped after \d+ blocks\.\s+/) { start = start[m.range.upperBound...] }

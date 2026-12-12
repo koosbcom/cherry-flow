@@ -24,10 +24,35 @@ public func toBrief(_ queue: [String], current: String?) -> [String] {
     return Array(queue.dropFirst(at).prefix(2))
 }
 
-/// The choices as the screen shows them: the recommendation, then the alternatives it offers.
+/// The choices the screen shows, by their English keys: the recommendation, then the alternatives it offers.
+/// The brief prompt names them this way and the brief is read back with them, whatever language the screen is in.
 public func optionLabels(_ d: Decision) -> [String] {
     let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
-    return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.label)
+    return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.key)
+}
+
+/// A brief as the screen shows it: the choices it names, under their labels in the app's language.
+public func displayed(_ brief: DecisionBrief, for d: Decision) -> DecisionBrief {
+    let options = [d.recommended].compactMap { $0 } + d.alternatives
+    func shown(_ key: String) -> String { options.first { sameChoice($0.key, key) }?.label ?? key }
+    var b = brief
+    b.options = b.options.map { var n = $0; n.label = shown(n.label); return n }
+    b.blocks = b.blocks.map { block in
+        guard case .compare(let compared) = block else { return block }
+        return .compare(compared.map { var c = $0; c.name = shown(c.name); return c })
+    }
+    return b
+}
+
+/// Runs `body` with `coreText` giving English, for text an agent or the dispatcher reads.
+func inEnglish<T>(_ body: () -> T) -> T { withCoreText({ key, _ in key }, body) }
+
+/// One catalog key with plural forms in English and pt-BR. With no hook (tests, Linux) the English `one` form is used for 1;
+/// a hook that has no translation gives back the key, so English stays right there too.
+func countText(_ key: String, one: String, table: String, count: Int, _ args: CVarArg...) -> String {
+    let found = CoreText.current?(key, table) ?? key
+    let format = found == key && count == 1 ? one : found
+    return String(format: format, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
 }
 
 /// What the brief says this choice leads to, matched by its label whatever the case, spacing or trailing period. Nil when it says nothing.

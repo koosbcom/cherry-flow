@@ -3,20 +3,40 @@
   "strings" : {
     "%@ also came up in %lld earlier reviews" : {
       "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ também apareceu em %lld revisões anteriores"
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ also came up in %lld earlier review"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ also came up in %lld earlier reviews"
+                }
+              }
+            }
           }
-        }
-      }
-    },
-    "%@ also came up in 1 earlier review" : {
-      "localizations" : {
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ também apareceu em 1 revisão anterior"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ também apareceu em %lld revisão anterior"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ também apareceu em %lld revisões anteriores"
+                }
+              }
+            }
           }
         }
       }
@@ -91,10 +111,40 @@
     },
     "%lld asks to you" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ask to you"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld asks to you"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld perguntas para você"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pergunta para você"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld perguntas para você"
+                }
+              }
+            }
           }
         }
       }
@@ -121,10 +171,40 @@
     },
     "%lld reviews" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld review"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reviews"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld revisões"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisão"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisões"
+                }
+              }
+            }
           }
         }
       }
@@ -179,26 +259,6 @@
         }
       }
     },
-    "1 ask to you" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 pergunta para você"
-          }
-        }
-      }
-    },
-    "1 review" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 revisão"
-          }
-        }
-      }
-    },
     "1. Make a check required on GitHub, for the branch the pull request goes to.\n2. Let the review start without one: set “requireCi”: false for the repo in the dispatcher’s config.json. It applies to every task in that repo." : {
       "localizations" : {
         "pt-BR" : {
@@ -249,12 +309,12 @@
         }
       }
     },
-    "Agents that start later only see the first 700 characters. This has %lld." : {
+    "Agents that start later only see the first 700 characters. This has %@." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agentes que começarem depois só veem os primeiros 700 caracteres. Esta tem %lld."
+            "value" : "Agentes que começarem depois só veem os primeiros 700 caracteres. Esta tem %@."
           }
         }
       }
@@ -749,12 +809,12 @@
         }
       }
     },
-    "Only the first 600 characters are recorded. This has %lld." : {
+    "Only the first 600 characters are recorded. This has %@." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Só os primeiros 600 caracteres ficam registrados. Esta tem %lld."
+            "value" : "Só os primeiros 600 caracteres ficam registrados. Esta tem %@."
           }
         }
       }
@@ -1231,6 +1291,26 @@
         }
       }
     },
+    "The helper gave no answer. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante não deu nenhuma resposta. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
+    "The helper gave no explanation. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante não deu nenhuma explicação. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
     "The helper is looking into it. This can take a minute or two." : {
       "localizations" : {
         "pt-BR" : {
@@ -1247,6 +1327,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O ajudante está escrevendo o resumo. Você pode perguntar quando ele terminar."
+          }
+        }
+      }
+    },
+    "The helper stopped before it answered. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante parou antes de responder. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
+    "The helper stopped before it explained this." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante parou antes de explicar isto."
           }
         }
       }

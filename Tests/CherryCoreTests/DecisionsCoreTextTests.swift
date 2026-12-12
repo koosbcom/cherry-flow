@@ -184,7 +184,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         let latest = ask("Verifier failed it 3 times. Latest findings:\n1. **AC3.** still broken")
         let once = try #require(withCoreText(Self.pt) { failedReview(ask: latest, comments: [earlier(40)], full: nil) })
         let twice = try #require(withCoreText(Self.pt) { failedReview(ask: latest, comments: [earlier(40), earlier(20)], full: nil) })
-        #expect(once.again[1] == "PT:%@ also came up in 1 earlier review".replacingOccurrences(of: "%@", with: "AC3"))
+        #expect(once.again[1] == "PT:AC3 also came up in 1 earlier reviews") // the stub hook has no plural forms
         #expect(twice.again[1] == "PT:AC3 also came up in 2 earlier reviews")
 
         let long = FailedReview(findings: [Finding(number: 1, text: String(repeating: "x ", count: 9_000), marks: [], file: nil)], failures: 3, again: [:], problem: nil)
@@ -208,7 +208,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         let stuck = ReviewLoop(reviews: 4, sameCommit: 1, asks: 0, repeated: true, ledger: [])
         let (summaries, readings) = withCoreText(Self.pt) { ([one.summary, drift.summary, stuck.summary], [drift.reading, stuck.reading].compactMap { $0 }) }
         #expect(summaries == [
-            "PT:1 review, PT:some findings came back, PT:1 ask to you.",
+            "PT:1 reviews, PT:some findings came back, PT:1 asks to you.", // the stub hook has no plural forms
             "PT:6 reviews, PT:3 on the same commit, PT:no finding came back, PT:2 asks to you, PT:1 of 2 findings settled, 1 open.",
             "PT:4 reviews, PT:some findings came back.",
         ])
@@ -222,6 +222,82 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         let names = withCoreText(Self.pt) { Asker.allCases.map(answerTarget) }
         #expect(Set(names).count == Asker.allCases.count)
         translated(names, "answerTarget")
+    }
+
+    // MARK: The helper protocol stays English (F1–F3)
+
+    @Test("CF-221 a brief written in English still matches and explains every choice after switching to pt-BR") func briefAcrossLanguages() throws {
+        var english = classify(ask: "No green required CI on abc1234", pr: pr)
+        var shown = withCoreText(Self.pt) { classify(ask: "No green required CI on abc1234", pr: pr) }
+        english.answer = .yes(AnswerWindow(askAt: asked)); shown.answer = english.answer // replies are offered only while one is read
+        // The prompt names the choices by the same English keys in both languages.
+        #expect(optionLabels(english) == optionLabels(shown))
+        #expect(optionLabels(shown).contains("Check again"))
+        #expect(shown.recommended?.label == "PT:Check again" && shown.recommended?.key == "Check again")
+        #expect(shown.alternatives.map(\.key) == english.alternatives.map(\.label))
+
+        let reply = "Here it is.\n\(replyStart)\n" + #"{"context": "Lets gardeners set watering times", "problem": "The repo has no required check.", "ask": "Look at the checks again?", "options": [{"label": "Check again", "leadsTo": "The same question comes back."}, {"label": "Open the card", "leadsTo": "You read the card."}], "blocks": [{"type": "compare", "options": [{"name": "Check again", "leadsTo": "It asks again.", "good": ["quick"], "bad": ["loops"]}]}]}"# + "\n\(replyEnd)"
+        let (brief, problems) = withCoreText(Self.pt) { parseBrief(reply, options: optionLabels(shown)) }
+        #expect(problems == [])
+        let b = try #require(brief)
+        #expect(leadsTo(try #require(shown.recommended).key, in: b) == "The same question comes back.")
+        #expect(leadsTo(DecisionOption.openCard.key, in: b) == "You read the card.")
+        // On screen the brief's choices carry the pt-BR labels.
+        let onScreen = withCoreText(Self.pt) { displayed(b, for: shown) }
+        #expect(onScreen.options.map(\.label) == ["PT:Check again", "PT:Open the card"])
+        if case .compare(let c)? = onScreen.blocks.first { #expect(c.map(\.name) == ["PT:Check again"]) } else { Issue.record("no compare block: \(onScreen.blocks)") }
+    }
+
+    @Test("CF-221 the review history in the helper's facts stays English") func factsStayEnglish() {
+        var card = TaskItem(id: "CF-12", shortLink: "CF-12", url: URL(string: "cherryflow://card/CF-12")!, project: "Garden", title: "Water schedule", topic: nil,
+                            list: .needsYou, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: nil)
+        card.loop = ReviewLoop(reviews: 4, sameCommit: 1, asks: 1, repeated: true, ledger: [])
+        var d = Decision(kind: .reviewFailed, question: "q")
+        d.card = card
+        let facts = withCoreText(Self.pt) { decisionFacts(d, deliverables: [], repo: nil) }
+        #expect(facts.reviewHistory == "4 reviews, some findings came back, 1 ask to you. The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task.")
+    }
+
+    // MARK: Helper.swift (F4)
+
+    @Test("CF-221 decodeTalk: every reason the helper gave nothing") func helperProblems() throws {
+        func snapshot(_ items: [(String, String)], runs: [String]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["projection": ["turnItems": items.map { ["type": $0.0, "text": $0.1] }, "runs": runs.map { ["id": "r", "status": $0] }]] as [String: Any])
+        }
+        let q = helperFollowUp("Why?"), brief = briefMarker + "\nRetell it."
+        let cases = [
+            try snapshot([("user_message", brief)], runs: ["failed"]),
+            try snapshot([("user_message", brief)], runs: ["completed"]),
+            try snapshot([("user_message", q)], runs: ["failed"]),
+            try snapshot([("user_message", q)], runs: ["completed"]),
+            try snapshot([("user_message", q), ("assistant_message", "Because.")], runs: ["completed", "failed"]),
+        ]
+        let problems = withCoreText(Self.pt) { cases.map { decodeTalk($0)?.problem } }
+        #expect(problems.allSatisfy { $0 != nil })
+        #expect(Set(problems.compactMap { $0 }).count == 4)
+        translated(problems.compactMap { $0 }, "decodeTalk")
+        #expect(decodeTalk(cases[3])?.problem == "The helper gave no answer. Ask again, or look at it in T3.")
+    }
+
+    // MARK: Counts (F5, F6)
+
+    @Test("CF-221 counts: one key per count, English right with no hook and with a hook that has no translation") func counts() {
+        let identity: CoreTextHook = { key, _ in key }
+        for hook in [nil, identity] as [CoreTextHook?] {
+            func run(_ body: () -> String) -> String { hook.map { withCoreText($0, body) } ?? body() }
+            #expect(run { ReviewLoop(reviews: 1, sameCommit: 0, asks: 1, repeated: nil, ledger: []).summary } == "1 review, 1 ask to you.")
+            #expect(run { ReviewLoop(reviews: 3, sameCommit: 0, asks: 2, repeated: nil, ledger: []).summary } == "3 reviews, 2 asks to you.")
+            #expect(run { countText("%@ also came up in %lld earlier reviews", one: "%@ also came up in %lld earlier review", table: "Decisions", count: 1, "AC3", 1) } == "AC3 also came up in 1 earlier review")
+        }
+        // With a translation the catalog's own plural forms decide.
+        #expect(withCoreText(Self.pt) { countText("%lld reviews", one: "%lld review", table: "Decisions", count: 1, 1) } == "PT:1 reviews")
+    }
+
+    @Test("CF-221 lengths are shown in the user's number format") func lengths() {
+        let notes = answerNotes(String(repeating: "a", count: 16_000), AnswerWindow(askAt: asked), kind: .question)
+        #expect(notes == ["Agents that start later only see the first 700 characters. This has \(16_000.formatted())."])
+        let recorded = withCoreText(Self.pt) { answerNotes(String(repeating: "a", count: 16_000), AnswerWindow(askAt: asked, questions: 1), kind: .question) }
+        #expect(recorded == ["PT:Only the first 600 characters are recorded. This has \(16_000.formatted())."])
     }
 
     // MARK: English stays as it was

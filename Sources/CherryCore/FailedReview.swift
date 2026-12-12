@@ -149,7 +149,7 @@ public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: St
     let earlier = failures.filter { $0.at < ask.at }.map { parseFindings(String($0.text.drop { $0 != "\n" })) }
     var again: [Int: String] = [:]
     func say(_ what: String, _ n: Int) -> String {
-        n == 1 ? coreText("%@ also came up in 1 earlier review", table: "Decisions", what) : coreText("%@ also came up in %lld earlier reviews", table: "Decisions", what, n)
+        countText("%@ also came up in %lld earlier reviews", one: "%@ also came up in %lld earlier review", table: "Decisions", count: n, what, n)
     }
     for f in findings {
         let marks = f.marks.map { m in (m, earlier.filter { $0.contains { $0.marks.contains(m) } }.count) }.filter { $0.1 > 0 }

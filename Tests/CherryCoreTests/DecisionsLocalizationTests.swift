@@ -9,6 +9,11 @@ import Testing
     /// The CherryCore files that build text this screen shows. Their shown text goes through coreText, table Decisions.
     static let core = ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk"]
         .map { "Sources/CherryCore/\($0).swift" }
+    /// Also builds text the screen shows (`talk.problem`), but is mostly prompts, so only its keys are checked here.
+    static let helper = "Sources/CherryCore/Helper.swift"
+
+    /// Counts CherryCore shows through `countText`: one key, English and pt-BR `one`/`other` forms.
+    static let corePluralKeys = ["%lld reviews", "%lld asks to you", "%@ also came up in %lld earlier reviews"]
 
     /// Keys whose English was built by hand per count (`n == 1 ? "1 task" : …`) or whose Portuguese needs one/other forms.
     static let pluralKeys = [
@@ -21,7 +26,7 @@ import Testing
         "Sending, %lld left",
         "Answer to %lld tasks: %@",
         "Undo all %lld answers",
-    ]
+    ] + corePluralKeys
 
     static func strings() throws -> [String: Any] {
         let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Decisions.xcstrings")
@@ -63,6 +68,29 @@ import Testing
         #expect(forms?["other"] != nil, "\(key) has no pt-BR other form")
     }
 
+    static func enForms(_ key: String) throws -> [String: Any]? {
+        let entry = try strings()[key] as? [String: Any]
+        let en = (entry?["localizations"] as? [String: Any])?["en"] as? [String: Any]
+        return (en?["variations"] as? [String: Any])?["plural"] as? [String: Any]
+    }
+
+    @Test("CF-221 each core count key has English one/other, and its English one is the fallback the source gives", arguments: corePluralKeys)
+    func corePlural(_ key: String) throws {
+        let forms = try Self.enForms(key)
+        let other = (forms?["other"] as? [String: Any])?["stringUnit"] as? [String: Any]
+        #expect(other?["value"] as? String == key)
+        let one = ((forms?["one"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        var fallbacks: [String] = []
+        for file in Self.core {
+            let literals = sourceLiterals(try sourceLines(file)).filter { $0.call == "countText" }
+            for (i, l) in literals.enumerated() where l.argument == 0 && l.text == key {
+                if let f = literals[(i + 1)...].first(where: { $0.label == "one" }) { fallbacks.append(f.text) }
+            }
+        }
+        #expect(fallbacks.count == 1, "\(key)")
+        #expect(one != nil && fallbacks.first == one, "\(key): catalog one \(one ?? "nil"), source \(fallbacks)")
+    }
+
     @Test("CF-221 a count of 0 that the screen can show does not read as singular in pt-BR") func zero() throws {
         // pt-BR puts 0 in the one category; "Aprovar em 0 tarefa" would be wrong, so this key carries a zero form.
         let zero = (try Self.ptForms("%@ on %lld tasks")?["zero"] as? [String: Any])?["stringUnit"] as? [String: Any]
@@ -87,8 +115,8 @@ import Testing
             guard literal.whole, literal.callHasBundle, let call = literal.call, call == "String" || swiftUIKeyCalls.contains(call) else { continue }
             used.append(literal.text)
         }
-        for file in Self.core {
-            for literal in sourceLiterals(try sourceLines(file)) where literal.call == "coreText" && literal.argument == 0 { used.append(literal.text) }
+        for file in Self.core + [Self.helper] {
+            for literal in sourceLiterals(try sourceLines(file)) where ["coreText", "countText"].contains(literal.call) && literal.argument == 0 { used.append(literal.text) }
         }
         #expect(used.count > 150)
         #expect(used.filter { !keys.contains(Self.blank($0)) } == [], "keys used but not in Decisions.xcstrings")
@@ -96,7 +124,7 @@ import Testing
 
     @Test("CF-221 every catalog key is used somewhere") func noStaleKeys() throws {
         var used: Set<String> = ["probe"]
-        for file in [Self.view] + Self.core {
+        for file in [Self.view, Self.helper] + Self.core {
             for literal in sourceLiterals(try sourceLines(file)) { used.insert(Self.blank(literal.text)) }
         }
         #expect(try Self.strings().keys.filter { !used.contains(Self.blank($0)) } == [])

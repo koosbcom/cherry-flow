@@ -31,10 +31,10 @@ public struct ReviewLoop: Equatable, Sendable {
 
     /// "6 reviews, 3 on the same commit, no finding came back, 2 asks to you."
     public var summary: String {
-        var parts = [reviews == 1 ? coreText("1 review", table: "Decisions") : coreText("%lld reviews", table: "Decisions", reviews)]
+        var parts = [countText("%lld reviews", one: "%lld review", table: "Decisions", count: reviews, reviews)]
         if sameCommit >= 2 { parts.append(coreText("%lld on the same commit", table: "Decisions", sameCommit)) }
         if let repeated { parts.append(repeated ? coreText("some findings came back", table: "Decisions") : coreText("no finding came back", table: "Decisions")) }
-        if asks > 0 { parts.append(asks == 1 ? coreText("1 ask to you", table: "Decisions") : coreText("%lld asks to you", table: "Decisions", asks)) }
+        if asks > 0 { parts.append(countText("%lld asks to you", one: "%lld ask to you", table: "Decisions", count: asks, asks)) }
         let open = ledger.filter(\.isOpen).count, closed = ledger.filter { ["fixed", "withdrawn", "dropped"].contains($0.status) }.count
         if !ledger.isEmpty { parts.append(coreText("%lld of %lld findings settled, %lld open", table: "Decisions", closed, ledger.count, open)) }
         return parts.joined(separator: ", ") + "."

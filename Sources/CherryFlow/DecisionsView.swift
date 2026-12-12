@@ -163,12 +163,12 @@ private struct DecisionCard: View {
                 Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
                     .accessibilityHint(Text("Opens the task", tableName: "Decisions", bundle: .cherry))
             }
-            BriefCard(brief: talk?.brief, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText.map(shownText),
+            BriefCard(brief: talk?.brief.map { displayed($0, for: decision) }, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText.map(shownText),
                       failed: talk?.brief == nil && talk?.briefing == false ? talk?.problem.map { String(localized: "No explanation: \($0)", table: "Decisions", bundle: .cherry) } : nil)
         }
     }
 
-    private func leads(_ option: DecisionOption) -> String? { leadsTo(option.label, in: talk?.brief) }
+    private func leads(_ option: DecisionOption) -> String? { leadsTo(option.key, in: talk?.brief) }
 
     private let own = "\u{0}own"
     private var recommended: DecisionOption? { decision.recommended.flatMap { decision.offers($0) ? $0 : nil } }
@@ -231,8 +231,14 @@ private struct HelperPanel: View {
     @Environment(AppModel.self) private var model
     @State private var open = false
 
-    /// Asked as written, so the helper gets them in the language they are shown in.
-    private let ready = [String(localized: "Explain this in plain words", table: "Decisions", bundle: .cherry), String(localized: "What happens with each choice?", table: "Decisions", bundle: .cherry), String(localized: "What would you do, and why?", table: "Decisions", bundle: .cherry)]
+    /// Shown in the app's language; the helper always gets the same English question.
+    private let ready: [(shown: String, sent: String)] = [
+        (String(localized: "Explain this in plain words", table: "Decisions", bundle: .cherry), "Explain this in plain words"),
+        (String(localized: "What happens with each choice?", table: "Decisions", bundle: .cherry), "What happens with each choice?"),
+        (String(localized: "What would you do, and why?", table: "Decisions", bundle: .cherry), "What would you do, and why?"),
+    ]
+    /// A question as the screen shows it: a ready one under its caption, his own as he wrote it.
+    private func shown(_ question: String) -> String { ready.first { $0.sent == question }?.shown ?? question }
     private var key: String { model.choiceKey(decision) }
     private var talk: HelperTalk { model.talks[key] ?? HelperTalk() }
     private var draft: Binding<String> { Binding(get: { model.talkDrafts[key] ?? "" }, set: { model.talkDrafts[key] = $0 }) }
@@ -261,7 +267,7 @@ private struct HelperPanel: View {
             }
             if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
+            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.sent) { q in Button(q.shown) { model.askHelper(q.sent, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
         }
         .padding(18)
@@ -271,8 +277,8 @@ private struct HelperPanel: View {
 
     private func turn(_ t: HelperTalk.Turn) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            MessageRow(speaker: .you, detail: String(localized: "to the helper", table: "Decisions", bundle: .cherry), spoken: t.question) {
-                Text(t.question).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            MessageRow(speaker: .you, detail: String(localized: "to the helper", table: "Decisions", bundle: .cherry), spoken: shown(t.question)) {
+                Text(shown(t.question)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             }
             if t.blocks != nil || t.answer != nil { HelperAnswer(turn: t) }
         }
