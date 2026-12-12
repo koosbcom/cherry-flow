@@ -24,6 +24,42 @@ private func smallMaterial(_ cards: [HelperCard]) -> String {
     material(cards.prefix(12).map { HelperCard(id: $0.id, shortLink: $0.shortLink, title: $0.title, list: $0.list, desc: String($0.desc.prefix(1500))) })
 }
 
+/// Web addresses: with a scheme, www., an IP, a host with a path, or a host with a common ending (example.com).
+private func addressRanges(_ text: String) -> [Range<String.Index>] {
+    let patterns: [Regex<Substring>] = [/(?i)\bhttps?:\/\/\S+/, /(?i)\bwww\.\S+/, /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?/,
+                                        /(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\/\S*/,
+                                        /(?i)\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|app|co|ai|me|info|cloud|br|us|uk|de|local|test|internal)\b/]
+    return patterns.flatMap { text.matches(of: $0).map(\.range) }
+}
+
+/// What looks like a commit id: 7 to 40 hex characters with both a digit and a letter a to f.
+private func commitIDs(_ text: String) -> [Range<String.Index>] {
+    text.matches(of: /\b[0-9a-fA-F]{7,40}\b/).filter { m in m.output.contains { $0.isNumber } && m.output.contains { "abcdefABCDEF".contains($0) } }.map(\.range)
+}
+
+/// The text with addresses as "(link)" and commit ids as "(commit)", so the model never sees one to copy.
+private func scrubbed(_ text: String) -> String {
+    var t = text
+    while let r = addressRanges(t).first { t.replaceSubrange(r, with: "(link)") }
+    while let r = commitIDs(t).first { t.replaceSubrange(r, with: "(commit)") }
+    return t
+}
+
+/// A claim that the feature works, in the helper's own voice. Quoted text and what follows "see", "shows" or "says" is the
+/// screen's text, so it does not count.
+private func claimedResult(_ line: String) -> String? {
+    var t = line.lowercased()
+    t = t.replacing(/"[^"]*"/, with: " ").replacing(/\u{201C}[^\u{201D}]*\u{201D}/, with: " ").replacing(/\u{2018}[^\u{2019}]*\u{2019}/, with: " ")
+    t = t.replacing(/(^|\s)'[^'\n]*'(?=[^a-z]|$)/, with: " ")
+    if let cut = t.firstMatch(of: /\b(see|sees|seen|show|shows|showing|say|says|read|reads|display|displays)\b/) { t = String(t[..<cut.range.lowerBound]) }
+    let claims: [Regex<Substring>] = [
+        /\b(?:it|this|that|everything|the fix|the feature)\s+(?:already\s+|now\s+)?(?:works|worked|is working|passes|passed|is fixed|was fixed|has been fixed)\b/,
+        /\balready\s+works\b/, /\bworks\s+(?:now|fine|correctly|as expected)\b/, /\bi\s+(?:tested|verified|checked|confirmed|tried)\b/,
+        /\btested\s+and\s+(?:working|works|fixed|passing|passed)\b/, /\bconfirmed\s*(?::|working|to work|that)/,
+        /\b(?:was|were|has been|have been)\s+(?:verified|confirmed|tested)\b/]
+    return claims.lazy.compactMap { t.firstMatch(of: $0).map { String($0.output) } }.first
+}
+
 private let noFiles = "Do not open files or run anything; everything you need is below."
 private let wordingShape = #"{"needs": ["..."], "lookFor": {"S1": "...", "S2": "..."}}"#
 private let scenariosShape = #"{"scenarios": ["...", "..."]}"#
@@ -43,11 +79,11 @@ public func testWordingPrompt(_ d: Deliverable, note: StageNote?, cards: [Helper
     let ids = d.scenarios.map(\.id)
     let scenarios = d.scenarios.map { s in
         let n = note?.scenarios[s.id]
-        return (["\(s.id): \(s.text)"] + [n?.tryText.map { "  Try: \($0)" }, n?.expect.map { "  Expect: \($0)" }].compactMap { $0 }).joined(separator: "\n")
+        return (["\(s.id): \(scrubbed(s.text))"] + [n?.tryText.map { "  Try: \(scrubbed($0))" }, n?.expect.map { "  Expect: \(scrubbed($0))" }].compactMap { $0 }).joined(separator: "\n")
     }.joined(separator: "\n")
-    var blocks = [fenced("What was promised", "\(d.name)\n\(d.promise)"), fenced("Scenarios", scenarios)]
-    if let needs = note?.needs, !needs.isEmpty { blocks.append(fenced("What the stage agent says he needs", needs.map { "- \($0)" }.joined(separator: "\n"))) }
-    if let steps = note?.steps, !steps.isEmpty { blocks.append(fenced("Steps", steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"))) }
+    var blocks = [fenced("What was promised", scrubbed("\(d.name)\n\(d.promise)")), fenced("Scenarios", scenarios)]
+    if let needs = note?.needs, !needs.isEmpty { blocks.append(fenced("What the stage agent says he needs", needs.map { "- \(scrubbed($0))" }.joined(separator: "\n"))) }
+    if let steps = note?.steps, !steps.isEmpty { blocks.append(fenced("Steps", steps.enumerated().map { "\($0.offset + 1). \(scrubbed($0.element))" }.joined(separator: "\n"))) }
     if !cards.isEmpty { blocks.append(smallMaterial(cards)) }
     return """
     Sergio will try this deliverable himself. Write the few words that help him: what he needs beforehand, and for each scenario what to look for on the screen.
@@ -73,13 +109,37 @@ public func testWordingPrompt(_ d: Deliverable, note: StageNote?, cards: [Helper
     """
 }
 
-/// The JSON object between the reply markers, or the problem that stops reading it.
+/// The JSON object between the reply markers, or the problem that stops reading it. Long or deeply nested text is refused
+/// before it is decoded.
 private func replyObject(_ answer: String, shape: String) -> (object: [String: Any]?, body: String, problem: String?) {
     let body: String
-    do { body = try replyJSON(answer) } catch let p as ReplyProblem { return (nil, "", "the reply could not be read: \(p.message)") } catch { return (nil, "", "the reply could not be read.") }
+    do {
+        let raw = try replyBody(answer)
+        if let m = raw.wholeMatch(of: /(?s)```[a-zA-Z]*\s*(\{.*\})\s*```/) { body = String(m.1) } else { body = try replyJSON(answer) }
+    } catch let p as ReplyProblem { return (nil, "", "the reply could not be read: \(p.message)") } catch { return (nil, "", "the reply could not be read.") }
+    if body.utf8.count > 20_000 { return (nil, "", "the reply is too long (\(body.utf8.count) bytes between the markers); keep it under 20,000.") }
+    if nesting(body) > 64 { return (nil, "", "the JSON nests deeper than 64 levels; send one flat object in this shape: \(shape)") }
     guard let json = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else { return (nil, body, "the JSON is not valid\(jsonPlace(body)).") }
     guard let o = json as? [String: Any] else { return (nil, body, "the reply must be one JSON object, in this shape: \(shape)") }
     return (o, body, nil)
+}
+
+/// How deep braces and brackets nest outside strings.
+private func nesting(_ body: String) -> Int {
+    var depth = 0, deepest = 0, inString = false, escaped = false
+    for c in body.utf8 {
+        if inString {
+            if escaped { escaped = false } else if c == UInt8(ascii: "\\") { escaped = true } else if c == UInt8(ascii: "\"") { inString = false }
+            continue
+        }
+        switch c {
+        case UInt8(ascii: "\""): inString = true
+        case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1; deepest = max(deepest, depth)
+        case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+        default: break
+        }
+    }
+    return deepest
 }
 
 /// How many times each key is written in the raw JSON. Decoding keeps only one of a repeated key, so it is counted here.
@@ -92,16 +152,13 @@ private func keyCounts(_ body: String) -> [String: Int] {
     return counts
 }
 
-/// What is wrong with one line he will read: addresses, commit ids, claimed results, machine-written tells.
+/// What is wrong with one line he will read: line breaks, addresses, commit ids, claimed results, machine-written tells.
 private func lineProblems(_ line: String, _ name: String) -> [String] {
     var found: [String] = []
-    if line.contains(/(?i)https?:\/\/|www\./) { found.append("\(name) has a web address; write no links.") }
-    if let sha = line.matches(of: /\b[0-9a-fA-F]{7,40}\b/).map({ String($0.output) }).first(where: { s in s.contains { $0.isNumber } && s.contains { "abcdefABCDEF".contains($0) } }) {
-        found.append("\(name) has what looks like a commit id (\(sha)); write none.")
-    }
-    if let claim = line.firstMatch(of: /(?i)\b(verified|confirmed working|passed|already works)\b/) {
-        found.append("\(name) claims a result (\"\(claim.1)\"); say what to look for, not whether it works.")
-    }
+    if line.contains(where: \.isNewline) { found.append("\(name) has a line break; write one line.") }
+    if let r = addressRanges(line).first { found.append("\(name) has a web address (\(line[r])); write no links.") }
+    if let r = commitIDs(line).first { found.append("\(name) has what looks like a commit id (\(line[r])); write none.") }
+    if let claim = claimedResult(line) { found.append("\(name) claims a result (\"\(claim)\"); say what to look for, not whether it works.") }
     for tell in slopProblems(line) { found.append("\(name) has \(tell).") }
     return found
 }
@@ -122,7 +179,7 @@ public func parseTestWording(_ answer: String, scenarios: [String], key: String)
                 if text.isEmpty { problems.append("\(name) is empty."); continue }
                 if text.count > 120 { problems.append("\(name) is \(text.count) characters; at most 120.") }
                 problems += lineProblems(text, name)
-                needs.append(text)
+                if !needs.contains(where: { $0.lowercased() == text.lowercased() }) { needs.append(text) }
             }
         } else { problems.append("\"needs\" must be a list of short lines.") }
     } else { problems.append("\"needs\" is missing; send [] when he needs nothing.") }
@@ -190,6 +247,12 @@ public func scenariosPrompt(_ d: Deliverable, cards: [HelperCard]) -> String {
 /// S1… with their sentences, at most 4. Empty when nothing usable.
 public func parseSuggestedScenarios(_ answer: String) -> [AcceptanceScenario] {
     guard let o = replyObject(answer, shape: scenariosShape).object, let list = o["scenarios"] as? [Any] else { return [] }
-    let kept = list.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty && $0.count <= 200 }.prefix(4)
+    var kept: [String] = []
+    for item in list {
+        guard let text = (item as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= 200,
+              addressRanges(text).isEmpty, commitIDs(text).isEmpty, !kept.contains(where: { $0.lowercased() == text.lowercased() }) else { continue }
+        kept.append(text)
+    }
+    kept = Array(kept.prefix(4))
     return kept.enumerated().map { AcceptanceScenario(id: "S\($0.offset + 1)", text: $0.element) }
 }
