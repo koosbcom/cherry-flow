@@ -1,2 +1,5 @@
 # Machine-read strings in DeliverablesView.swift and ExplainViews.swift. Each line: <string> # <reason>.
 # None: both files only show text. Explain blocks and briefs are model-written data and are shown verbatim.
+# CF-229: sentences in the CherryCore files this table covers that stay English.
+Ready on \() # stageLine stays English for the vault and the nudges; the screen shows shownStageLine
+Ready in \() # stageLine stays English for the vault and the nudges; the screen shows shownStageLine

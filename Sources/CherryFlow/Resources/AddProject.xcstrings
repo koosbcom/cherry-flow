@@ -81,6 +81,22 @@
         }
       }
     },
+    "%1$@ is what the dispatcher's %2$@ cards are called now. Choose another name." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is what the dispatcher's %2$@ cards are called now. Choose another name."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ é como os cartões %2$@ do dispatcher se chamam agora. Escolha outro nome."
+          }
+        }
+      }
+    },
     "%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry." : {
       "localizations" : {
         "en" : {
@@ -381,6 +397,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ já é usado por %@."
+          }
+        }
+      }
+    },
+    "%@ is another of the dispatcher's businesses. Choose another name." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is another of the dispatcher's businesses. Choose another name."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ é outro dos negócios do dispatcher. Escolha outro nome."
           }
         }
       }
@@ -2391,6 +2423,22 @@
         }
       }
     },
+    "Other holds the cards with no project, so it has no name to change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other holds the cards with no project, so it has no name to change."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other guarda os cartões sem projeto, então não tem nome para mudar."
+          }
+        }
+      }
+    },
     "Other is where cards with no project go, so no project can be called that." : {
       "localizations" : {
         "en" : {
@@ -3589,6 +3637,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O dispatcher não tem projeto no T3 para rodar o entrevistador"
+          }
+        }
+      }
+    },
+    "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher trabalha em todo cartão com título [%1$@], então começaria nesses cartões. Em vez disso, adicione-os ao dispatcher de propósito."
+          }
+        }
+      }
+    },
+    "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler o config.json do dispatcher, então não dá para saber se renomear esconderia cartões dele. Tente de novo em um minuto."
           }
         }
       }
