@@ -1873,10 +1873,7 @@ final class AppModel {
             let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
             let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
             let stageCards = Dictionary((d.plan?.cards ?? []).compactMap { c in c.stage.flatMap { k in d.created[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
-            let deliverable = d.deliverable.stages == nil
-                ? Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date(), language: d.language)
-                : Deliverable(draft: d.deliverable, project: d.project, rollout: nil, estimate: d.estimate, at: Date(), stageCards: stageCards, settings: projectBook.projects[d.project],
-                              language: d.language)
+            let deliverable = d.createdDeliverable(rollout: rollout, stageCards: stageCards, settings: projectBook.projects[d.project], at: Date())
             guard save(deliverable) else {
                 featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
                 return

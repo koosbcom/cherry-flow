@@ -157,6 +157,10 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
                      ("Reviewed by Ana", "Revisado por Ana"), ("Ask Ana to check the copy", "Pedir para Ana conferir o texto"),
                      ("The designer signs off on the colours", "O designer assina as cores"),
                      ("Approval from Ana is needed before the merge", "A aprovação de Ana é necessária antes do merge")]
+        // A logged approval of a thing needs nobody, in either language.
+        #expect(needsSergio(card("The log records the payment approval")).isEmpty)
+        #expect(needsSergio(card("O log registra a aprovação do pagamento")).isEmpty)
+        #expect(needsSergio(card("A aprovação do gerente é necessária")).map(\.need) == [.maybe])
         for (en, pt) in pairs {
             let english = needsSergio(card(en)).map(\.need), portuguese = needsSergio(card(pt)).map(\.need)
             #expect(english == [.maybe], "\(en)")
@@ -189,17 +193,28 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
         let again = try JSONDecoder().decode(FeatureDraft.self, from: try JSONEncoder().encode(d))
         #expect(again.language == .ptBR)
 
-        for made in [Deliverable(draft: again.deliverable, project: again.project, rollout: "CF-9", estimate: nil, at: noon, language: again.language),
-                     Deliverable(draft: again.deliverable, project: again.project, rollout: nil, estimate: nil, at: noon, stageCards: [:], settings: nil, language: again.language)] {
+        // After the restart the planner and the refuter are built as AppModel builds them, from the draft's language.
+        let planner = plannerPrompt(project: again.project, deliverable: again.deliverable, research: [], repos: ["acme/shop-api"], existing: [], history: [],
+                                    files: again.files, language: again.outputLanguage)
+        #expect(planner.contains("Brazilian Portuguese"))
+        let refuter = refuterPrompt(plan: PromptSamples.plan, deliverable: again.deliverable, files: again.files, language: again.outputLanguage)
+        #expect(refuter.contains("Brazilian Portuguese"))
+
+        // The deliverable saved once its cards exist, in both shapes, keeps the language through its own round trip.
+        var staged = again
+        staged.deliverable.stages = PromptSamples.staged
+        for made in [again.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon),
+                     staged.createdDeliverable(rollout: nil, stageCards: [.local: "CF-10", .prod: "CF-11"], settings: nil, at: noon)] {
             #expect(made.language == .ptBR)
             let kept = try JSONDecoder().decode(Deliverable.self, from: try JSONEncoder().encode(made))
             #expect(kept.language == .ptBR)
-            let planner = plannerPrompt(project: kept.project, deliverable: again.deliverable, research: [], repos: ["acme/shop-api"], existing: [], history: [], language: kept.outputLanguage)
-            #expect(planner.contains("Write every free-text value in Brazilian Portuguese"))
             #expect(fixPrompt(kept, problem: "O carrinho some", cards: PromptSamples.cards, language: kept.outputLanguage).contains("Brazilian Portuguese"))
         }
-        // Without a language the deliverable stays English, as before.
-        #expect(Deliverable(draft: again.deliverable, project: "Loja", rollout: nil, estimate: nil, at: noon).language == nil)
+        #expect(staged.createdDeliverable(rollout: nil, stageCards: [.local: "CF-10", .prod: "CF-11"], settings: nil, at: noon).rollout == "CF-11")
+        // A draft with no language gives an English deliverable, as before.
+        var english = again
+        english.language = nil
+        #expect(english.createdDeliverable(rollout: nil, stageCards: [:], settings: nil, at: noon).language == nil)
     }
 
     @Test("CF-227 pt-BR prompts keep his words as he wrote them, even when they repeat an instruction") func materialUntouched() {
