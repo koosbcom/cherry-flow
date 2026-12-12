@@ -1,5 +1,6 @@
 import AppKit
 import CherryCore
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -35,6 +36,8 @@ private let goodGreen = Color(red: 0.45, green: 0.86, blue: 0.52)
 /// The plan for this deliverable: the panel while a stage waits for him, a greyed preview before.
 struct TestPanel: View {
     let deliverable: Deliverable
+    /// The plan, when the caller built it already. Built here otherwise.
+    var plan: TestPlan? = nil
     /// Brings a scenario's row into view, in the scroll view around the panel.
     var scrollTo: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
@@ -43,14 +46,11 @@ struct TestPanel: View {
     static func rowID(_ scenario: String) -> String { "test-scenario-" + scenario }
 
     var body: some View {
-        let plan = model.testPlan(deliverable)
+        let plan = self.plan ?? model.testPlan(deliverable)
+        let run = currentRun(deliverable.testRun, plan)
         switch plan.phase {
         case .testing:
-            if !plan.items.isEmpty || model.testPanel.suggesting.contains(deliverable.id) {
-                TestingPanel(deliverable: deliverable, plan: plan, scrollTo: scrollTo)
-            } else if let problem = model.testPanel.problems[deliverable.id] {
-                Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-            }
+            TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
         case .preview(let place):
             if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: place, items: plan.items) }
         }
@@ -62,6 +62,8 @@ struct TestPanel: View {
 private struct TestingPanel: View {
     let deliverable: Deliverable
     let plan: TestPlan
+    let run: TestRun?
+    let outcome: TestOutcome
     let scrollTo: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
@@ -71,14 +73,21 @@ private struct TestingPanel: View {
     private var id: String { deliverable.id }
 
     var body: some View {
-        let run = currentRun(model.testRun(deliverable), plan)
         let suggested = plan.items.contains { $0.suggested }
         VStack(alignment: .leading, spacing: 16) {
             PanelHeader(plan: plan, checked: checkedCount(run, plan))
-            if let why = model.testRun(deliverable)?.resetBecause, !why.isEmpty {
+            if let why = run?.resetBecause, !why.isEmpty {
                 Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
-            if model.testPanel.suggesting.contains(id) { Helping(text: "A helper is suggesting what to test") }
+            if model.testPanel.suggesting.contains(id) {
+                Helping(text: "A helper is suggesting what to test")
+            } else if plan.items.isEmpty && model.testPanel.problems[id] == nil {
+                // No scenarios yet and no helper at work: never approved blind, so he can start one.
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("This deliverable has no scenarios yet. A helper suggests them.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Button("Suggest them now") { model.retryWording(id) }.buttonStyle(.bordered)
+                }
+            }
             BeforeYouStart(deliverable: deliverable, plan: plan)
             if !plan.steps.isEmpty { StepList(steps: plan.steps) }
             if suggested {
@@ -108,7 +117,8 @@ private struct TestingPanel: View {
                     .id(TestPanel.rowID(item.id))
             }
             TechnicalDetails(plan: plan)
-            if !plan.items.isEmpty { DecisionBar(deliverable: deliverable, plan: plan, run: run, scrollTo: scrollTo) }
+            // While scenarios are only suggested, Keep these is the one action.
+            if !plan.items.isEmpty && !suggested { DecisionBar(deliverable: deliverable, plan: plan, run: run, outcome: outcome, scrollTo: scrollTo) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,11 +318,8 @@ private struct ScenarioRow: View {
         .accessibilityLabel("\(item.id): \(item.text)")
         .accessibilityValue(word(result))
         .animation(Motion.a(Motion.move, still), value: result)
-        // Saves what he types once he stops for 0.6 s.
-        .task(id: draft) {
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            save()
-        }
+        // Saved as he types, so Send back and Approve never miss the last keystrokes.
+        .onChange(of: draft) { _, _ in save() }
         .onChange(of: typing) { _, now in if !now { save() } }
         .onChange(of: check?.saw ?? "") { _, saw in if !typing { draft = saw } }
     }
@@ -492,12 +499,12 @@ private struct Thumb: View {
     let url: URL?
     let path: String
     var height: CGFloat = 72
-    @State private var image: NSImage?
+    @State private var image: CGImage?
 
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image).resizable().scaledToFit()
+                Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
             } else {
                 Text((path as NSString).lastPathComponent).font(.system(size: 11)).foregroundStyle(Color.soft).lineLimit(3).padding(6)
             }
@@ -506,10 +513,22 @@ private struct Thumb: View {
         .frame(height: height)
         .background(Color.black.opacity(0.3), in: .rect(cornerRadius: 8))
         .clipShape(.rect(cornerRadius: 8))
-        .task(id: url) { image = url.flatMap { NSImage(contentsOf: $0) } }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            let side = Int(height * 3)
+            image = await Task.detached(priority: .utility) { thumbnail(url, maxPixels: side) }.value
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Screenshot \((path as NSString).lastPathComponent)")
     }
+}
+
+/// A small copy of an image file, read with ImageIO so a large screenshot is never decoded whole.
+private func thumbnail(_ url: URL, maxPixels: Int) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                    kCGImageSourceThumbnailMaxPixelSize: maxPixels]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
 }
 
 /// The stage agent's evidence and proof, one click down: a claim, not a result.
@@ -587,6 +606,7 @@ private struct DecisionBar: View {
     let deliverable: Deliverable
     let plan: TestPlan
     let run: TestRun?
+    let outcome: TestOutcome
     let scrollTo: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
@@ -596,7 +616,7 @@ private struct DecisionBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
-            switch model.testOutcome(deliverable) {
+            switch outcome {
             case .untested(let ids):
                 HStack(spacing: 10) {
                     if let next = ids.first {
@@ -640,6 +660,7 @@ private struct DecisionBar: View {
         }
         .controlSize(.large)
         .animation(Motion.a(Motion.morph, still), value: without)
+        .onChange(of: outcome) { _, _ in without = false }
     }
 
     /// "Approve staging (cherry-flow@abc1234)", or "It's good" without stages.

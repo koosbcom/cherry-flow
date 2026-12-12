@@ -51,6 +51,8 @@ struct DeliverablesView: View {
 /// The status in words, with a bar for the cards that are done.
 private struct StatusLine: View {
     let deliverable: Deliverable
+    /// The plan, when the caller built it already.
+    var plan: TestPlan? = nil
     @Environment(AppModel.self) private var model
     var body: some View {
         let p = deliverable.progress, status = deliverable.status
@@ -69,9 +71,9 @@ private struct StatusLine: View {
 
     /// Step 12: "Test on staging: 1 of 3" while a stage waits for his results.
     private var testing: String? {
-        let plan = model.testPlan(deliverable)
+        let plan = self.plan ?? model.testPlan(deliverable)
         guard plan.phase == .testing, !plan.items.isEmpty else { return nil }
-        return "Test \(testPlace(plan)): \(checkedCount(model.testRun(deliverable), plan)) of \(plan.items.count)"
+        return "Test \(testPlace(plan)): \(checkedCount(deliverable.testRun, plan)) of \(plan.items.count)"
     }
 }
 
@@ -86,8 +88,8 @@ private struct DeliverableDetail: View {
 
     var body: some View {
         let plan = model.testPlan(d)
-        // Step 12: the test panel replaces How to try it and the verdict, unless there is nothing to test yet.
-        let panel = plan.phase == .testing && (!plan.items.isEmpty || model.testPanel.suggesting.contains(d.id))
+        // Step 12: while he tests, the panel replaces How to try it, the verdict and the raw stage note.
+        let panel = plan.phase == .testing
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -100,9 +102,9 @@ private struct DeliverableDetail: View {
                     }
                     Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
-                    TestPanel(deliverable: d) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
-                    StatusLine(deliverable: d).frame(maxWidth: 420)
-                    if !d.stages.isEmpty { StageRows(deliverable: d) }
+                    TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
+                    StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
+                    if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
@@ -275,10 +277,11 @@ struct ReadyToTry: View {
             }
             Text(deliverable.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if !deliverable.promise.isEmpty { Text(deliverable.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
-            // Step 12: with scenarios, the results are given one by one on the deliverable, never approved from here.
-            if plan.phase == .testing && !plan.items.isEmpty {
+            // Step 12: while he tests, results are given one by one on the deliverable, never approved from here.
+            if plan.phase == .testing {
                 HStack(spacing: 14) {
-                    Text(plan.items.count == 1 ? "1 thing to test \(testPlace(plan))" : "\(plan.items.count) things to test \(testPlace(plan))")
+                    Text(plan.items.isEmpty ? "Scenarios to test \(testPlace(plan)) are on their way"
+                         : plan.items.count == 1 ? "1 thing to test \(testPlace(plan))" : "\(plan.items.count) things to test \(testPlace(plan))")
                         .font(.system(size: 16, weight: .medium))
                     Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: {
                         Text("Test it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
@@ -422,6 +425,9 @@ struct FeatureMenu: View {
 /// Step 8: the feature's stages, in order, with what each ran and what was decided.
 private struct StageRows: View {
     let deliverable: Deliverable
+    /// The stage agent's raw note, shown when no test panel reads it for him.
+    var showNote = true
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -436,6 +442,9 @@ private struct StageRows: View {
                 .font(.system(size: 13))
                 .padding(.horizontal, 12).frame(minHeight: 32)
                 .background(Color.white.opacity(deliverable.awaiting?.kind == s.kind ? 0.10 : 0.04), in: .rect(cornerRadius: 10))
+            }
+            if showNote, let note = model.stageEvidence(deliverable), !note.isEmpty {
+                Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
     }
