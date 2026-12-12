@@ -191,10 +191,10 @@ enum SampleTalk {
     }
 
     static func answer(_ question: String) -> HelperTalk.Turn {
-        let text = "This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here."
-        let blocks: [ExplainBlock] = [.verdict(.neutral, "This is the sample board, so no helper was started."),
-                                      .note("On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these."),
-                                      .sources(checked: ["The card"], assumed: ["The code, which a sample board does not have"])]
+        let text = String(localized: "This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here.", table: "Shell", bundle: .cherry)
+        let blocks: [ExplainBlock] = [.verdict(.neutral, String(localized: "This is the sample board, so no helper was started.", table: "Shell", bundle: .cherry)),
+                                      .note(String(localized: "On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these.", table: "Shell", bundle: .cherry)),
+                                      .sources(checked: [String(localized: "The card", table: "Shell", bundle: .cherry)], assumed: [String(localized: "The code, which a sample board does not have", table: "Shell", bundle: .cherry)])]
         return HelperTalk.Turn(question: question, answer: text, blocks: blocks)
     }
 }

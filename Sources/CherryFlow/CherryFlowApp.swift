@@ -83,7 +83,7 @@ struct CherryFlowApp: App {
     private let model = AppModel.shared
 
     var body: some Scene {
-        Window("Cherry Flow", id: "main") {
+        Window(Text(verbatim: "Cherry Flow"), id: "main") {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
@@ -112,9 +112,9 @@ private struct GoCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
-        CommandMenu("Go") {
+        CommandMenu(Text("Go", tableName: "Shell", bundle: .cherry)) {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
-                Button(screen.rawValue) {
+                Button(screen.title) {
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
                     model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
@@ -126,13 +126,13 @@ private struct GoCommands: Commands {
         }
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
-            Button("New Feature…") {
+            Button(String(localized: "New Feature…", table: "Shell", bundle: .cherry)) {
                 model.showWindow()
                 model.openFeatureFlow()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
-            Button("Add Project…") { openAddProject(model) }
+            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) { openAddProject(model) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }

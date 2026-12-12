@@ -33,14 +33,17 @@ private struct Hero: View {
 
     private var headline: String {
         let n = model.decisions.count
-        if n == 0 { return "Nothing needs you right now" }
-        let words = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
-        return n == 1 ? "One decision is waiting for you" : "\(n < words.count ? words[n] : "\(n)") decisions are waiting for you"
+        if n == 0 { return String(localized: "Nothing needs you right now", table: "Shell", bundle: .cherry) }
+        if n == 1 { return String(localized: "One decision is waiting for you", table: "Shell", bundle: .cherry) }
+        // Number words for decisions, so pt-BR gives the feminine forms (Duas…).
+        let words = ["", "", String(localized: "Two", table: "Shell", bundle: .cherry), String(localized: "Three", table: "Shell", bundle: .cherry), String(localized: "Four", table: "Shell", bundle: .cherry), String(localized: "Five", table: "Shell", bundle: .cherry), String(localized: "Six", table: "Shell", bundle: .cherry), String(localized: "Seven", table: "Shell", bundle: .cherry), String(localized: "Eight", table: "Shell", bundle: .cherry), String(localized: "Nine", table: "Shell", bundle: .cherry)]
+        let count = n < words.count ? words[n] : n.formatted()
+        return String(localized: "\(count) decisions are waiting for you", table: "Shell", bundle: .cherry)
     }
     private var subline: String {
         let freed = model.decisions.map(\.frees).reduce(0, +)
-        if model.decisions.isEmpty { return "The agents have what they need. New decisions will show up here." }
-        return freed > 0 ? "Answering them frees \(freed) more \(freed == 1 ? "task" : "tasks")." : "The ones that unblock the most work come first."
+        if model.decisions.isEmpty { return String(localized: "The agents have what they need. New decisions will show up here.", table: "Shell", bundle: .cherry) }
+        return freed > 0 ? String(localized: "Answering them frees \(freed) more tasks.", table: "Shell", bundle: .cherry) : String(localized: "The ones that unblock the most work come first.", table: "Shell", bundle: .cherry)
     }
 
     var body: some View {
@@ -49,7 +52,7 @@ private struct Hero: View {
                 Text(headline).font(.system(size: 46, weight: .semibold)).tracking(-1).lineSpacing(-2).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Text(subline).font(.system(size: 16)).foregroundStyle(Color.soft)
                 let decide = Button { model.screen = model.decisions.isEmpty ? .board : .decisions } label: {
-                    Text(model.decisions.isEmpty ? "Open the board" : "Start deciding").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
+                    Text(model.decisions.isEmpty ? String(localized: "Open the board", table: "Shell", bundle: .cherry) : String(localized: "Start deciding", table: "Shell", bundle: .cherry)).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
                 .buttonBorderShape(.capsule).controlSize(.large)
                 // One red button per screen (UI3 C8): deciding while decisions wait, planning a feature only when nothing needs him.
@@ -76,19 +79,19 @@ private struct PlanFeatureCall: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 let plan = Button { model.openFeatureFlow(fromHero: true) } label: {
-                    Label("Plan a new feature…", systemImage: "sparkles").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
+                    Label(String(localized: "Plan a new feature…", table: "Shell", bundle: .cherry), systemImage: "sparkles").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 6)
                 }
                 .buttonBorderShape(.capsule).controlSize(.large)
                 if prominent { plan.buttonStyle(.glassProminent).tint(Color.cherry) } else { plan.buttonStyle(.glass) }
                 if let d = latestDraft(model.featureDrafts) {
                     Button { model.openFeatureFlow(d.id, fromHero: true) } label: {
-                        Text("Continue \(d.deliverable.feature.isEmpty ? String(d.description.prefix(30)) : d.deliverable.feature)…").font(.system(size: 16, weight: .medium)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 6)
+                        Text(String(localized: "Continue \(d.deliverable.feature.isEmpty ? String(d.description.prefix(30)) : d.deliverable.feature)…", table: "Shell", bundle: .cherry)).font(.system(size: 16, weight: .medium)).lineLimit(1).padding(.horizontal, 8).padding(.vertical, 6)
                     }
                     .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
                     .help(featureTitle(d))
                 }
             }
-            Text("Describe it, answer a few questions, get every card and an estimate").font(.system(size: 13)).foregroundStyle(.secondary)
+            Text("Describe it, answer a few questions, get every card and an estimate", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
         }
     }
 }
@@ -104,9 +107,9 @@ private struct Circles: View {
         let need = model.decisions.count, run = model.snapshot.running(project: model.project).count
         GlassEffectContainer(spacing: 30) {
             ZStack(alignment: .topLeading) {
-                circle(need, "need you", size: 244, number: 84) { model.screen = .decisions }
+                circle(need, String(localized: "need you", table: "Shell", bundle: .cherry), size: 244, number: 84) { model.screen = .decisions }
                     .offset(x: apart ? 0 : 82, y: 0)
-                circle(run, "running", size: 174, number: 58) { model.screen = .board }
+                circle(run, String(localized: "running", table: "Shell", bundle: .cherry), size: 174, number: 58) { model.screen = .board }
                     .overlay { if run > 0 { Sweep() } }
                     .offset(x: apart ? 240 : 100, y: 70)
             }
@@ -131,7 +134,7 @@ private struct Circles: View {
         .buttonStyle(PlainButton(radius: size / 2))
         .glassEffect(.regular.tint(Color.cherry.opacity(0.28)).interactive(), in: .circle)
         .animation(still ? nil : .cherrySpring, value: n)
-        .accessibilityLabel("\(n) \(label)")
+        .accessibilityLabel(Text(verbatim: "\(n) \(label)"))
     }
 }
 
@@ -157,7 +160,7 @@ private struct WorkingPane: View {
     var body: some View {
         let tasks = model.snapshot.running(project: model.project)
         VStack(alignment: .leading, spacing: 2) {
-            Text("Being worked on now").font(.system(size: 17, weight: .semibold)).padding(.horizontal, 12).padding(.bottom, 6)
+            Text("Being worked on now", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold)).padding(.horizontal, 12).padding(.bottom, 6)
             ForEach(tasks) { t in
                 Button { model.openTask = t.id } label: {
                     HStack(spacing: 12) {
@@ -173,7 +176,7 @@ private struct WorkingPane: View {
                 }
                 .buttonStyle(SoftButton())
             }
-            if tasks.isEmpty { Text("Nothing is running. Ready tasks start on their own.").foregroundStyle(Color.soft).padding(12) }
+            if tasks.isEmpty { Text("Nothing is running. Ready tasks start on their own.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft).padding(12) }
         }
         .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -187,9 +190,9 @@ private struct MedianPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Median time to complete").font(.system(size: 17, weight: .semibold))
+                Text("Median time to complete", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Text("Last 30 days").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Last 30 days", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             if let c = model.cycle {
                 Text(duration(c.median)).font(.system(size: 38, weight: .semibold)).tracking(-1).contentTransition(.numericText())
@@ -202,14 +205,14 @@ private struct MedianPane: View {
                 .frame(height: 12)
                 .accessibilityHidden(true)
                 HStack {
-                    Text("Agents \(duration(c.agents))")
+                    Text("Agents \(duration(c.agents))", tableName: "Shell", bundle: .cherry)
                     Spacer()
-                    Text("Waiting for you \(duration(c.you))").foregroundStyle(Color.cherryLight)
+                    Text("Waiting for you \(duration(c.you))", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.cherryLight)
                 }
                 .font(.system(size: 13))
-                Text(c.tasks == 1 ? "From 1 finished task" : "From \(c.tasks) finished tasks").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("From \(c.tasks) finished tasks", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             } else {
-                Text("No finished tasks in the last 30 days").foregroundStyle(Color.soft)
+                Text("No finished tasks in the last 30 days", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 20)
@@ -227,9 +230,9 @@ private struct ReviewsPane: View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Reviews per task").font(.system(size: 17, weight: .semibold))
+                    Text("Reviews per task", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold))
                     Spacer()
-                    Text("Last 14 days").font(.system(size: 12)).foregroundStyle(Color.soft)
+                    Text("Last 14 days", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
                 }
                 ForEach(rows, id: \.repo) { r in
                     HStack {
@@ -239,9 +242,9 @@ private struct ReviewsPane: View {
                     }
                     .font(.system(size: 13))
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(r.repo): \(r.reviews.formatted(.number.precision(.fractionLength(1)))) reviews per task, from \(r.tasks) tasks")
+                    .accessibilityLabel(Text("\(r.repo): \(r.reviews.formatted(.number.precision(.fractionLength(1)))) reviews per task, from \(r.tasks) tasks", tableName: "Shell", bundle: .cherry))
                 }
-                Text("Above 3 usually means the reviewer keeps finding new things.").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Above 3 usually means the reviewer keeps finding new things.", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 22).padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,7 +258,7 @@ private struct StuckPane: View {
     var body: some View {
         let tasks = model.snapshot.stuck(project: model.project)
         VStack(alignment: .leading, spacing: 2) {
-            Text(tasks.isEmpty ? "No tasks are stuck" : tasks.count == 1 ? "1 task is stuck" : "\(tasks.count) tasks are stuck")
+            Text(tasks.isEmpty ? String(localized: "No tasks are stuck", table: "Shell", bundle: .cherry) : String(localized: "\(tasks.count) tasks are stuck", table: "Shell", bundle: .cherry))
                 .font(.system(size: 17, weight: .semibold)).foregroundStyle(tasks.isEmpty ? Color.white : Color.amber).padding(.horizontal, 10).padding(.bottom, 4)
             ForEach(tasks.prefix(4)) { t in
                 Button { model.openTask = t.id } label: {
@@ -267,7 +270,7 @@ private struct StuckPane: View {
                 }
                 .buttonStyle(SoftButton())
             }
-            if tasks.count > 4 { Button("See all on the board") { model.screen = .board }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).padding(.horizontal, 10) }
+            if tasks.count > 4 { Button(String(localized: "See all on the board", table: "Shell", bundle: .cherry)) { model.screen = .board }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).padding(.horizontal, 10) }
         }
         .padding(.horizontal, 12).padding(.top, 20).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)

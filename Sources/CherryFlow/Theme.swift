@@ -201,7 +201,7 @@ struct LiveDot: View {
                         .phaseAnimator([false, true]) { ring, grown in ring.scaleEffect(grown ? 2.6 : 1).opacity(grown ? 0 : 0.8) } animation: { grown in grown ? .easeOut(duration: 1.5) : .linear(duration: 0.01) }
                 }
             }
-            .accessibilityLabel("Running")
+            .accessibilityLabel(Text("Running", tableName: "Shell", bundle: .cherry))
     }
 }
 
@@ -239,7 +239,7 @@ struct Working: View {
             }
         }
         .frame(width: 18, height: 18)
-        .accessibilityLabel("Working")
+        .accessibilityLabel(Text("Working", tableName: "Shell", bundle: .cherry))
     }
 }
 
@@ -269,13 +269,14 @@ struct SoftButton: ButtonStyle {
 func age(_ since: Date?, _ now: Date) -> String {
     guard let since else { return "" }
     let m = max(0, Int(now.timeIntervalSince(since) / 60))
-    if m < 60 { return "\(m)m" }
-    return m < 48 * 60 ? "\(m / 60)h" : "\(m / 1440)d"
+    if m < 60 { return String(localized: "\(m)m", table: "Shell", bundle: .cherry) }
+    return m < 48 * 60 ? String(localized: "\(m / 60)h", table: "Shell", bundle: .cherry) : String(localized: "\(m / 1440)d", table: "Shell", bundle: .cherry)
 }
 
 func duration(_ t: TimeInterval) -> String {
     let m = Int((t / 60).rounded())
-    return m < 60 ? "\(m)m" : "\(m / 60)h \(String(format: "%02d", m % 60))m"
+    let minutes = String(format: "%02d", m % 60)
+    return m < 60 ? String(localized: "\(m)m", table: "Shell", bundle: .cherry) : String(localized: "\(m / 60)h \(minutes)m", table: "Shell", bundle: .cherry)
 }
 
 /// A round icon button on a glass bar: no glass of its own, a light fill on hover, a focus ring, and a hit target of at least 30 pt.

@@ -13,7 +13,7 @@ struct BoardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 20) {
-                Text("Board").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("Board", tableName: "Shell", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
             }
             .padding(.horizontal, 8)
@@ -46,7 +46,7 @@ private struct ColumnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(column.kind == .done ? "Done, 7 days" : column.kind.rawValue).fontWeight(.semibold)
+                Text(column.kind == .done ? String(localized: "Done, 7 days", table: "Shell", bundle: .cherry) : column.kind.title).fontWeight(.semibold)
                 Spacer()
                 Text("\(column.tasks.count)").foregroundStyle(Color.soft)
             }
@@ -84,7 +84,7 @@ private struct CardView: View {
                 }
                 .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
                 if let loop = task.loop, loop.looping {
-                    Label("\(loop.reviews) reviews\(loop.drifting ? ", new findings each time" : "")", systemImage: "arrow.triangle.2.circlepath")
+                    Label(loop.drifting ? String(localized: "\(loop.reviews) reviews, new findings each time", table: "Shell", bundle: .cherry) : String(localized: "\(loop.reviews) reviews", table: "Shell", bundle: .cherry), systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(1)
                         .accessibilityLabel(loop.summary)
                 }
@@ -104,8 +104,8 @@ struct TaskListView: View {
         let tasks = model.snapshot.tasks(in: kind, project: model.project)
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(kind.rawValue).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Text(tasks.isEmpty ? "Nothing here." : hint).foregroundStyle(Color.soft)
+                Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text(tasks.isEmpty ? String(localized: "Nothing here.", table: "Shell", bundle: .cherry) : hint).foregroundStyle(Color.soft)
             }
             if !tasks.isEmpty {
                 ScrollView {
@@ -162,7 +162,7 @@ struct TaskDetail: View {
                     Text(task.project).font(.system(size: 13, weight: .semibold))
                     if let topic = task.topic { TopicTag(project: task.project, topic: topic) }
                     Spacer()
-                    Button("Close") { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                    Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -176,19 +176,19 @@ struct TaskDetail: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago").font(.system(size: 13)).foregroundStyle(Color.soft) }
+                if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
                 if model.answered(task.id) {
-                    Text("Your answer is on its way to the agents.").foregroundStyle(Color.soft)
+                    Text("Your answer is on its way to the agents.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
                 } else if task.list == .needsYou {
-                    Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
+                    Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision", tableName: "Shell", bundle: .cherry).fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
                 FeatureMenu(task: task)
                 progress
                 if model.onCherry { CardExtras(task: task) }
                 VStack(spacing: 8) {
-                    if !model.onCherry { Button { model.open(task.url) } label: { Text("Open the card").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
-                    if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request").frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
+                    if !model.onCherry { Button { model.open(task.url) } label: { Text("Open the card", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
+                    if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                 }
                 .controlSize(.large)
             }
@@ -205,15 +205,15 @@ struct TaskDetail: View {
     }
 
     private var progress: some View {
-        let steps = ["Questions settled", "Ready to start", "Built", "Reviewed by a second model", "Merged"]
+        let steps = [String(localized: "Questions settled", table: "Shell", bundle: .cherry), String(localized: "Ready to start", table: "Shell", bundle: .cherry), String(localized: "Built", table: "Shell", bundle: .cherry), String(localized: "Reviewed by a second model", table: "Shell", bundle: .cherry), String(localized: "Merged", table: "Shell", bundle: .cherry)]
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Progress").font(.system(size: 14, weight: .semibold))
+            Text("Progress", tableName: "Shell", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             ForEach(Array(steps.enumerated()), id: \.offset) { i, name in
                 HStack(spacing: 10) {
                     Circle().fill(i < reached ? Color.white : Color.clear).overlay { Circle().strokeBorder(i < reached ? Color.white : i == reached ? Color.live : Color.white.opacity(0.4), lineWidth: 2) }.frame(width: 10, height: 10)
                     Text(name).foregroundStyle(i <= reached ? Color.white : Color.soft)
                     Spacer()
-                    Text(i < reached ? "Done" : i == reached ? task.status : "").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Text(i < reached ? String(localized: "Done", table: "Shell", bundle: .cherry) : i == reached ? task.status : "").font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -234,27 +234,27 @@ private struct CardExtras: View {
             if !moves.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(moves, id: \.self) { kind in
-                        Button("Move to \(kind.rawValue)") { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy)
+                        Button(String(localized: "Move to \(kind.title)", table: "Shell", bundle: .cherry)) { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy)
                     }
                 }
             }
             if let d = model.details[task.id] {
                 if !d.desc.isEmpty {
-                    DisclosureGroup("The card") {
+                    DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
                         Text(d.desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }
                 }
                 if let problem = d.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber) }
                 ForEach(Array(d.comments.prefix(8).enumerated()), id: \.offset) { _, c in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(age(c.at, model.now)) ago").font(.system(size: 12)).foregroundStyle(Color.soft)
+                        Text("\(age(c.at, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
                         Text(c.text).font(.system(size: 13)).lineLimit(6).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            TextField("Comment, e.g. override: keep the old API", text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
+            TextField(String(localized: "Comment, e.g. override: keep the old API", table: "Shell", bundle: .cherry), text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
                 .lineLimit(2...6).textFieldStyle(.roundedBorder)
-            Button("Add comment") { model.comment(on: task.id) }
+            Button(String(localized: "Add comment", table: "Shell", bundle: .cherry)) { model.comment(on: task.id) }
                 .buttonStyle(.glass).disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }

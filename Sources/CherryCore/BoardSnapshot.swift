@@ -9,6 +9,9 @@ public enum ListKind: String, CaseIterable, Sendable {
     public init?(listName: String) {
         if listName == "Needs Sergio" { self = .needsYou } else { self.init(rawValue: listName) }
     }
+
+    /// The column's name on screen, in the app's language. `rawValue` stays the list name that card parsing matches.
+    public var title: String { coreText(rawValue, table: "Shell") }
 }
 
 public struct TaskItem: Equatable, Identifiable, Sendable {
@@ -83,7 +86,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
-                phase: state?.phase, status: ignored ? "Not picked up" : status(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? [])))
         }
@@ -94,10 +97,10 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
 
     snapshot.decisions = orderDecisions(snapshot.tasks(in: .needsYou).map { task in
         let stale = unread.contains(task.id), ask = stale ? nil : latestAsk(comments[task.id] ?? [])
-        var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? "The latest question could not be read. Open the card." : "No question was recorded. Open the card.", alternatives: [.openCard])
+        var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? coreText("The latest question could not be read. Open the card.", table: "Shell") : coreText("No question was recorded. Open the card.", table: "Shell"), alternatives: [.openCard])
         d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = (freedBy[task.shortLink] ?? 0) + (task.id == task.shortLink ? 0 : freedBy[task.id] ?? 0)
         d.ask = ask
-        d.answer = ask == nil ? .no("Without the question there is nothing to answer here.") : answerable(card: task.id, dispatcher: dispatcher, comments: comments[task.id] ?? [])
+        d.answer = ask == nil ? .no(coreText("Without the question there is nothing to answer here.", table: "Shell")) : answerable(card: task.id, dispatcher: dispatcher, comments: comments[task.id] ?? [])
         return d
     })
     return snapshot
@@ -117,37 +120,43 @@ private func currentThread(_ state: CardState) -> String? {
 
 /// Why agents cannot get on with a card, or nil. Waiting for the user is never stuck, and neither is unknown activity.
 public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
-    if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return "Depends on a card that was not found" }
+    if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
-    if state.phase == .building, state.blocked >= 2 { return "Blocked \(state.blocked) times" }
+    if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %lld times", table: "Shell", state.blocked) }
     guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
     // A card that just resumed has an old thread. Its silence starts when the phase did.
     let silent = now.timeIntervalSince(max(last, state.phaseAt ?? .distantPast))
-    return silent > silenceLimit ? "No activity for \(Int(silent / 60)) min" : nil
+    return silent > silenceLimit ? coreText("No activity for %lld min", table: "Shell", Int(silent / 60)) : nil
 }
 
-private func status(_ phase: Phase?, in list: ListKind) -> String {
+/// Shown on the Board when a card in the dispatcher's repos has no dispatcher state yet.
+var notPickedUp: String { coreText("Not picked up", table: "Shell") }
+
+/// What a task is doing, as the Board and Overview show it.
+func taskStatus(_ phase: Phase?, in list: ListKind) -> String {
+    let text: String
     switch phase {
-    case .starting: "Starting"
-    case .building: "Builder working"
-    case .ci: "Waiting for CI"
-    case .verifying: "Second model reviewing"
-    case .deciding: "Settling a question"
-    case .waiting: "Waiting for another PR"
-    case .asking: "Needs your answer"
-    case .approval: "Ready to merge"
-    case .done: "Merged"
-    case .stopped: [.ready, .building, .verifying, .needsYou].contains(list) ? "Frozen" : "Stopped"
-    case .unknown(let name): name
+    case .starting: text = "Starting"
+    case .building: text = "Builder working"
+    case .ci: text = "Waiting for CI"
+    case .verifying: text = "Second model reviewing"
+    case .deciding: text = "Settling a question"
+    case .waiting: text = "Waiting for another PR"
+    case .asking: text = "Needs your answer"
+    case .approval: text = "Ready to merge"
+    case .done: text = "Merged"
+    case .stopped: text = [.ready, .building, .verifying, .needsYou].contains(list) ? "Frozen" : "Stopped"
+    case .unknown(let name): return name
     case nil:
         switch list {
-        case .toDo: "Getting ready"
-        case .ready: "Starts next"
-        case .needsYou: "Needs your answer"
-        case .done: "Done"
-        case .backlog: "Not started"
-        case .discarded: "Dropped"
-        case .building, .verifying: "Not tracked"
+        case .toDo: text = "Getting ready"
+        case .ready: text = "Starts next"
+        case .needsYou: text = "Needs your answer"
+        case .done: text = "Done"
+        case .backlog: text = "Not started"
+        case .discarded: text = "Dropped"
+        case .building, .verifying: text = "Not tracked"
         }
     }
+    return coreText(text, table: "Shell")
 }

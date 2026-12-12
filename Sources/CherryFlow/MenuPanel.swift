@@ -7,19 +7,20 @@ struct MenuPanel: View {
 
     var body: some View {
         let all = model.allDecisions, stuck = model.snapshot.stuck().count
+        let headline = !model.loaded ? String(localized: "The board has not been read", table: "Shell", bundle: .cherry) : all.isEmpty ? String(localized: "Nothing needs you", table: "Shell", bundle: .cherry) : String(localized: "\(all.count) decisions need you", table: "Shell", bundle: .cherry)
         VStack(alignment: .leading, spacing: 16) {
-            Text(!model.loaded ? "The board has not been read" : all.isEmpty ? "Nothing needs you" : all.count == 1 ? "1 decision needs you" : "\(all.count) decisions need you").font(.system(size: 22, weight: .semibold))
+            Text(headline).font(.system(size: 22, weight: .semibold))
             if let d = all.first { next(d) }
             AnswersOnTheirWay()
             ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if model.loaded { VStack(spacing: 10) {
-                row("Running", "\(model.snapshot.running().count)")
-                row("Stuck", "\(stuck)").foregroundStyle(stuck > 0 ? Color.amber : Color.white)
-                row("Median time to complete", model.cycles[""].map { duration($0.median) } ?? "None yet")
+                row(String(localized: "Running", table: "Shell", bundle: .cherry), "\(model.snapshot.running().count)")
+                row(String(localized: "Stuck", table: "Shell", bundle: .cherry), "\(stuck)").foregroundStyle(stuck > 0 ? Color.amber : Color.white)
+                row(String(localized: "Median time to complete", table: "Shell", bundle: .cherry), model.cycles[""].map { duration($0.median) } ?? String(localized: "None yet", table: "Common", bundle: .cherry))
             } }
             HStack {
-                Button { show() } label: { Text("Open Cherry Flow").frame(maxWidth: .infinity).padding(.vertical, 3) }.buttonStyle(.glass)
-                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.glass)
+                Button { show() } label: { Text("Open Cherry Flow", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 3) }.buttonStyle(.glass)
+                Button(String(localized: "Quit", table: "Shell", bundle: .cherry)) { NSApp.terminate(nil) }.buttonStyle(.glass)
             }
             .controlSize(.large)
         }
@@ -37,12 +38,12 @@ struct MenuPanel: View {
             Text(d.question).font(.system(size: 16, weight: .semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             if let r = d.recommended, d.offers(r) {
                 Button { model.choose(r, for: d) } label: {
-                    VStack(alignment: .leading, spacing: 1) { Text("Recommended").font(.system(size: 12)); Text(r.label).font(.system(size: 15, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading) }
+                    VStack(alignment: .leading, spacing: 1) { Text("Recommended", tableName: "Shell", bundle: .cherry).font(.system(size: 12)); Text(r.label).font(.system(size: 15, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading) }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 .buttonStyle(CherryButton(radius: 15))
             }
-            Button { model.pickedGroup = nil; model.pickedDecision = d.card?.id; model.project = nil; model.screen = .decisions; show() } label: { Text("See all options").padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading) }
+            Button { model.pickedGroup = nil; model.pickedDecision = d.card?.id; model.project = nil; model.screen = .decisions; show() } label: { Text("See all options", tableName: "Shell", bundle: .cherry).padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading) }
                 .buttonStyle(SoftButton(radius: 15, base: 0.1))
         }
         .padding(14)
