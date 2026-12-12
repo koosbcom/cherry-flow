@@ -78,13 +78,17 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     /// The start of README and AGENTS.md / CLAUDE.md, so the interviewer needs no file access (it runs in another T3 project,
     /// where opening these folders would wait for an approval). Optional so drafts saved before it still decode.
     public var excerpts: String?
+    /// True when `requiredChecks` holds `unnamedRequiredWorkflowsName` as detection's stand-in (a ruleset requiring workflows it
+    /// does not name), not as a check GitHub names. Nil in drafts saved before it.
+    public var unnamedRequiredWorkflows: Bool?
     public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
                 stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
-                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil) {
+                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil,
+                unnamedRequiredWorkflows: Bool? = nil) {
         self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
         self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
         self.requiredChecks = requiredChecks; self.children = children; self.planLimited = planLimited; self.baseHasCommits = baseHasCommits
-        self.excerpts = excerpts
+        self.excerpts = excerpts; self.unnamedRequiredWorkflows = unnamedRequiredWorkflows
     }
 }
 
@@ -208,6 +212,14 @@ public func waitingBuildable(_ tasks: [TaskItem], sheet: ProjectSheet) -> Int {
     return tasks.filter { [.toDo, .ready].contains($0.list) && normalizedBusiness($0.project) == name && $0.repo.map { repos.contains($0.lowercased()) } == true }.count
 }
 
+/// The locale for a count in a translated sentence: the plural form follows the app's language (`en`, `pt-BR`), the digits the
+/// user's region. Formatting with the region's own locale would pick another language's plural rule (Russian 21 is "one").
+public func countLocale(language: String, region: Locale.Region?) -> Locale {
+    var c = Locale.Components(identifier: language)
+    if let region { c.region = region }
+    return Locale(components: c)
+}
+
 /// A business key as the dispatcher compares it: trimmed, inner spaces collapsed, lower-cased.
 public func normalizedBusiness(_ s: String) -> String {
     s.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
@@ -295,12 +307,12 @@ public func defaultPurpose(_ detected: [DetectedRepo]) -> String {
 public func defaultRisk(_ sheet: ProjectSheet) -> String {
     var lines: [String] = []
     for r in sheet.repos {
-        if r.createRemote { lines.append("\(r.github) is new on GitHub: its first push sends the whole history, so private words must not be in it.") }
-        if r.planLimited { lines.append("\(r.github): GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.") }
-        else if r.needsRequiredCheck { lines.append("\(r.github) has no required check on \(r.baseBranch) yet: until one exists, CI can't hold a PR back.") }
+        if r.createRemote { lines.append(coreText("%@ is new on GitHub: its first push sends the whole history, so private words must not be in it.", table: "AddProject", r.github)) }
+        if r.planLimited { lines.append(coreText("%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.", table: "AddProject", r.github)) }
+        else if r.needsRequiredCheck { lines.append(coreText("%@ has no required check on %@ yet: until one exists, CI can't hold a PR back.", table: "AddProject", r.github, r.baseBranch)) }
     }
     if !sheet.existing.repos.isEmpty || sheet.existing.cards > 0 {
-        lines.append("It already has cards or repos on the board: registering it can make waiting cards buildable.")
+        lines.append(coreText("It already has cards or repos on the board: registering it can make waiting cards buildable.", table: "AddProject"))
     }
     return lines.map { "- " + $0 }.joined(separator: "\n")
 }

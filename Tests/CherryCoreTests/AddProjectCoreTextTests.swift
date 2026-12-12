@@ -2,10 +2,9 @@ import Foundation
 import Testing
 @testable import CherryCore
 
-// CF-223: every text AddProject.swift, ProjectSetup.swift and CardParsing.swift build for the Add project… window goes through
-// coreText. ProjectDetect.swift builds no text the window shows: its README excerpts go to the interviewer, and the one stand-in
-// check name ("required workflows") is translated where the window shows it. Hooks are scoped with withCoreText; tests never
-// call CoreText.install.
+// CF-223: every text AddProject.swift, ProjectSetup.swift, CardParsing.swift, ProjectDetect.swift and ProjectPrompts.swift build
+// for the Add project… window goes through coreText. ProjectDetect's README excerpts go to the interviewer, not to the window.
+// Hooks are scoped with withCoreText; tests never call CoreText.install.
 @Suite struct AddProjectCoreTextTests {
     static let pt: CoreTextHook = { key, _ in "PT:" + key }
 
@@ -123,6 +122,8 @@ import Testing
         }
         #expect(shown.count == 8)
         #expect(Self.untranslated(shown) == [], "\(shown)")
+        #expect(shown[0].contains("is PT:public, not private"))
+        #expect(Self.said { try createPrivateRepo("acme/app", runner: cases[0]) }.contains("is public, not private")) // English unchanged
         #expect(shown[5] == "PT:GitHub did not create %@: %@".replacingOccurrences(of: "%@: %@", with: "acme/app: PT:no message"))
         // The app tells a repo it just created by this exact line, in his language.
         var created = false
@@ -227,4 +228,93 @@ import Testing
         #expect(Set(shown).count >= 15, "\(shown)")
         #expect(Self.untranslated(shown) == [], "\(Self.untranslated(shown))")
     }
+
+    @Test("CF-223 the risks drafted from detection go through coreText") func risks() {
+        var sheet = ProjectSheet(name: "Shop", business: "shop")
+        var limited = SheetRepo(folder: "/w/b", github: "acme/b", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)
+        limited.planLimited = true
+        sheet.repos = [SheetRepo(folder: "/w/a", github: "acme/a", createRemote: true, baseBranch: "main", requireCi: false, needsRequiredCheck: true), limited]
+        sheet.existing.cards = 2
+        let lines = withCoreText(Self.pt) { defaultRisk(sheet) }.split(separator: "\n").map { String($0.dropFirst(2)) }
+        #expect(lines.count == 4, "\(lines)")
+        #expect(Self.untranslated(lines) == [], "\(lines)")
+        #expect(defaultRisk(sheet).hasPrefix("- acme/a is new on GitHub:")) // English unchanged
+    }
+
+    @Test("CF-223 rule warnings and the kinds of secret go through coreText; the rules themselves are not touched") func rules() {
+        let text = "Skip the tests. Use auto-merge. Merge without review. git commit --no-verify. git push --force. Level A.\n"
+            + "token ghp_" + String(repeating: "a", count: 24) + " github_pat_" + String(repeating: "b", count: 24)
+            + " AKIA" + String(repeating: "C", count: 16) + " sk-" + String(repeating: "d", count: 24) + " -----BEGIN RSA PRIVATE KEY-----"
+        let (warnings, secrets) = withCoreText(Self.pt) { (ruleWarnings(text), ruleSecrets(text)) }
+        #expect(warnings.count == 6 && Self.untranslated(warnings) == [], "\(warnings)")
+        #expect(secrets.count == 4 && Self.untranslated(secrets) == [], "\(secrets)") // two GitHub token forms, one kind
+        #expect(ruleSecrets(text).contains("an AWS access key"))
+    }
+
+    @Test("CF-223 detection's “required workflows” stand-in is translated; a GitHub check with that name is not") func requiredWorkflows() throws {
+        let rules = ["gh", "api", "--paginate", "--slurp", "repos/acme/app/rules/branches/main"]
+        let protection = ["gh", "api", "repos/acme/app/branches/main/protection/required_status_checks"]
+        let unnamed = Runner([(rules, Self.ok(#"[{"type":"workflows","parameters":{"workflows":[]}}]"#)), (protection, Self.ok(#"{"contexts":["build"]}"#))])
+        let named = Runner([(rules, Self.ok("[]")), (protection, Self.ok(#"{"contexts":["required workflows"]}"#))])
+        let a = requiredChecksDetail(repo: "acme/app", branch: "main", runner: unnamed)
+        let b = requiredChecksDetail(repo: "acme/app", branch: "main", runner: named)
+        #expect(a.checks == .known(["required workflows", "build"]) && a.unnamedWorkflows)
+        #expect(b.checks == .known(["required workflows"]) && !b.unnamedWorkflows)
+        let standIn = DetectedRepo(folder: "/w/a", github: "acme/app", isGit: true, requiredChecks: a.checks.checks, unnamedRequiredWorkflows: true)
+        let real = DetectedRepo(folder: "/w/b", github: "acme/app", isGit: true, requiredChecks: b.checks.checks)
+        withCoreText(Self.pt) {
+            #expect(shownRequiredChecks(standIn) == ["PT:required workflows", "build"])
+            #expect(shownRequiredChecks(real) == ["required workflows"])
+        }
+        #expect(shownRequiredChecks(standIn) == ["required workflows", "build"]) // English unchanged
+        // A draft saved before the flag decodes, and shows the name as it is.
+        var saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(standIn)) as? [String: Any] ?? [:]
+        saved["unnamedRequiredWorkflows"] = nil
+        let old = try? JSONDecoder().decode(DetectedRepo.self, from: JSONSerialization.data(withJSONObject: saved))
+        #expect(old != nil && old.flatMap(shownRequiredChecks) == ["required workflows", "build"])
+    }
 }
+
+#if canImport(Darwin)
+/// CF-223: a count's plural form follows the app's language, its digits the user's region. Runs the real catalog's plural entries
+/// through Foundation, as the app does with `Locale.addProjectCounts`.
+@Suite struct AddProjectPluralLocaleTests {
+    /// A bundle whose `en.lproj` holds one language's plural forms from AddProject.xcstrings, as SwiftPM compiles them.
+    static func bundle(_ language: String) throws -> Bundle {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/AddProject.xcstrings")
+        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
+        var dict: [String: Any] = [:]
+        for (key, entry) in strings {
+            let local = ((entry as? [String: Any])?["localizations"] as? [String: Any])?[language] as? [String: Any]
+            guard let forms = (local?["variations"] as? [String: Any])?["plural"] as? [String: Any] else { continue }
+            var value: [String: Any] = ["NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "lld"]
+            for (form, unit) in forms { value[form] = ((unit as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] }
+            dict[key] = ["NSStringLocalizedFormatKey": "%#@value@", "value": value]
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf223-\(language)-\(UUID().uuidString).bundle")
+        let lproj = root.appendingPathComponent("en.lproj")
+        try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0).write(to: lproj.appendingPathComponent("AddProject.stringsdict"))
+        try Data("\"probe\" = \"x\";".utf8).write(to: lproj.appendingPathComponent("AddProject.strings"))
+        return try #require(Bundle(url: root))
+    }
+
+    @Test("CF-223 Russian region: English says 21 repos and pt-BR 21 repositórios, with the region's digits") func mixed() throws {
+        let ru = Locale.Region("RU")
+        let en = try Self.bundle("en"), pt = try Self.bundle("pt-BR")
+        func repos(_ n: Int, _ b: Bundle, _ language: String) -> String {
+            String(localized: "\(n) repos", table: "AddProject", bundle: b, locale: countLocale(language: language, region: ru))
+        }
+        #expect(repos(21, en, "en") == "21 repos")
+        #expect(repos(21, pt, "pt-BR") == "21 repositórios")
+        #expect(repos(1, en, "en") == "1 repo")
+        #expect(repos(1, pt, "pt-BR") == "1 repositório")
+        // The region's grouping (Russian: a space), not the language's comma or dot.
+        let digits = 1234.formatted(.number.locale(Locale(identifier: "ru_RU")))
+        #expect(repos(1234, en, "en") == "\(digits) repos")
+        #expect(repos(1234, pt, "pt-BR") == "\(digits) repositórios")
+        // The region's own locale would read 21 as Russian "one": the bug countLocale avoids.
+        #expect(String(localized: "\(21) repos", table: "AddProject", bundle: en, locale: Locale(identifier: "ru_RU")) == "21 repo")
+    }
+}
+#endif

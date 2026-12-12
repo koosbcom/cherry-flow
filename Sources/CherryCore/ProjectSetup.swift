@@ -26,8 +26,18 @@ private func visibility(_ repo: String, runner: any CommandRunner, in dir: URL) 
     return s.isEmpty ? nil : s
 }
 
+/// GitHub's visibility as he reads it: PUBLIC and INTERNAL in his language, anything else lower-cased as GitHub said it.
+/// Only the message uses this; the privacy checks compare GitHub's own value.
+func visibilityName(_ v: String) -> String {
+    switch v {
+    case "PUBLIC": coreText("public", table: "AddProject")
+    case "INTERNAL": coreText("internal", table: "AddProject")
+    default: v.lowercased()
+    }
+}
+
 private func notPrivate(_ repo: String, _ v: String) -> SetupFailure {
-    SetupFailure(coreText("GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.", table: "AddProject", repo, v.lowercased()))
+    SetupFailure(coreText("GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.", table: "AddProject", repo, visibilityName(v)))
 }
 
 /// `gh repo create <repo> --private`, then GitHub must say PRIVATE. A repo that already exists counts as done only when it is

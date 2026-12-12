@@ -4,6 +4,13 @@ import CherryCore
 // Step 10, part 5: the words the Add project… window shows. Plain functions over the shared shapes, with no SwiftUI: the Linux
 // check (linux-check/make.sh) copies every AppModel+*.swift file, so it compiles these too. AddProjectView.swift is not compiled there.
 
+extension Locale {
+    /// For counts in this window's sentences: plural forms in the app's language, digits in the user's region.
+    static var addProjectCounts: Locale {
+        countLocale(language: Bundle.cherry.preferredLocalizations.first ?? "en", region: Locale.current.region)
+    }
+}
+
 /// A folder as he knows it: ~ for his home.
 func shortFolder(_ path: String) -> String {
     let home = NSHomeDirectory()
@@ -26,7 +33,7 @@ func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     let t3 = DetectionFact(label: String(localized: "T3 project", table: "AddProject", bundle: .cherry), value: t3Project.map { String(localized: "found (\($0))", table: "AddProject", bundle: .cherry) } ?? String(localized: "will be created", table: "AddProject", bundle: .cherry))
     // A folder holding several repos: each repo has its own row, so this one only says what it holds and its T3 project.
     if !r.isGit && !r.children.isEmpty {
-        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry)), t3]
+        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)), t3]
     }
     if !r.isGit && r.children.isEmpty { facts.append(DetectionFact(label: "Git", value: String(localized: "not a git repository", table: "AddProject", bundle: .cherry), warn: true)) }
     if let gh = r.github {
@@ -39,11 +46,10 @@ func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     if r.dirty { facts.append(DetectionFact(label: String(localized: "Working tree", table: "AddProject", bundle: .cherry), value: String(localized: "uncommitted changes", table: "AddProject", bundle: .cherry), warn: true)) }
     facts.append(DetectionFact(label: "CI", value: r.ciFiles.isEmpty ? String(localized: "no CI files", table: "AddProject", bundle: .cherry) : r.ciFiles.joined(separator: ", ")))
     let checks: DetectionFact, required = String(localized: "Required checks", table: "AddProject", bundle: .cherry), none = String(localized: "none — a card will ask for one", table: "AddProject", bundle: .cherry)
-    switch r.requiredChecks {
+    switch shownRequiredChecks(r) {
     case nil: checks = DetectionFact(label: required, value: r.github == nil ? none : String(localized: "not known (GitHub did not say)", table: "AddProject", bundle: .cherry), warn: true)
     case let list? where list.isEmpty: checks = DetectionFact(label: required, value: none, warn: true)
-    // "required workflows" is detection's own words for a ruleset naming no workflow; check names stay as GitHub gives them.
-    case let list?: checks = DetectionFact(label: required, value: list.map { $0 == "required workflows" ? String(localized: "required workflows", table: "AddProject", bundle: .cherry) : $0 }.joined(separator: ", "))
+    case let list?: checks = DetectionFact(label: required, value: list.joined(separator: ", ")) // detection's stand-in translated, GitHub's names as they are
     }
     facts.append(checks)
     facts.append(DetectionFact(label: String(localized: "Agent rules", table: "AddProject", bundle: .cherry), value: r.hasAgentsFile ? String(localized: "AGENTS.md or CLAUDE.md present", table: "AddProject", bundle: .cherry) : String(localized: "no AGENTS.md — an onboarding card will write one", table: "AddProject", bundle: .cherry), warn: !r.hasAgentsFile))
@@ -65,7 +71,7 @@ func detectedRows(_ detected: [DetectedRepo]) -> [DetectedRepo] {
 func alreadyThere(_ sheet: ProjectSheet) -> [String] {
     let e = sheet.existing
     var lines: [String] = []
-    if e.cards > 0 { lines.append(String(localized: "\(e.cards) cards on the board", table: "AddProject", bundle: .cherry)) }
+    if e.cards > 0 { lines.append(String(localized: "\(e.cards) cards on the board", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)) }
     if let v = e.vaultFolder { lines.append(String(localized: "Vault folder \(shortFolder(v))", table: "AddProject", bundle: .cherry)) }
     if let r = e.vaultRepo { lines.append(String(localized: "Vault repo \(r)", table: "AddProject", bundle: .cherry)) }
     if let b = e.business { lines.append(String(localized: "Dispatcher business \(b)", table: "AddProject", bundle: .cherry)) }

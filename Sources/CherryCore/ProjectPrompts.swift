@@ -363,12 +363,12 @@ private func checkCard(_ project: String, _ r: SheetRepo) -> (title: String, des
 public func ruleWarnings(_ text: String) -> [String] {
     let checks: [(Regex<Substring>, String)] = [
         (/\b(?:skip|skipping|disable|disabling|ignore|ignoring|bypass|turn off|switch off|silence)\b[^.\n]{0,40}\b(?:tests?|checks?|CI|lint|linters?|verifier|hooks?)\b/.ignoresCase(),
-         "it skips or turns off tests, checks or CI"),
-        (/\bauto[- ]?merge\b/.ignoresCase(), "it mentions auto-merge, which Add project… keeps off"),
-        (/\bmerge\b[^.\n]{0,30}\bwithout\b[^.\n]{0,20}\b(?:review|approval|checks?)\b/.ignoresCase(), "it merges without review or checks"),
-        (/--no-verify\b/, "it skips git hooks with --no-verify"),
-        (/\bforce[- ]?push|\bpush\b[^\n]{0,40}(?:--force\b|\s-f\b)/.ignoresCase(), "it force-pushes"),
-        (/\blevel\s*[ABD]\b|\b(?:not|no longer)\s+level\s*C\b/.ignoresCase(), "it changes level C, where only Sergio merges"),
+         coreText("it skips or turns off tests, checks or CI", table: "AddProject")),
+        (/\bauto[- ]?merge\b/.ignoresCase(), coreText("it mentions auto-merge, which Add project… keeps off", table: "AddProject")),
+        (/\bmerge\b[^.\n]{0,30}\bwithout\b[^.\n]{0,20}\b(?:review|approval|checks?)\b/.ignoresCase(), coreText("it merges without review or checks", table: "AddProject")),
+        (/--no-verify\b/, coreText("it skips git hooks with --no-verify", table: "AddProject")),
+        (/\bforce[- ]?push|\bpush\b[^\n]{0,40}(?:--force\b|\s-f\b)/.ignoresCase(), coreText("it force-pushes", table: "AddProject")),
+        (/\blevel\s*[ABD]\b|\b(?:not|no longer)\s+level\s*C\b/.ignoresCase(), coreText("it changes level C, where only Sergio merges", table: "AddProject")),
     ]
     return checks.filter { text.firstMatch(of: $0.0) != nil }.map(\.1)
 }
@@ -376,11 +376,11 @@ public func ruleWarnings(_ text: String) -> [String] {
 /// What in the text looks like a secret: GitHub tokens, AWS access keys, API keys, private keys. Locking is blocked while any is there.
 public func ruleSecrets(_ text: String) -> [String] {
     let kinds: [(Regex<Substring>, String)] = [
-        (/\bgh[pousr]_[A-Za-z0-9]{20,}/, "a GitHub token"),
-        (/\bgithub_pat_[A-Za-z0-9_]{20,}/, "a GitHub token"),
-        (/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/, "an AWS access key"),
-        (/\bsk-[A-Za-z0-9_-]{20,}/, "an API key"),
-        (/-----BEGIN [A-Z ]*PRIVATE KEY-----/, "a private key"),
+        (/\bgh[pousr]_[A-Za-z0-9]{20,}/, coreText("a GitHub token", table: "AddProject")),
+        (/\bgithub_pat_[A-Za-z0-9_]{20,}/, coreText("a GitHub token", table: "AddProject")),
+        (/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/, coreText("an AWS access key", table: "AddProject")),
+        (/\bsk-[A-Za-z0-9_-]{20,}/, coreText("an API key", table: "AddProject")),
+        (/-----BEGIN [A-Z ]*PRIVATE KEY-----/, coreText("a private key", table: "AddProject")),
     ]
     var out: [String] = []
     for (r, name) in kinds where text.firstMatch(of: r) != nil && !out.contains(name) { out.append(name) }

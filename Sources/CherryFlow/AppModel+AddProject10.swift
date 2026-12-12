@@ -280,7 +280,9 @@ extension AppModel {
     /// While T3 waits for a person in the interviewer's thread, the busy line says so (and where to answer).
     private func waitingNote(_ what: String?) {
         guard projectBusy != nil else { return }
-        projectBusy = what.map { String(localized: "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")", table: "AddProject", bundle: .cherry) }
+        // Helper.swift names what T3 waits for in English ("an answer", "an approval"); shown in his language.
+        let waitsFor = what.map { $0 == "an answer" ? String(localized: "an answer", table: "AddProject", bundle: .cherry) : $0 == "an approval" ? String(localized: "an approval", table: "AddProject", bundle: .cherry) : $0 }
+        projectBusy = waitsFor.map { String(localized: "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")", table: "AddProject", bundle: .cherry) }
             ?? String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
     }
 
@@ -315,7 +317,9 @@ extension AppModel {
         let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
             let why = projectTurnProblem(again, repos: repos) ?? problem
-            throw Problem(description: String(localized: "The interviewer answered twice in a way Cherry Flow could not read (\(why))", table: "AddProject", bundle: .cherry))
+            // `why` is the parser's English note, also sent to the interviewer as the fix request: shown only in English.
+            throw Problem(description: AppLanguage.current == .en ? String(localized: "The interviewer answered twice in a way Cherry Flow could not read (\(why))", table: "AddProject", bundle: .cherry)
+                          : String(localized: "The interviewer answered twice in a way Cherry Flow could not read.", table: "AddProject", bundle: .cherry))
         }
         return parsed
     }
@@ -568,7 +572,7 @@ extension AppModel {
                 guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: String(localized: "\"\(c.title)\" could not be created. Retry creates the cards still missing.", table: "AddProject", bundle: .cherry)) }
                 made += 1
             }
-            return made == cards.count ? String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry) : String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry)
+            return made == cards.count ? String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: .addProjectCounts) : String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: .addProjectCounts)
 
         case .starterNote:
             guard let sync = vaultSync else { throw Problem(description: String(localized: "The vaults are not ready yet. Retry in a moment.", table: "AddProject", bundle: .cherry)) }

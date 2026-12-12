@@ -241,6 +241,22 @@
         }
       }
     },
+    "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não tem verificação obrigatória em %@: até existir uma, o CI não consegue segurar um PR."
+          }
+        }
+      }
+    },
     "%@ has no usable model on %@" : {
       "localizations" : {
         "en" : {
@@ -365,6 +381,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ já é usado por %@."
+          }
+        }
+      }
+    },
+    "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ é novo no GitHub: o primeiro envio manda o histórico inteiro, então palavras privadas não podem estar nele."
           }
         }
       }
@@ -513,6 +545,22 @@
         }
       }
     },
+    "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: o plano do GitHub não permite exigir verificações neste repositório privado, então um CI vermelho não bloqueia o merge."
+          }
+        }
+      }
+    },
     "%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced." : {
       "localizations" : {
         "en" : {
@@ -571,13 +619,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld cartão no board"
+                  "value" : "%lld cartão no Board"
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld cartões no board"
+                  "value" : "%lld cartões no Board"
                 }
               }
             }
@@ -1234,6 +1282,22 @@
         }
       }
     },
+    "Cherry Flow is still busy (%@). Lock when it is done." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow is still busy (%@). Lock when it is done."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow ainda está ocupado (%@). Trave quando terminar."
+          }
+        }
+      }
+    },
     "Cherry Flow reads the folders, then drafts the sheet." : {
       "localizations" : {
         "en" : {
@@ -1405,7 +1469,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fecha Adicionar projeto…. Nova feature… já pode planejar para %@."
+            "value" : "Fecha Adicionar projeto…. Nova funcionalidade… já pode planejar para %@."
           }
         }
       }
@@ -1421,7 +1485,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fecha Adicionar projeto…. Nova feature… já pode planejar para o projeto."
+            "value" : "Fecha Adicionar projeto…. Nova funcionalidade… já pode planejar para o projeto."
           }
         }
       }
@@ -2011,6 +2075,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Se você cancelar, as etapas concluídas continuam feitas."
+          }
+        }
+      }
+    },
+    "It already has cards or repos on the board: registering it can make waiting cards buildable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It already has cards or repos on the board: registering it can make waiting cards buildable."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele já tem cartões ou repositórios no Board: registrá-lo pode fazer cartões pendentes passarem a poder ser construídos."
           }
         }
       }
@@ -3087,6 +3167,23 @@
         }
       }
     },
+    "Stack: %@" : {
+      "comment" : "VoiceOver label for the detected stack (Swift, SwiftPM, …).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stack: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stack: %@"
+          }
+        }
+      }
+    },
     "Stage %@" : {
       "localizations" : {
         "en" : {
@@ -3275,6 +3372,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O T3 não informou o nome da nova conversa"
+          }
+        }
+      }
+    },
+    "T3 has no project for %@ yet: finish its T3 step first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 has no project for %@ yet: finish its T3 step first."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 ainda não tem projeto para %@: conclua a etapa do T3 primeiro."
           }
         }
       }
@@ -3548,6 +3661,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O entrevistador respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler (%@)"
+          }
+        }
+      }
+    },
+    "The interviewer answered twice in a way Cherry Flow could not read." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer answered twice in a way Cherry Flow could not read."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler."
           }
         }
       }
@@ -4240,6 +4369,104 @@
         }
       }
     },
+    "a GitHub token" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a GitHub token"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "um token do GitHub"
+          }
+        }
+      }
+    },
+    "a private key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a private key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave privada"
+          }
+        }
+      }
+    },
+    "an API key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an API key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave de API"
+          }
+        }
+      }
+    },
+    "an AWS access key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an AWS access key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave de acesso da AWS"
+          }
+        }
+      }
+    },
+    "an answer" : {
+      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an answer"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma resposta"
+          }
+        }
+      }
+    },
+    "an approval" : {
+      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an approval"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma aprovação"
+          }
+        }
+      }
+    },
     "another added project also has the business %@" : {
       "localizations" : {
         "en" : {
@@ -4332,6 +4559,119 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "encontrado (%@)"
+          }
+        }
+      }
+    },
+    "internal" : {
+      "comment" : "GitHub's repo visibility, inside “GitHub says %@ is %@, not private…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "internal"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "interno"
+          }
+        }
+      }
+    },
+    "it changes level C, where only Sergio merges" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it changes level C, where only Sergio merges"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "muda o nível C, em que só o Sergio faz merge"
+          }
+        }
+      }
+    },
+    "it force-pushes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it force-pushes"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "faz push forçado"
+          }
+        }
+      }
+    },
+    "it mentions auto-merge, which Add project… keeps off" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it mentions auto-merge, which Add project… keeps off"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "menciona merge automático, que Adicionar projeto… mantém desligado"
+          }
+        }
+      }
+    },
+    "it merges without review or checks" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it merges without review or checks"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "faz merge sem revisão ou verificações"
+          }
+        }
+      }
+    },
+    "it skips git hooks with --no-verify" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it skips git hooks with --no-verify"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pula os hooks do git com --no-verify"
+          }
+        }
+      }
+    },
+    "it skips or turns off tests, checks or CI" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it skips or turns off tests, checks or CI"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pula ou desliga testes, verificações ou CI"
           }
         }
       }
@@ -4557,6 +4897,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "configurações do projeto"
+          }
+        }
+      }
+    },
+    "public" : {
+      "comment" : "GitHub's repo visibility, inside “GitHub says %@ is %@, not private…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "public"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "público"
           }
         }
       }

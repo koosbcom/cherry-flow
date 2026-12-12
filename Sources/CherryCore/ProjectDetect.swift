@@ -55,7 +55,8 @@ public func detectFolder(_ folder: URL, runner: any CommandRunner) -> DetectedRe
     }
     let status = runner.run(["git", "status", "--porcelain", "--untracked-files=no"], in: dir) // untracked files are never pushed
     let files = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-    let checks = github.map { requiredChecks(repo: $0, branch: base, runner: runner) }
+    let detail = github.map { requiredChecksDetail(repo: $0, branch: base, runner: runner) }
+    let checks = detail?.checks
     return DetectedRepo(
         folder: dir.path, github: github, otherRemote: otherRemote, baseBranch: base, isGit: true,
         dirty: status.status != 0 || !status.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -64,7 +65,7 @@ public func detectFolder(_ folder: URL, runner: any CommandRunner) -> DetectedRe
         hasPrivacyCheck: fm.fileExists(atPath: dir.appendingPathComponent("scripts/check-private.sh").path),
         requiredChecks: checks?.checks, planLimited: checks == .planLimited,
         baseHasCommits: git("rev-parse", "--verify", "-q", "refs/heads/\(base)") != nil,
-        excerpts: projectExcerpts(dir, files: files))
+        excerpts: projectExcerpts(dir, files: files), unnamedRequiredWorkflows: detail?.unnamedWorkflows == true ? true : nil)
 }
 
 /// The first part of README and of AGENTS.md or CLAUDE.md, for the interviewer. Plain files at the folder's top only; nothing
@@ -153,6 +154,28 @@ public enum RequiredChecks: Equatable, Sendable {
 /// and classic protection together, each once. When classic protection can't be read for another reason, the rulesets' checks
 /// still stand. Never throws.
 public func requiredChecks(repo: String, branch: String, runner: any CommandRunner) -> RequiredChecks {
+    requiredChecksDetail(repo: repo, branch: branch, runner: runner).checks
+}
+
+/// The stand-in `requiredChecks` lists for a `workflows` rule that names no workflow. A real check can carry the same name, so
+/// `DetectedRepo.unnamedRequiredWorkflows` says when detection added it.
+public let unnamedRequiredWorkflowsName = "required workflows"
+
+/// `requiredChecks`, and whether its list holds `unnamedRequiredWorkflowsName` as detection's stand-in.
+public func requiredChecksDetail(repo: String, branch: String, runner: any CommandRunner) -> (checks: RequiredChecks, unnamedWorkflows: Bool) {
+    var unnamed = false
+    let checks = requiredChecksList(repo: repo, branch: branch, runner: runner, unnamed: &unnamed)
+    return (checks, unnamed && checks.checks?.contains(unnamedRequiredWorkflowsName) == true)
+}
+
+/// The required checks as the window shows them: detection's stand-in in his language, GitHub's check names as GitHub gives them.
+public func shownRequiredChecks(_ d: DetectedRepo) -> [String]? {
+    d.requiredChecks.map { list in
+        list.map { $0 == unnamedRequiredWorkflowsName && d.unnamedRequiredWorkflows == true ? coreText("required workflows", table: "AddProject") : $0 }
+    }
+}
+
+private func requiredChecksList(repo: String, branch: String, runner: any CommandRunner, unnamed: inout Bool) -> RequiredChecks {
     let here = FileManager.default.temporaryDirectory
     let b = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "%"))) ?? branch
     let rules = runner.run(["gh", "api", "--paginate", "--slurp", "repos/\(repo)/rules/branches/\(b)"], in: here)
@@ -166,7 +189,7 @@ public func requiredChecks(repo: String, branch: String, runner: any CommandRunn
         case "required_status_checks": for c in (params?["required_status_checks"] as? [[String: Any]]) ?? [] { add(c["context"]) }
         case "workflows":
             let flows = (params?["workflows"] as? [[String: Any]]) ?? []
-            if flows.isEmpty { add("required workflows") }
+            if flows.isEmpty, !checks.contains(unnamedRequiredWorkflowsName) { add(unnamedRequiredWorkflowsName); unnamed = true }
             for w in flows { add(w["path"]) }
         default: break
         }
