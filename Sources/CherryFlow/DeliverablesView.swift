@@ -51,11 +51,12 @@ struct DeliverablesView: View {
 /// The status in words, with a bar for the cards that are done.
 private struct StatusLine: View {
     let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
     var body: some View {
         let p = deliverable.progress, status = deliverable.status
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Text(testing ?? deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
                 Spacer(minLength: 6)
                 Text(p.all == 0 ? "no cards" : "\(p.done) of \(p.all) done\(p.needYou > 0 ? ", \(p.needYou) need you" : "")").foregroundStyle(Color.soft)
             }
@@ -65,6 +66,13 @@ private struct StatusLine: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// Step 12: "Test on staging: 1 of 3" while a stage waits for his results.
+    private var testing: String? {
+        let plan = model.testPlan(deliverable)
+        guard plan.phase == .testing, !plan.items.isEmpty else { return nil }
+        return "Test \(testPlace(plan)): \(checkedCount(model.testRun(deliverable), plan)) of \(plan.items.count)"
+    }
 }
 
 private struct DeliverableDetail: View {
@@ -72,38 +80,47 @@ private struct DeliverableDetail: View {
     let edit: () -> Void
     @Environment(AppModel.self) private var model
     @State private var removing = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var d: Deliverable { deliverable }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 10) {
-                    Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
-                    TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
-                    Spacer()
-                    Button("Edit", action: edit).buttonStyle(.glass).disabled(!model.canEditDeliverables)
-                    Button("Delete") { removing = true }.buttonStyle(.glass)
-                }
-                Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
-                StatusLine(deliverable: d).frame(maxWidth: 420)
-                if !d.stages.isEmpty { StageRows(deliverable: d) }
-                if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
-                ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
-                HowToTry(deliverable: d)
-                if d.status == .ready { Verdict(deliverable: d) }
-                if d.status == .accepted {
-                    HStack(spacing: 12) {
-                        Text("You accepted it\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")").foregroundStyle(Color.soft)
-                        Button("Reopen") { model.reopen(d.id) }.buttonStyle(.glass)
+        let plan = model.testPlan(d)
+        // Step 12: the test panel replaces How to try it and the verdict, unless there is nothing to test yet.
+        let panel = plan.phase == .testing && (!plan.items.isEmpty || model.testPanel.suggesting.contains(d.id))
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 10) {
+                        Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
+                        TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
+                        Spacer()
+                        Button("Edit", action: edit).buttonStyle(.glass).disabled(!model.canEditDeliverables)
+                        Button("Delete") { removing = true }.buttonStyle(.glass)
                     }
+                    Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                    TestPanel(deliverable: d) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
+                    StatusLine(deliverable: d).frame(maxWidth: 420)
+                    if !d.stages.isEmpty { StageRows(deliverable: d) }
+                    if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
+                    ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                    if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
+                    if !panel {
+                        HowToTry(deliverable: d)
+                        if d.status == .ready { Verdict(deliverable: d) }
+                    }
+                    if d.status == .accepted {
+                        HStack(spacing: 12) {
+                            Text("You accepted it\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")").foregroundStyle(Color.soft)
+                            Button("Reopen") { model.reopen(d.id) }.buttonStyle(.glass)
+                        }
+                    }
+                    cards
                 }
-                cards
+                .padding(.horizontal, 34).padding(.vertical, 30)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 34).padding(.vertical, 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
@@ -247,6 +264,7 @@ struct ReadyToTry: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let plan = model.testPlan(deliverable)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Text("Ready to try").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
@@ -257,8 +275,20 @@ struct ReadyToTry: View {
             }
             Text(deliverable.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if !deliverable.promise.isEmpty { Text(deliverable.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
-            HowToTry(deliverable: deliverable)
-            Verdict(deliverable: deliverable)
+            // Step 12: with scenarios, the results are given one by one on the deliverable, never approved from here.
+            if plan.phase == .testing && !plan.items.isEmpty {
+                HStack(spacing: 14) {
+                    Text(plan.items.count == 1 ? "1 thing to test \(testPlace(plan))" : "\(plan.items.count) things to test \(testPlace(plan))")
+                        .font(.system(size: 16, weight: .medium))
+                    Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: {
+                        Text("Test it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
+                }
+            } else {
+                HowToTry(deliverable: deliverable)
+                Verdict(deliverable: deliverable)
+            }
         }
         .padding(26)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,7 +422,6 @@ struct FeatureMenu: View {
 /// Step 8: the feature's stages, in order, with what each ran and what was decided.
 private struct StageRows: View {
     let deliverable: Deliverable
-    @Environment(AppModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -407,9 +436,6 @@ private struct StageRows: View {
                 .font(.system(size: 13))
                 .padding(.horizontal, 12).frame(minHeight: 32)
                 .background(Color.white.opacity(deliverable.awaiting?.kind == s.kind ? 0.10 : 0.04), in: .rect(cornerRadius: 10))
-            }
-            if let note = model.stageEvidence(deliverable), !note.isEmpty {
-                Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
     }
