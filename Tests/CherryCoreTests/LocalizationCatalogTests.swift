@@ -25,7 +25,8 @@ func sourceLines(_ relativePath: String) throws -> [String] {
 /// `translated` whose format arguments match English by position and type. Empty means it is fine.
 ///
 /// Each pt-BR branch (plain, plural or device) is compared with the English branch at the same place, then with English's
-/// `other` form there, then with the key. A plural form other than `other` may leave arguments out ("um cartão").
+/// `other` form there, then with the key. A pt-BR plural form other than `other` that English does not define may leave
+/// arguments out ("um cartão"); a branch both languages define must use the same arguments.
 func catalogProblems(_ data: Data) -> [String] {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return ["does not parse as JSON"] }
     var problems: [String] = []
@@ -43,7 +44,8 @@ func catalogProblems(_ data: Data) -> [String] {
             let source = english[unit.path] ?? english[Array(unit.path.dropLast()) + ["other"]] ?? key
             guard let en = formatArguments(source) else { problems.append("\(key)\(place): English reads one argument as two types"); continue }
             guard let pt = formatArguments(unit.value) else { problems.append("\(key)\(place): pt-BR reads one argument as two types"); continue }
-            let lenient = unit.path.dropLast().last == "plural" && unit.path.last != "other"
+            // Only a Portuguese plural form English lacks (or that English leaves to the key) may drop arguments.
+            let lenient = unit.path.dropLast().last == "plural" && unit.path.last != "other" && english[unit.path] == nil
             let matches = lenient ? pt.allSatisfy { en[$0.key] == $0.value } : pt == en
             if !matches { problems.append("\(key)\(place): pt-BR arguments \(describe(pt)) differ from en \(describe(en))") }
         }
@@ -87,8 +89,11 @@ func formatArguments(_ text: String) -> [Int: String]? {
         let length = group(4) ?? ""
         let type: String
         switch conversion {
-        case "d", "i", "u", "x", "X", "o": type = "int" + length
-        case "D", "U", "O": type = "intl"
+        // Signedness matters: -1 read through %u prints 4294967295.
+        case "d", "i": type = "int" + length
+        case "u", "x", "X", "o": type = "uint" + length
+        case "D": type = "intl"
+        case "U", "O": type = "uintl"
         case "f", "F", "e", "E", "g", "G", "a", "A": type = length == "L" ? "longdouble" : "double"
         case "@": type = "object"
         default: type = conversion + length
@@ -119,6 +124,7 @@ struct SourceLiteral {
     var argument: Int       // 0-based argument index in that call
     var label: String?      // the argument's label, such as `localized` or `verbatim`
     var whole: Bool         // the literal starts its argument
+    var complete: Bool      // the literal is the whole argument, nothing before or after it
     var callHasBundle: Bool // that call itself passes `bundle:`
 }
 
@@ -129,6 +135,8 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
     final class Frame {
         let call: String?
         var argument = 0, label: String?, tokens = 0, hasBundle = false
+        var argumentTokens: [Int: Int] = [:]
+        func bump() { tokens += 1; argumentTokens[argument, default: 0] += 1 }
         var literals: [(text: String, argument: Int, label: String?, whole: Bool)] = []
         init(_ call: String?) { self.call = call }
     }
@@ -137,7 +145,8 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
     var lastIdentifier: String?
     func close(_ frame: Frame) {
         found += frame.literals.map {
-            SourceLiteral(text: $0.text, call: frame.call, argument: $0.argument, label: $0.label, whole: $0.whole, callHasBundle: frame.hasBundle)
+            SourceLiteral(text: $0.text, call: frame.call, argument: $0.argument, label: $0.label, whole: $0.whole,
+                          complete: $0.whole && frame.argumentTokens[$0.argument] == 1, callHasBundle: frame.hasBundle)
         }
     }
     func isIdent(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
@@ -145,6 +154,25 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
     func starts(_ s: String, _ i: Int) -> Bool {
         let s = Array(s)
         return i + s.count <= chars.count && Array(chars[i..<(i + s.count)]) == s
+    }
+    /// The index after a comment that starts at `i`, nested block comments included; nil when none starts there.
+    func skipComment(_ i: Int) -> Int? {
+        var i = i
+        if starts("//", i) { while i < chars.count, chars[i] != "\n" { i += 1 }; return i }
+        guard starts("/*", i) else { return nil }
+        var depth = 0
+        while i < chars.count {
+            if starts("/*", i) { depth += 1; i += 2 } else if starts("*/", i) { depth -= 1; i += 2; if depth == 0 { break } } else { i += 1 }
+        }
+        return i
+    }
+    /// The index of the next character that is not whitespace or a comment.
+    func skipTrivia(_ i: Int) -> Int {
+        var i = i
+        while i < chars.count {
+            if chars[i].isWhitespace { i += 1 } else if let end = skipComment(i) { i = end } else { break }
+        }
+        return i
     }
     /// Skips a string literal whose opening `#`s or quote start at `i`; returns its text and the index after it.
     func readString(_ start: Int) -> (String, Int) {
@@ -162,6 +190,7 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
                 if at(j) == "(" { // interpolation: skip to its closing parenthesis, strings inside included
                     var depth = 0, k = j
                     while k < chars.count {
+                        if let end = skipComment(k) { k = end; continue }
                         if chars[k] == "\"" || (chars[k] == "#" && (at(k + 1) == "\"" || at(k + 1) == "#")) { k = readString(k).1; continue }
                         if chars[k] == "(" { depth += 1 } else if chars[k] == ")" { depth -= 1; if depth == 0 { k += 1; break } }
                         k += 1
@@ -183,45 +212,37 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
         let c = chars[i]
         let frame = stack.last!
         if c.isWhitespace { i += 1; continue }
-        if starts("//", i) { while i < chars.count, chars[i] != "\n" { i += 1 }; continue }
-        if starts("/*", i) {
-            var depth = 0
-            while i < chars.count {
-                if starts("/*", i) { depth += 1; i += 2 } else if starts("*/", i) { depth -= 1; i += 2; if depth == 0 { break } } else { i += 1 }
-            }
-            continue
-        }
+        if let end = skipComment(i) { i = end; continue }
         if c == "\"" || (c == "#" && (at(i + 1) == "\"" || at(i + 1) == "#")) {
             let (text, after) = readString(i)
             frame.literals.append((text, frame.argument, frame.label, frame.tokens == 0))
-            frame.tokens += 1; lastIdentifier = nil; i = after
+            frame.bump(); lastIdentifier = nil; i = after
             continue
         }
         if isIdent(c) {
             var j = i
             while j < chars.count, isIdent(chars[j]) { j += 1 }
             let word = String(chars[i..<j])
-            var k = j
-            while let n = at(k), n == " " || n == "\t" { k += 1 }
+            let k = skipTrivia(j)
             if frame.tokens == 0, at(k) == ":", at(k + 1) != ":" { // an argument label
                 frame.label = word
                 if word == "bundle" { frame.hasBundle = true }
                 i = k + 1; lastIdentifier = nil
                 continue
             }
-            frame.tokens += 1; lastIdentifier = word; i = j
+            frame.bump(); lastIdentifier = word; i = j
             continue
         }
         switch c {
         case "(", "[", "{":
-            frame.tokens += 1
+            frame.bump()
             stack.append(Frame(c == "(" ? lastIdentifier : nil))
         case ")", "]", "}":
             if stack.count > 1 { close(stack.removeLast()) }
         case ",":
             frame.argument += 1; frame.label = nil; frame.tokens = 0
         default:
-            frame.tokens += 1
+            frame.bump()
         }
         lastIdentifier = nil
         i += 1
@@ -249,7 +270,7 @@ func untranslatedSentences(in lines: [String], allow: String) -> [String] {
     return sourceLiterals(lines).filter { literal in
         let text = collapsed(literal.text)
         guard isSentence(text), !allowed.contains(text) else { return false }
-        guard literal.whole, let call = literal.call else { return true }
+        guard literal.complete, let call = literal.call else { return true }
         if call == "String", literal.label == "localized", literal.callHasBundle { return false }
         if call == "coreText", literal.argument == 0, literal.label == nil { return false }
         if swiftUIKeyCalls.contains(call), literal.argument == 0, literal.label == nil, literal.callHasBundle { return false }
@@ -344,6 +365,9 @@ private func isSentence(_ text: String) -> Bool {
         #expect(catalogProblems(Self.pt("%*d wide", "%*f largo")).count == 1)
         #expect(catalogProblems(Self.pt("%.*f done", "%.*f feito")).isEmpty)
         #expect(catalogProblems(Self.pt("%@ and %@", "%@")).count == 1)
+        #expect(catalogProblems(Self.pt("%d left", "%u restantes")).count == 1)
+        #expect(catalogProblems(Self.pt("%lld left", "%ld restantes")).count == 1)
+        #expect(catalogProblems(Self.pt("%u left", "%x restantes")).isEmpty)
         #expect(catalogProblems(Self.pt("100%% done", "100%% feito")).isEmpty)
     }
 
@@ -372,6 +396,9 @@ private func isSentence(_ text: String) -> Bool {
         // A Portuguese-only plural form falls back to English's other form.
         let many = Self.catalog(#""%lld cards" : { "localizations" : { "pt-BR" : { "variations" : { "plural" : { "many" : { "stringUnit" : { "state" : "translated", "value" : "%lld cartões" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "%lld cartões" } } } } } } }"#)
         #expect(catalogProblems(many).isEmpty)
+        // A branch both languages define keeps every argument, even in a plural form.
+        let both = Self.catalog(#""cards" : { "localizations" : { "en" : \#(plural("%1$lld card in %2$@", "%1$lld cards in %2$@")), "pt-BR" : \#(plural("%1$lld cartão", "%1$lld cartões em %2$@")) } }"#)
+        #expect(catalogProblems(both).count == 1)
         // A device variant may not drop an argument.
         let device = Self.catalog(#""Open %@" : { "localizations" : { "pt-BR" : { "variations" : { "device" : { "mac" : { "stringUnit" : { "state" : "translated", "value" : "Abrir" } }, "other" : { "stringUnit" : { "state" : "translated", "value" : "Abrir %@" } } } } } } }"#)
         #expect(catalogProblems(device).count == 1)
@@ -394,6 +421,11 @@ private func isSentence(_ text: String) -> Bool {
         #expect(unlocalizedLiterals(in: [#"HStack { Text("Hello"); Text("Bye", bundle: .cherry) }"#]) == [#"Text("Hello")"#])
         #expect(unlocalizedLiterals(in: [#"Text("Hello") // bundle: .cherry"#]) == [#"Text("Hello")"#])
         #expect(unlocalizedLiterals(in: [#"Text(String(localized: "Hello", bundle: .cherry))"#]).isEmpty)
+        // A label may be split from its colon by a newline or a comment.
+        #expect(unlocalizedLiterals(in: [#"Text("Hello", bundle"#, "    : .cherry)"]).isEmpty)
+        #expect(unlocalizedLiterals(in: [#"Text("Hello", bundle /* the app's */ : .cherry)"#]).isEmpty)
+        // A comment inside an interpolation does not hide the next call.
+        #expect(unlocalizedLiterals(in: [#"Text(verbatim: "Count: \(count /* ) " */)")"#, #"Text("Hello")"#]) == [#"Text("Hello")"#])
     }
 
     @Test("CF-218 untranslatedSentences flags English sentences nothing translates") func untranslatedSentencesRule() {
@@ -414,6 +446,9 @@ private func isSentence(_ text: String) -> Bool {
         #expect(untranslatedSentences(in: [#"log(localized: "The board could not be read")"#], allow: "None").count == 1)
         #expect(untranslatedSentences(in: [#"String(localized: "The board could not be read")"#], allow: "None").count == 1)
         #expect(untranslatedSentences(in: [#"coreText("Key", table: "Board", "The board could not be read")"#], allow: "None").count == 1)
+        // The literal must be the whole key, not the start of a longer expression.
+        #expect(untranslatedSentences(in: [#"coreText("The board could not be read".lowercased(), table: "Common")"#], allow: "None").count == 1)
+        #expect(untranslatedSentences(in: [#"Text("The board could not be read" + suffix, bundle: .cherry)"#], allow: "None").count == 1)
     }
 
     @Test("CF-218 untranslatedSentences skips strings in the machine-read allowlist") func allowlist() {
