@@ -125,6 +125,49 @@ private func seen(_ stage: CardStage) -> SeenCard { SeenCard(title: "Task", shor
         #expect(found.contains(expected), "\(hints)")
     }
 
+    /// Deliverables.xcstrings compiled by `xcstringstool` (macOS only), so the hook returns the catalog's real plural formats.
+    static func compiledCatalog() throws -> URL {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cf220-\(UUID().uuidString)")
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        tool.arguments = ["xcstringstool", "compile", packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Deliverables.xcstrings").path,
+                          "--output-directory", out.path]
+        try tool.run(); tool.waitUntilExit()
+        try #require(tool.terminationStatus == 0)
+        return out
+    }
+
+    @Test("CF-220 F7 through the compiled catalog: plural by the app's language, digits by ru_RU",
+          .enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/xcrun")))
+    func pluralThroughCatalog() throws {
+        let catalog = try Self.compiledCatalog()
+        defer { try? FileManager.default.removeItem(at: catalog) }
+        var book = DeliverableBook()
+        var board = [card("R", .done)]
+        _ = book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "R"), board: board, dispatcher: DispatcherData())
+        _ = book.look(board, dispatcher: DispatcherData())
+        var shown: [Int: Deliverable] = [:]
+        for n in [1, 21, 1234] {
+            board = [card("R", .done)] + (0..<n).map { card("N\($0)", .moving) }
+            _ = book.look(board, dispatcher: DispatcherData())
+            shown[n] = book.deliverables[0]
+        }
+        let ru = Locale(identifier: "ru_RU")
+        func hints(_ n: Int, _ language: String) throws -> [String] {
+            let bundle = try #require(Bundle(path: catalog.appendingPathComponent("\(language).lproj").path))
+            let hook: CoreTextHook = { key, table in bundle.localizedString(forKey: key, value: key, table: table) }
+            return withCoreText(hook) { shown[n]!.hints(locale: ru, language: language) }
+                .map { $0.replacingOccurrences(of: "\u{202F}", with: "\u{00A0}") }
+        }
+        // ru_RU puts 21 in its `one` category; pt-BR and English put it in `other`.
+        #expect(try hints(1, "pt-BR").contains("1 cartão novo desde que ficou pronta"))
+        #expect(try hints(21, "pt-BR").contains("21 cartões novos desde que ficou pronta"))
+        #expect(try hints(1234, "pt-BR").contains("1\u{00A0}234 cartões novos desde que ficou pronta"))
+        #expect(try hints(1, "en").contains("1 new card since it was ready"))
+        #expect(try hints(21, "en").contains("21 new cards since it was ready"))
+        #expect(try hints(1234, "en").contains("1\u{00A0}234 new cards since it was ready"))
+    }
+
     @Test("CF-220 estimateLine: both variants, hours in the user's locale") func estimate() {
         var d = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "id-B")
         d.cards = ["id-B": SeenCard(title: "B", shortLink: "BBBB0001", stage: .moving, started: true)]
