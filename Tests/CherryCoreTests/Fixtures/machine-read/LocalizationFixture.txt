@@ -1,0 +1,2 @@
+# Used by LocalizationCatalogTests only. Each line: <string> # <reason>.
+The board could not be read # written to the dispatcher log, which stays in English
