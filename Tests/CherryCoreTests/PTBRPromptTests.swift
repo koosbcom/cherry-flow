@@ -155,7 +155,8 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
                      ("Tested manually on iOS 18", "Testado manualmente no iOS 18"), ("Ana reviews the PR", "Ana revisa o PR"),
                      ("QA team confirms the flow", "A equipe de QA confirma o fluxo"), ("The PR is approved", "O PR é aprovado"),
                      ("Reviewed by Ana", "Revisado por Ana"), ("Ask Ana to check the copy", "Pedir para Ana conferir o texto"),
-                     ("The designer signs off on the colours", "O designer assina as cores")]
+                     ("The designer signs off on the colours", "O designer assina as cores"),
+                     ("Approval from Ana is needed before the merge", "A aprovação de Ana é necessária antes do merge")]
         for (en, pt) in pairs {
             let english = needsSergio(card(en)).map(\.need), portuguese = needsSergio(card(pt)).map(\.need)
             #expect(english == [.maybe], "\(en)")
@@ -232,7 +233,7 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
 
     @Test("CF-227 quoted text and tools are not a human approval; a name in capitals still is") func approvalEdgeCases() {
         for ac in ["O teste de UI mostra “Aprovado por Ana” no cabeçalho", "O teste de UI mostra \"Aprovado por Ana\"", "O PR é aprovado pelo GitHub depois dos checks",
-                   "Aprovado pelo CI", "A mensagem `Aprovado por Ana` aparece"] {
+                   "Aprovado pelo CI", "A mensagem `Aprovado por Ana` aparece", "A aprovação do GitHub chega depois dos checks"] {
             #expect(needsSergio(card(ac)).isEmpty, "\(ac)")
         }
         #expect(needsSergio(card("Aprovado por ANA antes do merge")).map(\.need) == [.namedApprover])

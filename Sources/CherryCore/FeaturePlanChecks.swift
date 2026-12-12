@@ -179,8 +179,11 @@ func mayNeedAPersonPT(_ line: String) -> Bool {
     // "aprovado por/pelo <someone>": a person or a role, not a tool such as GitHub or the CI.
     let by = line.matches(of: /\b(?:aprovad|revisad|assinad|validad|homologad)[oa]s? (?:por|pel[oa]) (?:a |o |um |uma )?([\p{L}]+)/.ignoresCase())
     if by.contains(where: { isPersonPT(String($0.1)) }) { return true }
+    // "A aprovação de Ana é necessária": an approval from someone, not from a tool.
+    let from = line.matches(of: /\baprovação (?:de|do|da|dos|das) (?:um |uma )?([\p{L}]+)/.ignoresCase())
+    if from.contains(where: { isPersonPT(String($0.1)) }) { return true }
     let patterns: [Regex<Substring>] = [
-        /\baprovação (?:de|do|da) (?:alguém|equipe|time|dono|dona|responsável|cliente|pessoa|designer|revisor)\b|\bvisto (?:de|do|da)\b/.ignoresCase(),
+        /\bvisto (?:de|do|da)\b/.ignoresCase(),
         /\b(?:é|são|for|forem|foi|foram|ser|seja|sejam|esteja)\s+(?:aprovad|homologad|assinad)[oa]s?\b(?! (?:por|pel[oa])\b)/.ignoresCase(),
         /\bmanualmente\b|\bà mão\b|\bpessoalmente\b/.ignoresCase(),
         /\b[Pp]edir? (?:para|a|ao|à) [A-ZÀ-Ý][a-zà-ÿ]+\b/,
