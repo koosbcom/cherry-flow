@@ -3179,7 +3179,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stack: %@"
+            "value" : "Tecnologias: %@"
           }
         }
       }
