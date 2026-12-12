@@ -245,12 +245,43 @@
         }
       }
     },
-    "%lld of %lld findings settled, %lld open" : {
+    "%lld findings: %lld of them settled, %lld open" : {
+      "comment" : "The total (first) picks the form. English keeps “findings” for any total, as before.",
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%2$lld of %1$lld findings settled, %3$lld open"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%2$lld of %1$lld findings settled, %3$lld open"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld de %lld achados resolvidos, %lld em aberto"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%2$lld de %1$lld achado resolvido, %3$lld em aberto"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%2$lld de %1$lld achados resolvidos, %3$lld em aberto"
+                }
+              }
+            }
           }
         }
       }

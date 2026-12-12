@@ -105,6 +105,7 @@ struct CherryFlowApp: App {
         Settings {
             SettingsView().environment(model).preferredColorScheme(.dark)
         }
+        .commandsRemoved() // its own item says "Ajustes…" in pt-BR; GoCommands puts back one item, named after the screen
     }
 }
 

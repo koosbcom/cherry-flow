@@ -105,7 +105,7 @@ private extension ReviewLoop {
         if let repeated { parts.append(repeated ? String(localized: "some findings came back", table: "Shell", bundle: .cherry) : String(localized: "no finding came back", table: "Shell", bundle: .cherry)) }
         if asks > 0 { parts.append(String(localized: "\(asks) asks to you", table: "Shell", bundle: .cherry)) }
         let open = ledger.filter(\.isOpen).count, closed = ledger.filter { ["fixed", "withdrawn", "dropped"].contains($0.status) }.count
-        if !ledger.isEmpty { parts.append(String(localized: "\(closed) of \(ledger.count) findings settled, \(open) open", table: "Shell", bundle: .cherry)) }
+        if !ledger.isEmpty { parts.append(String(localized: "\(ledger.count) findings: \(closed) of them settled, \(open) open", table: "Shell", bundle: .cherry)) }
         return parts.joined(separator: ", ") + "."
     }
 

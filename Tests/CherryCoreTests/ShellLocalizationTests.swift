@@ -36,6 +36,7 @@ let shellFiles = [
         "%lld deliverables not yet accepted are deleted. Accepted ones stay.",
         "%lld reviews",
         "%lld asks to you",
+        "%lld findings: %lld of them settled, %lld open",
     ]
 
     static func plural(_ key: String, _ language: String) throws -> [String: Any]? {
@@ -52,6 +53,17 @@ let shellFiles = [
             let forms = try Self.plural(key, language)
             #expect(forms?["one"] != nil && forms?["other"] != nil, "\(language): \(key)")
         }
+    }
+
+    @Test("CF-219 the review-loop line picks “achado resolvido” or “achados resolvidos” by the total; English keeps “findings”")
+    func findingsSettled() throws {
+        func value(_ language: String, _ form: String) throws -> String? {
+            ((try Self.plural("%lld findings: %lld of them settled, %lld open", language)?[form] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        }
+        #expect(try value("pt-BR", "one") == "%2$lld de %1$lld achado resolvido, %3$lld em aberto")
+        #expect(try value("pt-BR", "other") == "%2$lld de %1$lld achados resolvidos, %3$lld em aberto")
+        #expect(try value("en", "one") == "%2$lld of %1$lld findings settled, %3$lld open")
+        #expect(try value("en", "other") == "%2$lld of %1$lld findings settled, %3$lld open")
     }
 
     @Test("CF-219 a count that can be 0 spells zero out in both languages, for regions where 0 is “one”") func zero() throws {
