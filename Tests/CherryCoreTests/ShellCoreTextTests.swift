@@ -32,6 +32,9 @@ import Testing
             #expect(missing == "PT:Depends on a card that was not found")
             #expect(blocked == "PT:Blocked 3 times")
             #expect(silent == "PT:No activity for 45 min")
+            let long = stuckReason(card("AAAA1111"), CardState(shortLink: "AAAA1111", phase: .building, phaseAt: ago(2000), builder: "b"), list: .building,
+                                   t3: T3Activity([T3Thread(id: "b", updatedAt: ago(1234), active: true)]), known: [], now: noon)
+            #expect(long == "PT:No activity for \(1234.formatted()) min") // the user's digits, not en_US_POSIX
         }
     }
 

@@ -134,7 +134,7 @@ private struct Circles: View {
         .buttonStyle(PlainButton(radius: size / 2))
         .glassEffect(.regular.tint(Color.cherry.opacity(0.28)).interactive(), in: .circle)
         .animation(still ? nil : .cherrySpring, value: n)
-        .accessibilityLabel(Text(verbatim: "\(n) \(label)"))
+        .accessibilityLabel(Text(verbatim: "\(n.formatted()) \(label)"))
     }
 }
 

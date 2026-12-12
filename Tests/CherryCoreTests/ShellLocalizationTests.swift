@@ -34,6 +34,8 @@ let shellFiles = [
         "%lld cards",
         "%lld open cards go to Discarded. You can move any of them back from there.",
         "%lld deliverables not yet accepted are deleted. Accepted ones stay.",
+        "%lld reviews",
+        "%lld asks to you",
     ]
 
     static func plural(_ key: String, _ language: String) throws -> [String: Any]? {
@@ -52,8 +54,10 @@ let shellFiles = [
         }
     }
 
-    @Test("CF-219 a count that can be 0 says “0 cartões” in pt-BR, where 0 is “one”") func zero() throws {
-        let zero = try Self.plural("%lld cards", "pt-BR")?["zero"] as? [String: Any]
-        #expect((zero?["stringUnit"] as? [String: Any])?["value"] as? String == "%lld cartões")
+    @Test("CF-219 a count that can be 0 spells zero out in both languages, for regions where 0 is “one”") func zero() throws {
+        for (language, value) in [("en", "%lld cards"), ("pt-BR", "%lld cartões")] {
+            let zero = try Self.plural("%lld cards", language)?["zero"] as? [String: Any]
+            #expect((zero?["stringUnit"] as? [String: Any])?["value"] as? String == value, "\(language)")
+        }
     }
 }

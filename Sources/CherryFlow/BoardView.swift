@@ -86,7 +86,7 @@ private struct CardView: View {
                 if let loop = task.loop, loop.looping {
                     Label(loop.drifting ? String(localized: "\(loop.reviews) reviews, new findings each time", table: "Shell", bundle: .cherry) : String(localized: "\(loop.reviews) reviews", table: "Shell", bundle: .cherry), systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(1)
-                        .accessibilityLabel(loop.summary)
+                        .accessibilityLabel(loop.shownSummary)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 11)
@@ -94,6 +94,26 @@ private struct CardView: View {
         }
         .buttonStyle(SoftButton(radius: 13, base: 0.1))
         .draggable(task.id)
+    }
+}
+
+/// The review loop as the Board shows it, in the app's language. `summary` and `reading` stay English: they go into the brief's prompt.
+private extension ReviewLoop {
+    var shownSummary: String {
+        var parts = [String(localized: "\(reviews) reviews", table: "Shell", bundle: .cherry)]
+        if sameCommit >= 2 { parts.append(String(localized: "\(sameCommit) on the same commit", table: "Shell", bundle: .cherry)) }
+        if let repeated { parts.append(repeated ? String(localized: "some findings came back", table: "Shell", bundle: .cherry) : String(localized: "no finding came back", table: "Shell", bundle: .cherry)) }
+        if asks > 0 { parts.append(String(localized: "\(asks) asks to you", table: "Shell", bundle: .cherry)) }
+        let open = ledger.filter(\.isOpen).count, closed = ledger.filter { ["fixed", "withdrawn", "dropped"].contains($0.status) }.count
+        if !ledger.isEmpty { parts.append(String(localized: "\(closed) of \(ledger.count) findings settled, \(open) open", table: "Shell", bundle: .cherry)) }
+        return parts.joined(separator: ", ") + "."
+    }
+
+    var shownReading: String? {
+        guard looping else { return nil }
+        return drifting
+            ? String(localized: "The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right.", table: "Shell", bundle: .cherry)
+            : String(localized: "The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task.", table: "Shell", bundle: .cherry)
     }
 }
 
@@ -171,8 +191,8 @@ struct TaskDetail: View {
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let loop = task.loop, loop.looping {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(loop.summary).foregroundStyle(Color.amber).fontWeight(.medium)
-                        if let reading = loop.reading { Text(reading).font(.system(size: 13)).foregroundStyle(Color.soft) }
+                        Text(loop.shownSummary).foregroundStyle(Color.amber).fontWeight(.medium)
+                        if let reading = loop.shownReading { Text(reading).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }

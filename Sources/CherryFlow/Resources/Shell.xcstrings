@@ -31,8 +31,48 @@
         }
       }
     },
+    "%lld asks to you" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ask to you"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld asks to you"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pergunta para você"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld perguntas para você"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld cards" : {
-      "comment" : "pt-BR counts 0 as “one”, so zero is spelled out: “0 cartões”.",
+      "comment" : "Can be 0. Both languages spell zero out (“0 cards”, “0 cartões”), so a region that counts 0 as “one” still reads right.",
       "localizations" : {
         "en" : {
           "variations" : {
@@ -44,6 +84,12 @@
                 }
               },
               "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards"
+                }
+              },
+              "zero" : {
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld cards"
@@ -199,6 +245,26 @@
         }
       }
     },
+    "%lld of %lld findings settled, %lld open" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de %lld achados resolvidos, %lld em aberto"
+          }
+        }
+      }
+    },
+    "%lld on the same commit" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld no mesmo commit"
+          }
+        }
+      }
+    },
     "%lld open cards go to Discarded. You can move any of them back from there." : {
       "localizations" : {
         "en" : {
@@ -241,10 +307,40 @@
     },
     "%lld reviews" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld review"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reviews"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld revisões"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisão"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisões"
+                }
+              }
+            }
           }
         }
       }
@@ -491,12 +587,12 @@
         }
       }
     },
-    "Blocked %lld times" : {
+    "Blocked %@ times" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bloqueado %lld vezes"
+            "value" : "Bloqueado %@ vezes"
           }
         }
       }
@@ -986,12 +1082,22 @@
         }
       }
     },
-    "No activity for %lld min" : {
+    "No activity for %@ min" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sem atividade há %lld min"
+            "value" : "Sem atividade há %@ min"
+          }
+        }
+      }
+    },
+    "no finding came back" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhum achado voltou"
           }
         }
       }
@@ -1112,16 +1218,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nada precisa de você agora"
-          }
-        }
-      }
-    },
-    "On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No seu próprio board, um ajudante lê o cartão, o código e o pull request. Ele responde aqui com algumas imagens como estas."
           }
         }
       }
@@ -1454,6 +1550,16 @@
         }
       }
     },
+    "Settings…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurações…"
+          }
+        }
+      }
+    },
     "Settling a question" : {
       "localizations" : {
         "pt-BR" : {
@@ -1482,6 +1588,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seis"
+          }
+        }
+      }
+    },
+    "some findings came back" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "alguns achados voltaram"
           }
         }
       }
@@ -1576,16 +1692,6 @@
         }
       }
     },
-    "The code, which a sample board does not have" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O código, que um board de exemplo não tem"
-          }
-        }
-      }
-    },
     "The latest question could not be read. Open the card." : {
       "localizations" : {
         "pt-BR" : {
@@ -1606,32 +1712,32 @@
         }
       }
     },
+    "The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O revisor continua levantando achados novos, em vez de os mesmos continuarem quebrados. Passar o resto para follow-ups costuma ser o certo."
+          }
+        }
+      }
+    },
+    "The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os mesmos achados continuam voltando, então o builder não os está corrigindo. Diga o que mudar ou divida a tarefa."
+          }
+        }
+      }
+    },
     "The title of every card in %@ is rewritten, Done ones too: %@. A name another project uses already joins the two." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "O título de todos os cartões de %@ é reescrito, inclusive os concluídos: %@. Um nome que outro projeto já usa junta os dois."
-          }
-        }
-      }
-    },
-    "This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este é o board de exemplo, então nenhum agente foi iniciado. No seu próprio board, um ajudante lê o cartão, o código e o pull request, e responde aqui."
-          }
-        }
-      }
-    },
-    "This is the sample board, so no helper was started." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este é o board de exemplo, então nenhum ajudante foi iniciado."
           }
         }
       }

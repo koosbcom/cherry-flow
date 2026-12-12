@@ -122,11 +122,11 @@ private func currentThread(_ state: CardState) -> String? {
 public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
     if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
-    if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %lld times", table: "Shell", state.blocked) }
+    if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %@ times", table: "Shell", state.blocked.formatted()) }
     guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
     // A card that just resumed has an old thread. Its silence starts when the phase did.
     let silent = now.timeIntervalSince(max(last, state.phaseAt ?? .distantPast))
-    return silent > silenceLimit ? coreText("No activity for %lld min", table: "Shell", Int(silent / 60)) : nil
+    return silent > silenceLimit ? coreText("No activity for %@ min", table: "Shell", Int(silent / 60).formatted()) : nil
 }
 
 /// Shown on the Board when a card in the dispatcher's repos has no dispatcher state yet.

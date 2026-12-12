@@ -59,7 +59,7 @@ private struct MenuLabel: View {
     @Environment(\.openWindow) private var openWindow
     @ViewBuilder var body: some View {
         if model.warnings.isEmpty { Image(nsImage: MenuGlyph.image) } else { Image(systemName: "exclamationmark.triangle.fill") }
-        Text(model.loaded ? "\(model.allDecisions.count)" : "?")
+        Text(verbatim: model.loaded ? model.allDecisions.count.formatted() : "?")
             .onAppear { model.openMain = { openWindow(id: "main") } }
     }
 }
@@ -123,6 +123,11 @@ private struct GoCommands: Commands {
                 }
                 .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
             }
+        }
+        // SwiftUI's own item says "Ajustes…" in pt-BR; the app calls the screen "Configurações".
+        CommandGroup(replacing: .appSettings) {
+            SettingsLink { Text("Settings…", tableName: "Shell", bundle: .cherry) }
+                .keyboardShortcut(",", modifiers: .command)
         }
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {

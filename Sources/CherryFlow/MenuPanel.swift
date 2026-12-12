@@ -14,8 +14,8 @@ struct MenuPanel: View {
             AnswersOnTheirWay()
             ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if model.loaded { VStack(spacing: 10) {
-                row(String(localized: "Running", table: "Shell", bundle: .cherry), "\(model.snapshot.running().count)")
-                row(String(localized: "Stuck", table: "Shell", bundle: .cherry), "\(stuck)").foregroundStyle(stuck > 0 ? Color.amber : Color.white)
+                row(String(localized: "Running", table: "Shell", bundle: .cherry), model.snapshot.running().count.formatted())
+                row(String(localized: "Stuck", table: "Shell", bundle: .cherry), stuck.formatted()).foregroundStyle(stuck > 0 ? Color.amber : Color.white)
                 row(String(localized: "Median time to complete", table: "Shell", bundle: .cherry), model.cycles[""].map { duration($0.median) } ?? String(localized: "None yet", table: "Common", bundle: .cherry))
             } }
             HStack {
