@@ -26,7 +26,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ pulada: %@"
+            "value" : "Etapa %@ pulada: %@"
           }
         }
       }
@@ -36,7 +36,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ pulada: não escolhida"
+            "value" : "Etapa %@ pulada: não escolhida"
           }
         }
       }
@@ -235,20 +235,80 @@
     },
     "%lld new cards since it was ready" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new card since it was ready"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new cards since it was ready"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cartões novos desde que ficou pronta"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão novo desde que ficou pronta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões novos desde que ficou pronta"
+                }
+              }
+            }
           }
         }
       }
     },
     "%lld new cards since you accepted it" : {
       "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new card since you accepted it"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld new cards since you accepted it"
+                }
+              }
+            }
+          }
+        },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld cartões novos desde que você aceitou"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão novo desde que você aceitou"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões novos desde que você aceitou"
+                }
+              }
+            }
           }
         }
       }
@@ -269,26 +329,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld de %lld prontos, %lld aguardando você"
-          }
-        }
-      }
-    },
-    "1 new card since it was ready" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 cartão novo desde que ficou pronta"
-          }
-        }
-      }
-    },
-    "1 new card since you accepted it" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 cartão novo desde que você aceitou"
           }
         }
       }
@@ -388,7 +428,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprovar %@"
+            "value" : "Aprovar etapa %@"
           }
         }
       }
@@ -458,7 +498,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Builder"
+            "value" : "Construtor"
           }
         }
       }
@@ -508,7 +548,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Cherry Flow o colocou em To Do. Quando ele estiver pronto, as etapas recomeçam pela primeira."
+            "value" : "O Cherry Flow o colocou em A fazer. Quando ele estiver pronto, as etapas recomeçam pela primeira."
           }
         }
       }
@@ -568,7 +608,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Decider"
+            "value" : "Decisor"
           }
         }
       }
@@ -798,7 +838,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nas palavras do builder"
+            "value" : "Nas palavras do construtor"
           }
         }
       }
@@ -808,7 +848,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nas palavras do decider"
+            "value" : "Nas palavras do decisor"
           }
         }
       }
@@ -838,7 +878,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nas palavras do verifier"
+            "value" : "Nas palavras do verificador"
           }
         }
       }
@@ -1578,7 +1618,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verifier"
+            "value" : "Verificador"
           }
         }
       }
@@ -1719,6 +1759,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Você aceitou em %@"
+          }
+        }
+      }
+    },
+    "estimated %@–%@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "estimativa de %@–%@ h"
+          }
+        }
+      }
+    },
+    "estimated %@–%@ h, now %@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "estimativa de %@–%@ h, agora %@ h"
           }
         }
       }

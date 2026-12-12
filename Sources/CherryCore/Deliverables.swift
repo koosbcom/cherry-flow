@@ -207,10 +207,12 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// "estimated 6–9 h, now 7 h", or only the estimate before anything started.
-    public func estimateLine(now: Date, events: [PhaseEvent]) -> String? {
+    /// Shown on the Deliverables screen: in the app's language, hours written the way `locale` writes them.
+    public func estimateLine(now: Date, events: [PhaseEvent], locale: Locale = .current) -> String? {
         guard let estimate else { return nil }
-        let line = "estimated \(hours(estimate.total.p50))–\(hours(estimate.total.p85)) h"
-        return elapsed(now: now, events: events).map { "\(line), now \(hours($0.total)) h" } ?? line
+        let low = hours(estimate.total.p50, locale), high = hours(estimate.total.p85, locale)
+        guard let took = elapsed(now: now, events: events) else { return coreText("estimated %@–%@ h", table: "Deliverables", low, high) }
+        return coreText("estimated %@–%@ h, now %@ h", table: "Deliverables", low, high, hours(took.total, locale))
     }
 
     /// For an accepted deliverable with an estimate: the rollout card's repo, the estimated p50 and the time it took.
@@ -301,7 +303,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// What he should know beside the status, in the app's language (shown on the Deliverables screen only).
-    public var hints: [String] {
+    public var hints: [String] { hints(locale: .current) }
+
+    /// `hints`, with counts written the way `locale` writes numbers.
+    public func hints(locale: Locale) -> [String] {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
@@ -311,13 +316,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
         if acceptedAt != nil {
             guard grown > 0 else { return found }
-            return found + [grown == 1 ? coreText("1 new card since you accepted it", table: "Deliverables")
-                : coreText("%lld new cards since you accepted it", table: "Deliverables", grown)]
+            return found + [countText("%lld new cards since you accepted it", one: "%lld new card since you accepted it", grown, locale)]
         }
         if awaitsFix { found.append(coreText("Waiting for a fix card with the feature %@", table: "Deliverables", feature)) }
         else if grown > 0, status != .ready {
-            found.append(grown == 1 ? coreText("1 new card since it was ready", table: "Deliverables")
-                : coreText("%lld new cards since it was ready", table: "Deliverables", grown))
+            found.append(countText("%lld new cards since it was ready", one: "%lld new card since it was ready", grown, locale))
         }
         if self.cards.isEmpty { found.append(coreText("No card has the feature %@ yet", table: "Deliverables", feature)) }
         else if stages.isEmpty, rollout == nil {
@@ -366,10 +369,23 @@ public struct CalibrationSample: Equatable, Sendable {
     public init(repo: String, estimated: TimeInterval, actual: TimeInterval) { self.repo = repo; self.estimated = estimated; self.actual = actual }
 }
 
-/// Whole hours, or one decimal below 10 h when it is not whole.
-private func hours(_ seconds: TimeInterval) -> String {
-    let h = seconds / 3600, tenth = (h * 10).rounded() / 10
-    return h >= 10 || tenth == tenth.rounded() ? String(Int(h.rounded())) : String(tenth)
+/// Whole hours, or one decimal below 10 h when it is not whole, written the way `locale` writes numbers (6,5 in pt-BR).
+private func hours(_ seconds: TimeInterval, _ locale: Locale) -> String {
+    let h = seconds / 3600
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.locale = locale
+    f.roundingMode = .halfUp
+    f.minimumFractionDigits = 0
+    f.maximumFractionDigits = h >= 10 ? 0 : 1
+    return f.string(from: NSNumber(value: h)) ?? String(h)
+}
+
+/// One plural key (`%lld`, one/other in the catalog) with its count written the way `locale` writes numbers.
+/// The app's hook returns the catalog's plural format; with no hook, English picks `one` for 1 here.
+private func countText(_ key: String, one: String, _ n: Int, _ locale: Locale = .current) -> String {
+    let format = CoreText.current?(key, "Deliverables") ?? (n == 1 ? one : key)
+    return String(format: format, locale: locale, arguments: [n])
 }
 
 func webAddress(_ text: String) -> URL? {

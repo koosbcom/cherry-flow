@@ -7,8 +7,8 @@ import Testing
 @Suite struct DeliverablesLocalizationTests {
     static let files = ["Sources/CherryFlow/DeliverablesView.swift", "Sources/CherryFlow/ExplainViews.swift"]
 
-    /// Keys whose English was built by hand per count (`n == 1 ? "1 hour" : …`).
-    static let pluralKeys = ["%lld cards have this feature.", "%lld minutes", "%lld hours", "%lld days", "Unblocks %lld tasks"]
+    /// Keys whose English was built by hand per count (`n == 1 ? "1 hour" : …`), in the views and in Deliverables.swift.
+    static let pluralKeys = ["%lld cards have this feature.", "%lld new cards since you accepted it", "%lld new cards since it was ready", "%lld minutes", "%lld hours", "%lld days", "Unblocks %lld tasks"]
 
     static func catalog() throws -> [String: Any] {
         let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Deliverables.xcstrings")

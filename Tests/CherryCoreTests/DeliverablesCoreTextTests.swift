@@ -95,4 +95,32 @@ private func seen(_ stage: CardStage) -> SeenCard { SeenCard(title: "Task", shor
         for e in expected { #expect(english.contains(e), "\(e) missing from \(english)") }
         #expect(texts.count == english.count)
     }
+
+    @Test("CF-220 counts in hints follow the locale: 1.234 in pt-BR") func hintCounts() {
+        var book = DeliverableBook()
+        var board = [card("R", .done)]
+        _ = book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "R"), board: board, dispatcher: DispatcherData())
+        _ = book.look(board, dispatcher: DispatcherData())
+        board += (0..<1234).map { card("N\($0)", .moving) }
+        _ = book.look(board, dispatcher: DispatcherData())
+        let d = book.deliverables[0]
+        #expect(d.hints(locale: Locale(identifier: "pt_BR")).contains("1.234 new cards since it was ready"))
+        #expect(d.hints(locale: Locale(identifier: "en_US")).contains("1,234 new cards since it was ready"))
+        #expect(withCoreText(Self.pt) { d.hints(locale: Locale(identifier: "pt_BR")) }.contains("PT:1.234 new cards since it was ready"))
+    }
+
+    @Test("CF-220 estimateLine: both variants, hours in the user's locale") func estimate() {
+        var d = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "id-B")
+        d.cards = ["id-B": SeenCard(title: "B", shortLink: "BBBB0001", stage: .moving, started: true)]
+        d.estimate = FeatureEstimate(total: Range85(p50: 6.5 * 3600, p85: 9 * 3600), agents: 3600, you: 3600, perCard: [:], criticalPath: [], sample: 3, lowConfidence: false)
+        let start = noon.addingTimeInterval(-10 * 3600)
+        let events = [PhaseEvent(at: start, card: "BBBB0001", to: .building)]
+        let now = start.addingTimeInterval(7.25 * 3600)
+        let pt = Locale(identifier: "pt_BR"), en = Locale(identifier: "en_US")
+        let lines = withCoreText(Self.pt) { [d.estimateLine(now: now, events: [], locale: pt), d.estimateLine(now: now, events: events, locale: pt)].compactMap { $0 } }
+        translated(lines, count: 2)
+        #expect(lines == ["PT:estimated 6,5–9 h", "PT:estimated 6,5–9 h, now 7,3 h"])
+        #expect(d.estimateLine(now: now, events: [], locale: en) == "estimated 6.5–9 h")
+        #expect(d.estimateLine(now: now, events: events, locale: en) == "estimated 6.5–9 h, now 7.3 h")
+    }
 }
