@@ -2267,7 +2267,9 @@ extension AppModel {
                 let mine = ((events[c.id] ?? []) + (c.shortLink == c.id ? [] : events[c.shortLink] ?? [])).sorted { $0.at < $1.at }.map { PhaseEvent(at: $0.at, card: c.id, to: $0.to) }
                 return VaultCardInput(id: c.id, project: project, title: title, feature: features[c.id] ?? nil, repo: repoLine(c.desc), pr: state?.pr?.absoluteString,
                                       phase: state?.phase, list: ListKind(listName: l.name), created: nil, started: state?.startedAt, done: state?.doneAt,
-                                      head: state?.head, ledger: state?.ledger ?? [], events: mine)
+                                      head: state?.head, ledger: state?.ledger ?? [], events: mine,
+                                      // The deliverable's language; with none, the vault writer reads the feature note in the vault it writes to.
+                                      language: deliverableLanguage(name: features[c.id] ?? nil, project: project, deliverables: book.deliverables))
             }
         }
     }
@@ -2319,11 +2321,21 @@ extension AppModel {
         guard let helper, let node = Node.find(dispatcher: folder), let c = trelloCard(card), digesting.insert(card).inserted,
               let repo = repoLine(c.desc), helper.repos[repo] != nil else { return }
         let (project, title) = parseTitle(c.name)
-        let facts = VaultCardFacts(id: card, project: project, title: title, feature: boardCards.first { $0.id == card }?.feature ?? nil, repo: repo,
-                                   pr: files.value?.cards[card]?.pr?.absoluteString, phase: "done", created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false)
-        let prompt = digestPrompt(facts: facts, cardText: c.desc)
+        let feature = boardCards.first { $0.id == card }?.feature ?? nil
+        let known = deliverableLanguage(name: feature, project: project, deliverables: book.deliverables), sync = vaultSync
+        let pr = files.value?.cards[card]?.pr?.absoluteString
         Task {
             defer { digesting.remove(card) }
+            // With no deliverable, the feature note's `lang` in the vault the sync writes to, read off the main actor.
+            var language = known ?? .en
+            if known == nil, let feature, let sync {
+                let url = await sync.folder(project).appendingPathComponent(featureNotePath(feature))
+                let text = await Task.detached { try? LocalVaultFiles().read(url)?.text }.value
+                language = featureLanguage(name: feature, deliverables: [], existingFeatureNote: text)
+            }
+            let facts = VaultCardFacts(id: card, project: project, title: title, feature: feature, repo: repo, pr: pr, phase: "done",
+                                       created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false, language: language)
+            let prompt = digestPrompt(facts: facts, cardText: c.desc, language: language)
             guard let said = try? await withAppPick(.digest, repo: repo, project: project, { pick in try await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0, pick: pick) ?? [] }) }),
                   let thread = startedThread(said) else { return }
             if let text = try? await answer(in: thread), !text.isEmpty {

@@ -15,10 +15,13 @@ public struct VaultCardInput: Sendable {
     public var ledger: [LedgerFinding]
     /// This card's phase changes, oldest first.
     public var events: [PhaseEvent]
+    /// The language of the card's feature (`featureLanguage`), for a card note written for the first time.
+    public var language: OutputLanguage?
     public init(id: String, project: String, title: String, feature: String?, repo: String?, pr: String?, phase: Phase?, list: ListKind?,
-                created: Date?, started: Date?, done: Date?, head: String?, ledger: [LedgerFinding], events: [PhaseEvent]) {
+                created: Date?, started: Date?, done: Date?, head: String?, ledger: [LedgerFinding], events: [PhaseEvent], language: OutputLanguage? = nil) {
         self.id = id; self.project = project; self.title = title; self.feature = feature; self.repo = repo; self.pr = pr; self.phase = phase
         self.list = list; self.created = created; self.started = started; self.done = done; self.head = head; self.ledger = ledger; self.events = events
+        self.language = language
     }
 }
 
@@ -52,7 +55,8 @@ public func reviewVerdicts(card: String, events: [PhaseEvent]) -> [String] {
 private func facts(_ c: VaultCardInput, rounds: [VaultReviewLine], decisions: [String], discarded: Bool) -> VaultCardFacts {
     let phase = c.list == .done ? "done" : c.list == .discarded ? "discarded" : c.phase.map { "\($0)" } ?? c.list?.rawValue ?? "to do"
     return VaultCardFacts(id: c.id, project: c.project, title: c.title, feature: c.feature, repo: c.repo, pr: c.pr, phase: phase,
-                          created: c.created, started: c.started, done: c.done, reviews: rounds, decisions: decisions, discarded: discarded)
+                          created: c.created, started: c.started, done: c.done, reviews: rounds, decisions: decisions, discarded: discarded,
+                          language: c.language)
 }
 
 /// New events since the last look, oldest first. Updates `watch`.
@@ -119,7 +123,7 @@ public func featureFacts(_ d: Deliverable, cards: [String], estimate: String? = 
                                          status: s.decided?.rawValue ?? (s.card == nil ? "waiting" : "planned"),
                                          pins: s.pins, link: s.link, at: s.at, reason: s.reason)
                       },
-                      cards: cards)
+                      cards: cards, language: d.outputLanguage)
 }
 
 /// R162: the feature's note, a note per card, the index.
@@ -127,7 +131,7 @@ public func featureCreatedEvent(_ d: Deliverable, cards: [(id: String, title: St
     var changes: [VaultChange] = [.feature(featureFacts(d, cards: cards.map(\.id)))]
     changes += cards.map { c in
         .card(VaultCardFacts(id: c.id, project: d.project, title: c.title, feature: d.feature, repo: c.repo, pr: nil, phase: "to do",
-                             created: at, started: nil, done: nil, reviews: [], decisions: [], discarded: false))
+                             created: at, started: nil, done: nil, reviews: [], decisions: [], discarded: false, language: d.outputLanguage))
     }
     changes.append(.index(features: index, done: []))
     return VaultEvent(id: "feature/\(d.id)/created", project: d.project, message: "\(d.feature): feature created", changes: changes, at: at)
@@ -158,10 +162,11 @@ public func lockEvent(project: String, feature: String, draft: String, at: Date)
 
 // MARK: Digest (R165)
 
-/// The helper's only message: Haiku at low effort, from the card's facts and text.
-public func digestPrompt(facts f: VaultCardFacts, cardText: String) -> String {
+/// The helper's only message: Haiku at low effort, from the card's facts and text. `language` is the card's feature's
+/// (`featureLanguage`); for English the prompt is the same bytes as before.
+public func digestPrompt(facts f: VaultCardFacts, cardText: String, language: OutputLanguage = .en) -> String {
     """
-    Write the digest of a finished task for Sergio's project notes, in at most 120 words of plain English: what changed, what was decided and why, and what to remember next time (a trap, a rule, a follow-up). No headings, no lists, no praise. Use only what is below; if something is not there, leave it out.
+    Write the digest of a finished task for Sergio's project notes, in at most 120 words of plain \(language.promptName): what changed, what was decided and why, and what to remember next time (a trap, a rule, a follow-up). No headings, no lists, no praise. Use only what is below; if something is not there, leave it out.
 
     Task: \(f.id) \(f.title) · repo \(f.repo ?? "none") · feature \(f.feature ?? "none")
     Review log:
