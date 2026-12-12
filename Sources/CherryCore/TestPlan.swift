@@ -1,41 +1,356 @@
 import Foundation
 
-// Step 12, part A: reading the stage note, building the test plan, and his results. Stubs until part A fills them in.
+// Step 12, part A: reading the stage note, building the test plan, and his results (specs/step-12-test-panel-decisions.md).
+
+// MARK: The stage note
+
+/// The labels the reader knows. Any other `Word:` line is ignored.
+private let noteLabels: Set<String> = ["link", "needs", "steps", "pinned", "evidence", "try", "expect", "proof", "rollback"]
+private let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "tiff"]
+/// Lines of a fenced block kept with one proof.
+private let proofLineCap = 40
+
+/// The line without the dispatcher's `Builder | ` prefix, trailing spaces dropped.
+private func unprefixed(_ line: Substring) -> String {
+    var s = String(line)
+    while let r = s.range(of: #"^\s*Builder \|\s?"#, options: .regularExpression) { s.removeSubrange(r) }
+    while s.last?.isWhitespace == true { s.removeLast() }
+    return s
+}
+
+private func trimmed(_ s: some StringProtocol) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+private func unbulleted(_ s: String) -> String {
+    let t = trimmed(s)
+    return t.hasPrefix("- ") || t.hasPrefix("* ") ? trimmed(t.dropFirst(2)) : t
+}
+
+/// `Link: x`, `- **Link:** x`, `**needs**: x` as ("link", "x"). Labels are one or two words.
+private func labelled(_ line: String) -> (key: String, value: String)? {
+    guard let m = unbulleted(line).firstMatch(of: /^\*{0,2}([A-Za-z]+(?: [A-Za-z]+)?)\*{0,2}\s*:\s*\*{0,2}(.*)$/) else { return nil }
+    return (String(m.1).lowercased(), trimmed(m.2))
+}
+
+/// Where a list of steps ends: a known label, another note, or the result line.
+private func endsSteps(_ line: String) -> Bool {
+    guard let key = labelled(line)?.key else { return false }
+    return noteLabels.contains(key) || key == "card note" || key == "result"
+}
+
+private func numbered(_ line: String) -> Bool { unbulleted(line).firstMatch(of: /^\d+[.)]\s/) != nil }
+
+/// `1. a 2. b` as ["a", "b"]: a later number counts only when it follows the one before.
+private func splitSteps(_ line: String) -> [String] {
+    let t = unbulleted(line)
+    guard let m = t.firstMatch(of: /^(\d+)[.)]\s*/), var n = Int(m.1) else { return t.isEmpty ? [] : [t] }
+    var rest = t[m.range.upperBound...], found: [String] = []
+    while true {
+        n += 1
+        guard let next = try? Regex(#"\s\#(n)[.)]\s"#), let r = rest.firstMatch(of: next) else { found.append(trimmed(rest)); break }
+        found.append(trimmed(rest[..<r.range.lowerBound])); rest = rest[r.range.upperBound...]
+    }
+    return found.filter { !$0.isEmpty }
+}
+
+/// "S1: text", "s1 - text", "(S1) text" as ("S1", "text").
+private func scenarioValue(_ value: String) -> (id: String, text: String)? {
+    guard let m = value.firstMatch(of: /^\(?[Ss](\d+)\)?(?:\s*[:\-–—.]\s*|\s+|$)(.*)$/), let n = Int(m.1) else { return nil }
+    return ("S\(n)", trimmed(m.2))
+}
+
+private func proofItem(_ text: String) -> ProofItem {
+    guard let m = text.firstMatch(of: /^(?i:screenshot)\s+(.+)$/) else { return .text(text) }
+    let path = trimmed(m.1).trimmingCharacters(in: CharacterSet(charactersIn: "`\"'<>"))
+    let ext = (path as NSString).pathExtension.lowercased()
+    return path.hasPrefix("/") && imageExtensions.contains(ext) ? .screenshot(path: path) : .text(text)
+}
+
+/// The repo part of a pin, to let a later note's pin replace an earlier one.
+private func pinRepo(_ pin: String) -> String { String(pin.split(separator: "@").first ?? "").lowercased() }
 
 /// Reads a stage agent's note (the `CARD NOTE:` lines, possibly with a `Builder | ` prefix and other text around them).
-public func parseStageNote(_ text: String) -> StageNote { StageNote() }
+public func parseStageNote(_ text: String) -> StageNote {
+    let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(unprefixed)
+    var note = StageNote()
+    var i = 0
+    func scenario(_ id: String, _ edit: (inout ScenarioNote) -> Void) { var s = note.scenarios[id] ?? ScenarioNote(); edit(&s); note.scenarios[id] = s }
+    while i < lines.count {
+        let line = lines[i]; i += 1
+        guard let (key, value) = labelled(line), noteLabels.contains(key) else { continue }
+        switch key {
+        case "link":
+            let link = value.trimmingCharacters(in: CharacterSet(charactersIn: "`<>"))
+            if !link.isEmpty { note.link = link }
+        case "needs":
+            if !value.isEmpty, !note.needs.contains(where: { $0.lowercased() == value.lowercased() }) { note.needs.append(value) }
+        case "steps":
+            var found = splitSteps(value)
+            while i < lines.count {
+                if trimmed(lines[i]).isEmpty {
+                    // A blank line goes on only to another numbered step.
+                    var j = i
+                    while j < lines.count, trimmed(lines[j]).isEmpty { j += 1 }
+                    guard j < lines.count, numbered(lines[j]), !endsSteps(lines[j]) else { break }
+                    i = j; continue
+                }
+                if endsSteps(lines[i]) { break }
+                found += splitSteps(lines[i]); i += 1
+            }
+            if !found.isEmpty { note.steps = found }
+        case "pinned":
+            for pin in pinsIn("Pinned: " + value) {
+                if let k = note.pins.firstIndex(where: { pinRepo($0) == pinRepo(pin) }) { note.pins[k] = pin } else { note.pins.append(pin) }
+            }
+        case "rollback":
+            if !value.isEmpty { note.rollback = value }
+        default:
+            guard let (id, text) = scenarioValue(value) else { continue }
+            switch key {
+            case "evidence": if !text.isEmpty { scenario(id) { $0.evidence = text } }
+            case "try": if !text.isEmpty { scenario(id) { $0.tryText = text } }
+            case "expect": if !text.isEmpty { scenario(id) { $0.expect = text } }
+            default: // proof
+                var items = text.isEmpty ? [] : [proofItem(text)]
+                if i < lines.count, trimmed(lines[i]).hasPrefix("```") {
+                    var body: [String] = []
+                    i += 1
+                    while i < lines.count, !trimmed(lines[i]).hasPrefix("```") {
+                        if body.count < proofLineCap { body.append(lines[i]) }
+                        i += 1
+                    }
+                    i += 1 // the closing fence
+                    if !body.isEmpty {
+                        let block = body.joined(separator: "\n")
+                        if case .text(let first)? = items.last { items[items.count - 1] = .text(first + "\n" + block) } else { items.append(.text(block)) }
+                    }
+                }
+                scenario(id) { s in for p in items where !s.proof.contains(p) { s.proof.append(p) } }
+            }
+        }
+    }
+    return note
+}
+
+// MARK: The plan
+
+/// "locally", "on staging", "in production".
+private func placeWords(_ s: Stage) -> String {
+    switch s.kind {
+    case .local: "locally"
+    case .dev: "on \(s.environment ?? "dev")"
+    case .prod: "in \(s.environment ?? "production")"
+    }
+}
+private func stageName(_ s: Stage) -> String {
+    switch s.kind {
+    case .local: "local"
+    case .dev: s.environment ?? "dev"
+    case .prod: s.environment ?? "production"
+    }
+}
+/// Without stages: "in production" or "on <test environment>".
+private func placeWords(_ d: Deliverable) -> String { if case .test(let env) = d.runsIn { "on \(env)" } else { "in production" } }
 
 /// The plan for the deliverable now. `note` is the note of the stage waiting for him (nil when none waits).
-public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan { TestPlan(phase: .preview(place: "")) }
+public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan {
+    let testing = d.awaiting != nil || (d.stages.isEmpty && d.status == .ready)
+    let stage = d.awaiting ?? d.stages.first { $0.decided != .approved && $0.decided != .skipped }
+    let phase: TestPlan.Phase = testing ? .testing
+        : d.acceptedAt != nil ? .preview(place: "")
+        : .preview(place: stage.map(placeWords) ?? (d.stages.isEmpty ? placeWords(d) : ""))
+    let wording = d.wording.flatMap { $0.key == wordingKey(d, note: note) ? $0 : nil }
+    var needs: [String] = []
+    for n in (note?.needs ?? []) + (wording?.needs ?? []) {
+        let n = trimmed(n)
+        if !n.isEmpty, !needs.contains(where: { $0.lowercased() == n.lowercased() }) { needs.append(n) }
+    }
+    let noteSteps = note?.steps ?? []
+    let steps = noteSteps.isEmpty ? d.steps.split(whereSeparator: \.isNewline).flatMap { splitSteps(String($0)) } : noteSteps
+    let suggested = d.suggested.contains("scenarios")
+    let items = d.scenarios.map { s in
+        let n = scenarioValue(s.id).flatMap { note?.scenarios[$0.id] } ?? note?.scenarios[s.id]
+        return TestPlan.Item(id: s.id, text: s.text, tryText: n?.tryText, expect: n?.expect, lookFor: wording?.lookFor[s.id],
+                             proof: n?.proof ?? [], evidence: n?.evidence, suggested: suggested)
+    }
+    let link = note?.link ?? (trimmed(d.link).isEmpty ? nil : trimmed(d.link))
+    return TestPlan(phase: phase, stage: stage?.kind, stageName: stage.map(stageName) ?? (d.stages.isEmpty ? d.place : ""), round: stage?.round ?? 1,
+                    link: link, needs: needs, steps: steps, items: items, pins: (note?.pins ?? []).sorted(), worded: wording != nil)
+}
+
+// MARK: His results
+
+/// The run's check for each plan item, in plan order; a missing one is Not tested.
+private func aligned(_ checks: [ScenarioCheck], _ plan: TestPlan) -> [ScenarioCheck] {
+    plan.items.map { item in checks.first { $0.scenario == item.id } ?? ScenarioCheck(scenario: item.id) }
+}
+/// The run counts for this plan only when it is for the same stage and round.
+private func belongs(_ run: TestRun, _ plan: TestPlan) -> Bool { run.stage == plan.stage && run.round == plan.round }
 
 /// What his results add up to against this plan. No run: every scenario is Not tested.
-public func testOutcome(_ run: TestRun?, plan: TestPlan) -> TestOutcome { .untested(plan.items.map(\.id)) }
+public func testOutcome(_ run: TestRun?, plan: TestPlan) -> TestOutcome {
+    let checks = aligned(run.flatMap { belongs($0, plan) ? $0.checks : nil } ?? [], plan)
+    func ids(_ r: ScenarioResult) -> [String] { checks.filter { $0.result == r }.map(\.scenario) }
+    if !ids(.doesntWork).isEmpty { return .someDontWork(ids(.doesntWork)) }
+    if !ids(.notTested).isEmpty { return .untested(ids(.notTested)) }
+    if !ids(.couldntTry).isEmpty { return .someCouldntTry(ids(.couldntTry)) }
+    return .allWork
+}
 
 /// `cherry-flow@abc1234, deals@9f8e7d6` from full pins.
-public func shortPins(_ pins: [String]) -> String { pins.joined(separator: ", ") }
+public func shortPins(_ pins: [String]) -> String {
+    pins.map { p in
+        guard let m = p.firstMatch(of: /^[^\/@\s]+\/([^\/@\s]+)@([0-9a-fA-F]{7,40})$/) else { return p }
+        return "\(m.1)@\(m.2.prefix(7))"
+    }.joined(separator: ", ")
+}
+
+/// One line, at most 80 characters.
+private func cut(_ text: String) -> String {
+    let one = trimmed(text.split(whereSeparator: \.isNewline).map(trimmed).joined(separator: " "))
+    return one.count > 80 ? trimmed(one.prefix(79)) + "…" : one
+}
 
 /// For the stage card's reject answer and the fix-card helper: every scenario that doesn't work, with stage, pins, steps,
 /// what was expected, what he saw and his screenshots' paths.
-public func failureReport(_ d: Deliverable, run: TestRun, plan: TestPlan) -> String { "" }
+public func failureReport(_ d: Deliverable, run: TestRun, plan: TestPlan) -> String {
+    let checks = aligned(run.checks, plan)
+    let failing = zip(plan.items, checks).filter { $0.1.result == .doesntWork }
+    let place = plan.stage != nil ? "on \(plan.stageName) (round \(plan.round))" : placeWords(d)
+    let pins = run.pins.isEmpty ? plan.pins : run.pins
+    let testing = pins.isEmpty ? "" : ", testing " + shortPins(pins)
+    var parts = ["\(failing.count) of \(plan.items.count) scenarios don't work \(place)\(testing)."]
+    for (item, check) in failing {
+        var lines = ["\(item.id): \(item.text)"]
+        if !plan.steps.isEmpty { lines.append("Steps given: " + plan.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " ")) }
+        if let t = item.tryText { lines.append("Try: \(t)") }
+        if let e = item.expect ?? item.lookFor { lines.append("Expected: \(e)") }
+        lines.append("Sergio saw: \(check.saw.isEmpty ? "(nothing written)" : check.saw)")
+        if !check.screenshots.isEmpty { lines.append("Screenshots: " + check.screenshots.joined(separator: ", ")) }
+        parts.append(lines.joined(separator: "\n"))
+    }
+    let works = checks.filter { $0.result == .works }.map(\.scenario)
+    let notTried = checks.compactMap { c -> String? in
+        switch c.result {
+        case .notTested: c.scenario
+        case .couldntTry: c.saw.isEmpty ? "\(c.scenario) (couldn't try)" : "\(c.scenario) (couldn't try: \(cut(c.saw)))"
+        default: nil
+        }
+    }
+    func list(_ l: [String]) -> String { l.isEmpty ? "none" : l.joined(separator: ", ") }
+    parts.append("Works: \(list(works)). Not tried: \(list(notTried)).")
+    return parts.joined(separator: "\n\n")
+}
 
 /// One line for the vault's stage event: "S1 works, S2 couldn't try (iPad not here). Approved without S2: …".
-public func resultsLine(_ run: TestRun, plan: TestPlan) -> String { "" }
+public func resultsLine(_ run: TestRun, plan: TestPlan) -> String {
+    let checks = aligned(run.checks, plan)
+    guard !checks.isEmpty else { return "" }
+    let clauses = checks.map { c in
+        let saw = c.saw.isEmpty ? "" : " (\(cut(c.saw)))"
+        return switch c.result {
+        case .works: "\(c.scenario) works"
+        case .doesntWork: "\(c.scenario) doesn't work\(saw)"
+        case .couldntTry: "\(c.scenario) couldn't try\(saw)"
+        case .notTested: "\(c.scenario) not tested"
+        }
+    }
+    var line = clauses.joined(separator: ", ") + "."
+    if let why = run.approvedWithout.map(trimmed), !why.isEmpty {
+        let without = checks.filter { $0.result == .couldntTry }.map(\.scenario).joined(separator: ", ")
+        line += " Approved without \(without): \(why)" + (why.last.map { ".!?".contains($0) } == true ? "" : ".")
+    }
+    return line
+}
 
 extension DeliverableBook {
+    /// The run for the plan's stage and round: the stored one, or a new one tied to the plan's pins.
+    private static func run(_ d: Deliverable, _ plan: TestPlan) -> TestRun {
+        var run = d.testRun.flatMap { belongs($0, plan) ? $0 : nil } ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins)
+        run.checks = aligned(run.checks, plan)
+        return run
+    }
+
     /// Records one result. Starts the run for the plan's stage, round and pins if there is none, or if it was for another
     /// stage or round. Ignored when the plan is not testing or the scenario is not in it.
-    public mutating func record(_ id: String, scenario: String, result: ScenarioResult, saw: String, plan: TestPlan, now: Date) {}
+    public mutating func record(_ id: String, scenario: String, result: ScenarioResult, saw: String, plan: TestPlan, now: Date) {
+        guard plan.phase == .testing, plan.items.contains(where: { $0.id == scenario }) else { return }
+        change(id) { d in
+            var run = Self.run(d, plan)
+            guard let i = run.checks.firstIndex(where: { $0.scenario == scenario }) else { return }
+            let keeps = result == .doesntWork || result == .couldntTry
+            run.checks[i].result = result
+            run.checks[i].saw = keeps ? trimmed(saw) : ""
+            if !keeps { run.checks[i].screenshots = [] }
+            run.checks[i].at = result == .notTested ? nil : now
+            run.approvedWithout = nil; run.resetBecause = nil
+            d.testRun = run
+        }
+    }
+
     /// Adds or removes one screenshot path on a scenario's check (the file itself is the app's business).
-    public mutating func setScreenshots(_ id: String, scenario: String, paths: [String], plan: TestPlan) {}
+    public mutating func setScreenshots(_ id: String, scenario: String, paths: [String], plan: TestPlan) {
+        guard plan.phase == .testing, plan.items.contains(where: { $0.id == scenario }) else { return }
+        change(id) { d in
+            var run = Self.run(d, plan)
+            guard let i = run.checks.firstIndex(where: { $0.scenario == scenario }) else { return }
+            var kept: [String] = []
+            for p in paths where !kept.contains(p) { kept.append(p) }
+            run.checks[i].screenshots = kept
+            d.testRun = run
+        }
+    }
+
     /// Decision 6: when the plan's pins differ from the run's, every result goes back to Not tested and `resetBecause` says
     /// why. True when it reset.
-    @discardableResult public mutating func syncTestRun(_ id: String, plan: TestPlan) -> Bool { false }
+    @discardableResult public mutating func syncTestRun(_ id: String, plan: TestPlan) -> Bool {
+        guard plan.phase == .testing else { return false }
+        var reset = false
+        change(id) { d in
+            guard var run = d.testRun, belongs(run, plan) else { return }
+            run.checks = aligned(run.checks, plan)
+            let old = run.pins.sorted(), new = plan.pins.sorted()
+            if !new.isEmpty, old != new {
+                let had = run.checks.contains { $0.result != .notTested || !$0.screenshots.isEmpty }
+                if had {
+                    run.checks = plan.items.map { ScenarioCheck(scenario: $0.id) }
+                    run.approvedWithout = nil
+                    run.resetBecause = old.isEmpty
+                        ? "The agent posted its commits (\(shortPins(new))) after you started. Your earlier results were for an earlier note."
+                        : "The agent posted new commits (\(shortPins(old)) → \(shortPins(new))). Your earlier results were for the old ones."
+                    reset = true
+                }
+                run.pins = new
+            }
+            d.testRun = run
+        }
+        return reset
+    }
+
     /// Decision 4: "Approve without S2": stores the reason. Refused (false) unless the outcome is `someCouldntTry` and the reason is not empty.
-    @discardableResult public mutating func approveWithout(_ id: String, reason: String, plan: TestPlan) -> Bool { false }
+    @discardableResult public mutating func approveWithout(_ id: String, reason: String, plan: TestPlan) -> Bool {
+        let why = trimmed(reason)
+        guard !why.isEmpty else { return false }
+        var saved = false
+        change(id) { d in
+            guard case .someCouldntTry = testOutcome(d.testRun, plan: plan) else { return }
+            d.testRun?.approvedWithout = why; saved = true
+        }
+        return saved
+    }
+
     /// Decision 7: he keeps (and maybe edited) the suggested scenarios.
-    public mutating func keepScenarios(_ id: String, _ scenarios: [AcceptanceScenario]) {}
+    public mutating func keepScenarios(_ id: String, _ scenarios: [AcceptanceScenario]) {
+        change(id) { d in d.scenarios = scenarios; d.suggested.remove("scenarios") }
+    }
+
     /// Decision 7: a helper's scenarios for a deliverable that has none, marked suggested. Ignored when it has some.
-    public mutating func suggestScenarios(_ id: String, _ scenarios: [AcceptanceScenario]) {}
+    public mutating func suggestScenarios(_ id: String, _ scenarios: [AcceptanceScenario]) {
+        change(id) { d in
+            guard d.scenarios.isEmpty, !scenarios.isEmpty else { return }
+            d.scenarios = scenarios; d.suggested.insert("scenarios")
+        }
+    }
+
     /// Stores Haiku's wording.
-    public mutating func setWording(_ id: String, _ wording: TestWording) {}
+    public mutating func setWording(_ id: String, _ wording: TestWording) { change(id) { $0.wording = wording } }
 }
