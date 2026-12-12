@@ -17,16 +17,25 @@ func languageBlock(_ language: OutputLanguage, alsoVerbatim: [String] = [], extr
     """
 }
 
-/// `prompt` unchanged in English. In another language, the lines that name English for free text are reworded and the
-/// language block goes last, where it is read just before the reply.
-func inLanguage(_ prompt: String, _ language: OutputLanguage, rewording: [(String, String)] = [], alsoVerbatim: [String] = [], extra: String? = nil) -> String {
+/// `prompt` unchanged in English. In another language the block goes last, where it is read just before the reply.
+/// Lines that name the language are chosen where each prompt is written, so the material in it is never rewritten.
+func inLanguage(_ prompt: String, _ language: OutputLanguage, alsoVerbatim: [String] = [], extra: String? = nil) -> String {
     guard language != .en else { return prompt }
-    let reworded = rewording.reduce(prompt) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
-    return reworded + "\n\n" + languageBlock(language, alsoVerbatim: alsoVerbatim, extra: extra)
+    return prompt + "\n\n" + languageBlock(language, alsoVerbatim: alsoVerbatim, extra: extra)
 }
 
 extension OutputLanguage {
     /// The language the app shows now, from the per-app language setting. Read when a feature or the Add project sheet starts,
     /// and kept with it, so switching the language later does not change a feature midway.
     public static var app: OutputLanguage { OutputLanguage(localeIdentifier: Bundle.main.preferredLocalizations.first ?? "en") }
+}
+
+/// Runs `body` with `coreText` writing in a feature's language rather than the app's: English as keyed, another language
+/// through `translations` (the app's catalog for that language). Text saved with a feature, such as its Check notes, stays
+/// in the language the feature started in even when the app shows another one now.
+public func inFeatureLanguage<T>(_ language: OutputLanguage, translations: CoreTextHook?, _ body: () throws -> T) rethrows -> T {
+    switch language {
+    case .en: try withCoreText({ key, _ in key }, body)
+    case .ptBR: try translations.map { try withCoreText($0, body) } ?? body()
+    }
 }

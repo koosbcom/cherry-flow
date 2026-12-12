@@ -81,8 +81,9 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
         let prompts = PromptSamples.prompts(.en)
         #expect(prompts.count == 13)
         for p in prompts {
-            let golden = try fixture("prompts-en/\(p.name).txt")
-            #expect(p.text == golden, "\(p.name) changed in English")
+            // Bytes, not String equality, which would accept a different but canonically equivalent spelling.
+            let golden = try Data(contentsOf: packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/prompts-en/\(p.name).txt"))
+            #expect(Array(p.text.utf8) == Array(golden), "\(p.name) changed in English")
         }
     }
 
@@ -198,6 +199,59 @@ private func withoutLanguage<T: Encodable>(_ value: T) throws -> Data {
         }
         // Without a language the deliverable stays English, as before.
         #expect(Deliverable(draft: again.deliverable, project: "Loja", rollout: nil, estimate: nil, at: noon).language == nil)
+    }
+
+    @Test("CF-227 pt-BR prompts keep his words as he wrote them, even when they repeat an instruction") func materialUntouched() {
+        let s = PromptSamples.self
+        let said = "- Write in plain English and keep it short. Answer in the language of the question. in the language the cards are written in. - Follows the card contract below, in English, with a title"
+        let prompts = [
+            interviewerPrompt(project: "Shop", description: said, attachments: [], repos: [], history: "", language: .ptBR),
+            helperPrompt(s.context, question: said, language: .ptBR),
+            fixPrompt(s.saved, problem: said, cards: s.cards, language: .ptBR),
+            plannerPrompt(project: "Shop", deliverable: { var d = s.deliverable; d.promise = said; return d }(), research: [], repos: [], existing: [], history: [], language: .ptBR),
+        ]
+        for p in prompts { #expect(p.contains(said)) }
+        // The instruction itself names Brazilian Portuguese.
+        #expect(prompts[0].contains("- Write in plain Brazilian Portuguese and keep it short."))
+        #expect(prompts[1].contains("- Answer in Brazilian Portuguese. Explain"))
+        #expect(prompts[2].contains("for someone who uses the product, in Brazilian Portuguese."))
+        #expect(prompts[3].contains("- Follows the card contract below, with its labels and headings in English, with a title"))
+    }
+
+    @Test("CF-227 the pt-BR interviewer keeps the stage and environment labels the parser reads") func stageLabelsStayEnglish() {
+        let p = interviewerPrompt(project: "Shop", description: "x", attachments: [], repos: [], history: "", stages: PromptSamples.staged, language: .ptBR)
+        #expect(p.contains("Also keep verbatim: the option labels of a `runsIn` question: \"production\", environment names such as \"staging\", and stage lists such as \"local, staging, production\", spelled exactly so."))
+        let plain = interviewerPrompt(project: "Shop", description: "x", attachments: [], repos: [], history: "", language: .ptBR)
+        #expect(plain.contains("stage lists such as \"local, staging, production\", spelled exactly so"))
+        // Why: the label he picks is read word for word. The English label keeps prod; a translated one would drop it.
+        let current = [StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: false), StageChoice(kind: .prod, on: true, environment: "production")]
+        let kept = stageChoices(from: "local, production", current: current, typedReason: "Quero pular dev")
+        #expect(kept.first { $0.kind == .prod }?.on == true && kept.first { $0.kind == .local }?.on == true)
+        #expect(stageChoices(from: "local, produção", current: current, typedReason: nil).first { $0.kind == .prod }?.on == false)
+    }
+
+    @Test("CF-227 quoted text and tools are not a human approval; a name in capitals still is") func approvalEdgeCases() {
+        for ac in ["O teste de UI mostra “Aprovado por Ana” no cabeçalho", "O teste de UI mostra \"Aprovado por Ana\"", "O PR é aprovado pelo GitHub depois dos checks",
+                   "Aprovado pelo CI", "A mensagem `Aprovado por Ana` aparece"] {
+            #expect(needsSergio(card(ac)).isEmpty, "\(ac)")
+        }
+        #expect(needsSergio(card("Aprovado por ANA antes do merge")).map(\.need) == [.namedApprover])
+        #expect(needsSergio(card("Aprovado pelo time de produto")).map(\.need) == [.maybe])
+    }
+
+    @Test("CF-227 Check notes saved for a feature are written in its language, not the app's") func checkNotesInFeatureLanguage() {
+        let plan = FeaturePlan(cards: [CardDraft(ref: "D1", title: "[Loja] X", repo: "acme/shop-api", desc: "Topic: X\nRepo: acme/shop-api\nDepends on: none\n" + card("Aprovado por Ana antes do merge"))])
+        func notes(_ language: OutputLanguage) -> [String] {
+            inFeatureLanguage(language, translations: { key, _ in key.hasPrefix("This acceptance criterion waits") ? "PT %@" : key }) {
+                blockingProblems(checkPlan(plan, deliverable: DeliverableDraft(feature: "X"), project: "Loja", repos: ["acme/shop-api"], existing: [])).map(\.message)
+                    .filter { $0.contains("Aprovado por Ana") }
+            }
+        }
+        // The test process shows English and has no app hook: a pt-BR feature still gets pt-BR notes.
+        #expect(notes(.ptBR) == ["PT Aprovado por Ana antes do merge"])
+        // An English feature gets English notes even while the app shows pt-BR.
+        let shownInPT = withCoreText({ _, _ in "PT %@" }) { notes(.en) }
+        #expect(shownInPT == ["This acceptance criterion waits for a named person's approval; make it a test, log, PR state or diff: “Aprovado por Ana antes do merge”"])
     }
 
     /// An `## Acceptance criteria` section with one line.

@@ -1755,11 +1755,11 @@ final class AppModel {
             let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files, language: d.outputLanguage), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
-            // The planner reads these findings, so they stay in English whatever language the app shows; the review shows them
-            // in the app's language when the planner writes no notes of its own. The refuter's findings are kept as written.
+            // The planner reads these findings, so they stay in English whatever language the app shows; when the planner writes
+            // no notes of its own they are saved as the Check notes, in the feature's language. The refuter's findings are kept as written.
             var found = withCoreText({ key, _ in key }) { blockingProblems(planProblems(checked)) }
                 .map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
-            var shown = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
+            var shown = inFeatureLanguage(checked.outputLanguage, translations: Localization.coreTextHook(for: checked.outputLanguage)) { blockingProblems(planProblems(checked)) }.map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
             if case .verdict(let v) = reply { found = v.findings + found; shown = v.findings + shown }
             if found.isEmpty || round == 2 { break }
             featureWork[id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)

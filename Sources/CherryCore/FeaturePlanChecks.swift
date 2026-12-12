@@ -165,30 +165,44 @@ func mayNeedAPerson(_ line: String) -> Bool {
 }
 
 /// "Aprovado por Ana antes do merge": a pt-BR criterion that waits for a named person's approval. It blocks, as the
-/// pt-BR card decided, because nobody is there to give it.
+/// pt-BR card decided, because nobody is there to give it. Quoted text is evidence the app shows, not a gate, and tools approve
+/// automatically, so neither counts.
 func approvedByNamePT(_ line: String) -> Bool {
-    line.matches(of: /\b(?i:aprovad[oa]s?|assinad[oa]s?|validad[oa]s?) (?i:por|pel[oa]) ([A-ZÀ-Ý][a-zà-ÿ]+)/).contains { !notPeoplePT.contains(String($0.1)) }
+    unquoted(line).matches(of: /\b(?i:aprovad[oa]s?|assinad[oa]s?|validad[oa]s?) (?i:por|pel[oa]) ([A-ZÀ-Ý][\p{L}]*)(?!\p{L})/)
+        .contains { isPersonPT(String($0.1)) }
 }
 
 /// The same idea as `mayNeedAPerson`, in Brazilian Portuguese: an approval, a review or a sign-off by someone, a manual check
 /// ("validação manual", "QA manual"; `\bmanual\b` and `\bQA\b` already match those) or a named person confirming.
 func mayNeedAPersonPT(_ line: String) -> Bool {
+    let line = unquoted(line)
+    // "aprovado por/pelo <someone>": a person or a role, not a tool such as GitHub or the CI.
+    let by = line.matches(of: /\b(?:aprovad|revisad|assinad|validad|homologad)[oa]s? (?:por|pel[oa]) (?:a |o |um |uma )?([\p{L}]+)/.ignoresCase())
+    if by.contains(where: { isPersonPT(String($0.1)) }) { return true }
     let patterns: [Regex<Substring>] = [
-        /\b(?:aprovad|revisad|assinad|validad|homologad)[oa]s? (?:por|pel[oa])\b|\baprovação (?:de|do|da)\b|\bvisto (?:de|do|da)\b/.ignoresCase(),
-        /\b(?:é|são|for|forem|foi|foram|ser|seja|sejam|esteja)\s+(?:aprovad|homologad|assinad)[oa]s?\b/.ignoresCase(),
+        /\baprovação (?:de|do|da) (?:alguém|equipe|time|dono|dona|responsável|cliente|pessoa|designer|revisor)\b|\bvisto (?:de|do|da)\b/.ignoresCase(),
+        /\b(?:é|são|for|forem|foi|foram|ser|seja|sejam|esteja)\s+(?:aprovad|homologad|assinad)[oa]s?\b(?! (?:por|pel[oa])\b)/.ignoresCase(),
         /\bmanualmente\b|\bà mão\b|\bpessoalmente\b/.ignoresCase(),
         /\b[Pp]edir? (?:para|a|ao|à) [A-ZÀ-Ý][a-zà-ÿ]+\b/,
         /\b(?:equipe|time|designer|revisor|revisora|dono|dona|responsável|PM|lead|cliente|alguém|pessoa|humano|produto|QA)s?\s+(?:revisa|confere|confirma|aprova|valida|verifica|assina|aceita|testa|homologa)m?\b/.ignoresCase(),
     ]
     if patterns.contains(where: { line.firstMatch(of: $0) != nil }) { return true }
     // "Ana revisa o PR": a capitalised word doing what people do. Not sentence starters and tools.
-    return line.matches(of: /\b([A-ZÀ-Ý][a-zà-ÿ]+) (?:revisa|aprova|confirma|assina)\b/).contains { !notPeoplePT.contains(String($0.1)) }
+    return line.matches(of: /\b([A-ZÀ-Ý][\p{L}]*) (?:revisa|aprova|confirma|assina)\b/).contains { isPersonPT(String($0.1)) }
 }
 
-/// Capitalised words that start pt-BR sentences or name tools, never a person who signs off.
-private let notPeoplePT: Set<String> = ["O", "A", "Os", "As", "Um", "Uma", "Isso", "Isto", "Este", "Esta", "Esse", "Essa", "Cada", "Todo", "Toda", "Ele", "Ela",
-                                        "Agente", "Refuter", "Dispatcher", "Bot", "Servidor", "App", "Script", "Workflow", "Middleware", "Teste", "Testes",
-                                        "Lint", "Playwright", "Jest", "Danger", "Renovate", "Dependabot", "Copilot", "Mergify", "Codecov", "Ninguém", "Nada"]
+/// The line without text in quotes or backticks: "O teste mostra “Aprovado por Ana”" names what the screen shows.
+private func unquoted(_ line: String) -> String { line.replacing(/“[^”]*”|"[^"]*"|«[^»]*»|`[^`]*`|'[^']*'/, with: "…") }
+
+/// Not a sentence starter, a pronoun or a tool that approves on its own.
+private func isPersonPT(_ word: String) -> Bool { !notPeoplePT.contains(word.lowercased()) }
+
+/// Words that start pt-BR sentences or name tools and automation, never a person who signs off. Lower case.
+private let notPeoplePT: Set<String> = ["o", "a", "os", "as", "um", "uma", "isso", "isto", "este", "esta", "esse", "essa", "cada", "todo", "toda", "ele", "ela",
+                                        "agente", "refuter", "dispatcher", "bot", "bots", "servidor", "app", "script", "workflow", "middleware", "teste", "testes",
+                                        "lint", "playwright", "jest", "danger", "renovate", "dependabot", "copilot", "mergify", "codecov", "ninguém", "nada",
+                                        "github", "gitlab", "ci", "actions", "jenkins", "pipeline", "sistema", "robô", "automação", "linter", "verificador",
+                                        "checagem", "checagens", "check", "checks", "cherry", "flow", "revisor-automático"]
 
 // MARK: The whole plan
 

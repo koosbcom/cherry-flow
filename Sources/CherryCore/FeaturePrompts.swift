@@ -469,7 +469,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
     - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
-    - Write in plain English and keep it short.
+    - Write in plain \(language.promptName) and keep it short.
 
     Rules
     - \(readOnly)
@@ -487,9 +487,11 @@ public func interviewerPrompt(project: String, description: String, attachments:
 
     \(replyFormat(["started", "question", "proposeLock"]))
     """
-    return inLanguage(text, language, rewording: [("- Write in plain English and keep it short.", "- Write in plain \(language.promptName) and keep it short.")],
-                      extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
+    return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
 }
+
+/// Cherry Flow reads the `runsIn` option he picks word for word, so these stay English in every language.
+let runsInLabels = "the option labels of a `runsIn` question: \"production\", environment names such as \"staging\", and stage lists such as \"local, staging, production\", spelled exactly so"
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
@@ -582,7 +584,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Apart from the end-to-end card, make a card depend only on what it needs merged first. Cards that do not need each other run side by side, which is how the feature finishes sooner.
 
     Every card
-    - Follows the card contract below, in English, with a title that starts with "[\(name)] " and then says what the card does.
+    - Follows the card contract below, \(language == .en ? "in English" : "with its labels and headings in English"), with a title that starts with "[\(name)] " and then says what the card does.
     - Starts with the line `Topic: \(feature)`, so the board groups it with the feature.
     - Has a `Depends on:` line naming the same cards as `dependsOn`: write `D<n> {{D<n>}}` for a planned card, for example `Depends on: D1 {{D1}}, D3 {{D3}}`, and `D<n> CF-<n>` for an existing card from the list below, using a D number no planned card has. Write `Depends on: none` when it waits for nothing. Cherry Flow replaces each {{D<n>}} with the real id when it creates the cards, in dependency order, so write {{D<n>}} only for a card it waits for, directly or through others; any other card has no id yet when this one is created.
     - Lists the scenarios it serves in `scenarios`, a size (small, medium or large), and up to 5 look-alike past card ids from the history below in `lookAlikes`, most similar first. The estimate draws on how long those cards took, so choose by the kind of work, the repo and the size rather than by topic. Leave it empty when nothing is similar.
@@ -623,7 +625,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
 
     \(replyFormat(["plan"]).replacingOccurrences(of: "[<project>]", with: "[\(name)]"))
     """
-    return inLanguage(text, language, rewording: [("- Follows the card contract below, in English, with a title", "- Follows the card contract below, with its labels and headings in English, with a title")])
+    return inLanguage(text, language)
 }
 
 /// Sends the refuter's findings back to the planner.
