@@ -196,10 +196,10 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
                 if aboutBrief { talk.briefing = true } else { talk.working = true }
             } else if broke.contains(status) {
                 put(nil, on: target)
-                talk.problem = aboutBrief ? "The helper stopped before it explained this." : "The helper stopped before it answered. Ask again, or look at it in T3."
+                talk.problem = aboutBrief ? coreText("The helper stopped before it explained this.", table: "Decisions") : coreText("The helper stopped before it answered. Ask again, or look at it in T3.", table: "Decisions")
             } else {
                 put(reply, on: target)
-                if reply == nil { talk.problem = aboutBrief ? "The helper gave no explanation. Ask again, or look at it in T3." : "The helper gave no answer. Ask again, or look at it in T3." }
+                if reply == nil { talk.problem = aboutBrief ? coreText("The helper gave no explanation. Ask again, or look at it in T3.", table: "Decisions") : coreText("The helper gave no answer. Ask again, or look at it in T3.", table: "Decisions") }
             }
         }
     }
@@ -207,7 +207,7 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     if t.runs.count > said.count, let status = t.runs.last, busy.contains(status) || broke.contains(status) {
         let lastIsTurn: Int? = { if case .turn(let i) = said[said.count - 1].kind { return i }; return nil }()
         if let i = lastIsTurn { put(nil, on: .turn(i)); talk.problem = nil }
-        if busy.contains(status) { talk.working = true } else { talk.problem = "The helper stopped before it answered. Ask again, or look at it in T3." }
+        if busy.contains(status) { talk.working = true } else { talk.problem = coreText("The helper stopped before it answered. Ask again, or look at it in T3.", table: "Decisions") }
     }
     return talk
 }
