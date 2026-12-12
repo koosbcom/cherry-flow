@@ -13,8 +13,9 @@ public struct VaultReviewLine: Codable, Equatable, Sendable {
     public init(round: Int, head: String, verdict: String, open: [String], fixed: [String], new: [String]) {
         self.round = round; self.head = head; self.verdict = verdict; self.open = open; self.fixed = fixed; self.new = new
     }
-    var line: String {
-        let parts = ["Round \(round)"] + (head.isEmpty ? [] : [String(head.prefix(7))]) + [verdict] + [("open", open), ("fixed", fixed), ("new", new)]
+    var line: String { line(.en) }
+    fileprivate func line(_ w: NoteWords) -> String {
+        let parts = ["\(w.round) \(round)"] + (head.isEmpty ? [] : [String(head.prefix(7))]) + [verdict] + [(w.open, open), (w.fixed, fixed), (w.new, new)]
             .filter { !$0.1.isEmpty }.map { "\($0.0) \($0.1.joined(separator: ", "))" }
         return "- " + parts.joined(separator: " · ")
     }
@@ -95,29 +96,43 @@ private func frontmatter(_ pairs: [(String, String)]) -> String { "---\n" + pair
 private struct NoteWords {
     var rewrite, noneYet, reviewLog, decisions, digest, scenarios, outOfScope, stages, cards: String
     var feature, repo, pr, phase, created, started, done, estimate: String
+    var round, open, fixed, new: String
 
     static let en = NoteWords(
         rewrite: "_Cherry Flow rewrites this note from its own data. Write in the digest block or in your own notes; anything else here is replaced._\n",
         noneYet: "None yet.", reviewLog: "Review log", decisions: "Decisions", digest: "Digest", scenarios: "Scenarios", outOfScope: "Out of scope",
         stages: "Stages", cards: "Cards", feature: "Feature", repo: "Repo", pr: "PR", phase: "Phase", created: "Created", started: "Started",
-        done: "Done", estimate: "Estimate")
+        done: "Done", estimate: "Estimate", round: "Round", open: "open", fixed: "fixed", new: "new")
     static let ptBR = NoteWords(
         rewrite: "_O Cherry Flow reescreve esta nota a partir dos próprios dados. Escreva no bloco do resumo ou nas suas próprias notas; o resto aqui é substituído._\n",
         noneYet: "Nada ainda.", reviewLog: "Registro de revisão", decisions: "Decisões", digest: "Resumo", scenarios: "Cenários", outOfScope: "Fora do escopo",
         stages: "Etapas", cards: "Cards", feature: "Funcionalidade", repo: "Repo", pr: "PR", phase: "Fase", created: "Criado", started: "Iniciado",
-        done: "Concluído", estimate: "Estimativa")
+        done: "Concluído", estimate: "Estimativa", round: "Rodada", open: "abertos", fixed: "corrigidos", new: "novos")
 
     static func of(_ language: OutputLanguage) -> NoteWords { language == .ptBR ? .ptBR : .en }
 }
 
-/// The `lang` value in a note's frontmatter, or nil when it has none.
+/// The `lang` value in a note's frontmatter, or nil when it has none. LF or CRLF line ends, and the value bare or quoted.
 func noteLang(_ text: String) -> String? {
-    guard text.hasPrefix("---\n") else { return nil }
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst() {
+    // Swift treats "\r\n" as one Character, so split on both kinds of line end.
+    let lines = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
+    guard lines.first.map({ $0.trimmingCharacters(in: .whitespaces) }) == "---" else { return nil }
+    for raw in lines.dropFirst() {
+        let line = raw.trimmingCharacters(in: .whitespaces)
         if line == "---" { break }
-        if line.hasPrefix("lang: ") { return String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
+        guard line.hasPrefix("lang:") else { continue }
+        var value = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        if value.count >= 2, let q = value.first, q == "\"" || q == "'", value.last == q { value = String(value.dropFirst().dropLast()) }
+        return value.isEmpty ? nil : value
     }
     return nil
+}
+
+/// The language of the deliverable for this feature in this project, or nil when there is none. Names match the way the
+/// board matches them (`sameName`: case and outer spaces ignored).
+public func deliverableLanguage(name: String?, project: String, deliverables: [Deliverable]) -> OutputLanguage? {
+    guard let name else { return nil }
+    return deliverables.first { sameName($0.project, project) && sameName($0.feature, name) }?.outputLanguage
 }
 
 /// The language a note is written in, and the `lang` line to write. A new note takes the feature's language; a note that
@@ -136,7 +151,7 @@ private func noteLanguage(existing: String?, facts: OutputLanguage?) -> (words: 
 /// exists, else English. A card with no feature is English.
 public func featureLanguage(name: String?, deliverables: [Deliverable], existingFeatureNote: String?) -> OutputLanguage {
     guard let name else { return .en }
-    if let d = deliverables.first(where: { $0.feature == name }) { return d.outputLanguage }
+    if let d = deliverables.first(where: { sameName($0.feature, name) }) { return d.outputLanguage }
     return existingFeatureNote.flatMap(noteLang).map(OutputLanguage.init(localeIdentifier:)) ?? .en
 }
 
@@ -152,7 +167,7 @@ public func cardNote(existing: String?, facts f: VaultCardFacts, on day: Date) -
     if let pr = f.pr { body += "\(w.pr): \(pr)\n" }
     body += "\(w.phase): \(f.phase)\n"
     for (label, d) in [(w.created, f.created), (w.started, f.started), (w.done, f.done)] { if let d { body += "\(label): \(vaultMinute(d))\n" } }
-    body += "\n## \(w.reviewLog)\n\n" + (f.reviews.isEmpty ? w.noneYet + "\n" : f.reviews.map { $0.line + "\n" }.joined())
+    body += "\n## \(w.reviewLog)\n\n" + (f.reviews.isEmpty ? w.noneYet + "\n" : f.reviews.map { $0.line(w) + "\n" }.joined())
     body += "\n## \(w.decisions)\n\n" + (f.decisions.isEmpty ? w.noneYet + "\n" : f.decisions.map { "- \($0)\n" }.joined())
     let digest = existing.flatMap { blockContent(in: $0, name: "digest") } ?? ""
     body += "\n## \(w.digest)\n\n" + block("digest", digest)

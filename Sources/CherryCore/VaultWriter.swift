@@ -99,9 +99,14 @@ public func applyVaultEvent(_ e: VaultEvent, vault: URL, fs: any VaultFileSystem
     func note(_ path: String, _ changed: Bool) { if changed, !r.written.contains(path) { r.written.append(path) } }
     for change in e.changes {
         switch change {
-        case .card(let f):
+        case .card(var f):
             let p = cardNotePath(f.id)
             note(p, try edit(p, in: vault, fs: fs) { old in
+                // A new note whose feature has no deliverable takes the language of the feature note in this same vault.
+                if old == nil, f.language == nil, let feature = f.feature {
+                    let featureText = try fs.read(vault.appendingPathComponent(featureNotePath(feature)))?.text
+                    f.language = featureLanguage(name: feature, deliverables: [], existingFeatureNote: featureText)
+                }
                 let new = cardNote(existing: old, facts: f, on: day)
                 // Only the date moved: leave the note as it is.
                 return old.map { sameButDate($0, new) } == true ? nil : new
