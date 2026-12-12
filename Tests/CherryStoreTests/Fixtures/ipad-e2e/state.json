@@ -1,0 +1,4 @@
+{"cards":{
+  "CF-1":{"shortLink":"Eeee1111","repo":"acme/shop","phase":"asking","phaseAt":1796040000456,"askAt":1796040000123,"resume":{"to":"building"}},
+  "CF-2":{"shortLink":"Eeee2222","repo":"acme/shop","phase":"building","phaseAt":1796040000000,"builder":"thread-e2e"}
+}}
