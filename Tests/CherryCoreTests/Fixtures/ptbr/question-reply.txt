@@ -1,0 +1,5 @@
+Li o código do carrinho antes de perguntar.
+
+=== REPLY ===
+{"kind":"question","id":"Q2","text":"Onde o carrinho salvo aparece?","why":"Isso define o primeiro cenário.","checked":"CartView.swift não guarda nada entre sessões; o carrinho vive só no navegador.","field":"scenarios","recommended":{"label":"Na página do carrinho","detail":"Onde as pessoas olham primeiro"},"alternatives":[{"label":"Num aviso no topo"},{"label":"No menu","detail":"Menos visível"}],"multiSelect":false}
+=== END ===

@@ -1,0 +1,5 @@
+Proponho travar assim.
+
+=== REPLY ===
+{"kind":"proposeLock","deliverable":{"feature":"Carrinhos salvos","name":"Carrinhos salvos","promise":"O carrinho sobrevive a um reinício.","scenarios":[{"id":"S1","text":"Abro a loja, ponho um livro, reinicio e vejo o livro"},{"id":"S2","text":"Abro o carrinho, esvazio, reinicio e vejo vazio"}],"runsIn":"production","outOfScope":["Listas de desejos"],"steps":"Ponha um livro no carrinho e reinicie.","link":"https://loja.example"}}
+=== END ===

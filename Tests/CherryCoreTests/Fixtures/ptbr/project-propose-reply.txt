@@ -1,0 +1,5 @@
+Proponho a ficha inteira.
+
+=== REPLY ===
+{"propose":{"purpose":"Uma loja de livros on-line.","risk":"Perder carrinhos de quem já pagou.","rules":{"acme/shop-api":{"repoRules":"Não mexa na cobrança.","verifierRules":"Rode swift test."}},"stages":["local","prod"],"devName":null,"prodName":"production","check":["O repositório não tem check obrigatório, então o dispatcher não espera CI verde.","O AGENTS.md não diz como rodar os testes."]}}
+=== END ===
