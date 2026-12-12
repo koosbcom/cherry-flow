@@ -48,6 +48,7 @@ final class AppModel {
     var openTask: String?
     var pickedDecision: String?
     var pickedDeliverable: String?
+    var testPanel = TestPanelState() // step 12: link checks, wording in progress, problems; see AppModel+TestPanel.swift
     private(set) var book = DeliverableBook()
     /// Step 8: per project, default stages and environments (projects.json).
     private(set) var projectBook = ProjectBook()
@@ -642,7 +643,7 @@ final class AppModel {
     }
 
     /// Changes to the book go through here, so that none is forgotten on disk.
-    private func edit(_ change: (inout DeliverableBook) -> Void) {
+    func edit(_ change: (inout DeliverableBook) -> Void) {
         var next = book
         change(&next)
         guard next != book else { return }
@@ -824,7 +825,7 @@ final class AppModel {
         if kind == .fix, let fix, !d.stages.isEmpty { createStageFix(id, fix) }
     }
 
-    private func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
+    func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
         guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
         guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
@@ -834,7 +835,7 @@ final class AppModel {
     }
 
     /// Waits for the helper. Gives up after half an hour, or when T3 can't be read for five minutes.
-    private func answer(in thread: String) async throws -> String {
+    func answer(in thread: String) async throws -> String {
         let begun = Date()
         var lastRead = Date()
         while Date().timeIntervalSince(begun) < 1800 {
@@ -1248,7 +1249,7 @@ final class AppModel {
         return r.status.map { "CherryAgent answered with error \($0)." } ?? "CherryAgent did not answer. Is it running?"
     }
 
-    private func say(_ text: String) {
+    func say(_ text: String) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
@@ -2127,7 +2128,7 @@ final class AppModel {
     private func seed(_ text: String) -> UInt64 { text.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } }
 
     /// At acceptance the miss is recorded, and corrects later estimates for that repo (decision 10).
-    private func recordCalibration(_ id: String) {
+    func recordCalibration(_ id: String) {
         guard let d = book.deliverables.first(where: { $0.id == id }), d.status == .accepted, let data = files.value else { return }
         guard let s = d.calibrationSample(dispatcher: data) else { return }
         guard calibration.record(deliverable: d.id, repo: s.repo, estimated: s.estimated, actual: s.actual), !sample else { return } // once per deliverable
@@ -2259,7 +2260,7 @@ extension AppModel {
         }
     }
 
-    fileprivate func vaultAdd(_ event: VaultEvent) {
+    func vaultAdd(_ event: VaultEvent) {
         guard !sample, let sync = vaultSync else { return }
         Task { await sync.add(event) }
     }
@@ -2340,12 +2341,12 @@ extension AppModel {
     func stageEvidence(_ d: Deliverable) -> String? { d.awaiting?.card.map { stageNote($0).replacingOccurrences(of: "Builder | ", with: "") } }
 
     /// The note the stage agent left on its card, which the dispatcher posts as `Builder | …`.
-    private func stageNote(_ card: String) -> String {
+    func stageNote(_ card: String) -> String {
         let all = (comments[card] ?? []) + (details[card]?.comments ?? [])
         return all.filter { $0.text.contains("Pinned:") || $0.text.contains("Link:") }.max { $0.at < $1.at }?.text ?? ""
     }
 
-    private func postComment(_ card: String, _ text: String) async -> Bool {
+    func postComment(_ card: String, _ text: String) async -> Bool {
         if sample { return true }
         do {
             let t = try await trelloAccess()
@@ -2358,7 +2359,7 @@ extension AppModel {
     }
 
     /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.
-    fileprivate func approveStage(_ id: String) {
+    func approveStage(_ id: String) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         let note = stageNote(card), pins = pinsIn(note), link = stageLinkIn(note)
         Task {
@@ -2373,7 +2374,7 @@ extension AppModel {
     }
 
     /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
-    fileprivate func rejectStage(_ id: String, _ text: String) {
+    func rejectStage(_ id: String, _ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         Task {

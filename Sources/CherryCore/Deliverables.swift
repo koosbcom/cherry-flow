@@ -116,6 +116,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var stages: [Stage] = []
     /// Stages of earlier rounds, voided when a fix restarted them.
     public var history: [Stage] = []
+    /// Step 12: his results for the stage (or rollout) he is testing now.
+    public var testRun: TestRun?
+    /// Step 12: Haiku's wording for the plan, used while its key matches.
+    public var wording: TestWording?
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -146,6 +150,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case id, project, feature, name, promise, steps, link, rollout, suggested, cards, complaint, acceptedAt, job, finishTried, announced, settled
         case scenarios, runsIn, outOfScope, estimate, plannedAt
         case stages, history
+        case testRun, wording
     }
     /// Files written before step 4 have none of its fields.
     public init(from decoder: any Decoder) throws {
@@ -165,6 +170,8 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         plannedAt = try c.decodeIfPresent(Date.self, forKey: .plannedAt)
         stages = try c.decodeIfPresent([Stage].self, forKey: .stages) ?? []
         history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
+        testRun = try c.decodeIfPresent(TestRun.self, forKey: .testRun)
+        wording = try c.decodeIfPresent(TestWording.self, forKey: .wording)
     }
 
     /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:
