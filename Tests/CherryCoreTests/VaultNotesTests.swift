@@ -196,4 +196,60 @@ private func facts(reviews: [VaultReviewLine] = [], decisions: [String] = [], ph
         _ = try applyVaultEvent(e, vault: vault, fs: fs, on: day)
         #expect(try fs.read(url)?.text == Self.englishFeature)
     }
+
+    @Test("CF-228 F1 the feature name matches the way the board matches it: case and outer spaces ignored") func featureNameMatching() {
+        var d = Deliverable(project: "Storefront", feature: "Saved cart", name: "Saved cart"); d.language = .ptBR
+        #expect(featureLanguage(name: "saved cart", deliverables: [d], existingFeatureNote: nil) == .ptBR)
+        #expect(featureLanguage(name: "  SAVED CART ", deliverables: [d], existingFeatureNote: nil) == .ptBR)
+        #expect(deliverableLanguage(name: "saved cart", project: "storefront ", deliverables: [d]) == .ptBR)
+        #expect(deliverableLanguage(name: "saved cart", project: "Other shop", deliverables: [d]) == nil)
+        #expect(deliverableLanguage(name: nil, project: "Storefront", deliverables: [d]) == nil)
+    }
+
+    @Test("CF-228 F2 lang is read from CRLF notes and quoted values, for rewrites and the fallback") func langForms() {
+        let pt = cardNote(existing: nil, facts: Self.card(.ptBR), on: day)
+        let crlf = pt.replacingOccurrences(of: "\n", with: "\r\n")
+        let again = cardNote(existing: crlf, facts: Self.card(nil), on: day)
+        #expect(again.contains("\nlang: pt-BR\n") && again.contains("## Registro de revisão"))
+        for quoted in ["lang: \"pt-BR\"", "lang: 'pt-BR'"] {
+            let q = pt.replacingOccurrences(of: "lang: pt-BR", with: quoted)
+            #expect(cardNote(existing: q, facts: Self.card(nil), on: day).contains("## Registro de revisão"))
+            let f = featureNote(existing: nil, facts: Self.feature(.ptBR), on: day).replacingOccurrences(of: "lang: pt-BR", with: quoted)
+            #expect(featureLanguage(name: "Saved cart", deliverables: [], existingFeatureNote: f) == .ptBR)
+        }
+        let featureCRLF = featureNote(existing: nil, facts: Self.feature(.ptBR), on: day).replacingOccurrences(of: "\n", with: "\r\n")
+        #expect(featureLanguage(name: "Saved cart", deliverables: [], existingFeatureNote: featureCRLF) == .ptBR)
+        #expect(featureNote(existing: featureCRLF, facts: Self.feature(nil), on: day).contains("## Cenários"))
+    }
+
+    @Test("CF-228 F3 a new card note with no known language takes the lang of the feature note in the vault it is written to") func writerFallback() throws {
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("cf228-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let fs = LocalVaultFiles()
+        try fs.createFolder(vault.appendingPathComponent("Features", isDirectory: true))
+        try Data(featureNote(existing: nil, facts: Self.feature(.ptBR), on: day).utf8).write(to: vault.appendingPathComponent(featureNotePath("Saved cart")))
+        let e = VaultEvent(id: "x", project: "Storefront", message: "x", changes: [.card(Self.card(nil))], at: noon)
+        _ = try applyVaultEvent(e, vault: vault, fs: fs, on: day)
+        let note = try #require(try fs.read(vault.appendingPathComponent(cardNotePath("CF-301")))?.text)
+        #expect(note.contains("\nlang: pt-BR\n") && note.contains("## Registro de revisão"))
+        // A card with no feature, or whose feature note does not exist, is English.
+        var lone = Self.card(nil); lone.id = "CF-302"; lone.feature = "Wish list"
+        _ = try applyVaultEvent(VaultEvent(id: "y", project: "Storefront", message: "y", changes: [.card(lone)], at: noon), vault: vault, fs: fs, on: day)
+        #expect(try fs.read(vault.appendingPathComponent(cardNotePath("CF-302")))?.text.contains("## Review log") == true)
+        // An English deliverable's language wins over the note.
+        var en = Self.card(.en); en.id = "CF-303"
+        _ = try applyVaultEvent(VaultEvent(id: "z", project: "Storefront", message: "z", changes: [.card(en)], at: noon), vault: vault, fs: fs, on: day)
+        #expect(try fs.read(vault.appendingPathComponent(cardNotePath("CF-303")))?.text.contains("lang:") == false)
+    }
+
+    @Test("CF-228 F4 review log rows use the note's language; English rows are unchanged") func reviewRows() {
+        let r = [VaultReviewLine(round: 1, head: "c10ed88aa", verdict: "FAIL", open: ["F1"], fixed: ["F0"], new: ["F1"])]
+        var pt = Self.card(.ptBR); pt.reviews = r
+        #expect(cardNote(existing: nil, facts: pt, on: day).contains("- Rodada 1 · c10ed88 · FAIL · abertos F1 · corrigidos F0 · novos F1\n"))
+        var en = Self.card(); en.reviews = r
+        #expect(cardNote(existing: nil, facts: en, on: day).contains("- Round 1 · c10ed88 · FAIL · open F1 · fixed F0 · new F1\n"))
+        // An old English note stays English even with pt-BR facts.
+        #expect(cardNote(existing: Self.englishCard, facts: pt, on: day).contains("- Round 1 · c10ed88 · FAIL · open F1"))
+        #expect(r[0].line == "- Round 1 · c10ed88 · FAIL · open F1 · fixed F0 · new F1")
+    }
 }
