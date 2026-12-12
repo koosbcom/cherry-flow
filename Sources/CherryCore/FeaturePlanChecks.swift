@@ -23,18 +23,18 @@ public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, projec
     var seen: Set<String> = []
     let graph = plannedGraph(plan)
     for c in plan.cards {
-        if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: "\(c.ref) is not a ref like D1, D2…")) }
-        if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: "More than one card is \(c.ref).")) }
+        if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: coreText("%@ is not a ref like D1, D2…", table: "Feature", c.ref))) }
+        if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: coreText("More than one card is %@.", table: "Feature", c.ref))) }
     }
     for c in plan.cards {
         problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0) }
         problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0) }
         problems += needsSergio(c.desc).map { line, sergio in
-            sergio ? PlanProblem(card: c.ref, message: "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “\(line)”")
-                   : PlanProblem(card: c.ref, message: "May need a person: \(line)", blocking: false)
+            sergio ? PlanProblem(card: c.ref, message: coreText("This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”", table: "Feature", line))
+                   : PlanProblem(card: c.ref, message: coreText("May need a person: %@", table: "Feature", line), blocking: false)
         }
     }
-    problems += cycles(plan).map { PlanProblem(card: $0.first, message: "Dependency cycle: " + $0.joined(separator: " → ")) }
+    problems += cycles(plan).map { PlanProblem(card: $0.first, message: coreText("Dependency cycle: %@", table: "Feature", $0.joined(separator: " → "))) }
     problems += shapeProblems(plan, scenarios: deliverable.scenarios.map(\.id), stages: deliverable.stages)
     return problems
 }
@@ -71,19 +71,19 @@ func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<S
     var out: [String] = []
     let title = c.title.trimmingCharacters(in: .whitespacesAndNewlines)
     if let m = title.wholeMatch(of: /\[([^\]\n]+)\]\s+\S.*/), m.1.trimmingCharacters(in: .whitespaces) == project {} else {
-        out.append("The title must start with [\(project)] and then say what the card does.")
+        out.append(coreText("The title must start with [%@] and then say what the card does.", table: "Feature", project))
     }
     if let named = c.desc.firstMatch(of: /(?m)^Repo:\s*(\S+)/)?.1 {
-        if named != c.repo { out.append("The Repo: line names \(named), but the card's repo is \(c.repo).") }
-    } else { out.append("It needs a Repo: line naming \(c.repo).") }
-    if !repos.contains(c.repo) { out.append("\(c.repo) is not one of \(project)'s repos.") }
-    if c.desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { out.append("It needs an ## Acceptance criteria section.") }
-    if c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/) == nil { out.append("It needs a Depends on: line (or Depends on: none).") }
+        if named != c.repo { out.append(coreText("The Repo: line names %@, but the card's repo is %@.", table: "Feature", String(named), c.repo)) }
+    } else { out.append(coreText("It needs a Repo: line naming %@.", table: "Feature", c.repo)) }
+    if !repos.contains(c.repo) { out.append(coreText("%@ is not one of %@'s repos.", table: "Feature", c.repo, project)) }
+    if c.desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { out.append(coreText("It needs an ## Acceptance criteria section.", table: "Feature")) }
+    if c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/) == nil { out.append(coreText("It needs a Depends on: line (or Depends on: none).", table: "Feature")) }
     if let topic = c.desc.firstMatch(of: /(?m)^Topic:[ \t]*(\S.*?)[ \t\r]*$/)?.1 {
-        if topic.lowercased() != feature.lowercased() { out.append("The Topic: line says \(topic), but the feature is \(feature).") }
-    } else { out.append("It needs a Topic: \(feature) line.") }
+        if topic.lowercased() != feature.lowercased() { out.append(coreText("The Topic: line says %@, but the feature is %@.", table: "Feature", String(topic), feature)) }
+    } else { out.append(coreText("It needs a Topic: %@ line.", table: "Feature", feature)) }
     let size = c.desc.replacing(placeholder) { _ in "CF-9999999" }.utf16.count
-    if size > 8_000 { out.append("The description is \(size) characters once ids are filled in; at most 8,000.") }
+    if size > 8_000 { out.append(coreText("The description is %@ characters once ids are filled in; at most 8,000.", table: "Feature", shownCount(size))) }
     return out
 }
 
@@ -92,15 +92,15 @@ func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<S
 func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>, graph: [String: Set<String>]) -> [String] {
     var out: [String] = []
     for d in c.dependsOn where !refs.contains(d) && !existing.contains(d) {
-        out.append("It depends on \(d), which is neither a card of this plan nor an existing card.")
+        out.append(coreText("It depends on %@, which is neither a card of this plan nor an existing card.", table: "Feature", d))
     }
     for p in Set(c.desc.matches(of: placeholder).map { String($0.1) }).subtracting(refs).sorted(by: refOrder) {
-        out.append("{{\(p)}} names no card of this plan.")
+        out.append(coreText("{{%@}} names no card of this plan.", table: "Feature", p))
     }
     let direct = Set(c.dependsOn).intersection(refs)
     let waits = direct.reduce(into: direct) { $0.formUnion(reach($1, graph)) }
     for p in Set(c.desc.matches(of: placeholder).map { String($0.1) }).intersection(refs).subtracting(waits).sorted(by: refOrder) {
-        out.append("{{\(p)}} names a card this one does not wait for, so it has no id yet when this card is created.")
+        out.append(coreText("{{%@}} names a card this one does not wait for, so it has no id yet when this card is created.", table: "Feature", p))
     }
     guard let line = c.desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1 else { return out }
     var named: Set<String> = []
@@ -108,16 +108,17 @@ func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>
         for m in line.matches(of: /\b([A-Z]\d+[a-z]?)\s+(?:\{\{(D\d+)\}\}|(CF-\d+|[A-Za-z0-9]{8})\b)/) {
             if let ref = m.2 {
                 named.insert(String(ref))
-                if m.1 != ref { out.append("The Depends on: line writes {{\(ref)}} under \(m.1); write it \(ref) {{\(ref)}}.") }
+                if m.1 != ref { out.append(coreText("The Depends on: line writes {{%1$@}} under %2$@; write it %1$@ {{%1$@}}.", table: "Feature", String(ref), String(m.1))) }
             } else if let id = m.3 { named.insert(String(id)) }
         }
     }
     let wanted = Set(c.dependsOn)
     for d in wanted.subtracting(named).sorted(by: refOrder) {
-        out.append("The Depends on: line does not name \(d); write it " + (refs.contains(d) ? "\(d) {{\(d)}}." : "D<n> \(d)."))
+        out.append(refs.contains(d) ? coreText("The Depends on: line does not name %1$@; write it %1$@ {{%1$@}}.", table: "Feature", d)
+                                     : coreText("The Depends on: line does not name %1$@; write it D<n> %1$@.", table: "Feature", d))
     }
     for d in named.subtracting(wanted).sorted(by: refOrder) {
-        out.append("The Depends on: line names \(d), but the card does not depend on it.")
+        out.append(coreText("The Depends on: line names %@, but the card does not depend on it.", table: "Feature", d))
     }
     return out
 }
@@ -162,41 +163,43 @@ func shapeProblems(_ plan: FeaturePlan, scenarios: [String], stages: [StageChoic
     var out: [PlanProblem] = []
     let known = Set(scenarios)
     for c in plan.cards {
-        for s in c.scenarios where !known.contains(s) { out.append(PlanProblem(card: c.ref, message: "Scenario \(s) is not one of the deliverable's.")) }
+        for s in c.scenarios where !known.contains(s) { out.append(PlanProblem(card: c.ref, message: coreText("Scenario %@ is not one of the deliverable's.", table: "Feature", s))) }
     }
     // Built by some card, and tested by the end-to-end card: the end-to-end card alone does not count as building it.
     let served = Set(plan.cards.filter { !$0.isEndToEnd }.flatMap(\.scenarios))
-    for s in scenarios where !served.contains(s) { out.append(PlanProblem(card: nil, message: "No card but the end-to-end one serves scenario \(s).")) }
+    for s in scenarios where !served.contains(s) { out.append(PlanProblem(card: nil, message: coreText("No card but the end-to-end one serves scenario %@.", table: "Feature", s))) }
 
     let e2e = plan.cards.filter(\.isEndToEnd), rollouts = plan.cards.filter(\.isRollout)
     if e2e.count != 1 {
-        out.append(PlanProblem(card: nil, message: "The plan needs exactly one end-to-end card; it has \(e2e.count)" + (e2e.isEmpty ? "." : ": " + e2e.map(\.ref).joined(separator: ", ") + ".")))
+        out.append(PlanProblem(card: nil, message: e2e.isEmpty ? coreText("The plan needs exactly one end-to-end card; it has %lld.", table: "Feature", e2e.count)
+            : coreText("The plan needs exactly one end-to-end card; it has %lld: %@.", table: "Feature", e2e.count, e2e.map(\.ref).joined(separator: ", "))))
     }
     if let stages {
         // Step 8: Cherry Flow adds the stage cards; the planner writes none, and exactly one per chosen stage is there.
-        for r in rollouts where r.stage == nil { out.append(PlanProblem(card: r.ref, message: "Cherry Flow adds the stage cards for this feature; \(r.ref) should not be a rollout card.")) }
+        for r in rollouts where r.stage == nil { out.append(PlanProblem(card: r.ref, message: coreText("Cherry Flow adds the stage cards for this feature; %@ should not be a rollout card.", table: "Feature", r.ref))) }
         for kind in stages.filter(\.on).map(\.kind) {
             let n = plan.cards.filter { $0.stage == kind }.count
-            if n != 1 { out.append(PlanProblem(card: nil, message: "The plan needs one stage card for \(kind.rawValue); it has \(n).")) }
+            if n != 1 { out.append(PlanProblem(card: nil, message: coreText("The plan needs one stage card for %@; it has %lld.", table: "Feature", kind.rawValue, n))) }
         }
     } else if rollouts.count != 1 {
-        out.append(PlanProblem(card: nil, message: "The plan needs exactly one rollout card; it has \(rollouts.count)" + (rollouts.isEmpty ? "." : ": " + rollouts.map(\.ref).joined(separator: ", ") + ".")))
+        out.append(PlanProblem(card: nil, message: rollouts.isEmpty ? coreText("The plan needs exactly one rollout card; it has %lld.", table: "Feature", rollouts.count)
+            : coreText("The plan needs exactly one rollout card; it has %lld: %@.", table: "Feature", rollouts.count, rollouts.map(\.ref).joined(separator: ", "))))
     }
     let graph = plannedGraph(plan)
     if stages == nil, let r = rollouts.first, rollouts.count == 1 {
         let missing = Set(graph.keys).subtracting(reach(r.ref, graph)).subtracting([r.ref]).sorted(by: refOrder)
-        if !missing.isEmpty { out.append(PlanProblem(card: r.ref, message: "The rollout card must come after every other card; it does not wait for " + missing.joined(separator: ", ") + ".")) }
+        if !missing.isEmpty { out.append(PlanProblem(card: r.ref, message: coreText("The rollout card must come after every other card; it does not wait for %@.", table: "Feature", missing.joined(separator: ", ")))) }
         for c in plan.cards where c.ref != r.ref && c.dependsOn.contains(r.ref) {
-            out.append(PlanProblem(card: c.ref, message: "\(c.ref) depends on the rollout card \(r.ref), which must be last."))
+            out.append(PlanProblem(card: c.ref, message: coreText("%@ depends on the rollout card %@, which must be last.", table: "Feature", c.ref, r.ref)))
         }
     }
     if let e = e2e.first, e2e.count == 1 {
-        if e.isRollout { out.append(PlanProblem(card: e.ref, message: "The end-to-end card and the rollout card must be two cards.")) }
+        if e.isRollout { out.append(PlanProblem(card: e.ref, message: coreText("The end-to-end card and the rollout card must be two cards.", table: "Feature"))) }
         let missing = scenarios.filter { !e.scenarios.contains($0) }
-        if !missing.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card does not cover " + missing.joined(separator: ", ") + ".")) }
+        if !missing.isEmpty { out.append(PlanProblem(card: e.ref, message: coreText("The end-to-end card does not cover %@.", table: "Feature", missing.joined(separator: ", ")))) }
         let direct = Set(e.dependsOn)
         let notWaited = plan.cards.filter { !$0.isRollout && $0.stage == nil && $0.promotes == nil && $0.ref != e.ref && !direct.contains($0.ref) }.map(\.ref)
-        if !notWaited.isEmpty { out.append(PlanProblem(card: e.ref, message: "The end-to-end card must depend on every other card but the rollout; it does not depend on " + notWaited.joined(separator: ", ") + ".")) }
+        if !notWaited.isEmpty { out.append(PlanProblem(card: e.ref, message: coreText("The end-to-end card must depend on every other card but the rollout; it does not depend on %@.", table: "Feature", notWaited.joined(separator: ", ")))) }
     }
     return out
 }

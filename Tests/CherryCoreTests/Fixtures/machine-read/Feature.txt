@@ -1,0 +1,2 @@
+# Machine-read strings in FeatureFlowView.swift and PlanReviewView.swift. Each line: <string> # <reason>.
+# None: what this screen sends to the helpers (answers, planner requests, findings) is built in AppModel.swift and CherryCore.

@@ -37,20 +37,43 @@ public func planChecklist(phase: FeaturePhase, current: PlanStep?, working: Bool
 
 private func title(_ step: PlanStep, round: Int) -> String {
     switch step {
-    case .research: "Researching current practice"
-    case .cards: "Writing the cards"
-    case .check: round > 0 ? "Checking the plan (round \(round))" : "Checking the plan"
-    case .estimate: "Estimating"
+    case .research: coreText("Researching current practice", table: "Feature")
+    case .cards: coreText("Writing the cards", table: "Feature")
+    case .check: round > 0 ? coreText("Checking the plan (round %lld)", table: "Feature", round) : coreText("Checking the plan", table: "Feature")
+    case .estimate: coreText("Estimating", table: "Feature")
     }
 }
 
 /// The estimate in one line for the review's footer: "Likely 6 h · 85% sure by 9 h · from 14 past cards".
 public func estimateSentence(_ e: FeatureEstimate) -> String {
-    var parts = ["Likely \(hoursText(e.total.p50)) h", "85% sure by \(hoursText(e.total.p85)) h", e.sample == 1 ? "from 1 past card" : "from \(e.sample) past cards"]
-    if e.lowConfidence { parts.append("low confidence") }
+    // One key whose catalog forms vary by count; with no catalog (Linux, tests) the English singular is written here.
+    let past = e.sample == 1 && CoreText.current == nil ? "from 1 past card" : coreText("from %lld past cards", table: "Feature", e.sample)
+    var parts = [coreText("Likely %@ h", table: "Feature", shownHours(e.total.p50)),
+                 coreText("85%% sure by %@ h", table: "Feature", shownHours(e.total.p85)),
+                 past]
+    if e.lowConfidence { parts.append(coreText("low confidence", table: "Feature")) }
     return parts.joined(separator: " · ")
 }
 
+
+/// The locale the app's Feature catalog names for numbers (`pt_BR` in pt-BR). Nil with no catalog or in English, where numbers
+/// keep their old form (`8013`, `1.5`).
+func shownNumberLocale() -> Locale? {
+    let id = coreText("number-locale", table: "Feature")
+    return id.wholeMatch(of: /[a-z]{2}_[A-Z]{2}/) == nil ? nil : Locale(identifier: id)
+}
+
+/// A count as the reader writes it: `8013`, or `8.013` in pt-BR.
+func shownCount(_ n: Int) -> String {
+    shownNumberLocale().map { n.formatted(.number.locale($0)) } ?? String(n)
+}
+
+/// `hoursText` with the reader's decimal separator, rounded exactly as before: `1.5`, or `1,5` in pt-BR.
+func shownHours(_ seconds: TimeInterval) -> String {
+    let text = hoursText(seconds)
+    guard let separator = shownNumberLocale()?.decimalSeparator else { return text }
+    return text.replacingOccurrences(of: ".", with: separator)
+}
 
 extension FeatureDraft {
     /// "Back to the deliverable" in the review: the draft is open again with every answer, and the plan and its estimate are dropped,
