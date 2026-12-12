@@ -31,12 +31,12 @@ public struct ReviewLoop: Equatable, Sendable {
 
     /// "6 reviews, 3 on the same commit, no finding came back, 2 asks to you."
     public var summary: String {
-        var parts = ["\(reviews) review\(reviews == 1 ? "" : "s")"]
-        if sameCommit >= 2 { parts.append("\(sameCommit) on the same commit") }
-        if let repeated { parts.append(repeated ? "some findings came back" : "no finding came back") }
-        if asks > 0 { parts.append("\(asks) ask\(asks == 1 ? "" : "s") to you") }
+        var parts = [reviews == 1 ? coreText("1 review", table: "Decisions") : coreText("%lld reviews", table: "Decisions", reviews)]
+        if sameCommit >= 2 { parts.append(coreText("%lld on the same commit", table: "Decisions", sameCommit)) }
+        if let repeated { parts.append(repeated ? coreText("some findings came back", table: "Decisions") : coreText("no finding came back", table: "Decisions")) }
+        if asks > 0 { parts.append(asks == 1 ? coreText("1 ask to you", table: "Decisions") : coreText("%lld asks to you", table: "Decisions", asks)) }
         let open = ledger.filter(\.isOpen).count, closed = ledger.filter { ["fixed", "withdrawn", "dropped"].contains($0.status) }.count
-        if !ledger.isEmpty { parts.append("\(closed) of \(ledger.count) findings settled, \(open) open") }
+        if !ledger.isEmpty { parts.append(coreText("%lld of %lld findings settled, %lld open", table: "Decisions", closed, ledger.count, open)) }
         return parts.joined(separator: ", ") + "."
     }
 
@@ -44,8 +44,8 @@ public struct ReviewLoop: Equatable, Sendable {
     public var reading: String? {
         guard looping else { return nil }
         return drifting
-            ? "The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right."
-            : "The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task."
+            ? coreText("The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right.", table: "Decisions")
+            : coreText("The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task.", table: "Decisions")
     }
 }
 

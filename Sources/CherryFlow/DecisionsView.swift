@@ -8,9 +8,9 @@ struct DecisionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Decisions").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("Decisions", tableName: "Decisions", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("Those that unblock the most work come first").font(.system(size: 13)).foregroundStyle(Color.soft)
+                Text("Those that unblock the most work come first", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
             }
             if let current = model.currentDecision {
                 let together = model.decisionGroups, unchecked = withoutChecks(model.decisions)
@@ -64,8 +64,8 @@ struct DecisionsView: View {
     private func queue(_ current: Decision?, _ together: [DecisionGroup], _ unchecked: [Decision]) -> some View {
         ScrollView {
             LazyVStack(spacing: 4) {
-                ForEach(together) { g in shared("\(g.label): \(g.decisions.count) tasks", "Answer them together", g.id) }
-                if !unchecked.isEmpty { shared(unchecked.count == 1 ? "1 task waits for checks that do not exist" : "\(unchecked.count) tasks wait for checks that do not exist", "Answering does not help", AppModel.noChecks) }
+                ForEach(together) { g in shared(String(localized: "\(g.label): \(g.decisions.count) tasks", table: "Decisions", bundle: .cherry), String(localized: "Answer them together", table: "Decisions", bundle: .cherry), g.id) }
+                if !unchecked.isEmpty { shared(String(localized: "\(unchecked.count) tasks wait for checks that do not exist", table: "Decisions", bundle: .cherry), String(localized: "Answering does not help", table: "Decisions", bundle: .cherry), AppModel.noChecks) }
                 ForEach(Array(model.decisions.enumerated()), id: \.element.card?.id) { i, d in
                     let on = current != nil && d.card?.id == current?.card?.id
                     Button {
@@ -77,7 +77,7 @@ struct DecisionsView: View {
                             HStack {
                                 Text(d.card?.project ?? "").fontWeight(.semibold)
                                 Spacer()
-                                Text("waiting \(age(d.askedAt, model.now))").foregroundStyle(Color.soft)
+                                Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).foregroundStyle(Color.soft)
                             }
                             .font(.system(size: 12))
                             Text(d.question).lineLimit(2)
@@ -121,14 +121,14 @@ private struct DecisionCard: View {
                 } else if window != nil, let problem = model.reviews[id]?.problem { notes([problem]) }
                 if let r = recommended {
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { pick(r) } label: { OptionLabel(option: r, heading: "Recommended", big: true, leadsTo: leads(r)) }
+                        Button { pick(r) } label: { OptionLabel(option: r, heading: String(localized: "Recommended", table: "Decisions", bundle: .cherry), big: true, leadsTo: leads(r)) }
                             .buttonStyle(CherryButton())
                             .modifier(Choice(decided: onItsWay, chosen: picked == r.label, still: still))
                         if let window, case .copyAndOpen(let text) = r.action { notes(answerNotes(text, window, kind: decision.kind)) }
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(recommended != nil || review != nil ? "Or choose another way" : window == nil ? "What you can do" : "No recommendation was given").font(.system(size: 14, weight: .semibold))
+                    Text(recommended != nil || review != nil ? String(localized: "Or choose another way", table: "Decisions", bundle: .cherry) : window == nil ? String(localized: "What you can do", table: "Decisions", bundle: .cherry) : String(localized: "No recommendation was given", table: "Decisions", bundle: .cherry)).font(.system(size: 14, weight: .semibold))
                     ForEach(Array(decision.alternatives.filter(decision.offers).enumerated()), id: \.offset) { _, o in
                         Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false, leadsTo: leads(o)) }
                             .buttonStyle(SoftButton(radius: 16, base: 0.1))
@@ -161,10 +161,10 @@ private struct DecisionCard: View {
         VStack(alignment: .leading, spacing: 12) {
             if let c = decision.card {
                 Button(c.title) { model.openTask = c.id }.buttonStyle(PlainButton()).underline().foregroundStyle(Color.soft).lineLimit(1)
-                    .accessibilityHint("Opens the task")
+                    .accessibilityHint(Text("Opens the task", tableName: "Decisions", bundle: .cherry))
             }
             BriefCard(brief: talk?.brief, facts: model.facts(for: decision), original: original, speaker: asker, working: talk?.briefing ?? false, fallback: talk?.briefText.map(shownText),
-                      failed: talk?.brief == nil && talk?.briefing == false ? talk?.problem.map { "No explanation: \($0)" } : nil)
+                      failed: talk?.brief == nil && talk?.briefing == false ? talk?.problem.map { String(localized: "No explanation: \($0)", table: "Decisions", bundle: .cherry) } : nil)
         }
     }
 
@@ -176,7 +176,7 @@ private struct DecisionCard: View {
 
     @ViewBuilder private func ownAnswer(_ window: AnswerWindow) -> some View {
         if onItsWay, picked == own, let sentText {
-            MessageRow(speaker: .you, detail: "to \(answerTarget(askedBy))", spoken: sentText) {
+            MessageRow(speaker: .you, detail: String(localized: "to \(answerTarget(askedBy))", table: "Decisions", bundle: .cherry), spoken: sentText) {
                 Text(sentText).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             }
         } else {
@@ -194,15 +194,15 @@ private struct DecisionCard: View {
             model.answer(text, typed: true, to: decision)
         }
         return VStack(alignment: .leading, spacing: 8) {
-            Text("Your answer").font(.system(size: 14, weight: .semibold))
+            Text("Your answer", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Your answer to \(answerTarget(askedBy))", text: draft)
+                TextField(String(localized: "Your answer to \(answerTarget(askedBy))", table: "Decisions", bundle: .cherry), text: draft)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 18).frame(height: 42)
                     .background(Color.black.opacity(0.42), in: .capsule)
                     .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
                     .onSubmit(send)
-                Button("Send", action: send).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || problem != nil)
+                Button(String(localized: "Send", table: "Decisions", bundle: .cherry), action: send).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || problem != nil)
             }
             if !text.isEmpty {
                 if let problem { notes([problem]) } else { notes([answerReach(window)].compactMap { $0 } + answerNotes(text, window, kind: decision.kind)) }
@@ -231,7 +231,8 @@ private struct HelperPanel: View {
     @Environment(AppModel.self) private var model
     @State private var open = false
 
-    private let ready = ["Explain this in plain words", "What happens with each choice?", "What would you do, and why?"]
+    /// Asked as written, so the helper gets them in the language they are shown in.
+    private let ready = [String(localized: "Explain this in plain words", table: "Decisions", bundle: .cherry), String(localized: "What happens with each choice?", table: "Decisions", bundle: .cherry), String(localized: "What would you do, and why?", table: "Decisions", bundle: .cherry)]
     private var key: String { model.choiceKey(decision) }
     private var talk: HelperTalk { model.talks[key] ?? HelperTalk() }
     private var draft: Binding<String> { Binding(get: { model.talkDrafts[key] ?? "" }, set: { model.talkDrafts[key] = $0 }) }
@@ -239,7 +240,7 @@ private struct HelperPanel: View {
     var body: some View {
         Group {
             if open || !talk.turns.isEmpty || talk.problem != nil { chat } else {
-                Button("Ask about this") { open = true }.buttonStyle(.glass).controlSize(.large)
+                Button(String(localized: "Ask about this", table: "Decisions", bundle: .cherry)) { open = true }.buttonStyle(.glass).controlSize(.large)
             }
         }
         .task { await model.openTalk(decision) }
@@ -248,17 +249,17 @@ private struct HelperPanel: View {
     private var chat: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ask about this").font(.system(size: 14, weight: .semibold))
-                Text("A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("Ask about this", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                Text("A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(talk.turns.enumerated()), id: \.offset) { _, t in turn(t) }
             if talk.working {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("The helper is looking into it. This can take a minute or two.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Text("The helper is looking into it. This can take a minute or two.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
             }
-            if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.").font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
+            if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.self) { q in Button(q) { model.askHelper(q, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
@@ -270,7 +271,7 @@ private struct HelperPanel: View {
 
     private func turn(_ t: HelperTalk.Turn) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            MessageRow(speaker: .you, detail: "to the helper", spoken: t.question) {
+            MessageRow(speaker: .you, detail: String(localized: "to the helper", table: "Decisions", bundle: .cherry), spoken: t.question) {
                 Text(t.question).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             }
             if t.blocks != nil || t.answer != nil { HelperAnswer(turn: t) }
@@ -284,13 +285,13 @@ private struct HelperPanel: View {
         let text = draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         func ask() { if !text.isEmpty, !busy { model.askHelper(text, about: decision) } }
         return HStack(spacing: 8) {
-            TextField(talk.turns.isEmpty ? "Or ask the helper your own question" : "Ask the helper something else", text: draft)
+            TextField(talk.turns.isEmpty ? String(localized: "Or ask the helper your own question", table: "Decisions", bundle: .cherry) : String(localized: "Ask the helper something else", table: "Decisions", bundle: .cherry), text: draft)
                 .textFieldStyle(.plain)
                 .padding(.horizontal, 18).frame(height: 38)
                 .background(Color.black.opacity(0.42), in: .capsule)
                 .overlay { Capsule().strokeBorder(Color.white.opacity(0.34)) }
                 .onSubmit(ask)
-            Button("Ask", action: ask).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || busy)
+            Button(String(localized: "Ask", table: "Decisions", bundle: .cherry), action: ask).buttonStyle(.glass).controlSize(.large).disabled(text.isEmpty || busy)
         }
     }
 }
@@ -305,7 +306,7 @@ private struct HelperAnswer: View {
     }
 
     var body: some View {
-        MessageRow(speaker: .helper, detail: "only you see this", spoken: spoken) {
+        MessageRow(speaker: .helper, detail: String(localized: "only you see this", table: "Decisions", bundle: .cherry), spoken: spoken) {
             if let blocks = turn.blocks {
                 ExplainBlocksView(blocks: blocks)
             } else {
@@ -331,11 +332,11 @@ private struct GroupCard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("\(group.label): \(group.decisions.count) tasks").font(.system(size: 28, weight: .semibold)).tracking(-0.4)
-                Text("The dispatcher asks all of these for the same thing. Each gets the reply \u{201C}\(group.reply)\u{201D}").font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("\(group.label): \(group.decisions.count) tasks", tableName: "Decisions", bundle: .cherry).font(.system(size: 28, weight: .semibold)).tracking(-0.4)
+                Text("The dispatcher asks all of these for the same thing. Each gets the reply \u{201C}\(group.reply)\u{201D}", tableName: "Decisions", bundle: .cherry).font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 ForEach(group.decisions, id: \.card?.id) { row($0) }
                 Button { model.answerTogether(group, only: chosen) } label: {
-                    Text("\(group.label) on \(chosen.count) \(chosen.count == 1 ? "task" : "tasks")")
+                    Text("\(group.label) on \(chosen.count) tasks", tableName: "Decisions", bundle: .cherry)
                         .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -359,7 +360,7 @@ private struct GroupCard: View {
                     Text(d.card?.project ?? "").fontWeight(.semibold)
                     Text(d.card?.title ?? "").lineLimit(1)
                     Spacer()
-                    Text("waiting \(age(d.askedAt, model.now))").font(.system(size: 12)).foregroundStyle(Color.soft)
+                    Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
                 }
                 Text(d.reason).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
@@ -380,11 +381,11 @@ private struct NoChecksCard: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("These wait for checks that do not exist").font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true)
-                Text("The dispatcher waits for a required check on the pull request, and found none. \u{201C}Check again\u{201D} makes it wait another hour and ask again.").font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                Text("Two ways out").font(.system(size: 14, weight: .semibold))
-                Text("1. Make a check required on GitHub, for the branch the pull request goes to.\n2. Let the review start without one: set \u{201C}requireCi\u{201D}: false for the repo in the dispatcher\u{2019}s config.json. It applies to every task in that repo.").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                Text("After that, choose Check again on each task.").font(.system(size: 14))
+                Text("These wait for checks that do not exist", tableName: "Decisions", bundle: .cherry).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true)
+                Text("The dispatcher waits for a required check on the pull request, and found none. \u{201C}Check again\u{201D} makes it wait another hour and ask again.", tableName: "Decisions", bundle: .cherry).font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Text("Two ways out", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                Text("1. Make a check required on GitHub, for the branch the pull request goes to.\n2. Let the review start without one: set \u{201C}requireCi\u{201D}: false for the repo in the dispatcher\u{2019}s config.json. It applies to every task in that repo.", tableName: "Decisions", bundle: .cherry).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                Text("After that, choose Check again on each task.", tableName: "Decisions", bundle: .cherry).font(.system(size: 14))
                 ForEach(decisions, id: \.card?.id) { d in
                     Button { model.forward = true; model.pickedGroup = nil; model.pickedDecision = d.card?.id } label: {
                         VStack(alignment: .leading, spacing: 3) {
@@ -428,15 +429,15 @@ private struct ReviewChooser: View {
     var body: some View {
         let reply = review.reply(fixing: fixing, rest: rest.wrappedValue)
         VStack(alignment: .leading, spacing: 16) {
-            Text(review.ledger
-                 ? "It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
-                 : "It failed \(review.failures) \(review.failures == 1 ? "review" : "reviews") so far. The builder gets one round. If that fails too, it comes straight back to you.")
+            (review.ledger
+                 ? Text("It failed \(review.failures) reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed.", tableName: "Decisions", bundle: .cherry)
+                 : Text("It failed \(review.failures) reviews so far. The builder gets one round. If that fails too, it comes straight back to you.", tableName: "Decisions", bundle: .cherry))
                 .font(.system(size: 15)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-            Text("Tick what the builder should fix").font(.system(size: 14, weight: .semibold))
+            Text("Tick what the builder should fix", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             ForEach(review.findings) { row($0) }
             if !left.isEmpty, reply != nil { others }
             if let reply {
-                DisclosureGroup("What the builder gets", isExpanded: $showText) {
+                DisclosureGroup(String(localized: "What the builder gets", table: "Decisions", bundle: .cherry), isExpanded: $showText) {
                     Text(reply).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
                 ForEach(review.notes(fixing: fixing, rest: rest.wrappedValue), id: \.self) { Text($0).font(.system(size: 13)).foregroundStyle(Color.amber) }
@@ -444,14 +445,14 @@ private struct ReviewChooser: View {
                     Text(tooLong).font(.system(size: 13)).foregroundStyle(Color.amber)
                 } else {
                 Button { send(reply) } label: {
-                    Text(review.ledger && fixing.isEmpty ? "Move all to follow-ups" : left.isEmpty ? "Fix all of them" : fixing.count == 1 ? "Fix the ticked one" : "Fix the \(fixing.count) ticked ones")
+                    Text(review.ledger && fixing.isEmpty ? String(localized: "Move all to follow-ups", table: "Decisions", bundle: .cherry) : left.isEmpty ? String(localized: "Fix all of them", table: "Decisions", bundle: .cherry) : String(localized: "Fix the \(fixing.count) ticked ones", table: "Decisions", bundle: .cherry))
                         .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 14).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(CherryButton())
                 }
             } else {
-                Text("Tick at least one, or write your own answer below.").font(.system(size: 13)).foregroundStyle(Color.amber)
+                Text("Tick at least one, or write your own answer below.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber)
             }
         }
     }
@@ -459,7 +460,7 @@ private struct ReviewChooser: View {
     private func row(_ f: Finding) -> some View {
         Toggle(isOn: ticked(f.number)) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(review.ledger ? "F" : "")\(f.number). \(f.shown)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: "\(review.ledger ? "F" : "")\(f.number). \(f.shown)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 if let again = review.again[f.number] { Text(again).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber) }
             }
             .padding(.leading, 6)
@@ -472,15 +473,15 @@ private struct ReviewChooser: View {
 
     private var others: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("The others", selection: rest) {
-                Text("Leave them out").tag(FailedReview.Rest.leaveOut)
-                Text("Describe as a new task").tag(FailedReview.Rest.newTask)
+            Picker(String(localized: "The others", table: "Decisions", bundle: .cherry), selection: rest) {
+                Text("Leave them out", tableName: "Decisions", bundle: .cherry).tag(FailedReview.Rest.leaveOut)
+                Text("Describe as a new task", tableName: "Decisions", bundle: .cherry).tag(FailedReview.Rest.newTask)
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 480)
             Text(review.ledger
-                 ? (rest.wrappedValue == .newTask ? "The dispatcher lists them on the card as follow-ups when the task finishes." : "They are dropped from this task.")
-                 : rest.wrappedValue == .newTask ? "The builder describes them in a comment on the card. The new task is yours to create." : "The next review is told not to fail because of them.")
+                 ? (rest.wrappedValue == .newTask ? String(localized: "The dispatcher lists them on the card as follow-ups when the task finishes.", table: "Decisions", bundle: .cherry) : String(localized: "They are dropped from this task.", table: "Decisions", bundle: .cherry))
+                 : rest.wrappedValue == .newTask ? String(localized: "The builder describes them in a comment on the card. The new task is yours to create.", table: "Decisions", bundle: .cherry) : String(localized: "The next review is told not to fail because of them.", table: "Decisions", bundle: .cherry))
                 .font(.system(size: 13)).foregroundStyle(Color.soft)
         }
     }
@@ -521,11 +522,14 @@ struct AnswersOnTheirWay: View {
         return HStack(spacing: 12) {
             if started { ProgressView().controlSize(.small).frame(width: 22, height: 22) } else { Countdown(until: all.first?.sendAt ?? .now, still: still).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(started ? "Sending, \(all.count) left" : "Answer to \(all.count) \(all.count == 1 ? "task" : "tasks"): \(all.first?.text ?? "")").fontWeight(.medium).lineLimit(1)
+                (started ? Text("Sending, \(all.count) left", tableName: "Decisions", bundle: .cherry) : Text("Answer to \(all.count) tasks: \(all.first?.text ?? "")", tableName: "Decisions", bundle: .cherry)).fontWeight(.medium).lineLimit(1)
                 Text(all.map(\.title).joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if open > 0 { Button(started ? "Stop" : "Undo") { model.undoTogether(id) }.buttonStyle(.glass).controlSize(.large).accessibilityLabel(started ? "Stop the answers that were not sent yet" : "Undo all \(all.count) answers") }
+            if open > 0 {
+                Button(started ? String(localized: "Stop", table: "Decisions", bundle: .cherry) : String(localized: "Undo", table: "Decisions", bundle: .cherry)) { model.undoTogether(id) }.buttonStyle(.glass).controlSize(.large)
+                    .accessibilityLabel(started ? Text("Stop the answers that were not sent yet", tableName: "Decisions", bundle: .cherry) : Text("Undo all \(all.count) answers", tableName: "Decisions", bundle: .cherry))
+            }
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 9)
         .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 22))
@@ -536,11 +540,11 @@ struct AnswersOnTheirWay: View {
         HStack(spacing: 12) {
             if a.sending { ProgressView().controlSize(.small).frame(width: 22, height: 22) } else { Countdown(until: a.sendAt, still: still).accessibilityHidden(true) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(a.sending ? "Sending your answer" : "Answer: \(a.text)").fontWeight(.medium).lineLimit(1)
+                (a.sending ? Text("Sending your answer", tableName: "Decisions", bundle: .cherry) : Text("Answer: \(a.text)", tableName: "Decisions", bundle: .cherry)).fontWeight(.medium).lineLimit(1)
                 Text(a.title).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if !a.sending { Button("Undo") { model.undo(a.id) }.buttonStyle(.glass).controlSize(.large).accessibilityLabel("Undo the answer to \(a.title)") }
+            if !a.sending { Button(String(localized: "Undo", table: "Decisions", bundle: .cherry)) { model.undo(a.id) }.buttonStyle(.glass).controlSize(.large).accessibilityLabel(Text("Undo the answer to \(a.title)", tableName: "Decisions", bundle: .cherry)) }
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 9)
         .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 22))
@@ -552,8 +556,8 @@ struct AnswersOnTheirWay: View {
             Text(t.title).fontWeight(.semibold).lineLimit(1)
             Text(t.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                if let card = model.task(t.card) { Button("Open the card") { model.open(card.url) }.buttonStyle(.glass) }
-                Button("Dismiss") { model.dismiss(t) }.buttonStyle(.glass)
+                if let card = model.task(t.card) { Button(String(localized: "Open the card", table: "Decisions", bundle: .cherry)) { model.open(card.url) }.buttonStyle(.glass) }
+                Button(String(localized: "Dismiss", table: "Decisions", bundle: .cherry)) { model.dismiss(t) }.buttonStyle(.glass)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -593,7 +597,7 @@ private struct OptionLabel: View {
             if let heading { Text(heading).font(.system(size: 13, weight: .medium)) }
             Text(option.label).font(.system(size: big ? 20 : 15, weight: .semibold)).multilineTextAlignment(.leading)
             Text(option.detail).font(.system(size: big ? 14 : 13)).multilineTextAlignment(.leading)
-            if let leadsTo { Text("Then: \(leadsTo)").font(.system(size: big ? 14 : 13)).opacity(0.85).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
+            if let leadsTo { Text("Then: \(leadsTo)", tableName: "Decisions", bundle: .cherry).font(.system(size: big ? 14 : 13)).opacity(0.85).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, big ? 22 : 18).padding(.vertical, big ? 16 : 12)
@@ -624,9 +628,9 @@ struct AllDone: View {
                     .frame(width: 49, height: 38)
             }
             .accessibilityHidden(true)
-            Text("Nothing needs you").font(.system(size: 38, weight: .semibold)).tracking(-1)
-            Text("The agents have what they need.").font(.system(size: 16)).foregroundStyle(Color.soft)
-            Button("Open the board") { model.screen = .board }.buttonStyle(.glass).controlSize(.large)
+            Text("Nothing needs you", tableName: "Decisions", bundle: .cherry).font(.system(size: 38, weight: .semibold)).tracking(-1)
+            Text("The agents have what they need.", tableName: "Decisions", bundle: .cherry).font(.system(size: 16)).foregroundStyle(Color.soft)
+            Button(String(localized: "Open the board", table: "Decisions", bundle: .cherry)) { model.screen = .board }.buttonStyle(.glass).controlSize(.large)
         }
         .onAppear {
             withAnimation(still ? nil : .spring(response: 0.8, dampingFraction: 0.75)) { met = true }

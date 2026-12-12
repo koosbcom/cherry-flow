@@ -22,16 +22,16 @@ public func answerable(card id: String, dispatcher: DispatcherData, comments: [T
     if let r = dispatcher.readiness[id] {
         window = AnswerWindow(askAt: r.askAt, questions: r.questions)
     } else if let s = dispatcher.cards[id] {
-        if s.phase == .done { return .no("This task is finished, so nobody will read an answer.") }
-        if s.phase == .stopped { return .no("The dispatcher stopped working on this task, so nobody will read an answer.") }
-        if s.scopedReview { return .no("This task is under a special review. The dispatcher skips normal answers on it.") }
-        if s.phase == .approval { return .no("The dispatcher is waiting for the pull request, not for an answer.") }
-        guard s.phase == .asking, let askAt = s.askAt else { return .no("The dispatcher is not waiting for an answer right now.") }
+        if s.phase == .done { return .no(coreText("This task is finished, so nobody will read an answer.", table: "Decisions")) }
+        if s.phase == .stopped { return .no(coreText("The dispatcher stopped working on this task, so nobody will read an answer.", table: "Decisions")) }
+        if s.scopedReview { return .no(coreText("This task is under a special review. The dispatcher skips normal answers on it.", table: "Decisions")) }
+        if s.phase == .approval { return .no(coreText("The dispatcher is waiting for the pull request, not for an answer.", table: "Decisions")) }
+        guard s.phase == .asking, let askAt = s.askAt else { return .no(coreText("The dispatcher is not waiting for an answer right now.", table: "Decisions")) }
         window = AnswerWindow(askAt: askAt, phaseAt: s.phaseAt, resumeTo: s.resumeTo)
     } else {
-        return .no("The dispatcher is not following this card, so nobody will read an answer.")
+        return .no(coreText("The dispatcher is not following this card, so nobody will read an answer.", table: "Decisions"))
     }
-    if comments.contains(where: { $0.at > window.askAt && !looksSigned($0.text) }) { return .no("You already answered this. The dispatcher has not picked it up yet.") }
+    if comments.contains(where: { $0.at > window.askAt && !looksSigned($0.text) }) { return .no(coreText("You already answered this. The dispatcher has not picked it up yet.", table: "Decisions")) }
     return .yes(window)
 }
 
@@ -58,23 +58,23 @@ public func looksSigned(_ text: String) -> Bool {
     return (0...u.prefix(while: isSpace).count).contains { (2...40).contains(end - $0) && !u[$0..<end].contains(10) }
 }
 
-/// Why this text must not be sent, or nil.
+/// Why this text must not be sent, or nil. Shown on the screen, so it follows the app's language.
 public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
     let word = trimmed(text).lowercased()
-    if word.isEmpty { return "The answer is empty." }
-    if text.utf16.count > 16_384 { return "Trello takes at most 16,384 characters." }
-    if window.resumeTo == "starting", word != "retry" { return "Here the dispatcher only understands the word retry." }
-    if looksSigned(text) { return "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar." }
-    if word.hasPrefix("override:") { return "Leave out \"override:\". The agent would get this answer twice." }
+    if word.isEmpty { return coreText("The answer is empty.", table: "Decisions") }
+    if text.utf16.count > 16_384 { return coreText("Trello takes at most 16,384 characters.", table: "Decisions") }
+    if window.resumeTo == "starting", word != "retry" { return coreText("Here the dispatcher only understands the word retry.", table: "Decisions") }
+    if looksSigned(text) { return coreText("The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.", table: "Decisions") }
+    if word.hasPrefix("override:") { return coreText("Leave out \"override:\". The agent would get this answer twice.", table: "Decisions") }
     return nil
 }
 
 /// What an answer does here when nobody passes its text to an agent.
 public func answerReach(_ window: AnswerWindow) -> String? {
     switch window.resumeTo {
-    case "ci": "This sends the card back to the checks. Once the dispatcher has it, Cherry Flow gives your text to the builder as an override."
-    case "waiting": "Any answer makes this keep waiting. The builder will not get your text."
-    case "starting": "Here the dispatcher only understands the word retry."
+    case "ci": coreText("This sends the card back to the checks. Once the dispatcher has it, Cherry Flow gives your text to the builder as an override.", table: "Decisions")
+    case "waiting": coreText("Any answer makes this keep waiting. The builder will not get your text.", table: "Decisions")
+    case "starting": coreText("Here the dispatcher only understands the word retry.", table: "Decisions")
     default: nil
     }
 }
@@ -90,8 +90,8 @@ public func overrideAfter(_ text: String, typed: Bool, window: AnswerWindow) -> 
 
 /// Why an override would not be read now, or nil. The dispatcher reads one only while the card is building, in ci or verifying.
 public func overrideProblem(card id: String, dispatcher: DispatcherData) -> String? {
-    guard let s = dispatcher.cards[id] else { return "The dispatcher is not following this card any more." }
-    return [.building, .ci, .verifying].contains(s.phase) ? nil : "The card is not with the builder or the checks now, so the dispatcher would not read it."
+    guard let s = dispatcher.cards[id] else { return coreText("The dispatcher is not following this card any more.", table: "Decisions") }
+    return [.building, .ci, .verifying].contains(s.phase) ? nil : coreText("The card is not with the builder or the checks now, so the dispatcher would not read it.", table: "Decisions")
 }
 
 extension Decision {
@@ -108,16 +108,16 @@ public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKi
     var notes: [String] = []
     let length = joinedLength(text)
     if window.questions > 0 {
-        if window.questions > 1 { notes.append("This answer is recorded for all \(window.questions) questions.") }
-        if length > 600 { notes.append("Only the first 600 characters are recorded. This has \(length).") }
+        if window.questions > 1 { notes.append(coreText("This answer is recorded for all %lld questions.", table: "Decisions", window.questions)) }
+        if length > 600 { notes.append(coreText("Only the first 600 characters are recorded. This has %lld.", table: "Decisions", length)) }
         return notes
     }
     if [.retryStart, .retryAgent, .checkAgain].contains(kind) { return [] }
     let word = trimmed(text).lowercased()
     if ["retry", "re-run"].contains(where: word.hasPrefix) || word.contains(/^go(?![a-z0-9_])/) {
-        notes.append("Agents that start later will not see this answer, because it begins with retry, re-run or go.")
+        notes.append(coreText("Agents that start later will not see this answer, because it begins with retry, re-run or go.", table: "Decisions"))
     } else if length > 700 {
-        notes.append("Agents that start later only see the first 700 characters. This has \(length).")
+        notes.append(coreText("Agents that start later only see the first 700 characters. This has %lld.", table: "Decisions", length))
     }
     return notes
 }
@@ -179,7 +179,7 @@ public struct Outbox: Codable, Equatable, Sendable {
 
 /// What to say about an answer that was still on its way when the app quit.
 public func afterQuitting(_ answer: PendingAnswer) -> String {
-    answer.sending ? "Cherry Flow quit while sending this answer. It may have arrived, so look at the card first." : "This answer was not sent, because Cherry Flow quit before the 5 seconds were over."
+    answer.sending ? coreText("Cherry Flow quit while sending this answer. It may have arrived, so look at the card first.", table: "Decisions") : coreText("This answer was not sent, because Cherry Flow quit before the 5 seconds were over.", table: "Decisions")
 }
 
 /// What became of an answer that is on the card.
@@ -217,10 +217,10 @@ public struct FollowedAnswer: Codable, Equatable, Sendable {
         case .waiting:
             guard !warned, now.timeIntervalSince(at) > 180 else { return nil }
             warned = true
-            return "Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running. Cherry Flow keeps watching."
+            return coreText("Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running. Cherry Flow keeps watching.", table: "Decisions")
         case .pickedUp: finished = true; pickedAt = now; return nil
-        case .lost: finished = true; return "The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again."
-        case .stopped: finished = true; return "The dispatcher stopped this task before reading your answer."
+        case .lost: finished = true; return coreText("The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again.", table: "Decisions")
+        case .stopped: finished = true; return coreText("The dispatcher stopped this task before reading your answer.", table: "Decisions")
         }
     }
 }

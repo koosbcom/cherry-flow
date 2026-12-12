@@ -75,5 +75,10 @@ public func shouldFollow(_ talk: HelperTalk?, hasThread: Bool, followed: Bool) -
 
 /// Who gets his own answer, for the answer box. A decider passes it on to the agents that wait.
 public func answerTarget(_ asker: Asker) -> String {
-    asker == .decider ? "the agents" : "the \(asker.rawValue)"
+    switch asker {
+    case .decider: coreText("the agents", table: "Decisions")
+    case .builder: coreText("the builder", table: "Decisions")
+    case .verifier: coreText("the verifier", table: "Decisions")
+    case .dispatcher: coreText("the dispatcher", table: "Decisions")
+    }
 }

@@ -9,7 +9,8 @@ public struct DecisionOption: Equatable, Sendable {
     public var detail: String
     public var action: Action
 
-    static let openCard = DecisionOption(label: "Open the card", detail: "Read everything on Trello.", action: .openCard)
+    /// Its label and detail are shown, so they follow the app's language.
+    static var openCard: DecisionOption { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on Trello.", table: "Decisions"), action: .openCard) }
 }
 
 public struct Decision: Equatable, Sendable {
@@ -46,39 +47,40 @@ public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
 /// The kind comes only from how the dispatcher itself starts the ask. What follows can quote an agent,
 /// and a quote must never make a decision look low-risk. Each option says only what the dispatcher really does with that reply.
 public func classify(ask: String, pr: URL?) -> Decision {
+    // Questions, labels and details are shown on the screen; the reply texts are read by the dispatcher and stay English.
     // Set by the dispatcher in front of a block when it gives up.
     var start = ask[...]
     if let m = start.prefixMatch(of: /Stopped after \d+ blocks\.\s+/) { start = start[m.range.upperBound...] }
     let block = start.prefixMatch(of: /Builder is blocked \(([a-z-]+)\):\s*/).map { String($0.1) }
     func starts(_ prefixes: String...) -> Bool { prefixes.contains { start.hasPrefix($0) } }
-    let openPR = pr.map { DecisionOption(label: "Look at the pull request", detail: "Opens it on GitHub.", action: .openPR($0)) }
+    let openPR = pr.map { DecisionOption(label: coreText("Look at the pull request", table: "Decisions"), detail: coreText("Opens it on GitHub.", table: "Decisions"), action: .openPR($0)) }
     let others = [openPR, .openCard].compactMap { $0 }
     func reply(_ label: String, _ detail: String, _ text: String) -> DecisionOption { DecisionOption(label: label, detail: detail, action: .copyAndOpen(text)) }
 
     if ask.contains(/(?m)^Decider escalated:/) || starts("the decider escalated", "Builder asks:", "Verifier asks:") {
-        return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply(plain($0), "Recommended by the agent that looked into it.", $0) }, alternatives: others)
+        return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply(plain($0), coreText("Recommended by the agent that looked into it.", table: "Decisions"), $0) }, alternatives: others)
     }
     if starts("approve to ship") {
-        let open = pr.map { DecisionOption(label: "Review and merge on GitHub", detail: "The card moves to Done by itself when you merge.", action: .openPR($0)) }
-        return Decision(kind: .merge, question: "This is ready to merge", reason: String(start.dropFirst("approve to ship.".count)).trimmingCharacters(in: .whitespacesAndNewlines), recommended: open, alternatives: [.openCard])
+        let open = pr.map { DecisionOption(label: coreText("Review and merge on GitHub", table: "Decisions"), detail: coreText("The card moves to Done by itself when you merge.", table: "Decisions"), action: .openPR($0)) }
+        return Decision(kind: .merge, question: coreText("This is ready to merge", table: "Decisions"), reason: String(start.dropFirst("approve to ship.".count)).trimmingCharacters(in: .whitespacesAndNewlines), recommended: open, alternatives: [.openCard])
     }
     if starts("Could not start the builder", "The dispatcher stopped while starting") {
-        return Decision(kind: .retryStart, question: "The builder did not start. Try again?", reason: String(start), recommended: reply("Start it again", "First check T3 for a leftover thread of this card.", "retry"), alternatives: [.openCard], lowRisk: true)
+        return Decision(kind: .retryStart, question: coreText("The builder did not start. Try again?", table: "Decisions"), reason: String(start), recommended: reply(coreText("Start it again", table: "Decisions"), coreText("First check T3 for a leftover thread of this card.", table: "Decisions"), "retry"), alternatives: [.openCard], lowRisk: true)
     }
     if starts("Verifier run failed", "Verifier gave ", "Dispatcher error ", "No progress in ") || ["agent-error", "no-result", "env"].contains(block) {
-        return Decision(kind: .retryAgent, question: block == nil ? "A step failed. Try again?" : "The builder failed. Try again?", reason: String(start), recommended: reply("Try again", "Resumes from where it stopped.", "Retry from where you stopped."), alternatives: others, lowRisk: true)
+        return Decision(kind: .retryAgent, question: block == nil ? coreText("A step failed. Try again?", table: "Decisions") : coreText("The builder failed. Try again?", table: "Decisions"), reason: String(start), recommended: reply(coreText("Try again", table: "Decisions"), coreText("Resumes from where it stopped.", table: "Decisions"), "Retry from where you stopped."), alternatives: others, lowRisk: true)
     }
     if starts("Still waiting after ") {
-        return Decision(kind: .checkAgain, question: "Keep waiting for the other pull request?", reason: String(start), recommended: reply("Keep waiting", "It resumes by itself when the other one is done.", "go on waiting"), alternatives: others, lowRisk: true)
+        return Decision(kind: .checkAgain, question: coreText("Keep waiting for the other pull request?", table: "Decisions"), reason: String(start), recommended: reply(coreText("Keep waiting", table: "Decisions"), coreText("It resumes by itself when the other one is done.", table: "Decisions"), "go on waiting"), alternatives: others, lowRisk: true)
     }
     if starts("No green required CI") || block == "ci-flaky" {
-        return Decision(kind: .checkAgain, question: "The checks did not turn green. Look again?", reason: String(start), recommended: reply("Check again", "Goes back to the checks. If the repo has none, it will ask again.", "Retry the checks."), alternatives: others, lowRisk: true)
+        return Decision(kind: .checkAgain, question: coreText("The checks did not turn green. Look again?", table: "Decisions"), reason: String(start), recommended: reply(coreText("Check again", table: "Decisions"), coreText("Goes back to the checks. If the repo has none, it will ask again.", table: "Decisions"), "Retry the checks."), alternatives: others, lowRisk: true)
     }
     if starts("these cards wait in To Do for access") {
-        return Decision(kind: .access, question: "Some tasks need access this Mac does not have", reason: String(start), recommended: DecisionOption(label: "Open the list", detail: "Add what is missing. The dispatcher checks by itself.", action: .openCard), alternatives: [.openCard])
+        return Decision(kind: .access, question: coreText("Some tasks need access this Mac does not have", table: "Decisions"), reason: String(start), recommended: DecisionOption(label: coreText("Open the list", table: "Decisions"), detail: coreText("Add what is missing. The dispatcher checks by itself.", table: "Decisions"), action: .openCard), alternatives: [.openCard])
     }
     if block == "access" {
-        return Decision(kind: .access, question: "The builder needs access", reason: String(start), recommended: reply("I added it, check again", "The builder continues.", "The access is there now. Check again and continue."), alternatives: others)
+        return Decision(kind: .access, question: coreText("The builder needs access", table: "Decisions"), reason: String(start), recommended: reply(coreText("I added it, check again", table: "Decisions"), coreText("The builder continues.", table: "Decisions"), "The access is there now. Check again and continue."), alternatives: others)
     }
     // Step 7: on repos with a ledger the ask starts with the round's progress, such as "Round 3: F1–F2 fixed, F3 new (drift)."
     if start.hasPrefix("Round "), start.contains("Verifier failed it") || start.contains("the reviewer raised new ones") || start.contains("The builder disputes ") {
@@ -87,12 +89,12 @@ public func classify(ask: String, pr: URL?) -> Decision {
         if ids.isEmpty, let m = start.firstMatch(of: /The builder disputes ((?:F\d+(?:, )?)+)/) { ids = m.1.matches(of: /F\d+/).map { String($0.output) } }
         let dispute = start.contains("The builder disputes ")
         let drift = start.contains("the reviewer raised new ones") || dispute
-        let follow = ids.isEmpty ? nil : reply("Move \(ids.count == 1 ? "it" : "them") to follow-ups", "Drops \(ids.joined(separator: ", ")). Nothing is left open, so the reviewed commit counts as passed.", "drop \(ids.joined(separator: ", ")): they become follow-up tasks, and no review may fail because of them.")
-        return Decision(kind: .reviewFailed, question: dispute ? "The builder says these findings are wrong. Move them to follow-ups?" : drift ? "The reviewer keeps finding new things. Move them to follow-ups?" : "It keeps failing review. What should change?",
+        let follow = ids.isEmpty ? nil : reply(ids.count == 1 ? coreText("Move it to follow-ups", table: "Decisions") : coreText("Move them to follow-ups", table: "Decisions"), coreText("Drops %@. Nothing is left open, so the reviewed commit counts as passed.", table: "Decisions", ids.joined(separator: ", ")), "drop \(ids.joined(separator: ", ")): they become follow-up tasks, and no review may fail because of them.")
+        return Decision(kind: .reviewFailed, question: dispute ? coreText("The builder says these findings are wrong. Move them to follow-ups?", table: "Decisions") : drift ? coreText("The reviewer keeps finding new things. Move them to follow-ups?", table: "Decisions") : coreText("It keeps failing review. What should change?", table: "Decisions"),
                         reason: String(start), recommended: drift ? follow : nil, alternatives: (drift ? [] : [follow].compactMap { $0 }) + others)
     }
     if starts("Verifier failed it") {
-        return Decision(kind: .reviewFailed, question: "It keeps failing review. What should change?", reason: String(start), alternatives: others)
+        return Decision(kind: .reviewFailed, question: coreText("It keeps failing review. What should change?", table: "Decisions"), reason: String(start), alternatives: others)
     }
     return Decision(kind: block == nil ? .other : .question, question: firstLine(start), reason: rest(start), alternatives: others)
 }

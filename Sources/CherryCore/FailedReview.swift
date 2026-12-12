@@ -78,7 +78,7 @@ public struct FailedReview: Equatable, Sendable {
     /// Why the reply for these findings can't go to Trello, or nil.
     public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? {
         guard let text = reply(fixing: fixing, rest: rest), text.utf16.count > 16_384 else { return nil }
-        return "This reply is \(text.utf16.count.formatted()) characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below."
+        return coreText("This reply is %@ characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below.", table: "Decisions", text.utf16.count.formatted())
     }
 
     /// The dispatcher reads `drop F3, F5` in the answer, shows the whole answer to the next reviewer, and starts the counts over.
@@ -98,7 +98,7 @@ public struct FailedReview: Equatable, Sendable {
 
     public func notes(fixing: Set<Int>, rest: Rest) -> [String] {
         guard !ledger, fixing.count < findings.count, let start = decision(fixing, rest), start.utf16.count > 700 else { return [] }
-        return ["The next reviewer only sees the first 700 characters, so it will not know everything you left out."]
+        return [coreText("The next reviewer only sees the first 700 characters, so it will not know everything you left out.", table: "Decisions")]
     }
 
     private func decision(_ fixing: Set<Int>, _ rest: Rest) -> String? {
@@ -131,7 +131,7 @@ public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: St
     if ask.text.hasPrefix("Round ") {
         let found = ledgerFindings(ask.text)
         var r = FailedReview(findings: found, failures: max(1, comments.filter { reportsFailure($0.text) }.count), again: [:],
-                             problem: found.isEmpty ? "The question has no findings to choose from." : nil)
+                             problem: found.isEmpty ? coreText("The question has no findings to choose from.", table: "Decisions") : nil)
         r.ledger = true
         return r
     }
@@ -139,16 +139,18 @@ public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: St
     var text = shown, problem: String?
     // Without the findings in the ask there is nothing to compare with, and the thread in the state is the review that failed.
     if let full = full?.trimmingCharacters(in: .whitespacesAndNewlines), full.hasPrefix(shown) { text = full }
-    else if shown.isEmpty { problem = "The findings are not on the card, and the reviewer's thread in T3 could not be read." }
-    else if shown.utf16.count >= askLimit { problem = "The findings are cut on the card, and the complete review could not be read in T3. The last one may miss its end." }
+    else if shown.isEmpty { problem = coreText("The findings are not on the card, and the reviewer's thread in T3 could not be read.", table: "Decisions") }
+    else if shown.utf16.count >= askLimit { problem = coreText("The findings are cut on the card, and the complete review could not be read in T3. The last one may miss its end.", table: "Decisions") }
 
     let findings = parseFindings(text)
-    if findings.isEmpty, problem == nil { problem = "The review has no findings to choose from." }
+    if findings.isEmpty, problem == nil { problem = coreText("The review has no findings to choose from.", table: "Decisions") }
     let failures = comments.filter { reportsFailure($0.text) }
     // Each earlier review counts once, however often it names something.
     let earlier = failures.filter { $0.at < ask.at }.map { parseFindings(String($0.text.drop { $0 != "\n" })) }
     var again: [Int: String] = [:]
-    func say(_ what: String, _ n: Int) -> String { "\(what) also came up in \(n) earlier \(n == 1 ? "review" : "reviews")" }
+    func say(_ what: String, _ n: Int) -> String {
+        n == 1 ? coreText("%@ also came up in 1 earlier review", table: "Decisions", what) : coreText("%@ also came up in %lld earlier reviews", table: "Decisions", what, n)
+    }
     for f in findings {
         let marks = f.marks.map { m in (m, earlier.filter { $0.contains { $0.marks.contains(m) } }.count) }.filter { $0.1 > 0 }
         if let most = marks.max(by: { ($0.1, $0.0.count) < ($1.1, $1.0.count) }) { again[f.number] = say(most.0, most.1) }
