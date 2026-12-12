@@ -47,12 +47,25 @@ import Testing
         #expect(pt?["value"] as? String == "Português (Brasil)")
     }
 
-    @Test("CF-224 each plural key has one and other in pt-BR", arguments: pluralKeys) func plural(_ key: String) throws {
+    @Test("CF-224 each plural key has one and other in en and pt-BR", arguments: pluralKeys) func plural(_ key: String) throws {
         let entry = try Self.feature()[key] as? [String: Any]
-        let pt = (entry?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any]
-        let forms = (pt?["variations"] as? [String: Any])?["plural"] as? [String: Any]
-        #expect(forms?["one"] != nil, "\(key) has no pt-BR one form")
-        #expect(forms?["other"] != nil, "\(key) has no pt-BR other form")
+        for language in ["en", "pt-BR"] {
+            let loc = (entry?["localizations"] as? [String: Any])?[language] as? [String: Any]
+            let forms = (loc?["variations"] as? [String: Any])?["plural"] as? [String: Any]
+            #expect(forms?["one"] != nil, "\(key) has no \(language) one form")
+            #expect(forms?["other"] != nil, "\(key) has no \(language) other form")
+        }
+    }
+
+    @Test("CF-224 the files help keeps its old English at 0 as a zero form") func filesZero() throws {
+        let entry = try Self.feature()["%lld files for the helpers"] as? [String: Any]
+        func zero(_ language: String) -> String? {
+            let loc = (entry?["localizations"] as? [String: Any])?[language] as? [String: Any]
+            let forms = (loc?["variations"] as? [String: Any])?["plural"] as? [String: Any]
+            return ((forms?["zero"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        }
+        #expect(zero("en") == "Files for the helpers")
+        #expect(zero("pt-BR") == "Arquivos para os ajudantes")
     }
 
     @Test("CF-224 every key the sources use is in the catalog") func keysExist() throws {

@@ -309,6 +309,12 @@
                   "state" : "translated",
                   "value" : "%lld arquivos para os ajudantes"
                 }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Arquivos para os ajudantes"
+                }
               }
             }
           }
@@ -326,6 +332,12 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld files for the helpers"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Files for the helpers"
                 }
               }
             }
@@ -959,16 +971,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arquivos"
-          }
-        }
-      }
-    },
-    "Files for the helpers" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arquivos para os ajudantes"
           }
         }
       }
