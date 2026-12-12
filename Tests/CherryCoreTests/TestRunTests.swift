@@ -80,6 +80,17 @@ private func check(_ b: DeliverableBook, _ s: String) -> ScenarioCheck? { b.deli
         #expect(check(b, "S2")?.screenshots == ["/shots/c.png"] && check(b, "S2")?.saw == "The iPad is not here")
     }
 
+    @Test("endTestRun forgets the run, so a send back without stages does not show old failures on the next ready plan") func ended() {
+        var b = devWaiting()
+        let id = b.deliverables[0].id, p = plan(b)
+        b.record(id, scenario: "S1", result: .doesntWork, saw: "Empty cart", plan: p, now: noon)
+        #expect(b.deliverables[0].testRun != nil)
+        b.endTestRun(id)
+        #expect(b.deliverables[0].testRun == nil)
+        b.endTestRun("nobody")
+        #expect(b.deliverables.count == 1)
+    }
+
     @Test("a run of another stage or round is replaced on the next result") func replaced() {
         var b = devWaiting()
         let id = b.deliverables[0].id, p = plan(b)
