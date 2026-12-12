@@ -32,9 +32,9 @@ public struct VaultSyncState: Codable, Equatable, Sendable {
         repos = try c.decodeIfPresent([String: String].self, forKey: .repos) ?? [:]
         lastPush = try c.decodeIfPresent([String: Date].self, forKey: .lastPush) ?? [:]
         conflicts = try c.decodeIfPresent(Set<String>.self, forKey: .conflicts) ?? []
-        // Files written before problems were kept as facts hold the text shown then, in either language.
+        // Files written before problems were kept as facts hold text: it shows as it was saved.
         if let facts = try? c.decodeIfPresent([String: VaultProblem].self, forKey: .problems) { problems = facts }
-        else { problems = (try c.decodeIfPresent([String: String].self, forKey: .problems))?.mapValues { VaultProblem.fact(saved: $0) ?? .saved($0) } ?? [:] }
+        else { problems = (try c.decodeIfPresent([String: String].self, forKey: .problems))?.mapValues(VaultProblem.text) ?? [:] }
         askedRepo = try c.decodeIfPresent(Set<String>.self, forKey: .askedRepo) ?? []
         chosen = try c.decodeIfPresent([String: String].self, forKey: .chosen) ?? [:]
         left = try c.decodeIfPresent([String: [String]].self, forKey: .left) ?? [:]
@@ -50,10 +50,8 @@ public enum VaultProblem: Codable, Equatable, Sendable {
     case pushFailed(String)
     /// A Settings key and its `%@` arguments (from `VaultRelocateError.message`).
     case message(key: String, args: [String])
-    /// Text that is not Cherry Flow's own (a writer warning, a system error).
+    /// Text that is not Cherry Flow's own (a writer warning, a system error), or a problem saved as text before problems were facts.
     case text(String)
-    /// Text saved before problems were facts, in whatever language was shown then. Read again as a fact when it is one.
-    case saved(String)
 
     public var text: String {
         switch self {
@@ -62,7 +60,6 @@ public enum VaultProblem: Codable, Equatable, Sendable {
         case .pushFailed(let why): coreText("Push failed: %@", table: "Settings", why)
         case .message(let key, let args): settingsText(key, args)
         case .text(let s): s
-        case .saved(let s): VaultProblem.fact(saved: s)?.text ?? s
         }
     }
 
@@ -70,65 +67,6 @@ public enum VaultProblem: Codable, Equatable, Sendable {
     init(_ error: any Error) {
         if case .message(let key, let args)? = error as? VaultRelocateError { self = .message(key: key, args: args) } else { self = .text("\(error)") }
     }
-
-    /// Cherry Flow's own problems a file from before problems were facts may hold as text, in either language.
-    static let savedKeys = [
-        "Conflict with GitHub: resolve it in the vault folder; pushes wait until then.",
-        "%@ is %@, not private: nothing is pushed to it.",
-        "Push failed: %@",
-        "An unfinished move left this vault in %@. Rename it back to %@, or finish the move in Settings.",
-        "This vault moved away from %@; Cherry Flow does not start a new one there. Pick its folder in Settings.",
-        "The vault folder %@ is missing. Pick it again in Settings.",
-        "%@ holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.",
-        "%@ is the vault of %@, not of %@.",
-    ]
-
-    /// The pt-BR text of those problems (and of gh's visibilities), as the Settings catalog has it, so a file saved while the app
-    /// showed Portuguese is read back whatever the language now. Only for reading old files; never shown from here.
-    static let savedInPortuguese: [String: String] = [
-        "Conflict with GitHub: resolve it in the vault folder; pushes wait until then.": "Conflito com o GitHub: resolva na pasta do vault; os envios esperam até lá.",
-        "%@ is %@, not private: nothing is pushed to it.": "%@ é %@, não privado: nada é enviado para ele.",
-        "Push failed: %@": "O envio falhou: %@",
-        "An unfinished move left this vault in %@. Rename it back to %@, or finish the move in Settings.": "Uma mudança inacabada deixou este vault em %@. Renomeie-o de volta para %@ ou termine a mudança em Configurações.",
-        "This vault moved away from %@; Cherry Flow does not start a new one there. Pick its folder in Settings.": "Este vault saiu de %@; o Cherry Flow não começa um novo lá. Escolha a pasta dele em Configurações.",
-        "The vault folder %@ is missing. Pick it again in Settings.": "A pasta do vault %@ sumiu. Escolha-a de novo em Configurações.",
-        "%@ holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.": "%@ tem arquivos mas não é um repositório git, então o Cherry Flow não a transforma em vault sozinho.",
-        "%@ is the vault of %@, not of %@.": "%@ é o vault de %@, não de %@.",
-        "public": "público",
-        "internal": "interno",
-    ]
-
-    /// The fact behind text saved before problems were facts, written in English or in the language of the hook in effect
-    /// now; nil when the text is not one of Cherry Flow's own problems (it then shows as it was saved).
-    static func fact(saved s: String) -> VaultProblem? {
-        for key in savedKeys {
-            let formats = [key, CoreText.current?(key, "Settings"), savedInPortuguese[key]].compactMap { $0 }
-            for format in formats {
-                guard let args = savedArguments(s, format) else { continue }
-                switch key {
-                case savedKeys[0]: return .conflict
-                case savedKeys[1]: return .notPrivate(repo: args[0], visibility: visibilityValue(args[1]))
-                case savedKeys[2]: return .pushFailed(args[0])
-                default: return .message(key: key, args: args)
-                }
-            }
-        }
-        return nil
-    }
-}
-
-/// The `%@` arguments of `text` read against `format`, or nil when it does not fit.
-func savedArguments(_ text: String, _ format: String) -> [String]? {
-    let parts = format.components(separatedBy: "%@").map(NSRegularExpression.escapedPattern(for:))
-    guard let regex = try? NSRegularExpression(pattern: "^" + parts.joined(separator: "(.+)") + "$", options: [.dotMatchesLineSeparators]),
-          let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
-    return (1..<m.numberOfRanges).compactMap { Range(m.range(at: $0), in: text).map { String(text[$0]) } }
-}
-
-/// gh's visibility behind a word saved in either language ("público" → "public").
-func visibilityValue(_ shown: String) -> String {
-    for v in ["public", "internal"] where shown == v || shown == visibilityWord(v) || shown == VaultProblem.savedInPortuguese[v] { return v }
-    return shown
 }
 
 /// A repo visibility as gh says it (lower-cased), in the current language; one gh adds later stays as it is.

@@ -150,63 +150,63 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
                 == ["The quota band must switch down below a smaller share than the one it comes back above (now 50 % and 40 %)."])
     }
 
-    @Test("CF-222 F1 a saved vault problem shows in the language of whoever reads it, old English files included") func savedProblems() async throws {
+    /// A sync file holding one problem of each kind, `.pushFailed("")` included, with a repo per project so `status()` lists them.
+    private static let kinds: [String: VaultProblem] = [
+        "A": .conflict, "B": .notPrivate(repo: "acme/b", visibility: "public"), "C": .pushFailed(""), "D": .pushFailed("rejected"),
+        "E": .message(key: "The vault folder %@ is missing. Pick it again in Settings.", args: ["/v"]),
+    ]
+    private func savedSync(hook: CoreTextHook?) async throws -> (root: URL, file: URL) {
         let root = try temp("vaults"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        // A real push saves its problem: gh says the repo is public.
         let sync = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
         await sync.ensure(["Storefront"])
         #expect(await sync.createRepo(project: "Storefront", owner: "acme") == nil)
-        _ = await sync.push(now: Date(), force: true) // English, no hook
-        let saved = await sync.status().compactMap(\.problem)
-        #expect(saved.count == 1)
-        let english = try #require(saved.first)
-        #expect(english.hasSuffix(" is public, not private: nothing is pushed to it."))
-        let repo = String(english[..<(try #require(english.range(of: " is public"))).lowerBound])
-        let reopened = VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake())
-        let shown = await withCoreText(marked) { await reopened.status().compactMap(\.problem) }
-        #expect(shown == ["PT:\(repo) is PT:public, not private: nothing is pushed to it."])
-        let plain = await VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake()).status().compactMap(\.problem)
-        #expect(plain == [english])
-
-        // A file from before problems were facts holds text in the language shown then. Cherry Flow's own problems are read
-        // back as facts and written in today's language; other text shows as it was saved.
-        let old = #"{"problems":{"A":"Conflict with GitHub: resolve it in the vault folder; pushes wait until then.","B":"Push failed: rejected","C":"acme/v is public, not private: nothing is pushed to it.","D":"/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.","E":"INDEX.md had no usable block"}}"#
-        let state = try JSONDecoder().decode(VaultSyncState.self, from: Data(old.utf8))
-        #expect(state.problems["A"] == .conflict && state.problems["E"] == .saved("INDEX.md had no usable block"))
-        let again = try JSONDecoder().decode(VaultSyncState.self, from: JSONEncoder().encode(state))
-        #expect(again.problems == state.problems)
-        let inPT = withCoreText(marked) { state.problems.mapValues(\.text) }
-        #expect(inPT["A"] == "PT:Conflict with GitHub: resolve it in the vault folder; pushes wait until then.")
-        #expect(inPT["B"] == "PT:Push failed: rejected")
-        #expect(inPT["C"] == "PT:acme/v is PT:public, not private: nothing is pushed to it.")
-        #expect(inPT["D"] == "PT:/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
-        #expect(inPT["E"] == "INDEX.md had no usable block")
-        #expect(state.problems["D"]?.text == "/v holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
-
-        // Saved in Portuguese by a build that wrote text: read back as facts and shown in English with no hook.
-        let pt: CoreTextHook = { key, table in
-            guard table == "Settings" else { return key }
-            switch key {
-            case "%@ is %@, not private: nothing is pushed to it.": return "%@ é %@, não privado: nada é enviado para ele."
-            case "public": return "público"
-            case "Push failed: %@": return "O envio falhou: %@"
-            case "The vault folder %@ is missing. Pick it again in Settings.": return "A pasta do vault %@ sumiu. Escolha-a de novo em Configurações."
-            default: return key
-            }
+        if let hook { await withCoreText(hook) { _ = await sync.push(now: Date(), force: true) } } else { _ = await sync.push(now: Date(), force: true) }
+        // Then one problem of each kind, saved the same way.
+        let save = {
+            var state = try JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))
+            for (project, problem) in Self.kinds { state.problems[project] = problem; state.repos[project] = "acme/\(project)" }
+            try JSONEncoder().encode(state).write(to: file)
         }
-        let written = ["acme/v é público, não privado: nada é enviado para ele.", "O envio falhou: rejected",
-                       "A pasta do vault /v sumiu. Escolha-a de novo em Configurações."]
-        let facts: [VaultProblem] = withCoreText(pt) { written.compactMap { VaultProblem.fact(saved: $0) } }
-        #expect(facts == [.notPrivate(repo: "acme/v", visibility: "public"), .pushFailed("rejected"),
-                          .message(key: "The vault folder %@ is missing. Pick it again in Settings.", args: ["/v"])])
-        let shownPT: [String] = withCoreText(pt) { written.map { VaultProblem.saved($0).text } }
-        #expect(shownPT == written)
-        // With no hook at all (English), Portuguese text saved earlier is still read back, and shown in English.
-        #expect(written.map { VaultProblem.saved($0).text } == ["acme/v is public, not private: nothing is pushed to it.", "Push failed: rejected",
-                                                                 "The vault folder /v is missing. Pick it again in Settings."])
-        let ptFile = #"{"problems":{"A":"O envio falhou: rejected"}}"#
-        #expect(try JSONDecoder().decode(VaultSyncState.self, from: Data(ptFile.utf8)).problems == ["A": .pushFailed("rejected")])
-        #expect(facts.map(\.text) == ["acme/v is public, not private: nothing is pushed to it.", "Push failed: rejected",
-                                       "The vault folder /v is missing. Pick it again in Settings."])
+        if let hook { try withCoreText(hook, save) } else { try save() }
+        return (root, file)
+    }
+
+    private func problems(_ root: URL, _ file: URL) async -> [String: String] {
+        let statuses = await VaultSync(root: root, file: file, fs: LocalVaultFiles(), runner: Fake()).status()
+        return Dictionary(uniqueKeysWithValues: statuses.compactMap { s in s.problem.map { (s.project, $0) } })
+    }
+
+    @Test("CF-222 F1 (a) a problem saved with no hook shows translated when reopened under the hook") func savedThenTranslated() async throws {
+        let (root, file) = try await savedSync(hook: nil)
+        let shown = await withCoreText(marked) { await problems(root, file) }
+        #expect(shown.count == 6)
+        allMarked(Array(shown.values))
+        #expect(shown["C"] == "PT:Push failed: ")
+        #expect(shown["B"] == "PT:acme/b is PT:public, not private: nothing is pushed to it.")
+    }
+
+    @Test("CF-222 F1 (b) a problem saved under the hook shows in plain English when reopened without it") func savedThenEnglish() async throws {
+        let (root, file) = try await savedSync(hook: marked)
+        let shown = await problems(root, file)
+        #expect(shown.count == 6)
+        #expect(!shown.values.contains { $0.contains("PT:") })
+        #expect(shown["A"] == "Conflict with GitHub: resolve it in the vault folder; pushes wait until then.")
+        #expect(shown["B"] == "acme/b is public, not private: nothing is pushed to it.")
+        #expect(shown["C"] == "Push failed: ")
+        #expect(shown["D"] == "Push failed: rejected")
+        #expect(shown["E"] == "The vault folder /v is missing. Pick it again in Settings.")
+        #expect(shown["Storefront"]?.hasSuffix(" is public, not private: nothing is pushed to it.") == true)
+    }
+
+    @Test("CF-222 F1 (c) a problem saved as plain text by an older build decodes and shows unchanged") func legacyText() async throws {
+        let root = try temp("vaults"), file = try temp("support").appendingPathComponent("vault-sync.json")
+        let old = "Conflict with GitHub: resolve it in the vault folder; pushes wait until then."
+        try Data(#"{"repos":{"Storefront":"acme/s"},"problems":{"Storefront":"\#(old)"}}"#.utf8).write(to: file)
+        let state = try JSONDecoder().decode(VaultSyncState.self, from: Data(contentsOf: file))
+        #expect(state.problems == ["Storefront": .text(old)])
+        #expect(await problems(root, file) == ["Storefront": old])
+        #expect(await withCoreText(marked) { await problems(root, file) } == ["Storefront": old])
     }
 
     @Test("CF-222 F1 a problem the vault itself raises is kept as a fact") func readyProblem() async throws {
@@ -280,15 +280,5 @@ private func allMarked(_ texts: [String], sourceLocation: SourceLocation = #_sou
         #expect(withCoreText(marked) { shownCount(12345, key) } == shownNumber(12345))
         #expect(withCoreText({ _, _ in "A cópia tem %@ arquivos e pastas; a pasta antiga, %@." }) { shownCount(12345, key) }
                 == shownNumber(12345))
-    }
-
-    @Test("CF-222 F1 the Portuguese forms used to read old files match the Settings catalog") func savedInPortugueseMatchesCatalog() throws {
-        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Settings.xcstrings")
-        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
-        for (key, value) in VaultProblem.savedInPortuguese {
-            let unit = (((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any]
-            #expect(unit?["value"] as? String == value, "\(key)")
-        }
-        #expect(Set(VaultProblem.savedKeys).isSubset(of: Set(VaultProblem.savedInPortuguese.keys)))
     }
 }
