@@ -97,19 +97,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Exclusão concluída: %@. %lld cartão foi para Descartados"
+                  "value": "Exclusão concluída: %@. %lld cartão foi para Descartadas"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartados"
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartadas"
                 }
               },
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartados"
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartadas"
                 }
               }
             }
@@ -364,7 +364,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "À mão, os cartões só vão para Pronto, Backlog ou Descartados"
+            "value": "À mão, os cartões só vão para Prontas, Backlog ou Descartadas"
           }
         }
       }
@@ -542,7 +542,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Descartados"
+            "value": "Descartadas"
           }
         }
       }
@@ -872,7 +872,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pronto"
+            "value": "Prontas"
           }
         }
       }
