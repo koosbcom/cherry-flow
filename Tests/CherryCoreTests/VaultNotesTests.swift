@@ -252,4 +252,18 @@ private func facts(reviews: [VaultReviewLine] = [], decisions: [String] = [], ph
         #expect(cardNote(existing: Self.englishCard, facts: pt, on: day).contains("- Round 1 · c10ed88 · FAIL · open F1"))
         #expect(r[0].line == "- Round 1 · c10ed88 · FAIL · open F1 · fixed F0 · new F1")
     }
+
+    @Test("CF-228 F5 only a top-level lang line counts; a nested one is ignored") func nestedLang() {
+        let nested = Self.englishCard.replacingOccurrences(of: "updated: 2026-12-08\n", with: "updated: 2026-12-08\nmetadata:\n  lang: pt-BR\n")
+        for language in [OutputLanguage.ptBR, .en] {
+            let again = cardNote(existing: nested, facts: Self.card(language), on: day)
+            #expect(again.contains("## Review log") && !again.contains("## Registro de revisão"))
+            #expect(!again.contains("lang:"))
+        }
+        let both = Self.englishCard.replacingOccurrences(of: "updated: 2026-12-08\n", with: "updated: 2026-12-08\nmetadata:\n\tlang: pt-BR\nlang: en\n")
+        let again = cardNote(existing: both, facts: Self.card(.ptBR), on: day)
+        #expect(again.contains("## Review log") && again.contains("\nlang: en\n") && !again.contains("lang: pt-BR"))
+        let feature = Self.englishFeature.replacingOccurrences(of: "updated: 2026-12-08\n", with: "updated: 2026-12-08\nmetadata:\n  lang: pt-BR\n")
+        #expect(featureLanguage(name: "Saved cart", deliverables: [], existingFeatureNote: feature) == .en)
+    }
 }
