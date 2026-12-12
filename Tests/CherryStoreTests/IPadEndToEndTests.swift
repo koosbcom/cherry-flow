@@ -226,6 +226,7 @@ private func withoutToken(_ route: AgentRequest, port: Int) async throws -> Int?
         let comment = try #require(RemoteBoard.commentRequest(card: "CF-2", text: "Should not land."))
         let idea = RemoteSnapshot.ideaRequest(project: nil, title: "Should not land", idea: "")
         let before = try hub.changes().count
+        let commentsBefore = try Store(path: hub.db).comments("CF-2", limit: 1_000) // what CF-2 holds, read from the file
 
         // No token.
         #expect(try await withoutToken(move, port: hub.port) == 401)
@@ -247,6 +248,7 @@ private func withoutToken(_ route: AgentRequest, port: Int) async throws -> Int?
 
         // Nothing changed: no new rows, the cards are where they were, no idea was kept.
         #expect(try hub.changes().count == before)
+        #expect(try Store(path: hub.db).comments("CF-2", limit: 1_000) == commentsBefore) // no refused comment was stored, row or not
         let lists = try decodeLists(Store(path: hub.db).lists(shown: false))
         #expect(lists.first { $0.name == "Building" }?.cards.map(\.id) == ["CF-2"])
         #expect(lists.first { $0.name == "To Do" }?.cards.map(\.id) == ["CF-3"])
