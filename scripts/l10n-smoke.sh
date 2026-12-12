@@ -11,7 +11,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 SECONDS_OPEN="${L10N_SMOKE_SECONDS:-10}"
-[[ "$SECONDS_OPEN" =~ ^[1-9][0-9]*$ ]] || { echo "l10n-smoke: L10N_SMOKE_SECONDS must be a whole number of seconds"; exit 2; }
+# Each launch is watched for at least 10 s; a longer wait may be asked for, a shorter one is refused.
+[[ "$SECONDS_OPEN" =~ ^[0-9]+$ ]] && [ "$SECONDS_OPEN" -ge 10 ] || { echo "l10n-smoke: L10N_SMOKE_SECONDS must be a whole number of seconds, 10 or more"; exit 2; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cf-l10n-smoke.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 RESULTS=()

@@ -239,6 +239,17 @@ private func fixture(_ path: String) throws -> String {
             let phases: [Phase?] = [.starting, .building, .ci, .verifying, .deciding, .waiting, .asking, .approval, .done, .stopped, nil]
             for p in phases { for l in ListKind.allCases { _ = taskStatus(p, in: l) } }
             _ = watcherAlerts()
+            // Stage lines: default environment names, a stage dropped in the interview, none chosen, and nothing off.
+            _ = shownStagesText([StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: true, environment: "dev", defaultEnvironment: true),
+                                 StageChoice(kind: .prod, on: false, reason: "Dropped in the interview: later", environment: "production",
+                                             defaultEnvironment: true, droppedInInterview: true)])
+            _ = shownStagesText([StageChoice(kind: .local, on: false), StageChoice(kind: .prod, on: true, environment: "production", defaultEnvironment: true)])
+            _ = shownStagesText([StageChoice(kind: .local, on: false)])
+            _ = shownStagesText([StageChoice(kind: .local, on: true)])
+        }
+        // Each default stage label was asked for in the Feature table, so a key deleted from it fails above.
+        for key in ["production", "dev", "not chosen", "none", "Dropped in the interview: %@", "%@", "%@ · off: %@"] {
+            #expect(asked.all.contains { $0.key == key && $0.table == "Feature" }, "Feature: \(key) was not asked for")
         }
         #expect(asked.all.count > 40)
         #expect(asked.all.filter { allValues(tables[$0.table]?[$0.key], "pt-BR").isEmpty }.map { "\($0.table): \($0.key)" } == [])
