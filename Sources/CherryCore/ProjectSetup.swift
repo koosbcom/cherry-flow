@@ -14,7 +14,7 @@ public struct SetupFailure: Error, CustomStringConvertible, Equatable, Sendable 
 
 private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 private func said(_ r: CommandResult) -> String {
-    let text = [r.err, r.out].map(trimmed).first { !$0.isEmpty } ?? "no message"
+    let text = [r.err, r.out].map(trimmed).first { !$0.isEmpty } ?? coreText("no message", table: "AddProject")
     return String(text.prefix(600))
 }
 
@@ -27,7 +27,7 @@ private func visibility(_ repo: String, runner: any CommandRunner, in dir: URL) 
 }
 
 private func notPrivate(_ repo: String, _ v: String) -> SetupFailure {
-    SetupFailure("GitHub says \(repo) is \(v.lowercased()), not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.")
+    SetupFailure(coreText("GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.", table: "AddProject", repo, v.lowercased()))
 }
 
 /// `gh repo create <repo> --private`, then GitHub must say PRIVATE. A repo that already exists counts as done only when it is
@@ -37,28 +37,28 @@ public func createPrivateRepo(_ repo: String, runner: any CommandRunner, created
                               in dir: URL = FileManager.default.temporaryDirectory) throws -> String {
     if let v = visibility(repo, runner: runner, in: dir) {
         guard v == "PRIVATE" else { throw notPrivate(repo, v) }
-        if createdByUs { return "\(repo) is on GitHub, private (created by Cherry Flow)." }
+        if createdByUs { return coreText("%@ is on GitHub, private (created by Cherry Flow).", table: "AddProject", repo) }
         let r = runner.run(["gh", "repo", "view", repo, "--json", "isEmpty,owner"], in: dir)
         struct V: Decodable { struct O: Decodable { var login: String }; var isEmpty: Bool; var owner: O }
         guard r.status == 0, let info = try? JSONDecoder().decode(V.self, from: Data(r.out.utf8)) else {
-            throw SetupFailure("\(repo) already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers.")
+            throw SetupFailure(coreText("%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers.", table: "AddProject", repo))
         }
         let owner = repo.split(separator: "/").first.map(String.init) ?? ""
         guard info.owner.login.caseInsensitiveCompare(owner) == .orderedSame else {
-            throw SetupFailure("\(repo) already exists on GitHub and belongs to \(info.owner.login), so Cherry Flow will not push to it. Pick another name.")
+            throw SetupFailure(coreText("%@ already exists on GitHub and belongs to %@, so Cherry Flow will not push to it. Pick another name.", table: "AddProject", repo, info.owner.login))
         }
         guard info.isEmpty else {
-            throw SetupFailure("\(repo) already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself.")
+            throw SetupFailure(coreText("%@ already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself.", table: "AddProject", repo))
         }
-        return "\(repo) is already on GitHub, private and empty."
+        return coreText("%@ is already on GitHub, private and empty.", table: "AddProject", repo)
     }
     let c = runner.run(["gh", "repo", "create", repo, "--private"], in: dir)
-    guard c.status == 0 else { throw SetupFailure("GitHub did not create \(repo): \(said(c))") }
+    guard c.status == 0 else { throw SetupFailure(coreText("GitHub did not create %@: %@", table: "AddProject", repo, said(c))) }
     guard let v = visibility(repo, runner: runner, in: dir) else {
-        throw SetupFailure("GitHub created \(repo) but could not say whether it is private, so nothing will be pushed yet. Retry in a moment.")
+        throw SetupFailure(coreText("GitHub created %@ but could not say whether it is private, so nothing will be pushed yet. Retry in a moment.", table: "AddProject", repo))
     }
     guard v == "PRIVATE" else { throw notPrivate(repo, v) }
-    return "Created \(repo) on GitHub, private."
+    return coreText("Created %@ on GitHub, private.", table: "AddProject", repo)
 }
 
 /// "owner/name" from a GitHub remote URL (https, ssh://, git@; optional .git and trailing slash), lower-cased. Nil for any other host.
@@ -84,50 +84,50 @@ public func pushBase(folder: String, repo: String, branch: String, hasPrivacyChe
     let dir = URL(fileURLWithPath: folder, isDirectory: true)
     guard !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
           runner.run(["git", "check-ref-format", "--branch", branch], in: dir).status == 0 else {
-        throw SetupFailure("\"\(branch)\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.")
+        throw SetupFailure(coreText("\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.", table: "AddProject", branch))
     }
     if hasPrivacyCheck {
         let head = trimmed(runner.run(["git", "symbolic-ref", "--short", "HEAD"], in: dir).out)
         guard head == branch else {
-            throw SetupFailure("\(folder) has \(head.isEmpty ? "no branch" : head) checked out, and its privacy check reads the checked-out files, not \(branch). Check out \(branch), then Retry.")
+            throw SetupFailure(coreText("%1$@ has %2$@ checked out, and its privacy check reads the checked-out files, not %3$@. Check out %3$@, then Retry.", table: "AddProject", folder, head.isEmpty ? coreText("no branch", table: "AddProject") : head, branch))
         }
         let dirty = runner.run(["git", "status", "--porcelain", "--untracked-files=no"], in: dir)
         if dirty.status == 0, !trimmed(dirty.out).isEmpty {
-            throw SetupFailure("\(folder) has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry.")
+            throw SetupFailure(coreText("%@ has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry.", table: "AddProject", folder))
         }
         let check = runner.run(["bash", "scripts/check-private.sh"], in: dir)
         guard check.status == 0 else {
             let output = trimmed([check.out, check.err].map(trimmed).filter { !$0.isEmpty }.joined(separator: "\n"))
-            throw SetupFailure("The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n\(String(output.prefix(1500)))")
+            throw SetupFailure(coreText("The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@", table: "AddProject", String(output.prefix(1500))))
         }
         // The first push sends the whole history, so it is checked too: every commit of the branch against .private-words.
         let words = ((try? String(contentsOf: dir.appendingPathComponent(".private-words"), encoding: .utf8)) ?? "")
             .split(whereSeparator: \.isNewline).map { trimmed(String($0)) }.filter { !$0.isEmpty }
         if !words.isEmpty {
             let log = runner.run(["git", "log", "-p", "--format=commit %h", "refs/heads/\(branch)"], in: dir)
-            guard log.status == 0 else { throw SetupFailure("The history of \(branch) could not be read, so nothing was pushed: \(said(log))") }
+            guard log.status == 0 else { throw SetupFailure(coreText("The history of %@ could not be read, so nothing was pushed: %@", table: "AddProject", branch, said(log))) }
             let hits = commitsWithWords(log.out, words: words)
             if !hits.isEmpty {
-                throw SetupFailure("Earlier commits of \(branch) hold words from .private-words (\(hits.prefix(12).joined(separator: ", "))\(hits.count > 12 ? ", …" : "")), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry.")
+                throw SetupFailure(coreText("Earlier commits of %@ hold words from .private-words (%@), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry.", table: "AddProject", branch, hits.prefix(12).joined(separator: ", ") + (hits.count > 12 ? ", …" : "")))
             }
         }
     }
     guard let v = visibility(repo, runner: runner, in: dir) else {
-        throw SetupFailure("GitHub could not say whether \(repo) is private, so nothing was pushed. Retry when GitHub answers.")
+        throw SetupFailure(coreText("GitHub could not say whether %@ is private, so nothing was pushed. Retry when GitHub answers.", table: "AddProject", repo))
     }
     guard v == "PRIVATE" else { throw notPrivate(repo, v) }
     let origin = runner.run(["git", "remote", "get-url", "origin"], in: dir)
     if origin.status == 0 {
         guard strictGitHubRepo(origin.out) == repo.lowercased() else {
-            throw SetupFailure("\(folder)'s origin is \(trimmed(origin.out)), not \(repo), so nothing was pushed. Point origin at \(repo) or take it off the sheet, then Retry.")
+            throw SetupFailure(coreText("%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry.", table: "AddProject", folder, trimmed(origin.out), repo))
         }
     } else {
         let add = runner.run(["git", "remote", "add", "origin", "https://github.com/\(repo).git"], in: dir)
-        guard add.status == 0 else { throw SetupFailure("Could not add origin to \(folder): \(said(add))") }
+        guard add.status == 0 else { throw SetupFailure(coreText("Could not add origin to %@: %@", table: "AddProject", folder, said(add))) }
     }
     let push = runner.run(["git", "push", "-u", "origin", "refs/heads/\(branch):refs/heads/\(branch)"], in: dir)
-    guard push.status == 0 else { throw SetupFailure("Pushing \(branch) to \(repo) failed: \(said(push))") }
-    return "Pushed \(branch) to \(repo) (private)."
+    guard push.status == 0 else { throw SetupFailure(coreText("Pushing %@ to %@ failed: %@", table: "AddProject", branch, repo, said(push))) }
+    return coreText("Pushed %@ to %@ (private).", table: "AddProject", branch, repo)
 }
 
 /// The commits (`git log -p --format=commit %h`) whose message or patch holds one of `words`, as check-private matches them:
@@ -186,18 +186,18 @@ public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any
     let dir = URL(fileURLWithPath: folder, isDirectory: true), want = realPath(folder)
     func lookup() throws -> String? {
         let r = runner.run(["node", t3ctl, "projects"], in: dir)
-        guard r.status == 0 else { throw SetupFailure("T3's project list could not be read (\(said(r))). Is T3 running? Retry when it is.") }
+        guard r.status == 0 else { throw SetupFailure(coreText("T3's project list could not be read (%@). Is T3 running? Retry when it is.", table: "AddProject", said(r))) }
         return parseT3Projects(r.out).first { realPath($0.root) == want }?.id
     }
-    if let id = try lookup() { return (id, alreadyAdded ? "Added \(folder) to T3 as project \(id)." : "T3 already has this folder as project \(id).") }
-    if alreadyAdded { throw SetupFailure("T3 was asked to add \(folder), but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry") }
-    guard let t3 else { throw SetupFailure("Add the folder in T3 (Add project in its sidebar), then Retry") }
+    if let id = try lookup() { return (id, alreadyAdded ? coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id) : coreText("T3 already has this folder as project %@.", table: "AddProject", id)) }
+    if alreadyAdded { throw SetupFailure(coreText("T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder)) }
+    guard let t3 else { throw SetupFailure(coreText("Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject")) }
     let add = runner.run([t3, "project", "add", folder], in: dir)
-    guard add.status == 0 else { throw SetupFailure("T3 could not add \(folder): \(said(add)). Add the folder in T3 (Add project in its sidebar), then Retry") }
+    guard add.status == 0 else { throw SetupFailure(coreText("T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder, said(add))) }
     let found: String?
     do { found = try lookup() } catch let f as SetupFailure { throw SetupFailure(f.description, afterAdd: true) }
-    guard let id = found else { throw SetupFailure("T3 added \(folder), but t3ctl does not list it yet. Retry in a moment.", afterAdd: true) }
-    return (id, "Added \(folder) to T3 as project \(id).")
+    guard let id = found else { throw SetupFailure(coreText("T3 added %@, but t3ctl does not list it yet. Retry in a moment.", table: "AddProject", folder), afterAdd: true) }
+    return (id, coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id))
 }
 
 // MARK: - What the dispatcher gets
@@ -219,10 +219,10 @@ private func addedPick(_ role: ModelRole, settings: AppSettings, configPicks: [S
 public func addedPicksProblems(settings: AppSettings, configPicks: [String: [String: ModelPick]]) -> [String] {
     let b = addedPick(.builder, settings: settings, configPicks: configPicks), v = addedPick(.verifier, settings: settings, configPicks: configPicks)
     var problems = [(ModelRole.builder, b), (.verifier, v)].compactMap { role, p in
-        p == nil ? "No \(role.rawValue) model is set: choose one in Settings ▸ Models before adding a project." : nil
+        p == nil ? (role == .builder ? coreText("No builder model is set: choose one in Settings ▸ Models before adding a project.", table: "AddProject") : coreText("No verifier model is set: choose one in Settings ▸ Models before adding a project.", table: "AddProject")) : nil
     }
     if let b, let v, b.provider == v.provider {
-        problems.append("A new repo's verifier would run on \(v.provider), the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models.")
+        problems.append(coreText("A new repo's verifier would run on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models.", table: "AddProject", v.provider))
     }
     return problems
 }
@@ -267,33 +267,33 @@ private func isRepoName(_ r: String) -> Bool {
 /// Why the kit would refuse an added business (normalised name `n`); empty when it takes it. `earlier`: added names already accepted.
 private func businessProblems(_ n: String, wip: Int, config: [String], earlier: [String], sameName: Int) -> [String] {
     var out: [String] = []
-    if n.isEmpty || reservedNames.contains(n) { out.append("the business name is empty or not usable") }
-    if n.contains("]") || n.contains("\n") { out.append("the business \"\(n)\" cannot be carried in a card title (no ])") }
-    if !(1...5).contains(wip) { out.append("the WIP of \(n) must be a whole number from 1 to 5 (it is \(wip))") }
-    if sameName > 1 { out.append("another added project also has the business \(n)") }
-    if let c = config.first(where: { kin($0, n) }) { out.append("config.json already has the business \(c) (with or without a final s), and keeps it") }
-    if let e = earlier.first(where: { kin($0, n) }) { out.append("the business \(e) was added before, and \(n) is the same with or without a final s") }
+    if n.isEmpty || reservedNames.contains(n) { out.append(coreText("the business name is empty or not usable", table: "AddProject")) }
+    if n.contains("]") || n.contains("\n") { out.append(coreText("the business \"%@\" cannot be carried in a card title (no ])", table: "AddProject", n)) }
+    if !(1...5).contains(wip) { out.append(coreText("the WIP of %@ must be a whole number from 1 to 5 (it is %lld)", table: "AddProject", n, wip)) }
+    if sameName > 1 { out.append(coreText("another added project also has the business %@", table: "AddProject", n)) }
+    if let c = config.first(where: { kin($0, n) }) { out.append(coreText("config.json already has the business %@ (with or without a final s), and keeps it", table: "AddProject", c)) }
+    if let e = earlier.first(where: { kin($0, n) }) { out.append(coreText("the business %@ was added before, and %@ is the same with or without a final s", table: "AddProject", e, n)) }
     return out
 }
 
 /// Why the kit would refuse an added repo; empty when it takes it. `others`: other added repo names (any case clash refuses both).
 private func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
     var out: [String] = []
-    if !isRepoName(repo) { out.append("\(repo) is not an owner/name repo") }
-    if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append("config.json already has \(repo), and keeps it") }
-    if others.contains(where: { $0 != repo && $0.lowercased() == repo.lowercased() }) { out.append("another added repo is also named \(repo) but for case") }
-    if trimmed(r.t3Project).isEmpty { out.append("\(repo) has no T3 project yet") }
-    if !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append("\(repo)'s folder \(r.localPath) is not an absolute path") }
-    if trimmed(r.baseBranch).isEmpty { out.append("\(repo) has no base branch") }
-    if configTaken.contains(r.t3Project) { out.append("\(repo)'s T3 project \(r.t3Project) is one config.json's repos use") }
-    if configTaken.contains(r.localPath) { out.append("\(repo)'s folder \(r.localPath) is one config.json's repos use") }
+    if !isRepoName(repo) { out.append(coreText("%@ is not an owner/name repo", table: "AddProject", repo)) }
+    if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append(coreText("config.json already has %@, and keeps it", table: "AddProject", repo)) }
+    if others.contains(where: { $0 != repo && $0.lowercased() == repo.lowercased() }) { out.append(coreText("another added repo is also named %@ but for case", table: "AddProject", repo)) }
+    if trimmed(r.t3Project).isEmpty { out.append(coreText("%@ has no T3 project yet", table: "AddProject", repo)) }
+    if !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append(coreText("%@'s folder %@ is not an absolute path", table: "AddProject", repo, r.localPath)) }
+    if trimmed(r.baseBranch).isEmpty { out.append(coreText("%@ has no base branch", table: "AddProject", repo)) }
+    if configTaken.contains(r.t3Project) { out.append(coreText("%@'s T3 project %@ is one config.json's repos use", table: "AddProject", repo, r.t3Project)) }
+    if configTaken.contains(r.localPath) { out.append(coreText("%@'s folder %@ is one config.json's repos use", table: "AddProject", repo, r.localPath)) }
     for p in [r.builder, r.verifier] + (r.decider.map { [$0] } ?? []) where !providers.contains(p.provider) || p.model.isEmpty {
-        out.append("\(repo) has no usable model on \(p.provider.isEmpty ? "any provider" : p.provider)"); break
+        out.append(p.provider.isEmpty ? coreText("%@ has no usable model on any provider", table: "AddProject", repo) : coreText("%@ has no usable model on %@", table: "AddProject", repo, p.provider)); break
     }
-    if r.builder.provider == r.verifier.provider { out.append("\(repo)'s builder and verifier are both on \(r.builder.provider); an author never reviews their own code") }
+    if r.builder.provider == r.verifier.provider { out.append(coreText("%@'s builder and verifier are both on %@; an author never reviews their own code", table: "AddProject", repo, r.builder.provider)) }
     // The kit refuses an entry that still holds a SET_FROM_ placeholder anywhere (rules included).
     if let json = try? JSONEncoder().encode(r), let hit = String(decoding: json, as: UTF8.self).firstMatch(of: /SET_FROM_\w+/) {
-        out.append("\(repo) holds \(hit.0), which the dispatcher reads as a placeholder to fill: write it another way")
+        out.append(coreText("%@ holds %@, which the dispatcher reads as a placeholder to fill: write it another way", table: "AddProject", repo, String(hit.0)))
     }
     return out
 }

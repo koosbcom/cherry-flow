@@ -21,10 +21,10 @@ private enum AddStage: Int, CaseIterable {
     case folders, interview, sheet, setup
     var title: String {
         switch self {
-        case .folders: "Folders"
-        case .interview: "Draft"
-        case .sheet: "Sheet"
-        case .setup: "Setup"
+        case .folders: String(localized: "Folders", table: "AddProject", bundle: .cherry)
+        case .interview: String(localized: "Draft", table: "AddProject", bundle: .cherry)
+        case .sheet: String(localized: "Sheet", table: "AddProject", bundle: .cherry)
+        case .setup: String(localized: "Setup", table: "AddProject", bundle: .cherry)
         }
     }
 }
@@ -51,9 +51,9 @@ struct AddProjectButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let waiting = model.projectDraft.flatMap { $0.sheet?.name }.flatMap { $0.isEmpty ? nil : $0 }
-        Button(waiting.map { "Continue adding \($0)…" } ?? "Add Project…", systemImage: "folder.badge.plus") { openAddProject(model) }
+        Button(waiting.map { String(localized: "Continue adding \($0)…", table: "AddProject", bundle: .cherry) } ?? String(localized: "Add Project…", table: "AddProject", bundle: .cherry), systemImage: "folder.badge.plus") { openAddProject(model) }
             .labelStyle(.iconOnly)
-            .help(waiting.map { "Continue adding \($0) (⇧⌘N)" } ?? "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)")
+            .help(waiting.map { String(localized: "Continue adding \($0) (⇧⌘N)", table: "AddProject", bundle: .cherry) } ?? String(localized: "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)", table: "AddProject", bundle: .cherry))
     }
 }
 
@@ -72,8 +72,8 @@ struct AddProjectButton: View {
     panel.canChooseFiles = false
     panel.canCreateDirectories = false
     panel.allowsMultipleSelection = true
-    panel.message = "Choose the project's folder, or one folder per repo"
-    panel.prompt = "Choose"
+    panel.message = String(localized: "Choose the project's folder, or one folder per repo", table: "AddProject", bundle: .cherry)
+    panel.prompt = String(localized: "Choose", table: "AddProject", bundle: .cherry)
     return panel.runModal() == .OK ? panel.urls : []
 }
 
@@ -125,8 +125,8 @@ struct AddProjectView: View {
                 }
                 .buttonStyle(IconButton(size: 32))
                 .keyboardShortcut(.cancelAction)
-                .help(model.projectDraft == nil ? "Close (Esc)" : "Close (Esc). The draft is kept; Add project… opens it again.")
-                .accessibilityLabel(model.projectDraft == nil ? "Close" : "Close and keep the draft")
+                .help(model.projectDraft == nil ? String(localized: "Close (Esc)", table: "AddProject", bundle: .cherry) : String(localized: "Close (Esc). The draft is kept; Add project… opens it again.", table: "AddProject", bundle: .cherry))
+                .accessibilityLabel(model.projectDraft == nil ? String(localized: "Close", table: "AddProject", bundle: .cherry) : String(localized: "Close and keep the draft", table: "AddProject", bundle: .cherry))
                 .padding(4)
                 .surfaceCapsule()
                 AddStageTrack(current: model.addStage, ns: track)
@@ -137,7 +137,7 @@ struct AddProjectView: View {
     }
 
     private var title: String {
-        guard let name = model.projectDraft?.sheet?.name, !name.isEmpty else { return "Add project" }
+        guard let name = model.projectDraft?.sheet?.name, !name.isEmpty else { return String(localized: "Add project", table: "AddProject", bundle: .cherry) }
         return name
     }
 
@@ -147,7 +147,7 @@ struct AddProjectView: View {
             HStack(spacing: 10) {
                 Text(text).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if model.canRetryProjectStep {
-                    PaneButton("Try again", disabled: model.projectBusy != nil) {
+                    PaneButton(String(localized: "Try again", table: "AddProject", bundle: .cherry), disabled: model.projectBusy != nil) {
                         guard model.projectBusy == nil else { return }
                         model.retryProjectStep()
                     }
@@ -188,7 +188,7 @@ private struct AddStageTrack: View {
         }
         .animation(Motion.a(Motion.morph, still), value: current)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Step")
+        .accessibilityLabel(Text("Step", tableName: "AddProject", bundle: .cherry))
     }
 
     private func step(_ s: AddStage) -> some View {
@@ -225,23 +225,23 @@ private struct AddProjectStart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.")
+            Text("Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.", tableName: "AddProject", bundle: .cherry)
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.sample {
-                Text("Sample board: nothing is set up for real.").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
+                Text("Sample board: nothing is set up for real.", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Project name").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                TextField("Project name", text: name)
+                Text("Project name", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                TextField(String(localized: "Project name", table: "AddProject", bundle: .cherry), text: name)
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .padding(.horizontal, 14).frame(height: 38)
                     .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(naming ? 0.5 : 0.3)) }
                     .focused($naming)
                     .frame(maxWidth: 360)
-                    .accessibilityLabel("Project name")
+                    .accessibilityLabel(Text("Project name", tableName: "AddProject", bundle: .cherry))
                 if existing {
-                    Text("\(model.projectStartForm.name) is already a project: what it has is kept, only what is missing is added.")
+                    Text("\(model.projectStartForm.name) is already a project: what it has is kept, only what is missing is added.", tableName: "AddProject", bundle: .cherry)
                         .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -256,14 +256,14 @@ private struct AddProjectStart: View {
     private var folders: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Folders").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                Text("Folders", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 Spacer()
-                PaneButton("Choose folders…") { pick() }
-                    .help("One folder, a folder holding several repos, or one folder per repo")
-                    .accessibilityLabel("Choose folders")
+                PaneButton(String(localized: "Choose folders…", table: "AddProject", bundle: .cherry)) { pick() }
+                    .help(String(localized: "One folder, a folder holding several repos, or one folder per repo", table: "AddProject", bundle: .cherry))
+                    .accessibilityLabel(Text("Choose folders", tableName: "AddProject", bundle: .cherry))
             }
             if folderList.isEmpty {
-                Text("No folder yet.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("No folder yet.", tableName: "AddProject", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             ForEach(folderList, id: \.self) { url in
                 HStack(spacing: 8) {
@@ -273,8 +273,8 @@ private struct AddProjectStart: View {
                     Button { remove(url) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24) }
                         .buttonStyle(IconButton(size: 24))
                         .foregroundStyle(.secondary)
-                        .help("Remove \(url.lastPathComponent)")
-                        .accessibilityLabel("Remove \(url.lastPathComponent)")
+                        .help(String(localized: "Remove \(url.lastPathComponent)", table: "AddProject", bundle: .cherry))
+                        .accessibilityLabel(Text("Remove \(url.lastPathComponent)", tableName: "AddProject", bundle: .cherry))
                 }
                 .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
                 .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 10))
@@ -367,14 +367,14 @@ private struct InterviewCard: View {
                     Working()
                     Text(busy).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                 }
-                Text(draft.sheet == nil ? "Cherry Flow reads the folders, then drafts the sheet." : "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.")
+                Text(draft.sheet == nil ? String(localized: "Cherry Flow reads the folders, then drafts the sheet.", table: "AddProject", bundle: .cherry) : String(localized: "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.", table: "AddProject", bundle: .cherry))
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if draft.sheet != nil {
-                Text("Drafted: check it").font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                Text("The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.")
+                Text("Drafted: check it", tableName: "AddProject", bundle: .cherry).font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                Text("The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.", tableName: "AddProject", bundle: .cherry)
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("The folders have not been read yet.").font(.system(size: 15)).foregroundStyle(.secondary)
+                Text("The folders have not been read yet.", tableName: "AddProject", bundle: .cherry).font(.system(size: 15)).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -395,7 +395,7 @@ private struct ProjectQuestionContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Question \(number)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text("Question \(number)", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
                 Text(question.question).font(.system(size: 26, weight: .semibold)).tracking(-0.4)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
@@ -422,7 +422,7 @@ private struct ProjectQuestionContent: View {
                     .accessibilityHidden(true)
                 Text(text).font(.system(size: 15, weight: .semibold)).multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
-                if recommended { Text("Recommended").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 2) }
+                if recommended { Text("Recommended", tableName: "AddProject", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 2) }
             }
             .foregroundStyle(.primary)
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -436,7 +436,7 @@ private struct ProjectQuestionContent: View {
         .opacity(decided != nil && !on ? 0.35 : 1)
         .disabled(decided != nil)
         .accessibilityLabel(text)
-        .accessibilityHint(recommended ? "Recommended" : "")
+        .accessibilityHint(recommended ? String(localized: "Recommended", table: "AddProject", bundle: .cherry) : "")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -444,14 +444,14 @@ private struct ProjectQuestionContent: View {
     private var ownAnswer: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: "text.cursor").font(.system(size: 13, weight: .semibold)).frame(width: 24).foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(question.options.isEmpty ? "Your answer…" : "Something else…", text: $typed, axis: .vertical)
+            TextField(question.options.isEmpty ? String(localized: "Your answer…", table: "AddProject", bundle: .cherry) : String(localized: "Something else…", table: "AddProject", bundle: .cherry), text: $typed, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15, weight: .semibold))
                 .focused($typing)
                 .onSubmit { answer(typed) }
                 .disabled(decided != nil)
-                .accessibilityLabel("Your own answer. Return sends it.")
+                .accessibilityLabel(Text("Your own answer. Return sends it.", tableName: "AddProject", bundle: .cherry))
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -475,7 +475,7 @@ private struct DetectionPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("What the folders say").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text("What the folders say", tableName: "AddProject", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
             ForEach(detectedRows(detected), id: \.folder) { r in DetectedRow(repo: r, t3: existing.t3Projects[r.folder] ?? existing.t3Projects[t3Folder(for: r.folder, detected: detected)]) }
         }
         .padding(20)
@@ -504,7 +504,7 @@ private struct DetectedRow: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Stack: \(repo.stack.joined(separator: ", "))")
+                .accessibilityLabel(Text("Stack: \(repo.stack.joined(separator: ", "))", tableName: "AddProject", bundle: .cherry))
             }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                 ForEach(detectionFacts(repo, t3Project: t3), id: \.label) { f in
@@ -513,7 +513,7 @@ private struct DetectedRow: View {
                             .accessibilityHidden(true) // the value cell says it
                         Text(f.value).font(.system(size: 13)).foregroundStyle(f.warn ? Color.amber : Color.primary)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                            .accessibilityLabel("\(f.label): \(f.value)")
+                            .accessibilityLabel(Text(verbatim: "\(f.label): \(f.value)"))
                     }
                 }
             }
@@ -532,8 +532,8 @@ private struct ExistingPanel: View {
     var body: some View {
         let there = alreadyThere(sheet)
         HStack(alignment: .top, spacing: 20) {
-            group("Already there", there.isEmpty ? ["Nothing yet: \(sheet.name) is new."] : there, icon: "checkmark.circle")
-            group("Will be added", willBeAdded(sheet, detected: model.projectDraft?.detected ?? []), icon: "plus.circle")
+            group(String(localized: "Already there", table: "AddProject", bundle: .cherry), there.isEmpty ? [String(localized: "Nothing yet: \(sheet.name) is new.", table: "AddProject", bundle: .cherry)] : there, icon: "checkmark.circle")
+            group(String(localized: "Will be added", table: "AddProject", bundle: .cherry), willBeAdded(sheet, detected: model.projectDraft?.detected ?? []), icon: "plus.circle")
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -564,8 +564,12 @@ private struct SheetPanel: View {
     let lock: Namespace.ID
 
     /// Never block locking: uncommitted changes, plan limits, and drafted rules that would loosen a safety rule.
+    /// The interviewer's Check notes keep their English "Check: " mark in the model; the label is shown in his language.
     private var notes: [String] {
-        model.projectWarnings.filter { $0.hasPrefix("Check: ") } +
+        model.projectWarnings.filter { $0.hasPrefix("Check: ") }.map { note in
+            let text = String(note.dropFirst("Check: ".count))
+            return String(localized: "Check: \(text)", table: "AddProject", bundle: .cherry)
+        } +
         sheetNotes(sheet, detected: detected, waiting: waitingBuildable(model.snapshot.tasks, sheet: sheet)) + sheet.repos.flatMap { r in
             ruleWarnings(r.repoRules + "\n" + r.verifierRules).map { "\(r.github): \($0)" }
         }
@@ -576,7 +580,7 @@ private struct SheetPanel: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.open").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("The sheet").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text("The sheet", tableName: "AddProject", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 }
                 if !problems.isEmpty { problemList }
                 if !notes.isEmpty { noteList }
@@ -600,7 +604,7 @@ private struct SheetPanel: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Notes")
+        .accessibilityLabel(Text("Notes", tableName: "AddProject", bundle: .cherry))
     }
 
     private var problemList: some View {
@@ -611,7 +615,7 @@ private struct SheetPanel: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Fix these before locking")
+        .accessibilityLabel(Text("Fix these before locking", tableName: "AddProject", bundle: .cherry))
     }
 }
 
@@ -646,7 +650,7 @@ private struct SheetValue: View {
             Text(value.isEmpty ? "—" : value).font(.system(size: 14)).textSelection(.enabled)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(value)")
+        .accessibilityLabel(Text(verbatim: "\(title): \(value)"))
     }
 }
 
@@ -660,15 +664,15 @@ private struct ProjectFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Settled at Start: a new name means a new Add project….
-            SheetValue(title: "Name", value: sheet.name)
-            SheetValue(title: "Dispatcher business", value: sheet.business)
-            Stepper("Cards at once (WIP): \(sheet.wip)", value: $sheet.wip, in: 1...5)
+            SheetValue(title: String(localized: "Name", table: "AddProject", bundle: .cherry), value: sheet.name)
+            SheetValue(title: String(localized: "Dispatcher business", table: "AddProject", bundle: .cherry), value: sheet.business)
+            Stepper(String(localized: "Cards at once (WIP): \(sheet.wip)", table: "AddProject", bundle: .cherry), value: $sheet.wip, in: 1...5)
                 .font(.system(size: 14))
-                .accessibilityLabel("Cards at once, WIP")
-                .accessibilityValue("\(sheet.wip)")
-            SheetField(title: "Purpose", text: $sheet.purpose, prompt: "What the project is for, in a short paragraph", lines: 2)
-            SheetField(title: "Risk", text: $sheet.risk, prompt: "What can go wrong, in your words", lines: 2)
-            SheetField(title: "Owner on GitHub", text: orEmpty($sheet.vaultOwner), prompt: "owner of the vault repo and new repos")
+                .accessibilityLabel(Text("Cards at once, WIP", tableName: "AddProject", bundle: .cherry))
+                .accessibilityValue(Text(sheet.wip, format: .number))
+            SheetField(title: String(localized: "Purpose", table: "AddProject", bundle: .cherry), text: $sheet.purpose, prompt: String(localized: "What the project is for, in a short paragraph", table: "AddProject", bundle: .cherry), lines: 2)
+            SheetField(title: String(localized: "Risk", table: "AddProject", bundle: .cherry), text: $sheet.risk, prompt: String(localized: "What can go wrong, in your words", table: "AddProject", bundle: .cherry), lines: 2)
+            SheetField(title: String(localized: "Owner on GitHub", table: "AddProject", bundle: .cherry), text: orEmpty($sheet.vaultOwner), prompt: String(localized: "owner of the vault repo and new repos", table: "AddProject", bundle: .cherry))
         }
     }
 }
@@ -685,26 +689,26 @@ private struct RepoFields: View {
                 Text(shortFolder(repo.folder)).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
             }
             if let detected {
-                SheetValue(title: "GitHub repo", value: detected)
+                SheetValue(title: String(localized: "GitHub repo", table: "AddProject", bundle: .cherry), value: detected)
             } else {
-                SheetField(title: "GitHub repo", text: $repo.github, prompt: "owner/name")
-                Toggle("Create it on GitHub, private", isOn: $repo.createRemote)
+                SheetField(title: String(localized: "GitHub repo", table: "AddProject", bundle: .cherry), text: $repo.github, prompt: String(localized: "owner/name", table: "AddProject", bundle: .cherry))
+                Toggle(String(localized: "Create it on GitHub, private", table: "AddProject", bundle: .cherry), isOn: $repo.createRemote)
                     .font(.system(size: 14))
-                    .help("Asks once more before creating it, and again before the first push")
+                    .help(String(localized: "Asks once more before creating it, and again before the first push", table: "AddProject", bundle: .cherry))
             }
-            SheetField(title: "Base branch", text: $repo.baseBranch, prompt: "main")
-            Toggle("Require CI before merging", isOn: $repo.requireCi).font(.system(size: 14))
+            SheetField(title: String(localized: "Base branch", table: "AddProject", bundle: .cherry), text: $repo.baseBranch, prompt: "main")
+            Toggle(String(localized: "Require CI before merging", table: "AddProject", bundle: .cherry), isOn: $repo.requireCi).font(.system(size: 14))
             if repo.needsRequiredCheck {
-                Text("No required check on GitHub: a card in To Do asks for one.").font(.system(size: 13)).foregroundStyle(Color.amber)
+                Text("No required check on GitHub: a card in To Do asks for one.", tableName: "AddProject", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            SheetField(title: "Rules for the builder", text: $repo.repoRules, prompt: "What agents must do or never do here", lines: 3)
-            SheetField(title: "Rules for the verifier", text: $repo.verifierRules, prompt: "What the verifier checks besides the cards", lines: 3)
+            SheetField(title: String(localized: "Rules for the builder", table: "AddProject", bundle: .cherry), text: $repo.repoRules, prompt: String(localized: "What agents must do or never do here", table: "AddProject", bundle: .cherry), lines: 3)
+            SheetField(title: String(localized: "Rules for the verifier", table: "AddProject", bundle: .cherry), text: $repo.verifierRules, prompt: String(localized: "What the verifier checks besides the cards", table: "AddProject", bundle: .cherry), lines: 3)
         }
         .padding(14)
         .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Repo \(repo.github.isEmpty ? shortFolder(repo.folder) : repo.github)")
+        .accessibilityLabel(Text("Repo \(repo.github.isEmpty ? shortFolder(repo.folder) : repo.github)", tableName: "AddProject", bundle: .cherry))
     }
 }
 
@@ -712,16 +716,16 @@ private struct StageFields: View {
     @Binding var sheet: ProjectSheet
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Stages").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+            Text("Stages", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
             HStack(spacing: 14) {
                 ForEach(StageKind.allCases, id: \.self) { k in
-                    Toggle(k.rawValue, isOn: stage(k)).font(.system(size: 14)).accessibilityLabel("Stage \(k.rawValue)")
+                    Toggle(k.rawValue, isOn: stage(k)).font(.system(size: 14)).accessibilityLabel(Text("Stage \(k.rawValue)", tableName: "AddProject", bundle: .cherry))
                 }
             }
-            SheetField(title: "Dev name", text: orEmpty($sheet.devName), prompt: "staging")
-            SheetField(title: "Dev URL", text: orEmpty($sheet.devURL))
-            SheetField(title: "Prod name", text: orEmpty($sheet.prodName), prompt: "production")
-            SheetField(title: "Prod URL", text: orEmpty($sheet.prodURL))
+            SheetField(title: String(localized: "Dev name", table: "AddProject", bundle: .cherry), text: orEmpty($sheet.devName), prompt: "staging")
+            SheetField(title: String(localized: "Dev URL", table: "AddProject", bundle: .cherry), text: orEmpty($sheet.devURL))
+            SheetField(title: String(localized: "Prod name", table: "AddProject", bundle: .cherry), text: orEmpty($sheet.prodName), prompt: "production")
+            SheetField(title: String(localized: "Prod URL", table: "AddProject", bundle: .cherry), text: orEmpty($sheet.prodURL))
         }
     }
 
@@ -744,9 +748,9 @@ private struct SetupStage: View {
             PinnedSheet(sheet: draft.sheet, finished: setupFinished(draft.steps), lock: lock)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Setup").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader).padding(.bottom, 6)
+                    Text("Setup", tableName: "AddProject", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader).padding(.bottom, 6)
                     if draft.steps.isEmpty {
-                        Text("Nothing to set up: everything is already there.").font(.system(size: 14)).foregroundStyle(.secondary)
+                        Text("Nothing to set up: everything is already there.", tableName: "AddProject", bundle: .cherry).font(.system(size: 14)).foregroundStyle(.secondary)
                     }
                     ForEach(draft.steps) { SetupRow(step: $0, sheet: draft.sheet) }
                 }
@@ -775,12 +779,12 @@ private struct PinnedSheet: View {
             Image(systemName: !sealed ? "lock.open" : finished ? "checkmark.seal.fill" : "lock.fill")
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                 .contentTransition(.symbolEffect(.replace))
-                .accessibilityLabel(!sealed ? "Locking" : finished ? "Set up" : "Locked")
+                .accessibilityLabel(!sealed ? String(localized: "Locking", table: "AddProject", bundle: .cherry) : finished ? String(localized: "Set up", table: "AddProject", bundle: .cherry) : String(localized: "Locked", table: "AddProject", bundle: .cherry))
             Text(sheet?.name ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
             Text(repos.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 8)
             if let s = sheet {
-                Text("\(s.business) · WIP \(s.wip) · \(sheetStagesText(s.stages))").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize()
+                Text("\(s.business) · WIP \(s.wip) · \(sheetStagesText(s.stages))", tableName: "AddProject", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize()
             }
         }
         .padding(.horizontal, 18).frame(height: 46)
@@ -820,12 +824,12 @@ private struct SetupRow: View {
 
     @ViewBuilder private var icon: some View {
         switch step.state {
-        case .waiting: Image(systemName: "circle").foregroundStyle(.secondary).accessibilityLabel("Waiting")
-        case .needsApproval: Image(systemName: "hand.raised.fill").foregroundStyle(Color.amber).accessibilityLabel("Needs your approval")
+        case .waiting: Image(systemName: "circle").foregroundStyle(.secondary).accessibilityLabel(Text("Waiting", tableName: "AddProject", bundle: .cherry))
+        case .needsApproval: Image(systemName: "hand.raised.fill").foregroundStyle(Color.amber).accessibilityLabel(Text("Needs your approval", tableName: "AddProject", bundle: .cherry))
         case .running: Working()
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary).accessibilityLabel("Done")
-        case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.amber).accessibilityLabel("Failed")
-        case .skipped: Image(systemName: "arrow.uturn.forward.circle").foregroundStyle(.secondary).accessibilityLabel("Skipped")
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary).accessibilityLabel(Text("Done", tableName: "AddProject", bundle: .cherry))
+        case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.amber).accessibilityLabel(Text("Failed", tableName: "AddProject", bundle: .cherry))
+        case .skipped: Image(systemName: "arrow.uturn.forward.circle").foregroundStyle(.secondary).accessibilityLabel(Text("Skipped", tableName: "AddProject", bundle: .cherry))
         }
     }
 
@@ -834,7 +838,7 @@ private struct SetupRow: View {
         case .waiting, .running: nil
         case .needsApproval: setupApprovalNote(step.kind)
         case .done(let s), .failed(let s): s.isEmpty ? nil : s
-        case .skipped(let s): s.isEmpty ? "Skipped" : "Skipped: \(s)"
+        case .skipped(let s): s.isEmpty ? String(localized: "Skipped", table: "AddProject", bundle: .cherry) : String(localized: "Skipped: \(s)", table: "AddProject", bundle: .cherry)
         }
     }
 
@@ -857,11 +861,11 @@ private struct SetupRow: View {
             .help(setupStepTitle(step.kind, sheet: sheet))
             .accessibilityLabel(setupApproveTitle(step.kind))
         case .failed:
-            PaneButton("Retry", disabled: model.projectBusy != nil) {
+            PaneButton(String(localized: "Retry", table: "AddProject", bundle: .cherry), disabled: model.projectBusy != nil) {
                 guard model.projectBusy == nil else { return }
                 Task { await model.retrySetupStep(step.id) }
             }
-                .accessibilityLabel("Retry: \(setupStepTitle(step.kind, sheet: sheet))")
+                .accessibilityLabel(Text("Retry: \(setupStepTitle(step.kind, sheet: sheet))", tableName: "AddProject", bundle: .cherry))
         default:
             EmptyView()
         }
@@ -917,13 +921,13 @@ private struct AddProjectActionBar: View {
         let named = !form.name.trimmingCharacters(in: .whitespaces).isEmpty
         let ready = named && !form.folders.isEmpty && model.projectBusy == nil
         Spacer(minLength: 12)
-        if form.folders.isEmpty { missing("Choose a folder first") } else if !named { missing("Name the project first") }
-        primary("Start", enabled: ready) {
+        if form.folders.isEmpty { missing(String(localized: "Choose a folder first", table: "AddProject", bundle: .cherry)) } else if !named { missing(String(localized: "Name the project first", table: "AddProject", bundle: .cherry)) }
+        primary(String(localized: "Start", table: "AddProject", bundle: .cherry), enabled: ready) {
             guard model.projectBusy == nil else { return }
             let name = model.projectStartForm.name.trimmingCharacters(in: .whitespaces), folders = model.projectStartForm.folders
             Task { await model.startAddProject(name: name, folders: folders) }
         }
-        .help("Reads the folders and drafts the sheet for you to check (⌘↩)")
+        .help(String(localized: "Reads the folders and drafts the sheet for you to check (⌘↩)", table: "AddProject", bundle: .cherry))
     }
 
     // MARK: Interview and sheet
@@ -933,19 +937,19 @@ private struct AddProjectActionBar: View {
         Spacer(minLength: 12)
         if !ui.problems.isEmpty {
             Button { ui.showProblems.toggle() } label: {
-                Label(ui.problems.count == 1 ? "1 thing to fix" : "\(ui.problems.count) things to fix", systemImage: "exclamationmark.triangle.fill")
+                Label(String(localized: "\(ui.problems.count) things to fix", table: "AddProject", bundle: .cherry), systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
             }
             .buttonStyle(.plain)
-            .help("Show what stops the lock")
+            .help(String(localized: "Show what stops the lock", table: "AddProject", bundle: .cherry))
             .popover(isPresented: Bindable(ui).showProblems, arrowEdge: .top) { ProblemsPopover(problems: ui.problems) }
         } else if d.sheet == nil {
-            missing("The sheet comes once the folders are read")
+            missing(String(localized: "The sheet comes once the folders are read", table: "AddProject", bundle: .cherry))
         } else if model.projectQuestion != nil {
-            missing("You can lock now; open lines keep their defaults")
+            missing(String(localized: "You can lock now; open lines keep their defaults", table: "AddProject", bundle: .cherry))
         }
-        primary("Lock the sheet", enabled: d.sheet != nil && model.projectBusy == nil) { lockSheet() }
-            .help("Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩).")
+        primary(String(localized: "Lock the sheet", table: "AddProject", bundle: .cherry), enabled: d.sheet != nil && model.projectBusy == nil) { lockSheet() }
+            .help(String(localized: "Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩).", table: "AddProject", bundle: .cherry))
     }
 
     private func lockSheet() {
@@ -953,7 +957,7 @@ private struct AddProjectActionBar: View {
         withAnimation(Motion.a(Motion.morph, still)) { ui.problems = model.lockProjectSheet(sheet) }
         ui.showProblems = !ui.problems.isEmpty // shown where he is, not at the top of the sheet he has scrolled past
         if !ui.problems.isEmpty {
-            AccessibilityNotification.Announcement(ui.problems.count == 1 ? "1 problem to fix before locking" : "\(ui.problems.count) problems to fix before locking").post()
+            AccessibilityNotification.Announcement(String(localized: "\(ui.problems.count) problems to fix before locking", table: "AddProject", bundle: .cherry)).post()
         }
     }
 
@@ -962,26 +966,26 @@ private struct AddProjectActionBar: View {
     @ViewBuilder private func setupBar(_ d: ProjectDraft) -> some View {
         if setupFinished(d.steps) {
             Spacer(minLength: 12)
-            primary("Done", enabled: model.projectBusy == nil) {
+            primary(String(localized: "Done", table: "AddProject", bundle: .cherry), enabled: model.projectBusy == nil) {
                 guard model.projectBusy == nil else { return }
                 model.finishAddProject()
                 model.addingProject = false
             }
-            .help("Closes Add project…. New Feature… can plan for \(d.sheet?.name ?? "the project") now.")
+            .help(d.sheet.map { String(localized: "Closes Add project…. New Feature… can plan for \($0.name) now.", table: "AddProject", bundle: .cherry) } ?? String(localized: "Closes Add project…. New Feature… can plan for the project now.", table: "AddProject", bundle: .cherry))
         } else {
             cancelButton(d)
-            missing("If you cancel, finished steps stay done.")
+            missing(String(localized: "If you cancel, finished steps stay done.", table: "AddProject", bundle: .cherry))
             Spacer(minLength: 12)
             if model.projectBusy != nil {
-                missing("Wait for the running step")
+                missing(String(localized: "Wait for the running step", table: "AddProject", bundle: .cherry))
             } else if setupNeedsApproval(d.steps) {
-                missing("A step above waits for your approval")
+                missing(String(localized: "A step above waits for your approval", table: "AddProject", bundle: .cherry))
             }
-            primary("Run", enabled: model.projectBusy == nil && setupHasWaiting(d.steps)) {
+            primary(String(localized: "Run", table: "AddProject", bundle: .cherry), enabled: model.projectBusy == nil && setupHasWaiting(d.steps)) {
                 guard model.projectBusy == nil else { return }
                 Task { await model.runProjectSetup() }
             }
-                .help("Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩).")
+                .help(String(localized: "Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩).", table: "AddProject", bundle: .cherry))
         }
     }
 
@@ -989,19 +993,20 @@ private struct AddProjectActionBar: View {
 
     private func cancelButton(_ d: ProjectDraft) -> some View {
         @Bindable var ui = ui
-        return Button("Cancel…") { ui.askCancel = true }
+        let title = d.sheet.map { String(localized: "Stop adding \($0.name)?", table: "AddProject", bundle: .cherry) } ?? String(localized: "Stop adding this project?", table: "AddProject", bundle: .cherry)
+        return Button(String(localized: "Cancel…", table: "AddProject", bundle: .cherry)) { ui.askCancel = true }
             .buttonStyle(.glass).controlSize(.large)
             .disabled(model.projectBusy != nil)
-            .help(model.projectBusy != nil ? "Wait for the running step" : "Drops this Add project… draft. Steps already finished stay done.")
-            .confirmationDialog("Stop adding \(d.sheet?.name ?? "this project")?", isPresented: $ui.askCancel) {
-                Button("Stop adding", role: .destructive) {
+            .help(model.projectBusy != nil ? String(localized: "Wait for the running step", table: "AddProject", bundle: .cherry) : String(localized: "Drops this Add project… draft. Steps already finished stay done.", table: "AddProject", bundle: .cherry))
+            .confirmationDialog(title, isPresented: $ui.askCancel) {
+                Button(String(localized: "Stop adding", table: "AddProject", bundle: .cherry), role: .destructive) {
                     guard model.projectBusy == nil else { return }
                     model.cancelAddProject()
                     model.addingProject = false
                 }
-                Button("Keep going", role: .cancel) {}
+                Button(String(localized: "Keep going", table: "AddProject", bundle: .cherry), role: .cancel) {}
             } message: {
-                Text("Steps already finished stay done: nothing is undone. The answers and the sheet are dropped.")
+                Text("Steps already finished stay done: nothing is undone. The answers and the sheet are dropped.", tableName: "AddProject", bundle: .cherry)
             }
     }
 }
@@ -1012,7 +1017,7 @@ private struct ProblemsPopover: View {
     let problems: [String]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Before locking").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text("Before locking", tableName: "AddProject", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
             ForEach(problems, id: \.self) { p in
                 Label(p, systemImage: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(Color.amber)
                     .fixedSize(horizontal: false, vertical: true)

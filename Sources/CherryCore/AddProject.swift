@@ -150,38 +150,38 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
     if let p = groupNameProblem(sheet.name, .project) { add(p) }
     let business = normalizedBusiness(sheet.business), name = normalizedBusiness(sheet.name)
     let isNew = sheet.existing.business.map(normalizedBusiness) != business
-    if business.isEmpty { add("Give it a business.") }
+    if business.isEmpty { add(coreText("Give it a business.", table: "AddProject")) }
     else if isNew {
         if otherBusinesses.contains(where: { let o = normalizedBusiness($0); return o == business || o + "s" == business || business + "s" == o }) {
-            add("Another project already uses the business \"\(sheet.business)\".")
+            add(coreText("Another project already uses the business \"%@\".", table: "AddProject", sheet.business))
         } else if name != business { // a new business matches card titles by its exact name (step 10 kit: no plural rule)
-            add("The business must be the project name: the dispatcher finds cards by [\(sheet.name.trimmingCharacters(in: .whitespaces))].")
+            add(coreText("The business must be the project name: the dispatcher finds cards by [%@].", table: "AddProject", sheet.name.trimmingCharacters(in: .whitespaces)))
         }
     }
-    if isNew, !(1...5).contains(sheet.wip) { add("WIP must be 1 to 5.") } else if sheet.wip < 1 { add("WIP must be at least 1.") }
+    if isNew, !(1...5).contains(sheet.wip) { add(coreText("WIP must be 1 to 5.", table: "AddProject")) } else if sheet.wip < 1 { add(coreText("WIP must be at least 1.", table: "AddProject")) }
     let all = detected.flatMap { [$0] + $0.children }
-    for d in detected where !d.isGit && d.children.isEmpty { add("\(shortName(d.folder)) is not a git repo.") }
-    if sheet.repos.isEmpty { add("Pick a folder with at least one git repo.") }
+    for d in detected where !d.isGit && d.children.isEmpty { add(coreText("%@ is not a git repo.", table: "AddProject", shortName(d.folder))) }
+    if sheet.repos.isEmpty { add(coreText("Pick a folder with at least one git repo.", table: "AddProject")) }
     let others = Dictionary(otherRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
     let taken = Dictionary(sheet.existing.takenRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
     let mine = Set(sheet.existing.repos.map { $0.lowercased() })
     var seen: Set<String> = []
     for r in sheet.repos {
         let key = r.github.lowercased(), d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
-        if d?.isGit == false { add("\(n) is not a git repo.") }
-        if let p = others[key], !mine.contains(key) { add("\(r.github) is already used by \(p).") }
-        else if let b = taken[key] { add("\(r.github) is already used by \(b).") }
-        if let o = d?.otherRemote { add("\(n): origin points elsewhere: \(remoteParts(o)?.host ?? o).") }
+        if d?.isGit == false { add(coreText("%@ is not a git repo.", table: "AddProject", n)) }
+        if let p = others[key], !mine.contains(key) { add(coreText("%@ is already used by %@.", table: "AddProject", r.github, p)) }
+        else if let b = taken[key] { add(coreText("%@ is already used by %@.", table: "AddProject", r.github, b)) }
+        if let o = d?.otherRemote { add(coreText("%@: origin points elsewhere: %@.", table: "AddProject", n, remoteParts(o)?.host ?? o)) }
         if r.createRemote, !r.github.contains("/") {
-            add("Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/\(r.github).")
+            add(coreText("Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@.", table: "AddProject", r.github))
         } else if r.createRemote, !isGitHubRepoName(r.github) {
-            add("GitHub repo \"\(r.github)\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.")
+            add(coreText("GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.", table: "AddProject", r.github))
         }
         if !r.createRemote, let d, d.isGit, d.github == nil {
-            add("\(n) has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.")
+            add(coreText("%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.", table: "AddProject", n))
         }
-        if r.createRemote, d?.baseHasCommits == false { add("\(n) has no commits on \(r.baseBranch) yet: commit first.") }
-        if !seen.insert(key).inserted { add("Two repos are both \(key).") }
+        if r.createRemote, d?.baseHasCommits == false { add(coreText("%@ has no commits on %@ yet: commit first.", table: "AddProject", n, r.baseBranch)) }
+        if !seen.insert(key).inserted { add(coreText("Two repos are both %@.", table: "AddProject", key)) }
     }
     return problems
 }
@@ -191,12 +191,12 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
 public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo], waiting: Int = 0) -> [String] {
     let all = detected.flatMap { [$0] + $0.children }
     var notes: [String] = []
-    if waiting > 0 { notes.append(waiting == 1 ? "1 waiting card of this project becomes buildable." : "\(waiting) waiting cards of this project become buildable.") }
+    if waiting > 0 { notes.append(waiting == 1 ? coreText("1 waiting card of this project becomes buildable.", table: "AddProject") : coreText("%lld waiting cards of this project become buildable.", table: "AddProject", waiting)) }
     for r in sheet.repos {
         let d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
-        if r.createRemote, d?.dirty == true { notes.append("\(n) has uncommitted changes; only commits are pushed.") }
+        if r.createRemote, d?.dirty == true { notes.append(coreText("%@ has uncommitted changes; only commits are pushed.", table: "AddProject", n)) }
         if r.planLimited || d?.planLimited == true {
-            notes.append("\(n): GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.")
+            notes.append(coreText("%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.", table: "AddProject", n))
         }
     }
     return notes
@@ -335,7 +335,7 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
     let e = sheet.existing
     var steps = [SetupStep(kind: .settings)]
     if let folder = e.vaultFolder, let repo = e.vaultRepo {
-        steps.append(SetupStep(kind: .vault, state: .skipped("The vault (\(folder)) and its private repo \(repo) are already there.")))
+        steps.append(SetupStep(kind: .vault, state: .skipped(coreText("The vault (%@) and its private repo %@ are already there.", table: "AddProject", folder, repo))))
     } else {
         steps.append(SetupStep(kind: .vault))
     }
@@ -348,14 +348,14 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
         let folder = t3Folder(for: r.folder, detected: detected)
         guard folders.insert(folder).inserted else { continue }
         if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
-            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped("T3 already has this folder as project \(id).")))
+            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
         } else {
             steps.append(SetupStep(kind: .t3Project(folder: folder)))
         }
     }
     let served = Set(e.repos)
     if let b = e.business, b.lowercased() == sheet.business.lowercased(), !sheet.repos.isEmpty, sheet.repos.allSatisfy({ served.contains($0.github) }) {
-        steps.append(SetupStep(kind: .dispatcher, state: .skipped("The dispatcher already takes \(b) cards for every repo.")))
+        steps.append(SetupStep(kind: .dispatcher, state: .skipped(coreText("The dispatcher already takes %@ cards for every repo.", table: "AddProject", b))))
     } else {
         steps.append(SetupStep(kind: .dispatcher))
     }
