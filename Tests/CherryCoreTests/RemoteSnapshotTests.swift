@@ -247,4 +247,38 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(!earlyShown)
         #expect(nextShown)
     }
+
+    @Test("F1: the send-time read decides; a newer refresh that failed cannot let an older open snapshot override its closure")
+    func sendTimeReadDecides() throws {
+        let open = try snapshot()
+        let d = try decision()
+        var answers = RemoteAnswers()
+        #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
+        let item = try #require(answers.pending("CF-1"))
+
+        var reads = SnapshotReads()
+        let cachedRead = reads.start()
+        _ = reads.take(cachedRead) // the older snapshot, still showing the question open, is what the iPad shows
+        let sendRead = reads.start() // 1. the send-time read: it comes back with the question closed
+        var closed = open
+        closed.decisions = []
+        let newer = reads.start() // 2. a newer refresh fails with 503; its reply was taken, so nothing older is shown after it
+        _ = reads.take(newer)
+        let newest = reads.take(sendRead)
+        #expect(!newest)
+
+        // 3. The cached snapshot still shows it open. 4. No POST: the answer comes back with the closure.
+        let problem = answers.sendProblem(item, fresh: closed, freshIsNewest: newest, cached: open)
+        #expect(problem == "The question was answered or closed, so nobody would read this answer.")
+
+        // A cached snapshot can add a refusal a newer read saw, but only when the send-time read is not the newest.
+        #expect(answers.sendProblem(item, fresh: open, freshIsNewest: false, cached: closed) == "The question was answered or closed, so nobody would read this answer.")
+        #expect(answers.sendProblem(item, fresh: open, freshIsNewest: true, cached: closed) == nil)
+        #expect(answers.sendProblem(item, fresh: open, freshIsNewest: false, cached: nil) == nil)
+    }
+
+    @Test("F11: an answer POST with no response is given back as unconfirmed")
+    func answerUnconfirmed() {
+        #expect(RemoteSnapshot.answerMessage(status: nil, data: Data()) == "Your Mac did not confirm this answer. It may have arrived. Check the card's comments before answering again.")
+    }
 }
