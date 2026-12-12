@@ -1,0 +1,2 @@
+# Machine-read strings in Notifier.swift and AppModel+Nudges9.swift that stay English, one `<string> # <reason>` per line.
+# None: alert ids, notification kinds and userInfo keys are not sentences, and every message the user reads is in Alerts.xcstrings.

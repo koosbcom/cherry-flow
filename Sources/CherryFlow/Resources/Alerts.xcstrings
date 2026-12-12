@@ -1,0 +1,365 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ new decisions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ novas decisões"
+          }
+        }
+      }
+    },
+    "%@ · %@. %@ waits for your approval; the next stage can't start until then." : {
+      "comment" : "Project · feature. The stage line (Ready to try locally, Ready on <env>, Ready in <env>).",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · %@. A etapa “%@” aguarda sua aprovação; a próxima só começa depois disso."
+          }
+        }
+      }
+    },
+    "%@. The task is stopped until you answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@. A tarefa fica parada até você responder."
+          }
+        }
+      }
+    },
+    "%lld more tasks wait on it." : {
+      "comment" : "After a decision nudge: how many other tasks wait on the same answer. Never 0.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more task waits on it."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld more tasks wait on it."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mais %lld tarefa depende dela."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Mais %lld tarefas dependem dela."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A notification could not be shown: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível mostrar uma notificação: %@"
+          }
+        }
+      }
+    },
+    "A task needs you" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma tarefa precisa de você"
+          }
+        }
+      }
+    },
+    "Access is missing" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta um acesso"
+          }
+        }
+      }
+    },
+    "%@ GB left. The dispatcher crashes when there is no space." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Espaço livre: %@ GB. O dispatcher cai quando não há espaço."
+          }
+        }
+      }
+    },
+    "It crashed %@ times in 10 minutes: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele caiu %@ vezes em 10 minutos: %@"
+          }
+        }
+      }
+    },
+    "It has not done anything for %@ minutes, so no task moves." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele não faz nada há %@ minutos, então nenhuma tarefa anda."
+          }
+        }
+      }
+    },
+    "It keeps failing: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele continua falhando: %@"
+          }
+        }
+      }
+    },
+    "macOS does not allow Cherry Flow to send notifications" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O macOS não permite que o Cherry Flow envie notificações"
+          }
+        }
+      }
+    },
+    "macOS has not asked you yet" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O macOS ainda não pediu sua permissão"
+          }
+        }
+      }
+    },
+    "node was not found, and t3ctl runs on node" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o node não foi encontrado, e o t3ctl roda no node"
+          }
+        }
+      }
+    },
+    "Not found at %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não encontrado em %@"
+          }
+        }
+      }
+    },
+    "Not found in %@ or PATH" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não encontrado em %@ nem no PATH"
+          }
+        }
+      }
+    },
+    "Not installed. Install it with: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não instalado. Instale com: %@"
+          }
+        }
+      }
+    },
+    "Not set: the dispatcher's config.json names no t3ctl" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não configurado: o config.json do dispatcher não indica nenhum t3ctl"
+          }
+        }
+      }
+    },
+    "Open Cherry Flow to answer them." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra o Cherry Flow para respondê-las."
+          }
+        }
+      }
+    },
+    "Open Cherry Flow to see what it needs." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra o Cherry Flow para ver do que ela precisa."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "Ready in %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em %@"
+          }
+        }
+      }
+    },
+    "Ready in production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em produção"
+          }
+        }
+      }
+    },
+    "Ready on %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em %@"
+          }
+        }
+      }
+    },
+    "Ready on dev" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em dev"
+          }
+        }
+      }
+    },
+    "Ready to try locally" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto para testar localmente"
+          }
+        }
+      }
+    },
+    "Stuck: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travada: %@"
+          }
+        }
+      }
+    },
+    "The dispatcher is not working" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não está funcionando"
+          }
+        }
+      }
+    },
+    "Waiting %@ days: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando há %@ dias: %@"
+          }
+        }
+      }
+    },
+    "Waiting %@ h: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando há %@ h: %@"
+          }
+        }
+      }
+    },
+    "Waiting %@ min: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando há %@ min: %@"
+          }
+        }
+      }
+    },
+    "Your disk is almost full" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu disco está quase cheio"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
