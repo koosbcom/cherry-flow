@@ -160,4 +160,11 @@ import Testing
         #expect(parseStageNote("") == StageNote())
         #expect(parseStageNote("Looks good to me.\nRESULT: STAGE READY") == StageNote())
     }
+
+    @Test("Needs: none (or n/a, -) means no need; Proof: none (why) stays as text") func noneValues() {
+        let n = parseStageNote("Needs: none\nNeeds: None.\nNeeds: n/a\nNeeds: -\nNeeds: the iPad\nProof: S1: none (nothing to show on a CLI change)")
+        #expect(n.needs == ["the iPad"])
+        #expect(n.scenarios["S1"]?.proof == [.text("none (nothing to show on a CLI change)")])
+        #expect(parseStageNote("Needs: none").needs.isEmpty)
+    }
 }
