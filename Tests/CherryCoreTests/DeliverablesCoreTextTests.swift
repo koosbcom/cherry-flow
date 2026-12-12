@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-220: the text Deliverables.swift builds for the Deliverables screen goes through coreText, table Deliverables.
+// A hook that prefixes every value with "PT:" stands in for pt-BR; each shown string must start with it.
+// Never CoreText.install: suites run in parallel, so the hook is scoped with withCoreText.
+
+private func card(_ id: String, _ stage: CardStage) -> FeatureCard {
+    FeatureCard(id: id, project: "Storefront", feature: "PI-33", seen: SeenCard(title: id, shortLink: id, stage: stage, started: stage != .resting))
+}
+private func seen(_ stage: CardStage) -> SeenCard { SeenCard(title: "Task", shortLink: "AAAA0001", stage: stage, started: true) }
+
+@Suite struct DeliverablesCoreTextTests {
+    static let pt: CoreTextHook = { key, table in table == "Deliverables" ? "PT:" + key : key }
+
+    func translated(_ texts: [String], count: Int? = nil) {
+        #expect(!texts.isEmpty)
+        if let count { #expect(texts.count == count, "\(texts)") }
+        for t in texts { #expect(t.hasPrefix("PT:"), "\(t)") }
+    }
+
+    @Test("CF-220 DeliverableStatus.shown: every status; rawValue stays English") func statuses() {
+        let shown = withCoreText(Self.pt) { DeliverableStatus.allCases.map(\.shown) }
+        translated(shown, count: DeliverableStatus.allCases.count)
+        #expect(DeliverableStatus.allCases.map(\.shown) == DeliverableStatus.allCases.map(\.rawValue))
+        #expect(withCoreText(Self.pt) { DeliverableStatus.ready.rawValue } == "Ready to try")
+    }
+
+    @Test("CF-220 shownStageLine: every stage, with and without an environment; stageLine stays English") func stageLines() {
+        func waiting(_ kind: StageKind, _ env: String?) -> Deliverable {
+            var d = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart")
+            d.stages = [Stage(kind: kind, environment: env, card: "S")]
+            d.cards = ["S": seen(.needsYou)]
+            return d
+        }
+        let all = [waiting(.local, nil), waiting(.dev, "staging"), waiting(.dev, nil), waiting(.prod, "live"), waiting(.prod, nil)]
+        let lines = withCoreText(Self.pt) { all.compactMap(\.shownStageLine) }
+        translated(lines, count: all.count)
+        #expect(lines[1] == "PT:Ready on staging" && lines[3] == "PT:Ready in live")
+        #expect(withCoreText(Self.pt) { all.compactMap(\.stageLine) } == ["Ready to try locally", "Ready on staging", "Ready on dev", "Ready in live", "Ready in production"])
+        #expect(all.compactMap(\.shownStageLine) == all.compactMap(\.stageLine))
+    }
+
+    @Test("CF-220 hints: every message, English unchanged without a hook") func hints() throws {
+        var texts: [String] = []
+        var english: [String] = []
+        func take(_ d: Deliverable) { texts += withCoreText(Self.pt) { d.hints }; english += d.hints }
+
+        // Runs in a test place, nothing joined yet; skipped stages with and without a reason.
+        var d = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart")
+        d.runsIn = .test("staging")
+        take(d)
+        d.stages = [Stage(kind: .dev, decided: .skipped, reason: "Nothing on staging uses it"), Stage(kind: .prod, decided: .skipped)]
+        take(d)
+        // No rollout chosen, in a test place and in production; a rollout that is not one of its cards.
+        var r = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart")
+        r.cards = ["A": seen(.done)]
+        r.runsIn = .test("staging")
+        take(r)
+        r.runsIn = nil
+        take(r)
+        r.rollout = "GONE"
+        take(r)
+        // Waiting for a fix card.
+        var f = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "A")
+        f.cards = ["A": seen(.done)]
+        f.complaint = Deliverable.Complaint(text: "The bar stops", cards: ["A"], fix: nil)
+        take(f)
+
+        // Cards that joined after it was ready, then after he accepted it: one and several.
+        var book = DeliverableBook()
+        var board = [card("R", .done)]
+        _ = book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "R"), board: board, dispatcher: DispatcherData())
+        _ = book.look(board, dispatcher: DispatcherData())
+        board.append(card("B", .moving)); _ = book.look(board, dispatcher: DispatcherData()); take(book.deliverables[0])
+        board.append(card("C", .moving)); _ = book.look(board, dispatcher: DispatcherData()); take(book.deliverables[0])
+        board = [card("R", .done), card("B", .done), card("C", .done)]; _ = book.look(board, dispatcher: DispatcherData())
+        book.accept("d", now: noon)
+        try #require(book.deliverables[0].status == .accepted)
+        board.append(card("D", .moving)); _ = book.look(board, dispatcher: DispatcherData()); take(book.deliverables[0])
+        board.append(card("E", .moving)); _ = book.look(board, dispatcher: DispatcherData()); take(book.deliverables[0])
+
+        translated(texts)
+        let expected = [
+            "Runs in staging", "No card has the feature PI-33 yet",
+            "Dev skipped: Nothing on staging uses it", "Prod skipped: not chosen",
+            "Choose the staging rollout card, or it can never be ready",
+            "Choose the production rollout card, or it can never be ready",
+            "The rollout card was dropped or has another feature. Choose another one",
+            "Waiting for a fix card with the feature PI-33",
+            "1 new card since it was ready", "2 new cards since it was ready",
+            "1 new card since you accepted it", "2 new cards since you accepted it",
+        ]
+        for e in expected { #expect(english.contains(e), "\(e) missing from \(english)") }
+        #expect(texts.count == english.count)
+    }
+}

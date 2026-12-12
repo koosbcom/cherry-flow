@@ -75,6 +75,18 @@ private func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .
 
 public enum DeliverableStatus: String, CaseIterable, Sendable {
     case planned = "Planned", inProgress = "In progress", waitingForYou = "Waiting for you", rollingOut = "Rolling out", ready = "Ready to try", accepted = "Accepted"
+
+    /// The status as the Deliverables screen shows it, in the app's language. `rawValue` stays English for the vault.
+    public var shown: String {
+        switch self {
+        case .planned: coreText("Planned", table: "Deliverables")
+        case .inProgress: coreText("In progress", table: "Deliverables")
+        case .waitingForYou: coreText("Waiting for you", table: "Deliverables")
+        case .rollingOut: coreText("Rolling out", table: "Deliverables")
+        case .ready: coreText("Ready to try", table: "Deliverables")
+        case .accepted: coreText("Accepted", table: "Deliverables")
+        }
+    }
 }
 
 public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
@@ -250,6 +262,16 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// `stageLine` as the Deliverables screen shows it, in the app's language. `stageLine` stays English for the vault and nudges.
+    public var shownStageLine: String? {
+        guard let s = awaiting else { return nil }
+        switch s.kind {
+        case .local: return coreText("Ready to try locally", table: "Deliverables")
+        case .dev: return s.environment.map { coreText("Ready on %@", table: "Deliverables", $0) } ?? coreText("Ready on dev", table: "Deliverables")
+        case .prod: return s.environment.map { coreText("Ready in %@", table: "Deliverables", $0) } ?? coreText("Ready in production", table: "Deliverables")
+        }
+    }
+
     /// He rejected a stage and the fix cards that joined since are all done: the stages start again (R173).
     public var needsRestart: Bool {
         guard let c = complaint, stages.contains(where: { $0.decided == .rejected }) else { return false }
@@ -278,19 +300,31 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         return (all.filter { $0.stage == .done }.count, all.count, all.filter { $0.stage == .needsYou }.count)
     }
 
-    /// What he should know beside the status.
+    /// What he should know beside the status, in the app's language (shown on the Deliverables screen only).
     public var hints: [String] {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
-        func cards(_ n: Int) -> String { n == 1 ? "1 new card" : "\(n) new cards" }
-        if stages.isEmpty, case .test(let env) = runsIn { found.append("Runs in \(env)") }
-        for s in stages where s.decided == .skipped { found.append("\(s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()) skipped: \(s.reason ?? "not chosen")") }
-        if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
-        if awaitsFix { found.append("Waiting for a fix card with the feature \(feature)") }
-        else if grown > 0, status != .ready { found.append("\(cards(grown)) since it was ready") }
-        if self.cards.isEmpty { found.append("No card has the feature \(feature) yet") }
-        else if stages.isEmpty, rollout == nil { found.append("Choose the \(place) rollout card, or it can never be ready") }
-        else if stages.isEmpty, rollout.flatMap({ counted[$0] }) == nil { found.append("The rollout card was dropped or has another feature. Choose another one") }
+        if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
+        for s in stages where s.decided == .skipped {
+            let kind = s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()
+            found.append(s.reason.map { coreText("%@ skipped: %@", table: "Deliverables", kind, $0) } ?? coreText("%@ skipped: not chosen", table: "Deliverables", kind))
+        }
+        if acceptedAt != nil {
+            guard grown > 0 else { return found }
+            return found + [grown == 1 ? coreText("1 new card since you accepted it", table: "Deliverables")
+                : coreText("%lld new cards since you accepted it", table: "Deliverables", grown)]
+        }
+        if awaitsFix { found.append(coreText("Waiting for a fix card with the feature %@", table: "Deliverables", feature)) }
+        else if grown > 0, status != .ready {
+            found.append(grown == 1 ? coreText("1 new card since it was ready", table: "Deliverables")
+                : coreText("%lld new cards since it was ready", table: "Deliverables", grown))
+        }
+        if self.cards.isEmpty { found.append(coreText("No card has the feature %@ yet", table: "Deliverables", feature)) }
+        else if stages.isEmpty, rollout == nil {
+            if case .test(let env) = runsIn { found.append(coreText("Choose the %@ rollout card, or it can never be ready", table: "Deliverables", env)) }
+            else { found.append(coreText("Choose the production rollout card, or it can never be ready", table: "Deliverables")) }
+        }
+        else if stages.isEmpty, rollout.flatMap({ counted[$0] }) == nil { found.append(coreText("The rollout card was dropped or has another feature. Choose another one", table: "Deliverables")) }
         return found
     }
 
