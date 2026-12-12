@@ -109,7 +109,7 @@ public func applyVaultEvent(_ e: VaultEvent, vault: URL, fs: any VaultFileSystem
         case .feature(let f):
             let p = featureNotePath(f.name)
             note(p, try edit(p, in: vault, fs: fs) { old in
-                let new = featureNote(facts: f, on: day)
+                let new = featureNote(existing: old, facts: f, on: day)
                 return old.map { sameButDate($0, new) } == true ? nil : new
             })
         case .log(let line, let id):

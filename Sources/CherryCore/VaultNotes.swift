@@ -30,10 +30,14 @@ public struct VaultCardFacts: Codable, Equatable, Sendable {
     /// Lines already written ("2026-12-11 08:41 · answered: …").
     public var decisions: [String]
     public var discarded: Bool
+    /// The feature's language, for a new note. Nil (older journals) is English. A note that exists keeps its own `lang`.
+    public var language: OutputLanguage?
     public init(id: String, project: String, title: String, feature: String?, repo: String?, pr: String?, phase: String,
-                created: Date?, started: Date?, done: Date?, reviews: [VaultReviewLine], decisions: [String], discarded: Bool) {
+                created: Date?, started: Date?, done: Date?, reviews: [VaultReviewLine], decisions: [String], discarded: Bool,
+                language: OutputLanguage? = nil) {
         self.id = id; self.project = project; self.title = title; self.feature = feature; self.repo = repo; self.pr = pr; self.phase = phase
         self.created = created; self.started = started; self.done = done; self.reviews = reviews; self.decisions = decisions; self.discarded = discarded
+        self.language = language
     }
 }
 
@@ -56,10 +60,12 @@ public struct VaultFeatureFacts: Codable, Equatable, Sendable {
     public var stages: [VaultStageLine]
     /// Card ids in plan order.
     public var cards: [String]
+    /// The feature's language, for a new note. Nil (older journals) is English. A note that exists keeps its own `lang`.
+    public var language: OutputLanguage?
     public init(id: String, project: String, name: String, promise: String, scenarios: [String], outOfScope: [String], estimate: String?,
-                stages: [VaultStageLine], cards: [String]) {
+                stages: [VaultStageLine], cards: [String], language: OutputLanguage? = nil) {
         self.id = id; self.project = project; self.name = name; self.promise = promise; self.scenarios = scenarios; self.outOfScope = outOfScope
-        self.estimate = estimate; self.stages = stages; self.cards = cards
+        self.estimate = estimate; self.stages = stages; self.cards = cards; self.language = language
     }
 }
 
@@ -84,37 +90,90 @@ public func featureNotePath(_ feature: String) -> String { "Features/\(vaultFile
 public func cardNotePath(_ card: String) -> String { "Cards/\(vaultFileName(card)).md" }
 
 private func frontmatter(_ pairs: [(String, String)]) -> String { "---\n" + pairs.map { "\($0.0): \($0.1)\n" }.joined() + "---\n" }
-private let rewriteLine = "_Cherry Flow rewrites this note from its own data. Write in the digest block or in your own notes; anything else here is replaced._\n"
+
+/// The words of a note in one language. Frontmatter keys, markers, wikilinks, paths and dates are the same in every language.
+private struct NoteWords {
+    var rewrite, noneYet, reviewLog, decisions, digest, scenarios, outOfScope, stages, cards: String
+    var feature, repo, pr, phase, created, started, done, estimate: String
+
+    static let en = NoteWords(
+        rewrite: "_Cherry Flow rewrites this note from its own data. Write in the digest block or in your own notes; anything else here is replaced._\n",
+        noneYet: "None yet.", reviewLog: "Review log", decisions: "Decisions", digest: "Digest", scenarios: "Scenarios", outOfScope: "Out of scope",
+        stages: "Stages", cards: "Cards", feature: "Feature", repo: "Repo", pr: "PR", phase: "Phase", created: "Created", started: "Started",
+        done: "Done", estimate: "Estimate")
+    static let ptBR = NoteWords(
+        rewrite: "_O Cherry Flow reescreve esta nota a partir dos próprios dados. Escreva no bloco do resumo ou nas suas próprias notas; o resto aqui é substituído._\n",
+        noneYet: "Nada ainda.", reviewLog: "Registro de revisão", decisions: "Decisões", digest: "Resumo", scenarios: "Cenários", outOfScope: "Fora do escopo",
+        stages: "Etapas", cards: "Cards", feature: "Funcionalidade", repo: "Repo", pr: "PR", phase: "Fase", created: "Criado", started: "Iniciado",
+        done: "Concluído", estimate: "Estimativa")
+
+    static func of(_ language: OutputLanguage) -> NoteWords { language == .ptBR ? .ptBR : .en }
+}
+
+/// The `lang` value in a note's frontmatter, or nil when it has none.
+func noteLang(_ text: String) -> String? {
+    guard text.hasPrefix("---\n") else { return nil }
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropFirst() {
+        if line == "---" { break }
+        if line.hasPrefix("lang: ") { return String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
+    }
+    return nil
+}
+
+/// The language a note is written in, and the `lang` line to write. A new note takes the feature's language; a note that
+/// exists keeps the `lang` it has, and one without `lang` stays English (and gets no `lang` line, so its bytes stay the same).
+/// An English new note carries no `lang` line either, so it is the same bytes as before notes had a language.
+private func noteLanguage(existing: String?, facts: OutputLanguage?) -> (words: NoteWords, lang: String?) {
+    guard let existing else {
+        let l = facts ?? .en
+        return (.of(l), l == .en ? nil : l.rawValue)
+    }
+    guard let lang = noteLang(existing) else { return (.en, nil) }
+    return (.of(OutputLanguage(localeIdentifier: lang)), lang)
+}
+
+/// The language of a card's feature: the deliverable with that feature name, else the `lang` of the feature note that
+/// exists, else English. A card with no feature is English.
+public func featureLanguage(name: String?, deliverables: [Deliverable], existingFeatureNote: String?) -> OutputLanguage {
+    guard let name else { return .en }
+    if let d = deliverables.first(where: { $0.feature == name }) { return d.outputLanguage }
+    return existingFeatureNote.flatMap(noteLang).map(OutputLanguage.init(localeIdentifier:)) ?? .en
+}
 
 /// The card's note. The digest block already in `existing` is kept as it is.
 public func cardNote(existing: String?, facts f: VaultCardFacts, on day: Date) -> String {
+    let (w, lang) = noteLanguage(existing: existing, facts: f.language)
     var meta = [("id", f.id), ("project", f.project), ("generated", "true"), ("generator", "cherry-flow"), ("updated", vaultDay(day))]
+    if let lang { meta.append(("lang", lang)) }
     if f.discarded { meta.append(("status", "discarded")) }
-    var body = "# \(f.id) \(f.title)\n\n" + rewriteLine + "\n"
-    if let feature = f.feature { body += "Feature: [[\(featureNotePath(feature).dropLast(3))]]\n" }
-    if let repo = f.repo { body += "Repo: \(repo)\n" }
-    if let pr = f.pr { body += "PR: \(pr)\n" }
-    body += "Phase: \(f.phase)\n"
-    for (label, d) in [("Created", f.created), ("Started", f.started), ("Done", f.done)] { if let d { body += "\(label): \(vaultMinute(d))\n" } }
-    body += "\n## Review log\n\n" + (f.reviews.isEmpty ? "None yet.\n" : f.reviews.map { $0.line + "\n" }.joined())
-    body += "\n## Decisions\n\n" + (f.decisions.isEmpty ? "None yet.\n" : f.decisions.map { "- \($0)\n" }.joined())
+    var body = "# \(f.id) \(f.title)\n\n" + w.rewrite + "\n"
+    if let feature = f.feature { body += "\(w.feature): [[\(featureNotePath(feature).dropLast(3))]]\n" }
+    if let repo = f.repo { body += "\(w.repo): \(repo)\n" }
+    if let pr = f.pr { body += "\(w.pr): \(pr)\n" }
+    body += "\(w.phase): \(f.phase)\n"
+    for (label, d) in [(w.created, f.created), (w.started, f.started), (w.done, f.done)] { if let d { body += "\(label): \(vaultMinute(d))\n" } }
+    body += "\n## \(w.reviewLog)\n\n" + (f.reviews.isEmpty ? w.noneYet + "\n" : f.reviews.map { $0.line + "\n" }.joined())
+    body += "\n## \(w.decisions)\n\n" + (f.decisions.isEmpty ? w.noneYet + "\n" : f.decisions.map { "- \($0)\n" }.joined())
     let digest = existing.flatMap { blockContent(in: $0, name: "digest") } ?? ""
-    body += "\n## Digest\n\n" + block("digest", digest)
+    body += "\n## \(w.digest)\n\n" + block("digest", digest)
     return frontmatter(meta) + "\n" + body
 }
 
-public func featureNote(facts f: VaultFeatureFacts, on day: Date) -> String {
-    let meta = [("id", f.id), ("project", f.project), ("generated", "true"), ("generator", "cherry-flow"), ("updated", vaultDay(day))]
-    var body = "# \(f.name)\n\n" + rewriteLine + "\n" + (f.promise.isEmpty ? "" : f.promise + "\n")
-    if let e = f.estimate { body += "\nEstimate: \(e)\n" }
-    if !f.scenarios.isEmpty { body += "\n## Scenarios\n\n" + f.scenarios.map { "- \($0)\n" }.joined() }
-    if !f.outOfScope.isEmpty { body += "\n## Out of scope\n\n" + f.outOfScope.map { "- \($0)\n" }.joined() }
+/// The feature's note. `existing` is the note as it is now, if any: it decides the note's language.
+public func featureNote(existing: String? = nil, facts f: VaultFeatureFacts, on day: Date) -> String {
+    let (w, lang) = noteLanguage(existing: existing, facts: f.language)
+    var meta = [("id", f.id), ("project", f.project), ("generated", "true"), ("generator", "cherry-flow"), ("updated", vaultDay(day))]
+    if let lang { meta.append(("lang", lang)) }
+    var body = "# \(f.name)\n\n" + w.rewrite + "\n" + (f.promise.isEmpty ? "" : f.promise + "\n")
+    if let e = f.estimate { body += "\n\(w.estimate): \(e)\n" }
+    if !f.scenarios.isEmpty { body += "\n## \(w.scenarios)\n\n" + f.scenarios.map { "- \($0)\n" }.joined() }
+    if !f.outOfScope.isEmpty { body += "\n## \(w.outOfScope)\n\n" + f.outOfScope.map { "- \($0)\n" }.joined() }
     if !f.stages.isEmpty {
-        body += "\n## Stages\n\n" + f.stages.map { s in
+        body += "\n## \(w.stages)\n\n" + f.stages.map { s in
             "- " + ([s.kind, s.status] + s.pins + [s.link, s.at.map { vaultMinute($0) }, s.reason].compactMap { $0 }).joined(separator: " · ") + "\n"
         }.joined()
     }
-    body += "\n## Cards\n\n" + (f.cards.isEmpty ? "None yet.\n" : f.cards.map { "- [[\(cardNotePath($0).dropLast(3))]]\n" }.joined())
+    body += "\n## \(w.cards)\n\n" + (f.cards.isEmpty ? w.noneYet + "\n" : f.cards.map { "- [[\(cardNotePath($0).dropLast(3))]]\n" }.joined())
     return frontmatter(meta) + "\n" + body
 }
 

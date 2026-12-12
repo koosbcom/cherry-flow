@@ -2259,6 +2259,13 @@ extension AppModel {
     private func vaultInputs(_ lists: [TrelloList], _ data: DispatcherData) -> [VaultCardInput] {
         let events = Dictionary(grouping: data.events, by: \.card)
         let features = Dictionary(boardCards.map { ($0.id, $0.feature) }, uniquingKeysWith: { a, _ in a })
+        var languages: [String: OutputLanguage] = [:]
+        func language(_ project: String, _ feature: String?) -> OutputLanguage {
+            let key = project + "\u{0}" + (feature ?? "")
+            if let l = languages[key] { return l }
+            let l = vaultFeatureLanguage(project: project, feature: feature); languages[key] = l
+            return l
+        }
         return lists.flatMap { l in
             l.cards.compactMap { c -> VaultCardInput? in
                 let (project, title) = parseTitle(c.name)
@@ -2267,9 +2274,15 @@ extension AppModel {
                 let mine = ((events[c.id] ?? []) + (c.shortLink == c.id ? [] : events[c.shortLink] ?? [])).sorted { $0.at < $1.at }.map { PhaseEvent(at: $0.at, card: c.id, to: $0.to) }
                 return VaultCardInput(id: c.id, project: project, title: title, feature: features[c.id] ?? nil, repo: repoLine(c.desc), pr: state?.pr?.absoluteString,
                                       phase: state?.phase, list: ListKind(listName: l.name), created: nil, started: state?.startedAt, done: state?.doneAt,
-                                      head: state?.head, ledger: state?.ledger ?? [], events: mine)
+                                      head: state?.head, ledger: state?.ledger ?? [], events: mine, language: language(project, features[c.id] ?? nil))
             }
         }
+    }
+
+    /// The language of a card's feature for its vault note and digest: the deliverable, else the feature note's `lang`, else English.
+    private func vaultFeatureLanguage(project: String, feature: String?) -> OutputLanguage {
+        let note = feature.flatMap { try? String(contentsOf: vaultFolder(project).appendingPathComponent(featureNotePath($0)), encoding: .utf8) }
+        return featureLanguage(name: feature, deliverables: book.deliverables.filter { $0.project == project }, existingFeatureNote: note)
     }
 
     fileprivate func vaultAdd(_ event: VaultEvent) {
@@ -2319,9 +2332,11 @@ extension AppModel {
         guard let helper, let node = Node.find(dispatcher: folder), let c = trelloCard(card), digesting.insert(card).inserted,
               let repo = repoLine(c.desc), helper.repos[repo] != nil else { return }
         let (project, title) = parseTitle(c.name)
-        let facts = VaultCardFacts(id: card, project: project, title: title, feature: boardCards.first { $0.id == card }?.feature ?? nil, repo: repo,
-                                   pr: files.value?.cards[card]?.pr?.absoluteString, phase: "done", created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false)
-        let prompt = digestPrompt(facts: facts, cardText: c.desc)
+        let feature = boardCards.first { $0.id == card }?.feature ?? nil, language = vaultFeatureLanguage(project: project, feature: feature)
+        let facts = VaultCardFacts(id: card, project: project, title: title, feature: feature, repo: repo,
+                                   pr: files.value?.cards[card]?.pr?.absoluteString, phase: "done", created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false,
+                                   language: language)
+        let prompt = digestPrompt(facts: facts, cardText: c.desc, language: language)
         Task {
             defer { digesting.remove(card) }
             guard let said = try? await withAppPick(.digest, repo: repo, project: project, { pick in try await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0, pick: pick) ?? [] }) }),
