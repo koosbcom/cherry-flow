@@ -9,12 +9,24 @@ enum Speaker: Equatable {
     case you, builder, verifier, decider, dispatcher, helper
     var name: String {
         switch self {
-        case .you: "You"
-        case .builder: "Builder"
-        case .verifier: "Verifier"
-        case .decider: "Decider"
-        case .dispatcher: "Dispatcher"
-        case .helper: "Helper"
+        case .you: String(localized: "You", table: "Deliverables", bundle: .cherry)
+        case .builder: String(localized: "Builder", table: "Deliverables", bundle: .cherry)
+        case .verifier: String(localized: "Verifier", table: "Deliverables", bundle: .cherry)
+        case .decider: String(localized: "Decider", table: "Deliverables", bundle: .cherry)
+        case .dispatcher: String(localized: "Dispatcher", table: "Deliverables", bundle: .cherry)
+        case .helper: String(localized: "Helper", table: "Deliverables", bundle: .cherry)
+        }
+    }
+
+    /// The title over someone's own words, in "In the builder’s words".
+    var wordsTitle: String {
+        switch self {
+        case .you: String(localized: "In your words", table: "Deliverables", bundle: .cherry)
+        case .builder: String(localized: "In the builder’s words", table: "Deliverables", bundle: .cherry)
+        case .verifier: String(localized: "In the verifier’s words", table: "Deliverables", bundle: .cherry)
+        case .decider: String(localized: "In the decider’s words", table: "Deliverables", bundle: .cherry)
+        case .dispatcher: String(localized: "In the dispatcher’s words", table: "Deliverables", bundle: .cherry)
+        case .helper: String(localized: "In the helper’s words", table: "Deliverables", bundle: .cherry)
         }
     }
 
@@ -68,10 +80,10 @@ private extension Tone {
     }
     var word: String {
         switch self {
-        case .good: "Good"
-        case .warn: "Warning"
-        case .bad: "Problem"
-        case .neutral: "Note"
+        case .good: String(localized: "Good", table: "Deliverables", bundle: .cherry)
+        case .warn: String(localized: "Warning", table: "Deliverables", bundle: .cherry)
+        case .bad: String(localized: "Problem", table: "Deliverables", bundle: .cherry)
+        case .neutral: String(localized: "Note", table: "Deliverables", bundle: .cherry)
         }
     }
 }
@@ -95,10 +107,10 @@ private extension StepState {
     }
     var word: String {
         switch self {
-        case .done: "Done"
-        case .now: "Now"
-        case .next: "Next"
-        case .blocked: "Blocked"
+        case .done: String(localized: "Done", table: "Deliverables", bundle: .cherry)
+        case .now: String(localized: "Now", table: "Deliverables", bundle: .cherry)
+        case .next: String(localized: "Next", table: "Deliverables", bundle: .cherry)
+        case .blocked: String(localized: "Blocked", table: "Deliverables", bundle: .cherry)
         }
     }
 }
@@ -120,9 +132,9 @@ private extension CheckState {
     }
     var word: String {
         switch self {
-        case .pass: "Passed"
-        case .fail: "Failed"
-        case .unknown: "Not checked"
+        case .pass: String(localized: "Passed", table: "Deliverables", bundle: .cherry)
+        case .fail: String(localized: "Failed", table: "Deliverables", bundle: .cherry)
+        case .unknown: String(localized: "Not checked", table: "Deliverables", bundle: .cherry)
         }
     }
 }
@@ -153,7 +165,7 @@ struct MessageRow<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(speaker.name) said: \(spoken)")
+        .accessibilityLabel(Text("\(speaker.name) said: \(spoken)", tableName: "Deliverables", bundle: .cherry))
     }
 
     private var header: some View {
@@ -262,7 +274,7 @@ private struct VerdictBlock: View {
         }
         .overlay { shape.strokeBorder(contrast == .increased ? tone.color : Ink.border(contrast), lineWidth: 1).allowsHitTesting(false) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(tone.word): \(text)")
+        .accessibilityLabel(Text(verbatim: "\(tone.word): \(text)"))
     }
 }
 
@@ -295,7 +307,7 @@ private struct OptionCard: View {
             if option.recommended { RecommendedLabel() }
             Text(option.name).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft).accessibilityLabel("Leads to")
+                Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.soft).accessibilityLabel(Text("Leads to", tableName: "Deliverables", bundle: .cherry))
                 Text(option.leadsTo).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(option.good.enumerated()), id: \.offset) { _, g in
@@ -320,7 +332,7 @@ private struct RecommendedLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "star.fill").font(.system(size: 10, weight: .bold)).accessibilityHidden(true)
-            Text("Recommended").font(.system(size: 12, weight: .semibold))
+            Text("Recommended", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12, weight: .semibold))
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -336,7 +348,7 @@ private struct ProsLine: View {
             Image(systemName: good ? "plus.circle.fill" : "minus.circle.fill")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(good ? Ink.good : Ink.bad)
-                .accessibilityLabel(good ? "For" : "Against")
+                .accessibilityLabel(good ? Text("For", tableName: "Deliverables", bundle: .cherry) : Text("Against", tableName: "Deliverables", bundle: .cherry))
             Text(text).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -369,7 +381,7 @@ private struct StepRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .topLeading) { rail }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(step.state.word): \(step.text)")
+            .accessibilityLabel(Text(verbatim: "\(step.state.word): \(step.text)"))
     }
 
     /// The dot, and the line down to the next one.
@@ -402,7 +414,7 @@ private struct ChecklistBlock: View {
                     Text(c.text).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(c.state.word): \(c.text)")
+                .accessibilityLabel(Text(verbatim: "\(c.state.word): \(c.text)"))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -425,7 +437,7 @@ private struct DiffBlock: View {
             }
             .foregroundStyle(Color.soft)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Changes in \(file)")
+            .accessibilityLabel(Text("Changes in \(file)", tableName: "Deliverables", bundle: .cherry))
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
@@ -464,9 +476,9 @@ private struct DiffRow: View {
     }
     private var word: String {
         switch line.kind {
-        case .add: "Added"
-        case .remove: "Removed"
-        case .context: "Unchanged"
+        case .add: String(localized: "Added", table: "Deliverables", bundle: .cherry)
+        case .remove: String(localized: "Removed", table: "Deliverables", bundle: .cherry)
+        case .context: String(localized: "Unchanged", table: "Deliverables", bundle: .cherry)
         }
     }
 
@@ -486,7 +498,7 @@ private struct DiffRow: View {
         .frame(minWidth: minWidth, maxWidth: .infinity, alignment: .leading)
         .background(fill)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(word): \(line.text)")
+        .accessibilityLabel(Text(verbatim: "\(word): \(line.text)"))
     }
 }
 
@@ -506,7 +518,7 @@ private struct FactBlock: View {
         }
         .textSelection(.enabled)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(value). Read in \(source)")
+        .accessibilityLabel(Text("\(label): \(value). Read in \(source)", tableName: "Deliverables", bundle: .cherry))
     }
 }
 
@@ -516,11 +528,11 @@ private struct SourcesBlock: View {
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
             if !checked.isEmpty {
-                SourceList(title: "Checked", symbol: "checkmark", color: Ink.good, items: checked)
+                SourceList(title: String(localized: "Checked", table: "Deliverables", bundle: .cherry), symbol: "checkmark", color: Ink.good, items: checked)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             if !assumed.isEmpty {
-                SourceList(title: "Not checked", symbol: "questionmark", color: Color.soft, items: assumed)
+                SourceList(title: String(localized: "Not checked", table: "Deliverables", bundle: .cherry), symbol: "questionmark", color: Color.soft, items: assumed)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
@@ -543,7 +555,7 @@ private struct SourceList: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(items.joined(separator: ", "))")
+        .accessibilityLabel(Text(verbatim: "\(title): \(items.joined(separator: ", "))"))
     }
 }
 
@@ -557,21 +569,21 @@ struct FactsStrip: View {
     var body: some View {
         FlowLayout(spacing: 6) {
             Chip(symbol: nil, text: facts.project, strong: true)
-                .accessibilityLabel("Project \(facts.project)")
+                .accessibilityLabel(Text("Project \(facts.project)", tableName: "Deliverables", bundle: .cherry))
             if let feature = facts.feature, !feature.isEmpty {
                 TopicTag(project: facts.project, topic: feature)
-                    .accessibilityLabel("Feature \(feature)")
+                    .accessibilityLabel(Text("Feature \(feature)", tableName: "Deliverables", bundle: .cherry))
             }
             if let deliverable = facts.deliverable, !deliverable.isEmpty {
                 Chip(symbol: "shippingbox", text: deliverable, strong: false)
-                    .accessibilityLabel("Deliverable \(deliverable)")
+                    .accessibilityLabel(Text("Deliverable \(deliverable)", tableName: "Deliverables", bundle: .cherry))
             }
             if let since = facts.waitingSince {
-                Chip(symbol: "clock", text: "Waiting for \(age(since, model.now))", strong: false)
-                    .accessibilityLabel("Waiting for \(spokenAge(since, model.now))")
+                Chip(symbol: "clock", text: String(localized: "Waiting for \(age(since, model.now))", table: "Deliverables", bundle: .cherry), strong: false)
+                    .accessibilityLabel(Text("Waiting for \(spokenAge(since, model.now))", tableName: "Deliverables", bundle: .cherry))
             }
             if facts.frees > 0 {
-                Chip(symbol: "arrow.triangle.branch", text: facts.frees == 1 ? "Unblocks 1 task" : "Unblocks \(facts.frees) tasks", strong: false)
+                Chip(symbol: "arrow.triangle.branch", text: String(localized: "Unblocks \(facts.frees) tasks", table: "Deliverables", bundle: .cherry), strong: false)
             }
             if let pr = facts.pr {
                 PRChip(url: pr)
@@ -604,8 +616,8 @@ private struct PRChip: View {
         let last = url.lastPathComponent
         return Int(last) == nil ? nil : last
     }
-    private var title: String { number.map { "PR #\($0)" } ?? "Pull request" }
-    private var spoken: String { number.map { "Pull request \($0)" } ?? "Pull request" }
+    private var title: String { number.map { String(localized: "PR #\($0)", table: "Deliverables", bundle: .cherry) } ?? String(localized: "Pull request", table: "Deliverables", bundle: .cherry) }
+    private var spoken: String { number.map { String(localized: "Pull request \($0)", table: "Deliverables", bundle: .cherry) } ?? String(localized: "Pull request", table: "Deliverables", bundle: .cherry) }
 
     var body: some View {
         Button { model.open(url) } label: {
@@ -620,7 +632,7 @@ private struct PRChip: View {
         }
         .buttonStyle(PlainButton())
         .accessibilityLabel(spoken)
-        .accessibilityHint("Opens it in the browser")
+        .accessibilityHint(Text("Opens it in the browser", tableName: "Deliverables", bundle: .cherry))
         .accessibilityAddTraits(.isLink)
         .help(url.absoluteString)
     }
@@ -629,10 +641,10 @@ private struct PRChip: View {
 /// "3 hours", for VoiceOver, where "3h" would be read badly.
 private func spokenAge(_ since: Date, _ now: Date) -> String {
     let m = max(0, Int(now.timeIntervalSince(since) / 60))
-    if m < 60 { return m == 1 ? "1 minute" : "\(m) minutes" }
-    if m < 48 * 60 { let h = m / 60; return h == 1 ? "1 hour" : "\(h) hours" }
+    if m < 60 { return String(localized: "\(m) minutes", table: "Deliverables", bundle: .cherry) }
+    if m < 48 * 60 { let h = m / 60; return String(localized: "\(h) hours", table: "Deliverables", bundle: .cherry) }
     let d = m / 1440
-    return d == 1 ? "1 day" : "\(d) days"
+    return String(localized: "\(d) days", table: "Deliverables", bundle: .cherry)
 }
 
 // MARK: The top of a decision
@@ -680,7 +692,7 @@ struct BriefCard: View {
                     Text(brief.ask).font(.system(size: 18, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("The question: \(brief.ask)")
+                .accessibilityLabel(Text("The question: \(brief.ask)", tableName: "Deliverables", bundle: .cherry))
             }
             if !brief.blocks.isEmpty {
                 ExplainBlocksView(blocks: brief.blocks).padding(.top, 2)
@@ -698,10 +710,10 @@ struct BriefCard: View {
             if working {
                 HStack(spacing: 10) {
                     Working()
-                    Text("Explaining this for you\u{2026}").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Text("Explaining this for you\u{2026}", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("The helper is explaining this for you")
+                .accessibilityLabel(Text("The helper is explaining this for you", tableName: "Deliverables", bundle: .cherry))
             } else if let fallback, !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MessageRow(speaker: .helper, spoken: fallback) {
                     Text(fallback)
@@ -726,7 +738,7 @@ struct BriefCard: View {
         .animation(Motion.a(Motion.snap, still), value: showOriginal)
     }
 
-    private var wordsTitle: String { speaker == .you ? "In your words" : "In the \(speaker.name.lowercased())\u{2019}s words" }
+    private var wordsTitle: String { speaker.wordsTitle }
 
     private var lines: [Substring] { original.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) }
     private var firstLine: String { lines.first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "" }

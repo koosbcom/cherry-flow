@@ -1,0 +1,2 @@
+# Machine-read strings in DeliverablesView.swift and ExplainViews.swift. Each line: <string> # <reason>.
+# None: both files only show text. Explain blocks and briefs are model-written data and are shown verbatim.
