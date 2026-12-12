@@ -101,6 +101,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var vaultSync = VaultSyncSettings()
     public var upkeep = UpkeepSettings()
     public var repos: [String: RepoSettings] = [:]
+    /// Step 11: the reviewer fixes what it finds and the builder checks the fixes. Nil keeps config.json's value (off when absent).
+    /// Every repo at once; unlike other dispatcher settings it reaches running cards at their next review.
+    public var reviewerFixes: Bool?
     public init() {}
 
     // Old or partial files decode with defaults for what they lack.
@@ -112,6 +115,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         vaultSync = try c.decodeIfPresent(VaultSyncSettings.self, forKey: .vaultSync) ?? VaultSyncSettings()
         upkeep = try c.decodeIfPresent(UpkeepSettings.self, forKey: .upkeep) ?? UpkeepSettings()
         repos = try c.decodeIfPresent([String: RepoSettings].self, forKey: .repos) ?? [:]
+        reviewerFixes = try c.decodeIfPresent(Bool.self, forKey: .reviewerFixes)
     }
 }
 
@@ -175,6 +179,8 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
     /// business or repo of that name (config.json always wins). Nil (left out) when there is none.
     public var added: AddedSection?
+    /// Step 11: written only when Settings sets it; absent keeps config.json's `reviewerFixes`.
+    public var reviewerFixes: Bool?
     public init() {}
 }
 

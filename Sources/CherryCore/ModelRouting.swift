@@ -189,6 +189,7 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
                                 configBusinesses: Set<String> = [], configRepos: Set<String> = [], configTaken: Set<String> = [],
                                 businessOf: (String) -> String?) -> DispatcherOverrides {
     var o = DispatcherOverrides()
+    o.reviewerFixes = settings.reviewerFixes
     var vaultRank: [String: Int] = [:]
     o.added = addedSection(projects: projects, configBusinesses: configBusinesses, configRepos: configRepos, configTaken: configTaken)
     for name in Set(projects.keys).union(vaultFolders.keys).sorted() {

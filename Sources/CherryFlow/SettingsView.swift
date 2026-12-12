@@ -962,6 +962,10 @@ private struct DispatcherTab: View {
         Form {
             if !applied { OverridesBanner() }
             SettingsProblems()
+            Section("Reviews") {
+                TriState(title: "The reviewer fixes what it finds", value: model.setting(\.reviewerFixes))
+                Caption(text: "On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.")
+            }
             if repos.isEmpty {
                 Section { Caption(text: "No repos yet: they come from the dispatcher's config.json.") }
             }
