@@ -681,6 +681,7 @@ final class AppModel {
             if let job = d.job { follow(job, of: d.id) }
             else if d.status == .ready, !d.finishTried, d.url == nil || d.steps.isEmpty { askToFinish(d.id) }
         }
+        followTests() // step 12: results follow the pins, wording and suggested scenarios start in the background
     }
 
     var deliverables: [Deliverable] {
@@ -740,7 +741,7 @@ final class AppModel {
 
     // MARK: Helpers for deliverables
 
-    private func helperCards(_ project: String, _ feature: String) -> [HelperCard] {
+    func helperCards(_ project: String, _ feature: String) -> [HelperCard] {
         let wanted = Set(boardCards.of(project: project, feature: feature).map(\.id))
         return (trello.value ?? []).flatMap { l in l.cards.filter { wanted.contains($0.id) }.map { HelperCard(id: $0.id, shortLink: $0.shortLink, title: $0.name, list: l.name, desc: $0.desc) } }
     }
@@ -2359,7 +2360,8 @@ extension AppModel {
     }
 
     /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.
-    func approveStage(_ id: String) {
+    /// `results` (step 12) is his results line, written after the pins in the vault event.
+    func approveStage(_ id: String, results: String? = nil) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         let note = stageNote(card), pins = pinsIn(note), link = stageLinkIn(note)
         Task {
@@ -2367,14 +2369,16 @@ extension AppModel {
             edit { $0.approveStage(id, pins: pins, link: link, now: Date()) }
             notifier?.remove(["deliverable-\(id)"])
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
-            vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: pins.joined(separator: ", "), round: stage.round, at: Date(), cards: after.cardOrder))
+            let text = [pins.joined(separator: ", "), results ?? ""].filter { !$0.isEmpty }.joined(separator: ". ")
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: text, round: stage.round, at: Date(), cards: after.cardOrder))
             if after.acceptedAt != nil { recordCalibration(id) }
             say(after.acceptedAt != nil ? "\(after.name) accepted." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
         }
     }
 
     /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
-    func rejectStage(_ id: String, _ text: String) {
+    /// `results` (step 12) is his results line, written first in the vault event.
+    func rejectStage(_ id: String, _ text: String, results: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         Task {
@@ -2383,7 +2387,7 @@ extension AppModel {
             edit { saved = $0.rejectStage(id, text: text, now: Date()) }
             guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
             notifier?.remove(["deliverable-\(id)"])
-            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: text, round: stage.round, at: Date(), cards: after.cardOrder))
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
             askForFix(id)
         }
     }

@@ -43,6 +43,7 @@ enum SampleBoard {
                 if list == "Needs Sergio" {
                     states[id] = CardState(shortLink: String(link), repo: "acme/\(project.lowercased())", phase: .approval, phaseAt: ago(90), askAt: ago(90), pr: URL(string: "https://github.com/acme/\(project.lowercased())/pull/9\(i)"))
                     comments[id] = [TrelloComment(at: ago(91), text: "Dispatcher | Sergio ask: approve to ship. Verifier PASS on 4d5e6f7; all checks: pass. Level B.")]
+                    if feature == "Wish list" { comments[id]?.append(TrelloComment(at: ago(92), text: wishListNote)) }
                 }
             }
         }
@@ -69,7 +70,53 @@ enum SampleBoard {
             _ = book.save(d, board: board, dispatcher: dispatcher)
         }
         book.accept("Dark mode", now: now.addingTimeInterval(-86_400))
+        testPanel(&book, board: board, dispatcher: dispatcher)
         return book
+    }
+}
+
+extension SampleBoard {
+    /// Step 12: the stage note of Wish list's local stage, in the new format (Needs, Try, Expect, Proof).
+    static let wishListNote = """
+        Builder | CARD NOTE:
+        Link: http://localhost:3000/wish-list
+        Needs: A test account that is signed in on two browsers
+        Steps:
+        1. Run `npm run dev` in the storefront folder.
+        2. Sign in as shopper@example.com in both browsers.
+        Pinned: acme/storefront@4d5e6f7a1b2c
+        Try: S1: Open any product and press Save for later.
+        Expect: S1: The heart fills in and the product is in Wish list.
+        Proof: S1: npm test -- wish-list → 6 passed, 0 failed
+        Evidence: S1: saved a product and found it in the list
+        Try: S2: Open Wish list in the other browser.
+        Expect: S2: The same product is there, with today's price.
+        Proof: S2: GET /api/wish-list → 200 [{"sku":"TEA-01"}]
+        Evidence: S2: the list came back from the server
+        RESULT: STAGE READY
+        """
+
+    /// `--sample` shows the whole test panel: Wish list waits on its local stage with a new note and wording,
+    /// Subscriptions shows its scenarios in preview, and Gift cards (described by hand) has suggested ones.
+    fileprivate static func testPanel(_ book: inout DeliverableBook, board: [FeatureCard], dispatcher: DispatcherData) {
+        let wish = [AcceptanceScenario(id: "S1", text: "I save a product for later, I see it in my wish list"),
+                    AcceptanceScenario(id: "S2", text: "I open the shop in another browser, I see the same wish list")]
+        book.change("Wish list") { d in
+            d.scenarios = wish
+            d.stages = [Stage(kind: .local, card: "sample-Wish list-0"), Stage(kind: .prod, environment: "production", card: d.rollout)]
+        }
+        _ = book.look(board, dispatcher: dispatcher)
+        if let d = book.deliverables.first(where: { $0.id == "Wish list" }) {
+            let note = parseStageNote(wishListNote)
+            book.setWording(d.id, TestWording(key: wordingKey(d, note: note), needs: ["Two browsers, or a browser and a private window"],
+                                              lookFor: ["S1": "The heart stays filled after a reload.", "S2": "The price is today's, not the one from when you saved it."]))
+        }
+        book.change("Subscriptions") { d in
+            d.scenarios = [AcceptanceScenario(id: "S1", text: "I subscribe to a product, I get it again a month later"),
+                           AcceptanceScenario(id: "S2", text: "I stop a subscription with one tap, nothing more is charged")]
+        }
+        book.suggestScenarios("Gift cards", [AcceptanceScenario(id: "S1", text: "I buy a gift card of 10, I get a code by e-mail"),
+                                             AcceptanceScenario(id: "S2", text: "I pay an order with the code, the total goes down by 10")])
     }
 }
 
