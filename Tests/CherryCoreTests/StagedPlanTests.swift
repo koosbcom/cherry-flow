@@ -58,6 +58,30 @@ private let repos: Set<String> = ["acme/api", "acme/web"]
         #expect(!messages.contains { $0.hasPrefix("The plan needs exactly one rollout card") })
     }
 
+    @Test("Step 12 decision 3: stage cards ask for Needs, and per scenario Try, Expect, Proof and Evidence") func stageNoteCriteria() throws {
+        let p = withStages(planner, deliverable: draft([.local, .dev, .prod]), project: "Storefront", settings: settings)
+        let stages = p.cards.filter { $0.stage != nil }
+        #expect(stages.count == 3)
+        for c in stages {
+            #expect(c.desc.contains("- [ ] AC1 The note has a `Link:` line and numbered `Steps:` to try the feature "))
+            #expect(c.desc.contains("and one `Needs:` line for each thing to have or do before trying (none when nothing is needed)."))
+            #expect(c.desc.contains("- [ ] AC2 The note has one `Pinned: <owner/repo>@<sha>` line for each repo in `Repos:`, the commits that ran."))
+            #expect(c.desc.contains("- [ ] AC3 For each scenario, in order, the note has `Try: S1:`, `Expect: S1:` and `Proof: S1:` lines, then `Evidence: S1:` (what was done and what was seen)."))
+            #expect(c.desc.contains("Proof is the command run with the first lines of its real output in a fenced block of at most 15 lines, `screenshot <absolute path>` of a PNG under `~/Library/Application Support/Cherry Flow/proof/<card id>/`, or `none (<why>)`."))
+            #expect(c.desc.contains("- Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase."))
+            #expect(c.desc.contains("then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note."))
+            #expect(!c.desc.contains("one `Evidence:` line per scenario"))
+            // The criteria still describe checks, never people.
+            #expect(needsSergio(c.desc).isEmpty)
+            #expect(c.desc.contains("\nDepends on: ") && c.desc.contains("\nRepos: acme/api, acme/web\n"))
+        }
+        let prod = try #require(stages.first { $0.stage == .prod })
+        #expect(prod.desc.contains("- [ ] AC4 The note has the `Rollback:` line written before the deploy."))
+        #expect(!stages.filter { $0.stage != .prod }.contains { $0.desc.contains("AC4") })
+        let local = try #require(stages.first { $0.stage == .local })
+        #expect(local.desc.contains("to try the feature on the Mac, and one `Needs:` line"))
+    }
+
     @Test("R175 the stages line: an answer names stages; dropping a default needs a reason") func interview() throws {
         var f = FeatureDraft(id: "f1", project: "Storefront", description: "Keep the cart", attachments: [], at: noon)
         f.deliverable.stages = defaultStageChoices(settings)
