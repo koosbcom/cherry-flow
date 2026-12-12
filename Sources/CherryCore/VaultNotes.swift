@@ -118,9 +118,10 @@ func noteLang(_ text: String) -> String? {
     let lines = text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
     guard lines.first.map({ $0.trimmingCharacters(in: .whitespaces) }) == "---" else { return nil }
     for raw in lines.dropFirst() {
+        if raw.trimmingCharacters(in: .whitespaces) == "---" { break }
+        // Only a top-level key: an indented `lang:` belongs to a nested map.
+        guard raw.hasPrefix("lang:") else { continue }
         let line = raw.trimmingCharacters(in: .whitespaces)
-        if line == "---" { break }
-        guard line.hasPrefix("lang:") else { continue }
         var value = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
         if value.count >= 2, let q = value.first, q == "\"" || q == "'", value.last == q { value = String(value.dropFirst().dropLast()) }
         return value.isEmpty ? nil : value
