@@ -244,7 +244,9 @@ public let fixMarker = "=== Fix ==="
 // Filled in by part A (DecisionBrief.swift); declared here so parts B and D compile against it from the start.
 
 /// The prompt that starts a decision's helper thread with a brief. Part A.
-public func briefPrompt(_ c: HelperContext, facts: DecisionFacts, options: [String]) -> String { briefPromptBody(c, facts: facts, options: options) }
+public func briefPrompt(_ c: HelperContext, facts: DecisionFacts, options: [String], language: OutputLanguage = .en) -> String {
+    inLanguage(briefPromptBody(c, facts: facts, options: options), language, alsoVerbatim: helperVerbatim + ["each `label` in `options`, exactly as listed above"])
+}
 /// The brief in a helper's reply, and what was wrong with it. Part A.
 public func parseBrief(_ reply: String, options: [String]) -> (brief: DecisionBrief?, problems: [String]) { parseBriefBody(reply, options: options) }
 /// The message that asks a helper to fix its last reply, starting with `fixMarker`. Part B owns the wording.

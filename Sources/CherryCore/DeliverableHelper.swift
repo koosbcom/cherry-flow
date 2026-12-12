@@ -16,8 +16,9 @@ private func material(_ cards: [HelperCard]) -> String {
     return cards.prefix(80).map { "=== Card \($0.shortLink): \($0.title) (\($0.list)) ===\n\($0.desc.prefix(room))" }.joined(separator: "\n\n")
 }
 
-private func prompt(_ task: String, project: String, feature: String, answer: String, _ blocks: [String], _ cards: [HelperCard], testEnv: String? = nil) -> String {
-    """
+private func prompt(_ task: String, project: String, feature: String, answer: String, _ blocks: [String], _ cards: [HelperCard], testEnv: String? = nil,
+                    language: OutputLanguage) -> String {
+    let text = """
     \(task)
 
     Project: \(project). Feature: \(feature). All cards below belong to it.
@@ -33,11 +34,13 @@ private func prompt(_ task: String, project: String, feature: String, answer: St
 
     \((blocks + [material(cards)]).joined(separator: "\n\n"))
     """
+    return inLanguage(text, language, rewording: [("in the language the cards are written in.", "in \(language.promptName).")],
+                      alsoVerbatim: ["the reply labels `NAME:`, `PROMISE:`, `LINK:`, `ROLLOUT:`, `STEPS:` and `CARD:`", "the `[\(project)] ` title prefix"])
 }
 
 private let stepsFormat = "STEPS:\n1. <what to do, and what you should see>"
 
-public func draftPrompt(project: String, feature: String, cards: [HelperCard]) -> String {
+public func draftPrompt(project: String, feature: String, cards: [HelperCard], language: OutputLanguage = .en) -> String {
     prompt("Describe what a user will have once this feature is finished and running in production.", project: project, feature: feature, answer: """
     End your reply with exactly these lines:
     NAME: <a short name, at most 60 characters>
@@ -46,11 +49,11 @@ public func draftPrompt(project: String, feature: String, cards: [HelperCard]) -
     ROLLOUT: <the 8-character id of the card that brings it to production, or none>
     \(stepsFormat)
     Give three or four steps. If there is nothing to open, the steps say how to see the effect.
-    """, [], cards)
+    """, [], cards, language: language)
 }
 
 /// Told where it runs: production, or the test environment the feature was planned for.
-public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [TrelloComment]) -> String {
+public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [TrelloComment], language: OutputLanguage = .en) -> String {
     let said = comments.sorted { $0.at < $1.at }.suffix(20).map { "- \($0.text.prefix(2000))" }.joined(separator: "\n")
     var testEnv: String? { if case .test(let env) = d.runsIn { env } else { nil } }
     let place = testEnv.map { "the test environment \($0)" } ?? "production"
@@ -59,14 +62,14 @@ public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [Trell
     LINK: <the full address in \(place) where it can be used, or none>
     \(stepsFormat)
     Give three or four steps. If there is nothing to open, the steps say how to see the effect, such as a report or a log.
-    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)"] + (said.isEmpty ? [] : ["=== Comments on the rollout card ===\n\(said)"]), cards, testEnv: testEnv)
+    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)"] + (said.isEmpty ? [] : ["=== Comments on the rollout card ===\n\(said)"]), cards, testEnv: testEnv, language: language)
 }
 
-public func fixPrompt(_ d: Deliverable, problem: String, cards: [HelperCard]) -> String {
+public func fixPrompt(_ d: Deliverable, problem: String, cards: [HelperCard], language: OutputLanguage = .en) -> String {
     prompt("The user tried this finished feature and something is wrong. Find the likely cause in the code, and write one card for an agent that will fix it.", project: d.project, feature: d.feature, answer: """
     Write the card in the same format and with the same sections as the cards below, including the Repo: line and acceptance criteria that a test can check. Add a line "Topic: \(d.feature)". Say what you confirmed in the code and what you only assume.
     End your reply with a line CARD: followed by the title on one line, starting with [\(d.project)], then an empty line, then the description. Write nothing after it.
-    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)", "=== What the user found ===\n\(problem)"], cards)
+    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)", "=== What the user found ===\n\(problem)"], cards, language: language)
 }
 
 public func parseSuggestion(_ answer: String, cards: [HelperCard]) -> DeliverableSuggestion {

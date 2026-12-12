@@ -37,10 +37,12 @@ public struct HelperContext: Sendable {
 private let marker = "=== The question ==="
 let readOnly = "You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout."
 
-public func helperPrompt(_ c: HelperContext, question: String) -> String {
+public func helperPrompt(_ c: HelperContext, question: String, language: OutputLanguage = .en) -> String {
     let comments = c.comments.sorted { $0.at < $1.at }.suffix(12).map { "- \($0.text.prefix(1500))" }.joined(separator: "\n")
     let blocks: [(String, String?)] = [("What the task is waiting for", c.ask), ("The card", c.desc), ("The last failed review, complete", c.review), ("The latest comments on the card", comments.isEmpty ? nil : comments)]
-    return """
+    // The question is the last thing the helper reads, so the language block goes just before it. Nothing in English.
+    let lang = language == .en ? "" : languageBlock(language, alsoVerbatim: helperVerbatim) + "\n\n"
+    let text = """
     Someone has to decide something about a task that coding agents work on, and wants to understand it first. Help them. They decide, not you, and they give their answer elsewhere. Your reply reaches only them, not the agents.
 
     Rules:
@@ -64,15 +66,19 @@ public func helperPrompt(_ c: HelperContext, question: String) -> String {
 
     \(blocks.compactMap { name, text in text.map { "=== \(name) ===\n\($0)" } }.joined(separator: "\n\n"))
 
-    \(marker)
+    \(lang)\(marker)
     \(question)
     """
+    return language == .en ? text : text.replacingOccurrences(of: "- Answer in the language of the question.", with: "- Answer in \(language.promptName).")
 }
 
 public func helperFollowUp(_ question: String) -> String { "\(readOnly) The other rules still hold too. \(answerRules) \(replyShape)\n\n\(marker)\n\(question)" }
 
 /// How to answer a question, repeated in every follow-up: a thread that began with a brief never saw the first question's rules.
 let answerRules = "Answer the question in the first block, with a verdict when there is a bottom line. Prefer one visual block to notes. About 120 words in all, a sources block for what you checked and what you assume, in the language of the question, written plainly."
+
+/// What a helper's reply keeps in English beyond the shared list: the app reads these to draw the answer.
+let helperVerbatim = ["block `type` values", "`state`, `tone` and `kind` values"]
 
 /// How a helper's answer is shaped, so the app can draw it.
 let replyShape = "Reply with one JSON object {\"blocks\": [...]} between a line `\(replyStart)` and a line `\(replyEnd)`."

@@ -2424,6 +2424,16 @@
         }
       }
     },
+    "This acceptance criterion waits for a named person's approval; make it a test, log, PR state or diff: “%@”" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este critério de aceite espera a aprovação de uma pessoa; transforme-o em teste, log, estado de PR ou diff: “%@”"
+          }
+        }
+      }
+    },
     "Throw away" : {
       "localizations" : {
         "pt-BR" : {
