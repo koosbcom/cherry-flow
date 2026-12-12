@@ -1,12 +1,23 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ · %@. %@ waits for your approval; the next stage can't start until then." : {
+    "%@ new decisions" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ · %@. %@ aguarda sua aprovação; a próxima etapa só começa depois disso."
+            "value" : "%@ novas decisões"
+          }
+        }
+      }
+    },
+    "%@ · %@. %@ waits for your approval; the next stage can't start until then." : {
+      "comment" : "Project · feature. The stage line (Ready to try locally, Ready on <env>, Ready in <env>).",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · %@. A etapa “%@” aguarda sua aprovação; a próxima só começa depois disso."
           }
         }
       }
@@ -17,16 +28,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@. A tarefa fica parada até você responder."
-          }
-        }
-      }
-    },
-    "%lld GB left. The dispatcher crashes when there is no space." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Restam %lld GB. O dispatcher cai quando não há espaço."
           }
         }
       }
@@ -72,32 +73,12 @@
         }
       }
     },
-    "%lld new decisions" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld novas decisões"
-          }
-        }
-      }
-    },
     "A notification could not be shown: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível mostrar uma notificação: %@"
-          }
-        }
-      }
-    },
-    "A stage" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uma etapa"
           }
         }
       }
@@ -122,22 +103,32 @@
         }
       }
     },
-    "It crashed %lld times in 10 minutes: %@" : {
+    "%@ GB left. The dispatcher crashes when there is no space." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ele caiu %lld vezes em 10 minutos: %@"
+            "value" : "Espaço livre: %@ GB. O dispatcher cai quando não há espaço."
           }
         }
       }
     },
-    "It has not done anything for %lld minutes, so no task moves." : {
+    "It crashed %@ times in 10 minutes: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ele não faz nada há %lld minutos, então nenhuma tarefa anda."
+            "value" : "Ele caiu %@ vezes em 10 minutos: %@"
+          }
+        }
+      }
+    },
+    "It has not done anything for %@ minutes, so no task moves." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele não faz nada há %@ minutos, então nenhuma tarefa anda."
           }
         }
       }
@@ -259,6 +250,56 @@
         }
       }
     },
+    "Ready in %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em %@"
+          }
+        }
+      }
+    },
+    "Ready in production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em produção"
+          }
+        }
+      }
+    },
+    "Ready on %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em %@"
+          }
+        }
+      }
+    },
+    "Ready on dev" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto em dev"
+          }
+        }
+      }
+    },
+    "Ready to try locally" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto para testar localmente"
+          }
+        }
+      }
+    },
     "Stuck: %@" : {
       "localizations" : {
         "pt-BR" : {
@@ -279,32 +320,32 @@
         }
       }
     },
-    "Waiting %lld days: %@" : {
+    "Waiting %@ days: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando há %lld dias: %@"
+            "value" : "Aguardando há %@ dias: %@"
           }
         }
       }
     },
-    "Waiting %lld h: %@" : {
+    "Waiting %@ h: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando há %lld h: %@"
+            "value" : "Aguardando há %@ h: %@"
           }
         }
       }
     },
-    "Waiting %lld min: %@" : {
+    "Waiting %@ min: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando há %lld min: %@"
+            "value" : "Aguardando há %@ min: %@"
           }
         }
       }

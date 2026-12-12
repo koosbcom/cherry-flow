@@ -52,4 +52,16 @@ private func alertsCatalog() throws -> [String: Any] {
         #expect(keys.count >= 15)
         for key in keys { #expect(strings[key] != nil, "\(key) is not in Alerts.xcstrings") }
     }
+
+    @Test("CF-225 stage nudges name the stage in pt-BR, and the disk alert reads right for any count") func stageAndDisk() throws {
+        let strings = try alertsCatalog()
+        func pt(_ key: String) -> String? {
+            (((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])
+                .flatMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+        }
+        for key in ["Ready to try locally", "Ready on %@", "Ready on dev", "Ready in %@", "Ready in production"] {
+            #expect(pt(key) != nil, "\(key)")
+        }
+        #expect(pt("%@ GB left. The dispatcher crashes when there is no space.") == "Espaço livre: %@ GB. O dispatcher cai quando não há espaço.")
+    }
 }

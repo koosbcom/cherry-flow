@@ -23,8 +23,7 @@ extension AppModel {
             let asked = allDecisions.first { $0.card.map { $0.id == card || $0.shortLink == card } == true }
             guard let since = asked?.askedAt ?? snapshot.tasks.first(where: { $0.id == card || $0.shortLink == card })?.since else { continue }
             let item = WaitingItem(id: "stage-\(d.id)-\(stage.kind.rawValue)-\(stage.round)", project: d.project, title: d.name, since: since)
-            let waits = d.stageLine ?? String(localized: "A stage", table: "Alerts", bundle: .cherry)
-            let body = String(localized: "\(d.project) · \(d.feature). \(waits) waits for your approval; the next stage can't start until then.", table: "Alerts", bundle: .cherry)
+            let body = String(localized: "\(d.project) · \(d.feature). \(stageName(stage)) waits for your approval; the next stage can't start until then.", table: "Alerts", bundle: .cherry)
             out.append((item, NudgeText(kind: .deliverable, card: d.id, body: body)))
         }
         for decision in allDecisions {
@@ -36,6 +35,15 @@ extension AppModel {
             out.append((item, NudgeText(kind: .decision, card: card.id, body: body)))
         }
         return out
+    }
+
+    /// The stage's line as Deliverables' `stageLine` words it, in the language shown. Environment names stay as configured.
+    private func stageName(_ stage: Stage) -> String {
+        switch stage.kind {
+        case .local: String(localized: "Ready to try locally", table: "Alerts", bundle: .cherry)
+        case .dev: stage.environment.map { String(localized: "Ready on \($0)", table: "Alerts", bundle: .cherry) } ?? String(localized: "Ready on dev", table: "Alerts", bundle: .cherry)
+        case .prod: stage.environment.map { String(localized: "Ready in \($0)", table: "Alerts", bundle: .cherry) } ?? String(localized: "Ready in production", table: "Alerts", bundle: .cherry)
+        }
     }
 
     /// Called every tick: notifies what `nudgesDue` returns and records it in `nudgeBook`. At most once a minute, and only once the

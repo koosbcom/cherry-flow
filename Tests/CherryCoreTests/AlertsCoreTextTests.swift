@@ -97,4 +97,41 @@ private func asking(_ link: String, _ since: Date) -> CardState { CardState(shor
         }
         #expect(titles == ["PT:Waiting 45 min: Save the cart", "PT:Waiting 6 h: Save the cart", "PT:Waiting 3 days: Save the cart"])
     }
+
+    @Test("CF-225 numbers in alerts and nudges follow the user's locale") func locale() {
+        let pt = Locale(identifier: "pt_BR")
+        let item = WaitingItem(id: "a", project: "P", title: "Save the cart", since: noon.addingTimeInterval(-1000 * 86_400))
+        #expect(withCoreText(marked) { nudgeTitle(item, now: noon, locale: pt) } == "PT:Waiting 1.000 days: Save the cart")
+        #expect(nudgeTitle(item, now: noon, locale: Locale(identifier: "en_US")) == "Waiting 1,000 days: Save the cart")
+        var w = Watcher()
+        let shown = withCoreText(marked) { w.look(Sighting(now: noon, awakeSince: ago(60), stateSaved: noon, freeBytes: 1_900_000_000, locale: pt)).show }
+        #expect(shown.first?.body == "PT:1 GB left. The dispatcher crashes when there is no space.")
+    }
+
+    @Test("CF-225 a saved warning reads in the language shown after a restart, and is not announced again") func restoredWarnings() throws {
+        var w = Watcher()
+        let low = Sighting(now: noon, awakeSince: ago(60), stateSaved: ago(5), freeBytes: 5_000_000_000)
+        let first = withCoreText(marked) { w.look(low).show }
+        #expect(first.count == 2 && w.dispatcherProblem?.hasPrefix("It has not done anything") == true)
+        let saved = try withCoreText(marked) { try JSONEncoder().encode(w) }
+        var back = try JSONDecoder().decode(Watcher.self, from: saved)
+        #expect(back.dispatcherProblem == "It has not done anything for 5 minutes, so no task moves.")
+        #expect(back.diskProblem == "5 GB left. The dispatcher crashes when there is no space.")
+        #expect(withCoreText(marked) { back.dispatcherProblem }?.hasPrefix("PT:") == true)
+        // Asleep meanwhile: the dispatcher check returns early and keeps what was saved.
+        #expect(back.look(Sighting(now: noon, awakeSince: noon, stateSaved: ago(5), freeBytes: 5_000_000_000)).show.isEmpty)
+        #expect(back.dispatcherProblem?.hasPrefix("It has not") == true)
+    }
+
+    @Test("CF-225 warnings saved as English text by the earlier version still count as announced") func legacyState() throws {
+        let json = #"{"waiting":{},"dispatcherProblem":"It crashed 3 times in 10 minutes: ENOSPC: full","diskProblem":"4 GB left. The dispatcher crashes when there is no space."}"#
+        var w = try JSONDecoder().decode(Watcher.self, from: Data(json.utf8))
+        #expect(withCoreText(marked) { w.dispatcherProblem } == "PT:It crashed 3 times in 10 minutes: ENOSPC: full")
+        #expect(withCoreText(marked) { w.diskProblem } == "PT:4 GB left. The dispatcher crashes when there is no space.")
+        let faults = (1...3).map { DispatcherFault(at: ago(Double($0)), message: "ENOSPC: full", fatal: true) }
+        let again = w.look(Sighting(now: noon, awakeSince: ago(60), stateSaved: noon, faults: faults, freeBytes: 4_000_000_000))
+        #expect(again.show.isEmpty) // both were announced before the update
+        let odd = try JSONDecoder().decode(Watcher.self, from: Data(#"{"waiting":{},"dispatcherProblem":"Something else"}"#.utf8))
+        #expect(odd.dispatcherProblem == "Something else")
+    }
 }
