@@ -258,24 +258,26 @@ import Testing
         let named = Runner([(rules, Self.ok("[]")), (protection, Self.ok(#"{"contexts":["required workflows"]}"#))])
         let a = requiredChecksDetail(repo: "acme/app", branch: "main", runner: unnamed)
         let b = requiredChecksDetail(repo: "acme/app", branch: "main", runner: named)
-        #expect(a.checks == .known(["required workflows", "build"]) && a.unnamedWorkflows)
-        #expect(b.checks == .known(["required workflows"]) && !b.unnamedWorkflows)
+        #expect(a.checks == .known(["required workflows", "build"]) && a.unnamedWorkflows && !a.namedWorkflowsCheck)
+        #expect(b.checks == .known(["required workflows"]) && !b.unnamedWorkflows && b.namedWorkflowsCheck)
         let standIn = DetectedRepo(folder: "/w/a", github: "acme/app", isGit: true, requiredChecks: a.checks.checks, unnamedRequiredWorkflows: true)
-        let real = DetectedRepo(folder: "/w/b", github: "acme/app", isGit: true, requiredChecks: b.checks.checks)
+        let real = DetectedRepo(folder: "/w/b", github: "acme/app", isGit: true, requiredChecks: b.checks.checks, namedWorkflowsCheck: true)
         // Both at once: an unnamed workflows rule and a check GitHub names "required workflows".
         let both = Runner([(rules, Self.ok(#"[{"type":"workflows","parameters":{"workflows":[]}}]"#)), (protection, Self.ok(#"{"contexts":["required workflows","build"]}"#))])
         let c = requiredChecksDetail(repo: "acme/app", branch: "main", runner: both)
-        #expect(c.checks == .known(["required workflows", "required workflows", "build"]) && c.unnamedWorkflows)
-        let mixed = DetectedRepo(folder: "/w/c", github: "acme/app", isGit: true, requiredChecks: c.checks.checks, unnamedRequiredWorkflows: true)
-        // A real check first, the rule after: still one of each.
+        #expect(c.checks == .known(["required workflows", "build"]) && c.unnamedWorkflows && c.namedWorkflowsCheck) // deduplicated, as the base
+        let mixed = DetectedRepo(folder: "/w/c", github: "acme/app", isGit: true, requiredChecks: c.checks.checks, unnamedRequiredWorkflows: true, namedWorkflowsCheck: true)
+        // A real check first, the rule after: one entry, both flags.
         let realFirst = Runner([(rules, Self.ok(#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"required workflows"}]}},{"type":"workflows","parameters":{"workflows":[]}}]"#)), (protection, Self.ok(#"{"contexts":["required workflows"]}"#))])
-        #expect(requiredChecksDetail(repo: "acme/app", branch: "main", runner: realFirst).checks == .known(["required workflows", "required workflows"]))
+        let d = requiredChecksDetail(repo: "acme/app", branch: "main", runner: realFirst)
+        #expect(d.checks == .known(["required workflows"]) && d.unnamedWorkflows && d.namedWorkflowsCheck)
         withCoreText(Self.pt) {
             #expect(shownRequiredChecks(standIn) == ["PT:required workflows", "build"])
             #expect(shownRequiredChecks(real) == ["required workflows"])
             #expect(shownRequiredChecks(mixed) == ["PT:required workflows", "required workflows", "build"])
         }
         #expect(shownRequiredChecks(standIn) == ["required workflows", "build"]) // English unchanged
+        #expect(shownRequiredChecks(mixed) == ["required workflows", "build"]) // English: one entry, as the base lists it
         // A draft saved before the flag decodes, and shows the name as it is.
         var saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(standIn)) as? [String: Any] ?? [:]
         saved["unnamedRequiredWorkflows"] = nil
@@ -286,7 +288,7 @@ import Testing
 
 #if canImport(Darwin)
 /// CF-223: a count's plural form follows the app's language, its digits the user's region. Runs the real catalog's plural entries
-/// through Foundation, as the app does with `Locale.addProjectCounts`.
+/// through Foundation, as the app does with `addProjectCounted`.
 @Suite struct AddProjectPluralLocaleTests {
     /// A bundle whose `en.lproj` holds one language's plural forms from AddProject.xcstrings, as SwiftPM compiles them.
     static func bundle(_ language: String) throws -> Bundle {

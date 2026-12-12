@@ -81,14 +81,17 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     /// True when `requiredChecks` holds `unnamedRequiredWorkflowsName` as detection's stand-in (a ruleset requiring workflows it
     /// does not name), not as a check GitHub names. Nil in drafts saved before it.
     public var unnamedRequiredWorkflows: Bool?
+    /// True when GitHub itself names a required check `unnamedRequiredWorkflowsName`. Nil in drafts saved before it.
+    public var namedWorkflowsCheck: Bool?
     public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
                 stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
                 children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil,
-                unnamedRequiredWorkflows: Bool? = nil) {
+                unnamedRequiredWorkflows: Bool? = nil, namedWorkflowsCheck: Bool? = nil) {
         self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
         self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
         self.requiredChecks = requiredChecks; self.children = children; self.planLimited = planLimited; self.baseHasCommits = baseHasCommits
         self.excerpts = excerpts; self.unnamedRequiredWorkflows = unnamedRequiredWorkflows
+        self.namedWorkflowsCheck = namedWorkflowsCheck
     }
 }
 

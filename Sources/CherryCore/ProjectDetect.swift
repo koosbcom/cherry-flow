@@ -65,7 +65,8 @@ public func detectFolder(_ folder: URL, runner: any CommandRunner) -> DetectedRe
         hasPrivacyCheck: fm.fileExists(atPath: dir.appendingPathComponent("scripts/check-private.sh").path),
         requiredChecks: checks?.checks, planLimited: checks == .planLimited,
         baseHasCommits: git("rev-parse", "--verify", "-q", "refs/heads/\(base)") != nil,
-        excerpts: projectExcerpts(dir, files: files), unnamedRequiredWorkflows: detail?.unnamedWorkflows == true ? true : nil)
+        excerpts: projectExcerpts(dir, files: files), unnamedRequiredWorkflows: detail?.unnamedWorkflows == true ? true : nil,
+        namedWorkflowsCheck: detail?.namedWorkflowsCheck == true ? true : nil)
 }
 
 /// The first part of README and of AGENTS.md or CLAUDE.md, for the interviewer. Plain files at the folder's top only; nothing
@@ -158,49 +159,53 @@ public func requiredChecks(repo: String, branch: String, runner: any CommandRunn
 }
 
 /// The stand-in `requiredChecks` lists for a `workflows` rule that names no workflow. A real check can carry the same name, so
-/// `DetectedRepo.unnamedRequiredWorkflows` says when detection added it. When both are there the list holds the name twice:
-/// once as the stand-in, once as GitHub's check.
+/// `DetectedRepo.unnamedRequiredWorkflows` says when detection added it and `DetectedRepo.namedWorkflowsCheck` when GitHub
+/// named such a check; the list holds the name once either way, as it always has.
 public let unnamedRequiredWorkflowsName = "required workflows"
 
-/// `requiredChecks`, and whether its list holds `unnamedRequiredWorkflowsName` as detection's stand-in.
-public func requiredChecksDetail(repo: String, branch: String, runner: any CommandRunner) -> (checks: RequiredChecks, unnamedWorkflows: Bool) {
-    var unnamed = false
-    let checks = requiredChecksList(repo: repo, branch: branch, runner: runner, unnamed: &unnamed)
-    return (checks, unnamed)
+/// `requiredChecks`, whether its `unnamedRequiredWorkflowsName` entry stands for an unnamed workflows rule, and whether
+/// GitHub also names a check `unnamedRequiredWorkflowsName` (a status-check rule, classic `contexts` or `checks`).
+public func requiredChecksDetail(repo: String, branch: String, runner: any CommandRunner)
+    -> (checks: RequiredChecks, unnamedWorkflows: Bool, namedWorkflowsCheck: Bool) {
+    var unnamed = false, named = false
+    let checks = requiredChecksList(repo: repo, branch: branch, runner: runner, unnamed: &unnamed, named: &named)
+    let listed = checks.checks?.contains(unnamedRequiredWorkflowsName) == true
+    return (checks, unnamed && listed, named && listed)
 }
 
 /// The required checks as the window shows them: detection's stand-in in his language, GitHub's check names as GitHub gives them.
 public func shownRequiredChecks(_ d: DetectedRepo) -> [String]? {
     d.requiredChecks.map { list in
-        var standIn = d.unnamedRequiredWorkflows == true // one entry is detection's; any other with the name is GitHub's
-        return list.map { name in
-            guard standIn, name == unnamedRequiredWorkflowsName else { return name }
-            standIn = false
-            return coreText("required workflows", table: "AddProject")
+        list.flatMap { name -> [String] in
+            guard name == unnamedRequiredWorkflowsName, d.unnamedRequiredWorkflows == true else { return [name] }
+            let standIn = coreText("required workflows", table: "AddProject")
+            // GitHub's own check of that name stays listed as GitHub gives it, unless the stand-in already reads the same (English).
+            guard d.namedWorkflowsCheck == true, standIn != unnamedRequiredWorkflowsName else { return [standIn] }
+            return [standIn, name]
         }
     }
 }
 
-private func requiredChecksList(repo: String, branch: String, runner: any CommandRunner, unnamed: inout Bool) -> RequiredChecks {
+private func requiredChecksList(repo: String, branch: String, runner: any CommandRunner, unnamed: inout Bool, named: inout Bool) -> RequiredChecks {
     let here = FileManager.default.temporaryDirectory
     let b = branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "%"))) ?? branch
     let rules = runner.run(["gh", "api", "--paginate", "--slurp", "repos/\(repo)/rules/branches/\(b)"], in: here)
     guard rules.status == 0, let pages = (try? JSONSerialization.jsonObject(with: Data(rules.out.utf8))) as? [Any] else { return .unknown }
     let list = pages.flatMap { ($0 as? [Any]) ?? [$0] }.compactMap { $0 as? [String: Any] }
     var checks: [String] = []
-    // GitHub's checks, each once; the stand-in is kept apart, so a check GitHub names "required workflows" stays listed beside it.
-    func add(_ c: Any?) {
-        guard let c = c as? String, !c.isEmpty else { return }
-        let seen = checks.filter { $0 == c }.count - (c == unnamedRequiredWorkflowsName && unnamed ? 1 : 0)
-        if seen == 0 { checks.append(c) }
+    func add(_ c: Any?) { if let c = c as? String, !c.isEmpty, !checks.contains(c) { checks.append(c) } }
+    /// A check GitHub names: noted when it carries the stand-in's name.
+    func addNamed(_ c: Any?) {
+        if c as? String == unnamedRequiredWorkflowsName { named = true }
+        add(c)
     }
     for rule in list {
         let params = rule["parameters"] as? [String: Any]
         switch rule["type"] as? String {
-        case "required_status_checks": for c in (params?["required_status_checks"] as? [[String: Any]]) ?? [] { add(c["context"]) }
+        case "required_status_checks": for c in (params?["required_status_checks"] as? [[String: Any]]) ?? [] { addNamed(c["context"]) }
         case "workflows":
             let flows = (params?["workflows"] as? [[String: Any]]) ?? []
-            if flows.isEmpty, !unnamed { checks.append(unnamedRequiredWorkflowsName); unnamed = true }
+            if flows.isEmpty { add(unnamedRequiredWorkflowsName); unnamed = true }
             for w in flows { add(w["path"]) }
         default: break
         }
@@ -208,8 +213,8 @@ private func requiredChecksList(repo: String, branch: String, runner: any Comman
     let p = runner.run(["gh", "api", "repos/\(repo)/branches/\(b)/protection/required_status_checks"], in: here)
     if p.status == 0 {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(p.out.utf8))) as? [String: Any] else { return checks.isEmpty ? .unknown : .known(checks) }
-        for c in (o["contexts"] as? [Any]) ?? [] { add(c) }
-        for c in (o["checks"] as? [[String: Any]]) ?? [] { add(c["context"]) }
+        for c in (o["contexts"] as? [Any]) ?? [] { addNamed(c) }
+        for c in (o["checks"] as? [[String: Any]]) ?? [] { addNamed(c["context"]) }
         return .known(checks)
     }
     let message = ((try? JSONSerialization.jsonObject(with: Data(p.out.utf8))) as? [String: Any])?["message"] as? String
