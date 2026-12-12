@@ -55,12 +55,15 @@ public struct FeatureStartForm: Equatable, Sendable {
 public func draftStatus(_ d: FeatureDraft, now: Date) -> String {
     let stage: String
     switch d.phase {
-    case .deliverable: stage = "Answering questions"
-    case .research, .cards, .check: stage = "Planning"
-    case .review: stage = "Ready to review"
-    case .created: stage = "Created"
+    case .deliverable: stage = coreText("Answering questions", table: "Feature")
+    case .research, .cards, .check: stage = coreText("Planning", table: "Feature")
+    case .review: stage = coreText("Ready to review", table: "Feature")
+    case .created: stage = coreText("Created", table: "Feature")
     }
     let m = max(0, Int(now.timeIntervalSince(d.touchedAt) / 60))
-    let ago = m < 1 ? "just now" : m < 60 ? "\(m)m ago" : m < 48 * 60 ? "\(m / 60)h ago" : "\(m / 1440)d ago"
+    let ago = m < 1 ? coreText("just now", table: "Feature")
+        : m < 60 ? coreText("%lldm ago", table: "Feature", m)
+        : m < 48 * 60 ? coreText("%lldh ago", table: "Feature", m / 60)
+        : coreText("%lldd ago", table: "Feature", m / 1440)
     return "\(stage) · \(ago)"
 }

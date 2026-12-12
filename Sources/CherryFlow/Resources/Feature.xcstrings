@@ -1,0 +1,2559 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    " · critical path %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " · caminho crítico %@"
+          }
+        }
+      }
+    },
+    "%@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@"
+          }
+        }
+      }
+    },
+    "%@ depends on the rollout card %@, which must be last." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ depende do cartão de lançamento %@, que deve ser o último."
+          }
+        }
+      }
+    },
+    "%@ filled" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linha %@ preenchida"
+          }
+        }
+      }
+    },
+    "%@ h agents, %@ h waiting for you%@. A forecast from past cards, not a promise." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ h de agentes, %@ h esperando por você%@. Uma previsão a partir de cartões anteriores, não uma promessa."
+          }
+        }
+      }
+    },
+    "%@ is not a ref like D1, D2…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não é uma referência como D1, D2…"
+          }
+        }
+      }
+    },
+    "%@ is not one of %@'s repos." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não é um dos repositórios de %@."
+          }
+        }
+      }
+    },
+    "%@ · %lld side by side" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · %lld lado a lado"
+          }
+        }
+      }
+    },
+    "%@ · off: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · desligadas: %@"
+          }
+        }
+      }
+    },
+    "%@: not settled yet" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: ainda sem definição"
+          }
+        }
+      }
+    },
+    "%@–%@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@–%@ h"
+          }
+        }
+      }
+    },
+    "%lld cards drafted" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão escrito"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões escritos"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards drafted"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards drafted"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld cards in To Do" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão em A fazer"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões em A fazer"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões em A fazer"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards in To Do"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards in To Do"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld chosen" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld escolhidas"
+          }
+        }
+      }
+    },
+    "%lld drafts" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rascunho"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld rascunhos"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld draft"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld drafts"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld files" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivo"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivos"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivos"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld files for the helpers" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivo para os ajudantes"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld arquivos para os ajudantes"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Arquivos para os ajudantes"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld file for the helpers"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld files for the helpers"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Files for the helpers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld in To Do" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld em A fazer"
+          }
+        }
+      }
+    },
+    "%lld of 8,000" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de 8.000"
+          }
+        }
+      }
+    },
+    "%lld problems" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problema"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problemas"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problems"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problems"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lldd ago" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "há %lld d"
+          }
+        }
+      }
+    },
+    "%lldh ago" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "há %lld h"
+          }
+        }
+      }
+    },
+    "%lldm ago" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "há %lld min"
+          }
+        }
+      }
+    },
+    "85%% sure by %@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "85%% de certeza até %@ h"
+          }
+        }
+      }
+    },
+    "All cards are created together in To Do, or none is (⌘↩)." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos os cartões são criados juntos em A fazer, ou nenhum é (⌘↩)."
+          }
+        }
+      }
+    },
+    "Answering questions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respondendo perguntas"
+          }
+        }
+      }
+    },
+    "Archived after 14 days untouched" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arquivados após 14 dias sem mudanças"
+          }
+        }
+      }
+    },
+    "Ask the planner for changes" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedir mudanças ao planejador"
+          }
+        }
+      }
+    },
+    "Ask the planner to use it" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedir ao planejador que o use"
+          }
+        }
+      }
+    },
+    "Ask the planner to use them" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedir ao planejador que os use"
+          }
+        }
+      }
+    },
+    "Ask the planner…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planejador…"
+          }
+        }
+      }
+    },
+    "Ask the planner… (%@ go with it)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planejador… (%@ vão junto)"
+          }
+        }
+      }
+    },
+    "Ask the planner… (%@ goes with it)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planejador… (%@ vai junto)"
+          }
+        }
+      }
+    },
+    "Attach documents for the helpers to read: PDF, images, text, Word and more, up to 25 MB each" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anexe documentos para os ajudantes lerem: PDF, imagens, texto, Word e mais, até 25 MB cada"
+          }
+        }
+      }
+    },
+    "Attach…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anexar…"
+          }
+        }
+      }
+    },
+    "Back to the deliverable…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voltar à entrega…"
+          }
+        }
+      }
+    },
+    "Cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cartões"
+          }
+        }
+      }
+    },
+    "Check" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificação"
+          }
+        }
+      }
+    },
+    "Checking the plan" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando o plano"
+          }
+        }
+      }
+    },
+    "Checking the plan (round %lld)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando o plano (rodada %lld)"
+          }
+        }
+      }
+    },
+    "Cherry Flow adds the stage cards for this feature; %@ should not be a rollout card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow adiciona os cartões de etapa desta funcionalidade; %@ não deveria ser um cartão de lançamento."
+          }
+        }
+      }
+    },
+    "Choose all that apply" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha todas as que se aplicam"
+          }
+        }
+      }
+    },
+    "Click a filled line to change it. The interviewer asks again only what it affects." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique numa linha preenchida para mudá-la. O entrevistador pergunta de novo só o que ela afeta."
+          }
+        }
+      }
+    },
+    "Close (Esc). What you typed is kept." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar (Esc). O que você digitou fica guardado."
+          }
+        }
+      }
+    },
+    "Close (Esc). Your draft is saved; open it again from New Feature… or Overview." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar (Esc). Seu rascunho está salvo; abra-o de novo em Nova funcionalidade… ou no Overview."
+          }
+        }
+      }
+    },
+    "Close and keep the draft" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar e manter o rascunho"
+          }
+        }
+      }
+    },
+    "Close and keep what you typed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar e manter o que você digitou"
+          }
+        }
+      }
+    },
+    "Close the card" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar o cartão"
+          }
+        }
+      }
+    },
+    "Close the card (Esc)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar o cartão (Esc)"
+          }
+        }
+      }
+    },
+    "Create anyway" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar mesmo assim"
+          }
+        }
+      }
+    },
+    "Create feature" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar funcionalidade"
+          }
+        }
+      }
+    },
+    "Created" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criado"
+          }
+        }
+      }
+    },
+    "Creates every card in To Do, then the deliverable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cria todos os cartões em A fazer e depois a entrega"
+          }
+        }
+      }
+    },
+    "Creating the cards… The window closes by itself once they are in To Do." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criando os cartões… A janela fecha sozinha quando eles estiverem em A fazer."
+          }
+        }
+      }
+    },
+    "Creating…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criando…"
+          }
+        }
+      }
+    },
+    "default" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "padrão"
+          }
+        }
+      }
+    },
+    "Deliverable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entrega"
+          }
+        }
+      }
+    },
+    "Dependency cycle: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ciclo de dependências: %@"
+          }
+        }
+      }
+    },
+    "Describe a feature, answer a few questions, get every card and an estimate (⌘N)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descreva uma funcionalidade, responda algumas perguntas e receba todos os cartões e uma estimativa (⌘N)"
+          }
+        }
+      }
+    },
+    "Describe the feature first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descreva a funcionalidade primeiro"
+          }
+        }
+      }
+    },
+    "Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descreva a funcionalidade. Um entrevistador pergunta sobre a entrega, uma pergunta por vez, e depois um planejador escreve todos os cartões."
+          }
+        }
+      }
+    },
+    "dev" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dev"
+          }
+        }
+      }
+    },
+    "Discard" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar"
+          }
+        }
+      }
+    },
+    "Discard changes?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar as alterações?"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Concluído"
+          }
+        }
+      }
+    },
+    "Draft saved" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rascunho salvo"
+          }
+        }
+      }
+    },
+    "Drafts" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rascunhos"
+          }
+        }
+      }
+    },
+    "Drop documents on the window, or attach them. The helper working at that moment reads them." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solte documentos na janela ou anexe-os. O ajudante que estiver trabalhando no momento os lê."
+          }
+        }
+      }
+    },
+    "Drop to give to the interviewer" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solte para entregar ao entrevistador"
+          }
+        }
+      }
+    },
+    "Drop to give to the planner" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solte para entregar ao planejador"
+          }
+        }
+      }
+    },
+    "Dropped in the interview: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirada na entrevista: %@"
+          }
+        }
+      }
+    },
+    "end-to-end" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ponta a ponta"
+          }
+        }
+      }
+    },
+    "Estimating" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estimando"
+          }
+        }
+      }
+    },
+    "Failed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falhou"
+          }
+        }
+      }
+    },
+    "Feature name" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome da funcionalidade"
+          }
+        }
+      }
+    },
+    "Feature name, on every card's Topic: line" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome da funcionalidade, na linha Topic: de cada cartão"
+          }
+        }
+      }
+    },
+    "Files" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arquivos"
+          }
+        }
+      }
+    },
+    "Fix %lld first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija %lld antes"
+          }
+        }
+      }
+    },
+    "Fix the problems first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija os problemas primeiro"
+          }
+        }
+      }
+    },
+    "from %lld past cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "de %lld cartão anterior"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "de %lld cartões anteriores"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "de %lld cartões anteriores"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "from %lld past card"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "from %lld past cards"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "In progress" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em andamento"
+          }
+        }
+      }
+    },
+    "It depends on %@, which is neither a card of this plan nor an existing card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele depende de %@, que não é um cartão deste plano nem um cartão existente."
+          }
+        }
+      }
+    },
+    "It needs a Depends on: line (or Depends on: none)." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta uma linha Depends on: (ou Depends on: none)."
+          }
+        }
+      }
+    },
+    "It needs a Repo: line naming %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta uma linha Repo: com %@."
+          }
+        }
+      }
+    },
+    "It needs a Topic: %@ line." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta uma linha Topic: %@."
+          }
+        }
+      }
+    },
+    "It needs an ## Acceptance criteria section." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta uma seção ## Acceptance criteria."
+          }
+        }
+      }
+    },
+    "Its answers and the copies of its files are gone. Nothing was created yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As respostas e as cópias dos arquivos dele somem. Nada foi criado ainda."
+          }
+        }
+      }
+    },
+    "just now" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "agora mesmo"
+          }
+        }
+      }
+    },
+    "Likely %@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provável %@ h"
+          }
+        }
+      }
+    },
+    "Likely %@ h · 85%% sure by %@ h" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Provável %@ h · 85%% de certeza até %@ h"
+          }
+        }
+      }
+    },
+    "Lines can be reopened once the interviewer has written." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As linhas podem ser reabertas depois que o entrevistador escrever."
+          }
+        }
+      }
+    },
+    "Link" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link"
+          }
+        }
+      }
+    },
+    "Links in the text go to the interviewer. ⌘↩ starts." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os links no texto vão para o entrevistador. ⌘↩ começa."
+          }
+        }
+      }
+    },
+    "Lock and plan" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travar e planejar"
+          }
+        }
+      }
+    },
+    "Lock the deliverable and plan the cards (⌘↩)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travar a entrega e planejar os cartões (⌘↩)"
+          }
+        }
+      }
+    },
+    "Lock the deliverable?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travar a entrega?"
+          }
+        }
+      }
+    },
+    "Locked" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travada"
+          }
+        }
+      }
+    },
+    "Locking it again plans the cards afresh." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travá-la de novo planeja os cartões do zero."
+          }
+        }
+      }
+    },
+    "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trava a entrega agora (⌘L). As linhas em aberto recebem valores padrão, marcados como tal."
+          }
+        }
+      }
+    },
+    "low confidence" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "baixa confiança"
+          }
+        }
+      }
+    },
+    "May need a person: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pode precisar de uma pessoa: %@"
+          }
+        }
+      }
+    },
+    "More" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais"
+          }
+        }
+      }
+    },
+    "More than one card is %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais de um cartão é %@."
+          }
+        }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome"
+          }
+        }
+      }
+    },
+    "Name the feature first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê um nome à funcionalidade primeiro"
+          }
+        }
+      }
+    },
+    "needs %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "depende de %@"
+          }
+        }
+      }
+    },
+    "Needs %@. Opens its text" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depende de %@. Abre o texto dele"
+          }
+        }
+      }
+    },
+    "New feature" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova funcionalidade"
+          }
+        }
+      }
+    },
+    "New Feature…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova funcionalidade…"
+          }
+        }
+      }
+    },
+    "No card but the end-to-end one serves scenario %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum cartão além do de ponta a ponta atende o cenário %@."
+          }
+        }
+      }
+    },
+    "No estimate: there are no past cards to draw from yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem estimativa: ainda não há cartões anteriores para servir de base."
+          }
+        }
+      }
+    },
+    "No files yet. Drop documents, screenshots or links on the window, or attach them." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum arquivo ainda. Solte documentos, capturas de tela ou links na janela, ou anexe-os."
+          }
+        }
+      }
+    },
+    "No helper is working on this draft right now." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum ajudante está trabalhando neste rascunho agora."
+          }
+        }
+      }
+    },
+    "none" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhuma"
+          }
+        }
+      }
+    },
+    "not chosen" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "não escolhida"
+          }
+        }
+      }
+    },
+    "Not started" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não iniciado"
+          }
+        }
+      }
+    },
+    "number-locale" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pt_BR"
+          }
+        }
+      }
+    },
+    "One more thing for the interviewer" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais uma coisa para o entrevistador"
+          }
+        }
+      }
+    },
+    "One more thing… (Return asks)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais uma coisa… (Return pergunta)"
+          }
+        }
+      }
+    },
+    "Opens its text" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre o texto dele"
+          }
+        }
+      }
+    },
+    "Out of scope" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fora do escopo"
+          }
+        }
+      }
+    },
+    "Phase" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fase"
+          }
+        }
+      }
+    },
+    "Pick a project first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha um projeto primeiro"
+          }
+        }
+      }
+    },
+    "Pick an answer above, or press its number" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma resposta acima ou pressione o número dela"
+          }
+        }
+      }
+    },
+    "Plan a new feature (⌘N). Its menu has the %lld drafts in progress." : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Planeje uma nova funcionalidade (⌘N). O menu dela tem o rascunho em andamento."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Planeje uma nova funcionalidade (⌘N). O menu dela tem os %lld rascunhos em andamento."
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Plan a new feature (⌘N). Its menu has the draft in progress."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Plan a new feature (⌘N). Its menu has the %lld drafts in progress."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Planned" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planejada"
+          }
+        }
+      }
+    },
+    "Planning" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planejando"
+          }
+        }
+      }
+    },
+    "Planning the cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planejando os cartões"
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "Production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Produção"
+          }
+        }
+      }
+    },
+    "production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "produção"
+          }
+        }
+      }
+    },
+    "Project" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projeto"
+          }
+        }
+      }
+    },
+    "Promise" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Promessa"
+          }
+        }
+      }
+    },
+    "Question %lld" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta %lld"
+          }
+        }
+      }
+    },
+    "Question %lld of about %lld" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta %lld de cerca de %lld"
+          }
+        }
+      }
+    },
+    "Reading the code…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lendo o código…"
+          }
+        }
+      }
+    },
+    "Ready to review" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto para revisar"
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendada"
+          }
+        }
+      }
+    },
+    "Recommended. Return takes it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendada. Return escolhe esta."
+          }
+        }
+      }
+    },
+    "Remove %@. No helper is given it from now on." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover %@. Nenhum ajudante o recebe a partir de agora."
+          }
+        }
+      }
+    },
+    "Remove the link %@ from the description" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover o link %@ da descrição"
+          }
+        }
+      }
+    },
+    "Reopen the deliverable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reabrir a entrega"
+          }
+        }
+      }
+    },
+    "Reopen the deliverable? This plan and its estimate are dropped." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reabrir a entrega? Este plano e a estimativa dele são descartados."
+          }
+        }
+      }
+    },
+    "Reopens this line" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reabre esta linha"
+          }
+        }
+      }
+    },
+    "Research" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pesquisa"
+          }
+        }
+      }
+    },
+    "Research, %lld notes" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pesquisa, %lld nota"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Pesquisa, %lld notas"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Research, %lld note"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Research, %lld notes"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Researching current practice" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pesquisando as práticas atuais"
+          }
+        }
+      }
+    },
+    "Restore · " : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar · "
+          }
+        }
+      }
+    },
+    "Review" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisão"
+          }
+        }
+      }
+    },
+    "rollout" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "lançamento"
+          }
+        }
+      }
+    },
+    "Save or close the card first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salve ou feche o cartão primeiro"
+          }
+        }
+      }
+    },
+    "Save or close the card you are editing first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salve ou feche o cartão que você está editando primeiro"
+          }
+        }
+      }
+    },
+    "Save the text" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvar o texto"
+          }
+        }
+      }
+    },
+    "Scenario %@ is not one of the deliverable's." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cenário %@ não é um dos cenários da entrega."
+          }
+        }
+      }
+    },
+    "Scenarios" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cenários"
+          }
+        }
+      }
+    },
+    "Select a card to edit its text." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecione um cartão para editar o texto dele."
+          }
+        }
+      }
+    },
+    "Sends %@ to the planner, asking it to use the documents where they matter" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia %@ ao planejador, pedindo que use os documentos onde forem relevantes"
+          }
+        }
+      }
+    },
+    "Sends it again with the next turn" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia o arquivo de novo no próximo turno"
+          }
+        }
+      }
+    },
+    "Sends them again with the next turn" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envia os arquivos de novo no próximo turno"
+          }
+        }
+      }
+    },
+    "Shows the whole deliverable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra a entrega inteira"
+          }
+        }
+      }
+    },
+    "Something else: your own answer. Return sends it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outra coisa: sua própria resposta. Return envia."
+          }
+        }
+      }
+    },
+    "Something else…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outra coisa…"
+          }
+        }
+      }
+    },
+    "Stages" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etapas"
+          }
+        }
+      }
+    },
+    "Start the interview" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar a entrevista"
+          }
+        }
+      }
+    },
+    "Start the interview (⌘↩)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar a entrevista (⌘↩)"
+          }
+        }
+      }
+    },
+    "Starts first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começa primeiro"
+          }
+        }
+      }
+    },
+    "Steps to try it" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passos para testar"
+          }
+        }
+      }
+    },
+    "Stop planning" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar o planejamento"
+          }
+        }
+      }
+    },
+    "Stops waiting. The draft is kept; Try again starts this step again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para de esperar. O rascunho fica guardado; Tentar de novo recomeça esta etapa."
+          }
+        }
+      }
+    },
+    "Take the %lld chosen" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Usar a escolhida"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Usar as %lld escolhidas"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Usar as %lld escolhidas"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Take the one chosen"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Take the %lld chosen"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Test: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teste: %@"
+          }
+        }
+      }
+    },
+    "Text of %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texto de %@"
+          }
+        }
+      }
+    },
+    "That's enough" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já basta"
+          }
+        }
+      }
+    },
+    "The check still objects" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A verificação ainda tem objeções"
+          }
+        }
+      }
+    },
+    "The check still objects. Create anyway?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A verificação ainda tem objeções. Criar mesmo assim?"
+          }
+        }
+      }
+    },
+    "The deliverable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A entrega"
+          }
+        }
+      }
+    },
+    "The Depends on: line does not name %1$@; write it %1$@ {{%1$@}}." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Depends on: não cita %1$@; escreva %1$@ {{%1$@}}."
+          }
+        }
+      }
+    },
+    "The Depends on: line does not name %1$@; write it D<n> %1$@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Depends on: não cita %1$@; escreva D<n> %1$@."
+          }
+        }
+      }
+    },
+    "The Depends on: line names %@, but the card does not depend on it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Depends on: cita %@, mas o cartão não depende dele."
+          }
+        }
+      }
+    },
+    "The Depends on: line writes {{%1$@}} under %2$@; write it %1$@ {{%1$@}}." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Depends on: escreve {{%1$@}} sob %2$@; escreva %1$@ {{%1$@}}."
+          }
+        }
+      }
+    },
+    "The description is %@ characters once ids are filled in; at most 8,000." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A descrição tem %@ caracteres com os ids preenchidos; o máximo é 8.000."
+          }
+        }
+      }
+    },
+    "The end-to-end card and the rollout card must be two cards." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão de ponta a ponta e o cartão de lançamento devem ser dois cartões."
+          }
+        }
+      }
+    },
+    "The end-to-end card does not cover %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão de ponta a ponta não cobre %@."
+          }
+        }
+      }
+    },
+    "The end-to-end card must depend on every other card but the rollout; it does not depend on %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão de ponta a ponta deve depender de todos os outros cartões, exceto o de lançamento; ele não depende de %@."
+          }
+        }
+      }
+    },
+    "The helper couldn't open: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante não conseguiu abrir: %@"
+          }
+        }
+      }
+    },
+    "The interviewer has not named the feature yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador ainda não deu nome à funcionalidade."
+          }
+        }
+      }
+    },
+    "The interviewer has nothing material left to ask. Once locked, research starts and a planner writes the cards from it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador não tem mais nada importante a perguntar. Depois de travada, a pesquisa começa e um planejador escreve os cartões a partir dela."
+          }
+        }
+      }
+    },
+    "The interviewer is not working on this draft right now." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador não está trabalhando neste rascunho agora."
+          }
+        }
+      }
+    },
+    "The interviewer is thinking about the next question." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador está pensando na próxima pergunta."
+          }
+        }
+      }
+    },
+    "The interviewer is writing the next question." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador está escrevendo a próxima pergunta."
+          }
+        }
+      }
+    },
+    "The interviewer is writing; you can stop once it has asked." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador está escrevendo; você pode parar assim que ele perguntar."
+          }
+        }
+      }
+    },
+    "The interviewer reads your description and the code, then asks its first question." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador lê sua descrição e o código, e depois faz a primeira pergunta."
+          }
+        }
+      }
+    },
+    "The locked deliverable. Click to read all of it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A entrega travada. Clique para ler tudo."
+          }
+        }
+      }
+    },
+    "The plan needs exactly one end-to-end card; it has %lld." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plano precisa de exatamente um cartão de ponta a ponta; ele tem %lld."
+          }
+        }
+      }
+    },
+    "The plan needs exactly one end-to-end card; it has %lld: %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plano precisa de exatamente um cartão de ponta a ponta; ele tem %lld: %@."
+          }
+        }
+      }
+    },
+    "The plan needs exactly one rollout card; it has %lld." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plano precisa de exatamente um cartão de lançamento; ele tem %lld."
+          }
+        }
+      }
+    },
+    "The plan needs exactly one rollout card; it has %lld: %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plano precisa de exatamente um cartão de lançamento; ele tem %lld: %@."
+          }
+        }
+      }
+    },
+    "The plan needs one stage card for %@; it has %lld." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plano precisa de um cartão de etapa para %@; ele tem %lld."
+          }
+        }
+      }
+    },
+    "The planner is working" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O planejador está trabalhando"
+          }
+        }
+      }
+    },
+    "The planner revises, the check runs again and the estimate updates. Return sends." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O planejador revisa, a verificação roda de novo e a estimativa é atualizada. Return envia."
+          }
+        }
+      }
+    },
+    "The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\"." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O refutador ainda encontrou problemas depois de duas rodadas de correções. Eles estão listados em “A verificação ainda tem objeções”."
+          }
+        }
+      }
+    },
+    "The Repo: line names %@, but the card's repo is %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Repo: cita %@, mas o repositório do cartão é %@."
+          }
+        }
+      }
+    },
+    "The rollout card must come after every other card; it does not wait for %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão de lançamento deve vir depois de todos os outros; ele não espera por %@."
+          }
+        }
+      }
+    },
+    "The text you changed in %@ is lost." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O texto que você mudou em %@ será perdido."
+          }
+        }
+      }
+    },
+    "The text you changed in this card is lost." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O texto que você mudou neste cartão será perdido."
+          }
+        }
+      }
+    },
+    "The title must start with [%@] and then say what the card does." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O título deve começar com [%@] e depois dizer o que o cartão faz."
+          }
+        }
+      }
+    },
+    "The Topic: line says %@, but the feature is %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A linha Topic: diz %@, mas a funcionalidade é %@."
+          }
+        }
+      }
+    },
+    "This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este critério de aceite depende do Sergio; transforme-o em teste, log, estado de PR ou diff: “%@”"
+          }
+        }
+      }
+    },
+    "Throw away" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jogar fora"
+          }
+        }
+      }
+    },
+    "Throw away this draft?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jogar fora este rascunho?"
+          }
+        }
+      }
+    },
+    "Throw away…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jogar fora…"
+          }
+        }
+      }
+    },
+    "Try again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Wave %lld" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onda %lld"
+          }
+        }
+      }
+    },
+    "What should it do, for whom, how will you know it works?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que ela deve fazer, para quem, e como você vai saber que funciona?"
+          }
+        }
+      }
+    },
+    "What the check changed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que a verificação mudou"
+          }
+        }
+      }
+    },
+    "What the feature should do" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que a funcionalidade deve fazer"
+          }
+        }
+      }
+    },
+    "Writing the cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escrevendo os cartões"
+          }
+        }
+      }
+    },
+    "You can close this window; Cherry Flow tells you when the plan is ready." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você pode fechar esta janela; o Cherry Flow avisa quando o plano estiver pronto."
+          }
+        }
+      }
+    },
+    "You took the recommendation %lld%% of the time" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você seguiu a recomendação em %lld%% das vezes"
+          }
+        }
+      }
+    },
+    "{{%@}} names a card this one does not wait for, so it has no id yet when this card is created." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{{%@}} cita um cartão pelo qual este não espera, então ele ainda não tem id quando este cartão for criado."
+          }
+        }
+      }
+    },
+    "{{%@}} names no card of this plan." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{{%@}} não cita nenhum cartão deste plano."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
