@@ -11,7 +11,7 @@ public struct HelperCard: Sendable {
 }
 
 /// The cards share a fixed amount of room, so that a large feature still fits.
-private func material(_ cards: [HelperCard]) -> String {
+func material(_ cards: [HelperCard]) -> String {
     let room = max(1500, min(8000, 160_000 / max(1, cards.count)))
     return cards.prefix(80).map { "=== Card \($0.shortLink): \($0.title) (\($0.list)) ===\n\($0.desc.prefix(room))" }.joined(separator: "\n\n")
 }
