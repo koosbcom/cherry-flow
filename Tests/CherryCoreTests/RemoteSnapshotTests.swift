@@ -69,7 +69,8 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
     ])
     func refusedLikeTheMac(_ text: String) throws {
         let d = try decision()
-        let mac = try #require(answerProblem(text, try #require(d.answerWindow)))
+        let window = try #require(d.answerWindow)
+        let mac = try #require(answerProblem(text, window))
         #expect(d.answerProblem(text) == mac)
 
         var answers = RemoteAnswers()
@@ -109,12 +110,13 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
 
         #expect(answers.add("Use Adyen", typed: true, to: d, now: noon) == nil)
         #expect(answers.begin("CF-1", now: noon.addingTimeInterval(4)) == nil) // not due yet
-        let due = try #require(answers.begin("CF-1", now: noon.addingTimeInterval(5)))
+        let begun = answers.begin("CF-1", now: noon.addingTimeInterval(5))
+        let due = try #require(begun)
         #expect(answers.begin("CF-1", now: noon.addingTimeInterval(6)) == nil) // handed over once
         #expect(answers.undo("CF-1") == nil) // too late to take back
         #expect(RemoteSnapshot.answerRequest(card: due.id, text: due.text) == agentRoute(CherryWriter().comment(card: "CF-1", text: "Use Adyen")))
 
-        answers.finished("CF-1", sent: true, window: try #require(d.answerWindow))
+        answers.finished("CF-1", sent: true, window: d.answerWindow)
         #expect(answers.pending("CF-1") == nil)
     }
 
@@ -124,7 +126,7 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         let d = try decision()
         var answers = RemoteAnswers()
         #expect(answers.waiting(s).map(\.card) == ["CF-1"])
-        answers.finished("CF-1", sent: true, window: try #require(d.answerWindow))
+        answers.finished("CF-1", sent: true, window: d.answerWindow)
         #expect(answers.waiting(s).isEmpty)
 
         var asked = s
@@ -132,7 +134,7 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(answers.waiting(asked).map(\.card) == ["CF-1"])
         // A failure keeps it in the list.
         var failed = RemoteAnswers()
-        failed.finished("CF-1", sent: false, window: try #require(d.answerWindow))
+        failed.finished("CF-1", sent: false, window: d.answerWindow)
         #expect(failed.waiting(s).map(\.card) == ["CF-1"])
     }
 

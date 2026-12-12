@@ -2,8 +2,9 @@ import CherryCore
 import Foundation
 import Observation
 
-/// The board as last read from the Mac, and the moves and comments sent from the iPad. The board is read again on launch,
-/// each time the app comes to the front and on pull to refresh: no timer, push or background refresh.
+/// The board as last read from the Mac, the decisions waiting for the user, and the moves, comments, answers and ideas sent
+/// from the iPad. The board and the snapshot are read again on launch, each time the app comes to the front and on pull to
+/// refresh: no timer, push or background refresh.
 @MainActor @Observable
 final class RemoteBoardModel {
     /// Every request gets this long, whatever the connection says, so a stalled answer never leaves the iPad waiting.
@@ -22,6 +23,19 @@ final class RemoteBoardModel {
     private(set) var comments: [String: [TrelloComment]] = [:]
     private(set) var commentsProblem: [String: String] = [:]
     var commentDrafts: [String: String] = [:]
+
+    /// GET remote/snapshot as last read: running and stuck flags, and the decisions.
+    private(set) var snapshot: RemoteSnapshot?
+    /// Why the last snapshot read failed, or nil.
+    private(set) var snapshotProblem: String?
+    /// The decisions shown, set on each refresh: an answered one leaves on the refresh after its 200.
+    private(set) var decisions: [RemoteSnapshot.Decision] = []
+    /// Answers on their way, the Mac's 5-second outbox, kept in memory only.
+    private(set) var answers = RemoteAnswers()
+    var answerDrafts: [String: String] = [:]
+    /// The latest word per decision: a refusal, "Answer sent…", or why an answer came back.
+    private(set) var answerNotes: [String: String] = [:]
+    private(set) var ideaSending = false
 
     /// Known only to this run of the app: a drop that does not carry it came from somewhere else.
     let dragToken = UUID().uuidString
@@ -51,8 +65,37 @@ final class RemoteBoardModel {
         defer { refreshing = false }
         repeat {
             refreshAgain = false
+            async let snapshot: Void = readSnapshot()
             await readBoard()
+            await snapshot
         } while refreshAgain
+    }
+
+    private func readSnapshot() async {
+        guard let agent = agent() else { snapshotProblem = "Couldn't reach your Mac"; return }
+        let r = await Self.send(agent, RemoteSnapshot.request)
+        switch r.status {
+        case 200?:
+            if let s = try? RemoteSnapshot(data: r.data) {
+                snapshot = s; snapshotProblem = nil
+                answers.seen(s)
+                decisions = answers.waiting(s)
+                // Notes about answers that went out belong to questions no longer shown.
+                answerNotes = answerNotes.filter { id, _ in decisions.contains { $0.card == id } }
+            } else { snapshotProblem = "Your Mac sent decisions this iPad could not read" }
+        case 401?: snapshotProblem = "Your Mac no longer accepts this iPad. Pair it again."
+        case nil: snapshotProblem = "Couldn't reach your Mac"
+        case let s?: snapshotProblem = "Your Mac answered with error \(s)"
+        }
+    }
+
+    /// The running and stuck flags the Mac shows for a card.
+    func flags(_ card: String) -> RemoteSnapshot.Card? { snapshot?.card(card) }
+
+    /// Every project on the board, for the idea's project picker.
+    var projects: [String] {
+        guard let board else { return [] }
+        return Set((board.columns.flatMap(\.cards) + board.offBoard).map(\.project)).filter { !$0.isEmpty }.sorted()
     }
 
     private func readBoard() async {
@@ -142,6 +185,71 @@ final class RemoteBoardModel {
             // A read dropped above may have held the history: read the latest 50 again, now with this comment in them.
             if r.status == 200 { await loadComments(card) }
         }
+    }
+
+    // MARK: Answering, as on the Mac
+
+    /// Starts the 5 seconds: the Mac's `answerProblem` first, then the outbox. Nothing leaves the iPad before they are over.
+    func answer(_ text: String, typed: Bool, to decision: RemoteSnapshot.Decision) {
+        if let problem = answers.add(text, typed: typed, to: decision, now: Date()) { answerNotes[decision.card] = problem; return }
+        if typed { answerDrafts[decision.card] = nil }
+        answerNotes[decision.card] = nil
+        let card = decision.card, window = decision.answerWindow
+        Task {
+            while let item = answers.pending(card), !item.sending {
+                let left = item.sendAt.timeIntervalSinceNow
+                if left > 0 { try? await Task.sleep(for: .seconds(left)); continue }
+                if let due = answers.begin(card, now: Date()) { await post(due, window: window) }
+            }
+        }
+    }
+
+    /// Takes the answer back while it waits, and puts typed text back in the field.
+    func undo(_ card: String) {
+        guard let item = answers.undo(card) else { return }
+        if item.typed { answerDrafts[card] = item.text }
+    }
+
+    /// The app left the front: what has not been handed over yet is taken back, since it may not run again for a while.
+    func leaving() {
+        for item in answers.takeBackAll() {
+            giveBack(item, "This answer was not sent, because Cherry Flow left the screen before the 5 seconds were over.")
+        }
+    }
+
+    /// The one place the iPad answers: the Mac's `CherryWriter().comment`, sent once.
+    private func post(_ item: PendingAnswer, window: AnswerWindow?) async {
+        guard let agent = agent(), let request = RemoteSnapshot.answerRequest(card: item.id, text: item.text) else {
+            answers.finished(item.id, sent: false, window: window)
+            giveBack(item, "This answer was not sent. Couldn't reach your Mac.")
+            return
+        }
+        let r = await Self.send(agent, request)
+        answers.finished(item.id, sent: r.status == 200, window: window)
+        let message = RemoteSnapshot.answerMessage(status: r.status, data: r.data)
+        if r.status == 200 {
+            answerNotes[item.id] = message
+            await refresh()
+        } else {
+            giveBack(item, message)
+        }
+    }
+
+    private func giveBack(_ item: PendingAnswer, _ why: String) {
+        if item.typed, (answerDrafts[item.id] ?? "").isEmpty { answerDrafts[item.id] = item.text }
+        answerNotes[item.id] = why
+    }
+
+    // MARK: Feature ideas
+
+    /// POST remote/feature-ideas. Returns what to say and whether it was sent.
+    func sendIdea(project: String?, title: String, idea: String) async -> (sent: Bool, message: String) {
+        if let problem = RemoteSnapshot.ideaProblem(title: title, idea: idea) { return (false, problem) }
+        guard let agent = agent() else { return (false, "Not sent. Couldn't reach your Mac.") }
+        ideaSending = true
+        defer { ideaSending = false }
+        let r = await Self.send(agent, RemoteSnapshot.ideaRequest(project: project, title: title, idea: idea))
+        return (r.status == 200, RemoteSnapshot.ideaMessage(status: r.status, data: r.data))
     }
 
     private func say(_ text: String, card: String) {

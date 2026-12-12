@@ -6,15 +6,10 @@ import SwiftUI
 /// the side-by-side columns a card can also be dragged to a column it may go to.
 struct BoardScreen: View {
     @Environment(Connection.self) private var connection
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var model: RemoteBoardModel
+    let model: RemoteBoardModel
     @State private var openCard: RemoteCard?
     @State private var pickedColumn: ListKind = .toDo
-
-    init(connection: Connection) {
-        _model = State(initialValue: RemoteBoardModel(agent: { [weak connection] in connection?.agent() }))
-    }
 
     var body: some View {
         NavigationStack {
@@ -46,9 +41,6 @@ struct BoardScreen: View {
             .safeAreaInset(edge: .bottom) { statusBar }
             .sheet(item: $openCard) { card in CardSheet(card: card, model: model) }
         }
-        // On launch and each time the app comes to the front; nothing else reads the board while it is open.
-        .task { await model.refresh() }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.refresh() } } }
     }
 
     private var statusBar: some View {
@@ -165,6 +157,18 @@ struct CardTile: View {
                 if model.busyCards.contains(card.id) { ProgressView().controlSize(.mini) }
             }
             Text(card.title).font(.body).lineLimit(3)
+            // The Mac's running and stuck flags, from the snapshot read with the board.
+            if let flags = model.flags(card.id), flags.running || flags.stuck != nil {
+                HStack(spacing: 6) {
+                    if flags.running {
+                        Label("Running", systemImage: "circle.fill").labelStyle(RunningLabel())
+                    }
+                    if let stuck = flags.stuck {
+                        Label(stuck, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(2)
+                    }
+                }
+                .font(.caption.weight(.medium))
+            }
             Text(card.id).font(.caption2.monospaced()).foregroundStyle(.tertiary)
         }
         .contextMenu {
@@ -173,6 +177,16 @@ struct CardTile: View {
                 Button("Move to \(kind.rawValue)") { model.move(card, to: kind) }
             }
             .disabled(model.busyCards.contains(card.id))
+        }
+    }
+}
+
+/// A small green dot and the word, as the Mac's live dot.
+private struct RunningLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 7)).foregroundStyle(.green)
+            configuration.title.foregroundStyle(.secondary)
         }
     }
 }
