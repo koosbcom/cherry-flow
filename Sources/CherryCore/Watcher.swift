@@ -106,10 +106,10 @@ public struct Watcher: Codable, Equatable, Sendable {
             let text = found.flatMap { d in d.ask.map { $0.at > q.since.addingTimeInterval(-60) } == true ? d.question : nil }
             guard text != nil || o.now.timeIntervalSince(since) > Watcher.patience else { waiting[key] = since; continue }
             waiting[key] = nil
-            ready.append((key, Alert(id: "decision-\(key)", kind: .decision, title: found?.card.map(name) ?? "A task needs you", body: text ?? "Open Cherry Flow to see what it needs.", card: q.card)))
+            ready.append((key, Alert(id: "decision-\(key)", kind: .decision, title: found?.card.map(name) ?? coreText("A task needs you", table: "Alerts"), body: text ?? coreText("Open Cherry Flow to see what it needs.", table: "Alerts"), card: q.card)))
         }
         if ready.count > 3 {
-            let all = Alert(id: "decisions-\(ready[0].key)", kind: .decision, title: "\(ready.count) new decisions", body: "Open Cherry Flow to answer them.")
+            let all = Alert(id: "decisions-\(ready[0].key)", kind: .decision, title: coreText("%lld new decisions", table: "Alerts", ready.count), body: coreText("Open Cherry Flow to answer them.", table: "Alerts"))
             show.append(all)
             for r in ready { now[r.key] = all.id }
         } else {
@@ -126,7 +126,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         var now = before.filter { open[$0.key] != nil }
         remove += closed(before, now)
         for (key, d) in open.sorted(by: { $0.key < $1.key }) where now[key] == nil {
-            let alert = Alert(id: "access-\(key)", kind: .decision, title: "Access is missing", body: d.question, card: d.card?.id)
+            let alert = Alert(id: "access-\(key)", kind: .decision, title: coreText("Access is missing", table: "Alerts"), body: d.question, card: d.card?.id)
             show.append(alert); now[key] = alert.id
         }
         lists = now
@@ -142,7 +142,7 @@ public struct Watcher: Codable, Equatable, Sendable {
             for t in board.stuck() where now[t.id] == nil {
                 now[t.id] = phase(t)
                 remove.removeAll { $0 == "stuck-\(t.id)" } // the new one takes its place
-                show.append(Alert(id: "stuck-\(t.id)", kind: .stuck, title: name(t), body: "Stuck: \(t.stuck ?? "")", card: t.id))
+                show.append(Alert(id: "stuck-\(t.id)", kind: .stuck, title: name(t), body: coreText("Stuck: %@", table: "Alerts", t.stuck ?? ""), card: t.id))
             }
         }
         stuck = now
@@ -155,14 +155,14 @@ public struct Watcher: Codable, Equatable, Sendable {
         var problem: String?
         // A full disk causes other errors after it, so it is the one to name.
         func reason(_ f: [DispatcherFault]) -> String { String((f.last { $0.message.contains("ENOSPC") } ?? f.max { $0.at < $1.at })?.message.prefix(140) ?? "") }
-        if crashes.count >= 3 { problem = "It crashed \(crashes.count) times in 10 minutes: \(reason(crashes))" }
-        else if rounds.count >= 10 { problem = "It keeps failing: \(reason(rounds))" }
+        if crashes.count >= 3 { problem = coreText("It crashed %lld times in 10 minutes: %@", table: "Alerts", crashes.count, reason(crashes)) }
+        else if rounds.count >= 10 { problem = coreText("It keeps failing: %@", table: "Alerts", reason(rounds)) }
         else if quiet > Watcher.silence {
             // Right after waking, everything looks old. That proves nothing, good or bad.
             if o.now.timeIntervalSince(o.awakeSince) <= Watcher.silence { return }
-            problem = "It has not done anything for \(Int(quiet / 60)) minutes, so no task moves."
+            problem = coreText("It has not done anything for %lld minutes, so no task moves.", table: "Alerts", Int(quiet / 60))
         } else if o.stateSaved == nil { return }
-        if let problem, dispatcherProblem == nil { show.append(Alert(id: "dispatcher", kind: .dispatcher, title: "The dispatcher is not working", body: problem)) }
+        if let problem, dispatcherProblem == nil { show.append(Alert(id: "dispatcher", kind: .dispatcher, title: coreText("The dispatcher is not working", table: "Alerts"), body: problem)) }
         if problem == nil, dispatcherProblem != nil { remove.append("dispatcher") }
         dispatcherProblem = problem
     }
@@ -172,8 +172,8 @@ public struct Watcher: Codable, Equatable, Sendable {
         if free >= Watcher.enoughDisk {
             if diskProblem != nil { diskProblem = nil; remove.append("disk") }
         } else if free < Watcher.lowDisk || diskProblem != nil {
-            let body = "\(free / 1_000_000_000) GB left. The dispatcher crashes when there is no space."
-            if diskProblem == nil { show.append(Alert(id: "disk", kind: .disk, title: "Your disk is almost full", body: body)) }
+            let body = coreText("%lld GB left. The dispatcher crashes when there is no space.", table: "Alerts", free / 1_000_000_000)
+            if diskProblem == nil { show.append(Alert(id: "disk", kind: .disk, title: coreText("Your disk is almost full", table: "Alerts"), body: body)) }
             diskProblem = body
         }
     }

@@ -63,6 +63,7 @@ extension NudgeBook {
 /// "Waiting 6 h: Save the cart". Minutes under an hour, days from two days on.
 public func nudgeTitle(_ item: WaitingItem, now: Date) -> String {
     let minutes = max(0, Int(now.timeIntervalSince(item.since) / 60))
-    let span = minutes < 60 ? "\(minutes) min" : minutes < 48 * 60 ? "\(minutes / 60) h" : "\(minutes / (24 * 60)) days"
-    return "Waiting \(span): \(item.title)"
+    if minutes < 60 { return coreText("Waiting %lld min: %@", table: "Alerts", minutes, item.title) }
+    if minutes < 48 * 60 { return coreText("Waiting %lld h: %@", table: "Alerts", minutes / 60, item.title) }
+    return coreText("Waiting %lld days: %@", table: "Alerts", minutes / (24 * 60), item.title)
 }

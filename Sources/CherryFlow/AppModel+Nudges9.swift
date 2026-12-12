@@ -23,15 +23,17 @@ extension AppModel {
             let asked = allDecisions.first { $0.card.map { $0.id == card || $0.shortLink == card } == true }
             guard let since = asked?.askedAt ?? snapshot.tasks.first(where: { $0.id == card || $0.shortLink == card })?.since else { continue }
             let item = WaitingItem(id: "stage-\(d.id)-\(stage.kind.rawValue)-\(stage.round)", project: d.project, title: d.name, since: since)
-            let body = "\(d.project) · \(d.feature). \(d.stageLine ?? "A stage") waits for your approval; the next stage can't start until then."
+            let waits = d.stageLine ?? String(localized: "A stage", table: "Alerts", bundle: .cherry)
+            let body = String(localized: "\(d.project) · \(d.feature). \(waits) waits for your approval; the next stage can't start until then.", table: "Alerts", bundle: .cherry)
             out.append((item, NudgeText(kind: .deliverable, card: d.id, body: body)))
         }
         for decision in allDecisions {
             guard let card = decision.card, !stageCards.contains(card.id), !stageCards.contains(card.shortLink), let item = waitingDecision(decision) else { continue }
             let facts = facts(for: decision)
             let place = ([facts.project] + [facts.deliverable ?? facts.feature].compactMap { $0 }).joined(separator: " · ")
-            let more = facts.frees == 1 ? " 1 more task waits on it." : facts.frees > 1 ? " \(facts.frees) more tasks wait on it." : ""
-            out.append((item, NudgeText(kind: .decision, card: card.id, body: "\(place). The task is stopped until you answer.\(more)")))
+            let more = facts.frees > 0 ? " " + String(localized: "\(facts.frees) more tasks wait on it.", table: "Alerts", bundle: .cherry) : ""
+            let body = String(localized: "\(place). The task is stopped until you answer.", table: "Alerts", bundle: .cherry) + more
+            out.append((item, NudgeText(kind: .decision, card: card.id, body: body)))
         }
         return out
     }
@@ -126,15 +128,15 @@ private struct ToolChecks: Sendable {
     }
 
     private func run(_ path: String, _ args: [String]) -> CommandResult? { runTool(path, args, timeout: 10, environment: environment) }
-    private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : "Not found at \(path)" }
+    private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
 
     private func t3ctl() -> String {
         struct C: Decodable { var t3ctl: String? }
         let fromConfig = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.t3ctl
         let set = upkeep.t3ctlPath.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else { return "Not set: the dispatcher's config.json names no t3ctl" }
-        guard FileManager.default.fileExists(atPath: path) else { return "Not found at \(path)" }
-        guard let node else { return "node was not found, and t3ctl runs on node" }
+        guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else { return String(localized: "Not set: the dispatcher's config.json names no t3ctl", table: "Alerts", bundle: .cherry) }
+        guard FileManager.default.fileExists(atPath: path) else { return String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
+        guard let node else { return String(localized: "node was not found, and t3ctl runs on node", table: "Alerts", bundle: .cherry) }
         var r = run(node.tool, [path, "--help"])
         // Some versions print their usage and exit 1 on --help: it still ran.
         if let got = r, got.status != 0, (got.out + got.err).lowercased().contains("usage") { r?.status = 0 }
@@ -144,18 +146,18 @@ private struct ToolChecks: Sendable {
     private func graphify() -> String {
         let pin = graphifyPinned(config: config)
         guard let path = findTool("graphify", configured: upkeep.graphifyPath, dirs: dirs, home: home) else {
-            return "Not installed. Install it with: uv tool install \"graphifyy[terraform]==\(pin)\""
+            return String(localized: "Not installed. Install it with: \("uv tool install \"graphifyy[terraform]==\(pin)\"")", table: "Alerts", bundle: .cherry)
         }
         return missing(path) ?? toolReport("graphify", run(path, ["--version"]), expected: pin)
     }
 
     private func plain(_ name: String, at given: String? = nil) -> String {
-        guard let path = given ?? findTool(name, configured: nil, dirs: dirs, home: home) else { return "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH" }
+        guard let path = given ?? findTool(name, configured: nil, dirs: dirs, home: home) else { return String(localized: "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH", table: "Alerts", bundle: .cherry) }
         return missing(path) ?? toolReport(name, run(path, ["--version"]))
     }
 
     private func gh() -> String {
-        guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return "Not installed. Install it with: brew install gh" }
+        guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return String(localized: "Not installed. Install it with: \("brew install gh")", table: "Alerts", bundle: .cherry) }
         let version = run(path, ["--version"])
         guard version?.status == 0 else { return ghReport(version: version, auth: nil) }
         return ghReport(version: version, auth: run(path, ["auth", "status"]))
