@@ -60,6 +60,9 @@ public struct RemoteAgent: Sendable {
         return c.url
     }
 
+    /// Whether both are the same pairing's agent: `Connection` keeps one per pairing, so a new pairing never is.
+    public func isSame(as other: RemoteAgent) -> Bool { session === other.session }
+
     /// Lets requests already sent finish, then frees the session. Call it when this agent is no longer used.
     public func invalidate() { session.finishTasksAndInvalidate() }
 
