@@ -122,9 +122,9 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
 
     ## Acceptance criteria
-    - [ ] AC1 The note has a `Link:` line and numbered `Steps:` to try the feature \(place), and one `Needs:` line for each thing to have or do before trying (none when nothing is needed).
+    - [ ] AC1 The note has a `Link:` line, then one `Needs:` line for each thing to have or do before trying (the line left out when nothing is needed), then numbered `Steps:` to try the feature \(place).
     - [ ] AC2 The note has one `Pinned: <owner/repo>@<sha>` line for each repo in `Repos:`, the commits that ran.
-    - [ ] AC3 For each scenario, in order, the note has `Try: S1:`, `Expect: S1:` and `Proof: S1:` lines, then `Evidence: S1:` (what was done and what was seen). Proof is the command run with the first lines of its real output in a fenced block of at most 15 lines, `screenshot <absolute path>` of a PNG under `~/Library/Application Support/Cherry Flow/proof/<card id>/`, or `none (<why>)`.\(kind == .prod ? "\n- [ ] AC4 The note has the `Rollback:` line written before the deploy." : "")
+    - [ ] AC3 For each scenario, in order, the note has `Try: S1:`, `Expect: S1:` and `Proof: S1:` lines, then `Evidence: S1:` (what was done and what was seen). Proof is the command run with the first lines of its real output in a fenced block of at most 15 lines, screenshot followed by the expanded absolute path (starting with /Users/, no backticks or quotes, nothing after it) of a PNG under $HOME/Library/Application Support/Cherry Flow/proof/<card id>/, or none (<why>).\(kind == .prod ? "\n- [ ] AC4 The note has the `Rollback:` line written before the deploy." : "")
     """
     return CardDraft(ref: ref, title: "[\(project)] \(d.feature): \(kind.rawValue) stage", repo: main, desc: desc, dependsOn: deps, size: .small, stage: kind)
 }
