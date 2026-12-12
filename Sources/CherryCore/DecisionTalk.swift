@@ -26,14 +26,17 @@ public func toBrief(_ queue: [String], current: String?) -> [String] {
 
 /// The choices the screen shows, by their English keys: the recommendation, then the alternatives it offers.
 /// The brief prompt names them this way and the brief is read back with them, whatever language the screen is in.
-public func optionLabels(_ d: Decision) -> [String] {
+public func optionLabels(_ d: Decision) -> [String] { offeredOptions(d).map(\.key) }
+
+/// The options the screen offers: the recommendation when it is offered, then the alternatives that are.
+func offeredOptions(_ d: Decision) -> [DecisionOption] {
     let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
-    return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.key)
+    return [recommended].compactMap { $0 } + d.alternatives.filter(d.offers)
 }
 
 /// A brief as the screen shows it: the choices it names, under their labels in the app's language.
 public func displayed(_ brief: DecisionBrief, for d: Decision) -> DecisionBrief {
-    let options = [d.recommended].compactMap { $0 } + d.alternatives
+    let options = offeredOptions(d)
     func shown(_ key: String) -> String { options.first { sameChoice($0.key, key) }?.label ?? key }
     var b = brief
     b.options = b.options.map { var n = $0; n.label = shown(n.label); return n }
@@ -47,12 +50,13 @@ public func displayed(_ brief: DecisionBrief, for d: Decision) -> DecisionBrief 
 /// Runs `body` with `coreText` giving English, for text an agent or the dispatcher reads.
 func inEnglish<T>(_ body: () -> T) -> T { withCoreText({ key, _ in key }, body) }
 
-/// One catalog key with plural forms in English and pt-BR. With no hook (tests, Linux) the English `one` form is used for 1;
-/// a hook that has no translation gives back the key, so English stays right there too.
-func countText(_ key: String, one: String, table: String, count: Int, _ args: CVarArg...) -> String {
+/// One catalog key with plural forms in English and pt-BR, its numbers in the user's format. With no hook (tests, Linux) or
+/// inside `inEnglish` the key comes back as is: then the English `one` form is used for 1, and numbers are formatted with
+/// `en_US_POSIX` for prompts and tests.
+func countText(_ key: String, one: String, table: String, count: Int, locale: Locale = .current, _ args: CVarArg...) -> String {
     let found = CoreText.current?(key, table) ?? key
-    let format = found == key && count == 1 ? one : found
-    return String(format: format, locale: Locale(identifier: "en_US_POSIX"), arguments: args)
+    if found == key { return String(format: count == 1 ? one : key, locale: Locale(identifier: "en_US_POSIX"), arguments: args) }
+    return String(format: found, locale: locale, arguments: args)
 }
 
 /// What the brief says this choice leads to, matched by its label whatever the case, spacing or trailing period. Nil when it says nothing.

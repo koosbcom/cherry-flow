@@ -248,6 +248,19 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         if case .compare(let c)? = onScreen.blocks.first { #expect(c.map(\.name) == ["PT:Check again"]) } else { Issue.record("no compare block: \(onScreen.blocks)") }
     }
 
+    @Test("CF-221 a brief's choice takes the label of the option the screen offers, not of a hidden one with the same key") func displayedOffered() {
+        // Not offered: a reply is offered only while one is read, and this decision takes none.
+        let hidden = DecisionOption(label: "PT:Check again (hidden)", detail: "", action: .copyAndOpen("Retry the checks."), key: "Check again")
+        let visible = DecisionOption(label: "PT:Check again", detail: "", action: .openCard, key: "Check again")
+        let d = Decision(kind: .other, recommended: hidden, alternatives: [visible])
+        #expect(optionLabels(d) == ["Check again"])
+        let brief = DecisionBrief(context: "c", problem: "p", ask: "a", options: [OptionNote(label: "Check again", leadsTo: "It asks again.")],
+                                  blocks: [.compare([OptionCompare(name: "Check again", leadsTo: "x", good: [], bad: [])])])
+        let shown = displayed(brief, for: d)
+        #expect(shown.options.map(\.label) == ["PT:Check again"])
+        if case .compare(let c)? = shown.blocks.first { #expect(c.map(\.name) == ["PT:Check again"]) } else { Issue.record("no compare block") }
+    }
+
     @Test("CF-221 the review history in the helper's facts stays English") func factsStayEnglish() {
         var card = TaskItem(id: "CF-12", shortLink: "CF-12", url: URL(string: "cherryflow://card/CF-12")!, project: "Garden", title: "Water schedule", topic: nil,
                             list: .needsYou, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: nil)
@@ -291,6 +304,14 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         }
         // With a translation the catalog's own plural forms decide.
         #expect(withCoreText(Self.pt) { countText("%lld reviews", one: "%lld review", table: "Decisions", count: 1, 1) } == "PT:1 reviews")
+    }
+
+    @Test("CF-221 a translated count is shown in the user's number format; English without a translation stays as before") func countLocale() {
+        let pt: CoreTextHook = { key, _ in key == "%lld reviews" ? "%lld revisões" : key }
+        let shown = withCoreText(pt) { countText("%lld reviews", one: "%lld review", table: "Decisions", count: 1000, locale: Locale(identifier: "pt_BR"), 1000) }
+        #expect(shown == "1.000 revisões")
+        #expect(countText("%lld reviews", one: "%lld review", table: "Decisions", count: 1000, locale: Locale(identifier: "pt_BR"), 1000) == "1000 reviews")
+        #expect(inEnglish { countText("%lld reviews", one: "%lld review", table: "Decisions", count: 1000, locale: Locale(identifier: "pt_BR"), 1000) } == "1000 reviews")
     }
 
     @Test("CF-221 lengths are shown in the user's number format") func lengths() {

@@ -79,6 +79,9 @@ final class AppModel {
     var forward = true // which side the next decision comes from
     private(set) var talks: [String: HelperTalk] = [:] // questions to the helper, by card and question, see `choiceKey`
     var talkDrafts: [String: String] = [:]
+    /// Per decision (its choice key), which ready question its first turn came from, set when that button sends it. The screen shows
+    /// that turn under the button's caption; the helper always got the English question.
+    var presetAsked: [String: Int] = [:]
     var drafts: [String: String] = [:] // typed answers by card id
     private(set) var reviews: [String: FailedReview] = [:] // by card id
     var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`

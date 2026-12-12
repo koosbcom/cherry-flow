@@ -237,8 +237,11 @@ private struct HelperPanel: View {
         (String(localized: "What happens with each choice?", table: "Decisions", bundle: .cherry), "What happens with each choice?"),
         (String(localized: "What would you do, and why?", table: "Decisions", bundle: .cherry), "What would you do, and why?"),
     ]
-    /// A question as the screen shows it: a ready one under its caption, his own as he wrote it.
-    private func shown(_ question: String) -> String { ready.first { $0.sent == question }?.shown ?? question }
+    /// A turn as the screen shows it: the first one under the caption of the ready question that sent it, anything typed as written.
+    private func shown(_ t: HelperTalk.Turn, at i: Int) -> String {
+        guard i == 0, let p = model.presetAsked[key], ready.indices.contains(p) else { return t.question }
+        return ready[p].shown
+    }
     private var key: String { model.choiceKey(decision) }
     private var talk: HelperTalk { model.talks[key] ?? HelperTalk() }
     private var draft: Binding<String> { Binding(get: { model.talkDrafts[key] ?? "" }, set: { model.talkDrafts[key] = $0 }) }
@@ -258,7 +261,7 @@ private struct HelperPanel: View {
                 Text("Ask about this", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
                 Text("A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(Array(talk.turns.enumerated()), id: \.offset) { _, t in turn(t) }
+            ForEach(Array(talk.turns.enumerated()), id: \.offset) { i, t in turn(t, at: i) }
             if talk.working {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
@@ -267,7 +270,7 @@ private struct HelperPanel: View {
             }
             if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(ready, id: \.sent) { q in Button(q.shown) { model.askHelper(q.sent, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
+            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(Array(ready.enumerated()), id: \.offset) { p, q in Button(q.shown) { model.presetAsked[key] = p; model.askHelper(q.sent, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
         }
         .padding(18)
@@ -275,10 +278,10 @@ private struct HelperPanel: View {
         .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 18))
     }
 
-    private func turn(_ t: HelperTalk.Turn) -> some View {
+    private func turn(_ t: HelperTalk.Turn, at i: Int) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            MessageRow(speaker: .you, detail: String(localized: "to the helper", table: "Decisions", bundle: .cherry), spoken: shown(t.question)) {
-                Text(shown(t.question)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            MessageRow(speaker: .you, detail: String(localized: "to the helper", table: "Decisions", bundle: .cherry), spoken: shown(t, at: i)) {
+                Text(shown(t, at: i)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             }
             if t.blocks != nil || t.answer != nil { HelperAnswer(turn: t) }
         }
