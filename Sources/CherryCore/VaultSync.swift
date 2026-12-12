@@ -153,21 +153,21 @@ public actor VaultSync {
         let hasGit = fm.fileExists(atPath: v.appendingPathComponent(".git").path)
         if !hasGit {
             if fm.fileExists(atPath: vaultParking(v).path) {
-                throw VaultRelocateError.failed("An unfinished move left this vault in \(vaultParking(v).path). Rename it back to \(v.lastPathComponent), or finish the move in Settings.")
+                throw VaultRelocateError.failed(coreText("An unfinished move left this vault in %@. Rename it back to %@, or finish the move in Settings.", table: "Settings", vaultParking(v).path, v.lastPathComponent))
             }
             if state.left[project]?.contains(v.standardizedFileURL.path) == true {
-                throw VaultRelocateError.failed("This vault moved away from \(v.path); Cherry Flow does not start a new one there. Pick its folder in Settings.")
+                throw VaultRelocateError.failed(coreText("This vault moved away from %@; Cherry Flow does not start a new one there. Pick its folder in Settings.", table: "Settings", v.path))
             }
             if !fm.fileExists(atPath: v.path), v.standardizedFileURL.path != defaultFolder(project).standardizedFileURL.path {
-                throw VaultRelocateError.failed("The vault folder \(v.path) is missing. Pick it again in Settings.")
+                throw VaultRelocateError.failed(coreText("The vault folder %@ is missing. Pick it again in Settings.", table: "Settings", v.path))
             }
             let there = ((try? fm.contentsOfDirectory(atPath: v.path)) ?? []).filter { ![".DS_Store", ".localized"].contains($0) }
             if !there.isEmpty && !isInICloud(v, home: home) {
-                throw VaultRelocateError.failed("\(v.path) holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.")
+                throw VaultRelocateError.failed(coreText("%@ holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.", table: "Settings", v.path))
             }
         }
         if let marker = vaultMarker(v), marker != project {
-            throw VaultRelocateError.failed("\(v.path) is the vault of \(marker), not of \(project).")
+            throw VaultRelocateError.failed(coreText("%@ is the vault of %@, not of %@.", table: "Settings", v.path, marker, project))
         }
         if !state.imported.contains(project), let data = try? Data(contentsOf: root.appendingPathComponent("imports.json")),
            let map = try? vaultImportMap(data, home: home), let old = map[project] {
@@ -204,11 +204,11 @@ public actor VaultSync {
             state.lastPush[project] = now
             switch r {
             case .pushed, .nothingToPush: state.conflicts.remove(project); state.problems[project] = nil
-            case .conflict: state.conflicts.insert(project); state.problems[project] = "Conflict with GitHub: resolve it in the vault folder; pushes wait until then."
-            case .notPrivate(let v): state.problems[project] = "\(repo) is \(v.lowercased()), not private: nothing is pushed to it."
+            case .conflict: state.conflicts.insert(project); state.problems[project] = coreText("Conflict with GitHub: resolve it in the vault folder; pushes wait until then.", table: "Settings")
+            case .notPrivate(let v): state.problems[project] = coreText("%@ is %@, not private: nothing is pushed to it.", table: "Settings", repo, v.lowercased())
             case .offline: break
             case .noRemote: state.repos[project] = nil
-            case .failed(let why): state.problems[project] = "Push failed: \(why)"
+            case .failed(let why): state.problems[project] = coreText("Push failed: %@", table: "Settings", why)
             }
         }
         save()
@@ -217,7 +217,7 @@ public actor VaultSync {
 
     /// `gh repo create <owner>/<project>-vault --private`. Nil when it worked; else gh's own words. Asked once per project.
     public func createRepo(project: String, owner: String) -> String? {
-        if moving.contains(project) { return "This vault is being moved. Try again when the move is done." }
+        if moving.contains(project) { return coreText("This vault is being moved. Try again when the move is done.", table: "Settings") }
         state.askedRepo.insert(project)
         let v = folder(project), name = "\(owner)/\(vaultRepoName(project: project))"
         let r = VaultGit(vault: v, runner: runner, home: home).createRepo(name)
@@ -260,7 +260,7 @@ public actor VaultSync {
     public func relocate(_ project: String, to url: URL, mode: VaultRelocation, obsidianRunning: Bool, sameVolume: Bool? = nil,
                          progress: @escaping @Sendable (String) -> Void = { _ in },
                          persist: @escaping @Sendable (URL) async throws -> Void = { _ in }) async throws -> [String] {
-        guard !moving.contains(project) else { throw VaultRelocateError.busy(["This vault is already being moved."]) }
+        guard !moving.contains(project) else { throw VaultRelocateError.busy([coreText("This vault is already being moved.", table: "Settings")]) }
         let url = url.standardizedFileURL, old = folder(project)
         let problems = checkFolder(project, url: url, mode: mode)
         guard problems.isEmpty else { throw VaultRelocateError.refused(problems) }
@@ -275,12 +275,12 @@ public actor VaultSync {
         if mode == .move {
             let plan = try await Task.detached { try relocator.place(from: old, to: url, progress: progress) }.value
             do { try await persist(url) } catch {
-                if let plan, !usedByOther(url, project) { do { try relocator.undo(plan) } catch { throw VaultRelocateError.failed("The new folder could not be saved (\(error)), and the vault could not be put back: it is in \(url.path).") } }
-                throw VaultRelocateError.failed("The new folder could not be saved, so the vault stays in \(old.path). \(error)")
+                if let plan, !usedByOther(url, project) { do { try relocator.undo(plan) } catch { throw VaultRelocateError.failed(coreText("The new folder could not be saved (%@), and the vault could not be put back: it is in %@.", table: "Settings", "\(error)", url.path)) } }
+                throw VaultRelocateError.failed(coreText("The new folder could not be saved, so the vault stays in %@. %@", table: "Settings", old.path, "\(error)"))
             }
             switchFolder(project, to: url)
             if let plan {
-                progress("Removing the old folder…")
+                progress(coreText("Removing the old folder…", table: "Settings"))
                 notes += await Task.detached { relocator.finish(plan) }.value
             }
         } else {
@@ -290,7 +290,7 @@ public actor VaultSync {
             let made = try await Task.detached { try relocator.adopt(url, remote: from, progress: progress) }.value
             do { try await persist(url) } catch {
                 if !usedByOther(url, project) { relocator.undoAdopt(url, made: made, existed: existed) }
-                throw VaultRelocateError.failed("The new folder could not be saved, so the vault stays in \(old.path). \(error)")
+                throw VaultRelocateError.failed(coreText("The new folder could not be saved, so the vault stays in %@. %@", table: "Settings", old.path, "\(error)"))
             }
             switchFolder(project, to: url)
         }
@@ -314,9 +314,9 @@ public actor VaultSync {
     private func adoptChecks(_ project: String, old: URL, remote: String, progress: @Sendable (String) -> Void) throws -> [String] {
         guard FileManager.default.fileExists(atPath: old.appendingPathComponent(".git").path) else { return [] }
         guard !remote.isEmpty, let repo = state.repos[project] ?? githubRepo(fromRemote: remote) else {
-            return ["The old vault in \(old.path) stays as it is; its notes are not in the new folder."]
+            return [coreText("The old vault in %@ stays as it is; its notes are not in the new folder.", table: "Settings", old.path)]
         }
-        progress("Pushing the old vault first…")
+        progress(coreText("Pushing the old vault first…", table: "Settings"))
         pushingNow.insert(project)
         let r = VaultGit(vault: old, runner: runner, home: home).push(repo: repo)
         pushingNow.remove(project)
@@ -325,13 +325,13 @@ public actor VaultSync {
         default:
             let why: String
             switch r {
-            case .offline: why = "GitHub could not be reached"
-            case .conflict: why = "it conflicts with GitHub"
-            case .notPrivate(let v): why = "\(repo) is \(v.lowercased()), not private"
+            case .offline: why = coreText("GitHub could not be reached", table: "Settings")
+            case .conflict: why = coreText("it conflicts with GitHub", table: "Settings")
+            case .notPrivate(let v): why = coreText("%@ is %@, not private", table: "Settings", repo, v.lowercased())
             case .failed(let s): why = s
-            default: why = "it has no remote"
+            default: why = coreText("it has no remote", table: "Settings")
             }
-            throw VaultRelocateError.busy(["The old vault's latest notes are not on GitHub yet (\(why)), so adopting now would leave them only in \(old.path). Try again once its push works, or move the vault instead."])
+            throw VaultRelocateError.busy([coreText("The old vault's latest notes are not on GitHub yet (%@), so adopting now would leave them only in %@. Try again once its push works, or move the vault instead.", table: "Settings", why, old.path)])
         }
     }
 

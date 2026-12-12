@@ -66,14 +66,14 @@ extension AppModel {
     /// Moves or adopts. Nil when done; else what went wrong, in plain words. Progress goes to `vaultMoves[project]`; when done
     /// it holds the last line (reopen the vault in Obsidian) for a quarter of an hour.
     func relocateVault(project: String, to url: URL, mode: VaultRelocation) async -> String? {
-        guard !sample, let sync = vaultSync else { return "The vault sync is not running, so the folder was not changed." }
+        guard !sample, let sync = vaultSync else { return String(localized: "The vault sync is not running, so the folder was not changed.", table: "Settings", bundle: .cherry) }
         let url = url.standardizedFileURL
         let problems = await checkVaultFolder(project: project, url: url, mode: mode)
         guard problems.isEmpty else { return problems.map(\.explanation).joined(separator: " ") }
-        guard relocatingNow.insert(project).inserted else { return "This vault is already being moved." }
+        guard relocatingNow.insert(project).inserted else { return String(localized: "This vault is already being moved.", table: "Settings", bundle: .cherry) }
         defer { relocatingNow.remove(project) }
         let finished = Finished()
-        vaultMoves[project] = mode == .move ? "Pausing this vault's sync…" : "Checking the folder…"
+        vaultMoves[project] = mode == .move ? String(localized: "Pausing this vault's sync…", table: "Settings", bundle: .cherry) : String(localized: "Checking the folder…", table: "Settings", bundle: .cherry)
         // Lines arrive from the file work off the main actor; any that come after the end are dropped.
         let progress: @Sendable (String) -> Void = { line in Task { @MainActor in if !finished.done { self.vaultMoves[project] = line } } }
         // The new folder is saved before the old one is deleted; a failed save puts everything back.
@@ -93,8 +93,9 @@ extension AppModel {
             setVaultStatus(await sync.status())
             finished.done = true
             followedReported[project] = nil
-            let reopen = "If Obsidian had this vault open, reopen it there with “Open folder as vault” and pick \(url.path)."
-            let last = ([mode == .move ? "Moved to \(url.path)." : "The vault is now \(url.path)."] + notes + [reopen]).joined(separator: " ")
+            let reopen = String(localized: "If Obsidian had this vault open, reopen it there with “Open folder as vault” and pick \(url.path).", table: "Settings", bundle: .cherry)
+            let done = mode == .move ? String(localized: "Moved to \(url.path).", table: "Settings", bundle: .cherry) : String(localized: "The vault is now \(url.path).", table: "Settings", bundle: .cherry)
+            let last = ([done] + notes + [reopen]).joined(separator: " ")
             vaultMoves[project] = last
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(15 * 60))
@@ -137,13 +138,13 @@ extension AppModel {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let p = new.standardizedFileURL.path, lib = home.path + "/Library"
         var problem: String?
-        if p.contains("/.Trash/") || p.hasSuffix("/.Trash") { problem = "in the Trash" }
-        else if let cloud = cloudService(new, home: home) { problem = "in \(cloud), which must not hold a vault" }
-        else if p.hasPrefix(lib + "/") { problem = "inside ~/Library" }
+        if p.contains("/.Trash/") || p.hasSuffix("/.Trash") { problem = String(localized: "in the Trash", table: "Settings", bundle: .cherry) }
+        else if let cloud = cloudService(new, home: home) { problem = String(localized: "in \(cloud), which must not hold a vault", table: "Settings", bundle: .cherry) }
+        else if p.hasPrefix(lib + "/") { problem = String(localized: "inside ~/Library", table: "Settings", bundle: .cherry) }
         if let problem {
-            return "The \(project) vault folder is no longer at \(old): it is now \(problem) (\(p)). Its sync is stopped. Move it back, or choose another folder in Settings ▸ Projects."
+            return String(localized: "The \(project) vault folder is no longer at \(old): it is now \(problem) (\(p)). Its sync is stopped. Move it back, or choose another folder in Settings ▸ Projects.", table: "Settings", bundle: .cherry)
         }
-        return "The \(project) vault folder is no longer at \(old): it seems to be \(p) now. Its sync is stopped until you choose that folder in Settings ▸ Projects (Adopt)."
+        return String(localized: "The \(project) vault folder is no longer at \(old): it seems to be \(p) now. Its sync is stopped until you choose that folder in Settings ▸ Projects (Adopt).", table: "Settings", bundle: .cherry)
     }
 
     #if os(macOS)
