@@ -22,10 +22,10 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 |---|---|---|
 | Install | `swift package resolve` | No package dependencies, so it only checks the manifest. Needs Swift 6.2+ (tools version) and macOS 26 for the app target |
 | Build | `swift build` | About 15 s. Builds every target, the SwiftUI app `CherryFlow` included |
-| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 619 tests in 77 suites (CherryCoreTests). Run the whole suite before you push |
+| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 636 tests in 79 suites (CherryCoreTests). Run the whole suite before you push |
 | One suite | `swift test --filter StuckTests` | Use while you work on one area |
 | Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
-| App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications`. Only when a card asks for the app; `swift build` is enough to prove a change compiles |
+| App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications` (`--dest <dir>` builds elsewhere). Only when a card asks for the app; `swift build` is enough to prove a change compiles |
 
 ## Layout
 
@@ -44,11 +44,22 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 - **Red first, often.** Many changes land as a `test: … (step N, red)` commit followed by the `feat:` or `fix:` that turns it green, for example `4e9664b` (red) then `f84790a fix: joins (step 10)`. Other changes come as a single `feat:` or `fix:` commit. Most subjects are `feat|fix|test: <what changed, in plain words> (step N)`; merge commits and the odd `docs:` or `chore:` also appear in `git log`.
 - **Plain comments.** One-line comments that say why, in plain English (`Package.swift`, `scripts/build-app.sh`).
 
+## Localization
+
+The app ships in English and Brazilian Portuguese (pt-BR). The language follows macOS only: the per-app setting in System Settings › General › Language & Region › Applications, or `-AppleLanguages '(pt-BR)'` at launch. There is no in-app language picker and no UserDefaults language key; don't add one.
+
+- **One catalog per screen.** Text lives in `Sources/CherryFlow/Resources/<Table>.xcstrings` (`en` source, `pt-BR` translated). Shared words (OK, Cancel, Close, Save, Open, None yet) are in `Common.xcstrings`. A new screen adds its own table so parallel cards don't edit one file. Every table carries a `probe` key ("English" / "Português (Brasil)").
+- **Always name the bundle.** SwiftUI looks in `Bundle.main`, which has no catalogs. Write `Text("Save", tableName: "Common", bundle: .cherry)` or `String(localized: "…", table: "<Table>", bundle: .cherry)`; `Text(verbatim:)` for text that is not translated. `swift build` makes no type-safe symbols, so keys are the English literals. `Bundle.cherry` is in `Sources/CherryFlow/Localization.swift`; never use `Bundle.module` directly, because it stops the hand-built app.
+- **CherryCore text** goes through `coreText("…", table: "<Table>")`; the app installs the hook at launch, and its keys live in the same catalogs.
+- **Machine-read text stays English.** Text written to cards, threads, prompts, logs or the dispatcher is listed, one `<string> # <reason>` per line, in `Tests/CherryCoreTests/Fixtures/machine-read/<Table>.txt`.
+- **Tests.** `LocalizationCatalogTests` checks every catalog (pt-BR present, state `translated`, same `%lld`/`%@`). A screen card also runs `unlocalizedLiterals(in:)` and `untranslatedSentences(in:allow:)` from that file on its source lines and expects both empty.
+- **Probe.** `scripts/build-app.sh --dest "$TMPDIR/cf"` then `"$TMPDIR/cf/Cherry Flow.app/Contents/MacOS/CherryFlow" --l10n-probe -AppleLanguages '(pt-BR)'` prints the language, each table's `probe` value and `coreText`, and exits without opening a window or reading data.
+
 ## Pitfalls
 
 - **New worktrees have no `.private-words`.** The file is gitignored, so `scripts/check-private.sh` exits 2 in a fresh worktree. Copy it from the main clone (`cp ../cherry-flow/.private-words .`) without printing it. Never commit it, edit it or show its words.
 - **One SwiftPM at a time per `.build`.** A second `swift build` or `swift test` in the same folder waits with "Another instance of SwiftPM is already running". Wait for it, and leave SwiftPM's lock file `.build/.lock` in place.
-- **"Executed 0 tests" is normal.** `swift test` first prints empty XCTest summaries, then one Swift Testing summary per test target. Check both lines: `Test run with 46 tests in 8 suites passed` (store) and `Test run with 619 tests in 77 suites passed` (core).
+- **"Executed 0 tests" is normal.** `swift test` first prints empty XCTest summaries, then one Swift Testing summary per test target. Check both lines: `Test run with 46 tests in 8 suites passed` (store) and `Test run with 636 tests in 79 suites passed` (core).
 - **Slow suites.** `VaultRelocateAttackTests` takes about 19 s (real git repos and file copies); `ProjectDetectTests` and `VaultRelocateTests` about 5 s each. None was flaky in two full runs.
 - **SwiftUI only compiles on the Mac.** On Linux, `swift build` skips `CherryFlow`, so a change to `Sources/CherryFlow/` is only proven by a build on macOS.
 - **Generated files.** `Assets/AppIcon.png` and `Assets/AppIcon.icns` come from `Assets/AppIcon-source.png` through `scripts/make-icon.py` (needs Pillow). Regenerate them; don't edit them by hand. `.build/` and `.swiftpm/` are build output.

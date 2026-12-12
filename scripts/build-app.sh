@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
-# Builds "Cherry Flow.app" into ~/Applications. Use --open to start it, --sample for the invented board.
+# Builds "Cherry Flow.app" into ~/Applications. Use --open to start it, --sample for the invented board,
+# --dest <dir> to build into another folder (a test run that leaves the installed app alone).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+DEST="$HOME/Applications"
+ACTION=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dest) [ $# -ge 2 ] || { echo "--dest needs a folder"; exit 2; }; DEST="$2"; shift 2 ;;
+    --open|--sample) ACTION="$1"; shift ;;
+    *) echo "Unknown option: $1"; exit 2 ;;
+  esac
+done
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."
@@ -14,7 +24,10 @@ fi
 WORK="$(mktemp -d)"
 APP="$WORK/Cherry Flow.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c release --show-bin-path)/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
+BIN="$(swift build -c release --show-bin-path)"
+cp "$BIN/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
+# The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
+cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -24,6 +37,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Cherry Flow</string>
 <key>CFBundleDisplayName</key><string>Cherry Flow</string>
 <key>CFBundleIdentifier</key><string>app.cherryflow.mac</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string></array>
+<key>CFBundleAllowMixedLocalizations</key><true/>
 <key>CFBundleExecutable</key><string>CherryFlow</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -35,14 +51,14 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign --force --sign - "$APP"
-mkdir -p "$HOME/Applications"
-rm -rf "$HOME/Applications/Cherry Flow.app"
-mv "$APP" "$HOME/Applications/"
+mkdir -p "$DEST"
+rm -rf "$DEST/Cherry Flow.app"
+mv "$APP" "$DEST/"
 rmdir "$WORK"
-APP="$HOME/Applications/Cherry Flow.app"
+APP="$DEST/Cherry Flow.app"
 touch "$APP" # so Finder and the Dock pick up a new icon
-echo "Built Cherry Flow.app in ~/Applications"
-case "${1:-}" in
+echo "Built Cherry Flow.app in $DEST"
+case "$ACTION" in
   --open) open "$APP" ;;
   --sample) open -n "$APP" --args --sample ;;
 esac

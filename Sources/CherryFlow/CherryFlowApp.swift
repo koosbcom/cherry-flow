@@ -64,7 +64,20 @@ private struct MenuLabel: View {
     }
 }
 
+/// Runs before SwiftUI builds the app, so the CoreText hook is in place before any text, and the probe
+/// answers before `AppModel.shared` opens a window or reads data.
 @main
+enum Launch {
+    static func main() {
+        Localization.installCoreText()
+        if CommandLine.arguments.contains("--l10n-probe") {
+            print(Localization.probe().joined(separator: "\n"))
+            exit(0)
+        }
+        CherryFlowApp.main()
+    }
+}
+
 struct CherryFlowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let model = AppModel.shared
