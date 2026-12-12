@@ -219,4 +219,29 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(RemoteSnapshot.ideaMessage(status: nil, data: Data()) == "Your Mac did not confirm this idea. It may have arrived, so look in New feature on your Mac before you send it again.")
         #expect(RemoteSnapshot.ideaMessage(status: 400, data: json(#"{"error":"Give the idea a title of 1 to 120 characters."}"#)) == "Not sent. Give the idea a title of 1 to 120 characters.")
     }
+
+    @Test("F4: a card the board does not have is read by id, as GET 1/cards/<id> gives it")
+    func cardByID() throws {
+        let r = RemoteBoard.cardRequest(card: "CF-1")
+        #expect(r.method == "GET")
+        #expect(r.target == "/1/cards/CF-1")
+        let card = try RemoteBoard.card(reply: json(#"{"closed":false,"id":"CF-1","list":{"id":"l-needs","name":"Needs Sergio"},"name":"[Shop] Pick a payment provider","shortLink":"sl1"}"#), topic: "Payments")
+        #expect(card.id == "CF-1")
+        #expect(card.project == "Shop")
+        #expect(card.title == "Pick a payment provider")
+        #expect(card.topic == "Payments")
+        #expect(card.list == .needsYou)
+        #expect(card.shortLink == "sl1")
+        #expect(throws: (any Error).self) { try RemoteBoard.card(reply: json("[]"), topic: nil) }
+    }
+
+    @Test("F1: of the snapshot reads, only one sent later than the one shown replaces it")
+    func latestSnapshotWins() throws {
+        var reads = SnapshotReads()
+        let early = reads.start(), late = reads.start()
+        #expect(reads.take(late))
+        #expect(!reads.take(early)) // came back after a newer read was shown: dropped
+        let next = reads.start()
+        #expect(reads.take(next))
+    }
 }
