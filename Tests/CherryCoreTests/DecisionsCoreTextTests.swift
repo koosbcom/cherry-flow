@@ -261,6 +261,22 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         if case .compare(let c)? = shown.blocks.first { #expect(c.map(\.name) == ["PT:Check again"]) } else { Issue.record("no compare block") }
     }
 
+    @Test("CF-221 a preset caption belongs to the turn its button sent, and goes when that turn is rolled back") func presetTurns() {
+        // The button sends turn 0; it shows under the caption, later typed turns as written.
+        var m = PresetTurn.asking(nil, turn: 0, preset: 1)
+        #expect(PresetTurn.shown(m, at: 0) == 1)
+        m = PresetTurn.asking(m, turn: 1, preset: nil)
+        #expect(PresetTurn.shown(m, at: 0) == 1 && PresetTurn.shown(m, at: 1) == nil)
+        // Sending the preset failed: turn 0 is taken back with its marker, so the typed question that becomes turn 0 shows as written.
+        var failed = PresetTurn.asking(nil, turn: 0, preset: 1)
+        failed = PresetTurn.rolledBack(failed, turn: 0)
+        failed = PresetTurn.asking(failed, turn: 0, preset: nil)
+        #expect(failed == nil && PresetTurn.shown(failed, at: 0) == nil)
+        // Typed text taking a turn a marker still names clears it; a typed turn that fails leaves another turn's marker alone.
+        #expect(PresetTurn.asking(PresetTurn(turn: 0, preset: 2), turn: 0, preset: nil) == nil)
+        #expect(PresetTurn.rolledBack(PresetTurn(turn: 0, preset: 2), turn: 1) == PresetTurn(turn: 0, preset: 2))
+    }
+
     @Test("CF-221 the review history in the helper's facts stays English") func factsStayEnglish() {
         var card = TaskItem(id: "CF-12", shortLink: "CF-12", url: URL(string: "cherryflow://card/CF-12")!, project: "Garden", title: "Water schedule", topic: nil,
                             list: .needsYou, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: nil)

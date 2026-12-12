@@ -239,7 +239,7 @@ private struct HelperPanel: View {
     ]
     /// A turn as the screen shows it: the first one under the caption of the ready question that sent it, anything typed as written.
     private func shown(_ t: HelperTalk.Turn, at i: Int) -> String {
-        guard i == 0, let p = model.presetAsked[key], ready.indices.contains(p) else { return t.question }
+        guard let p = PresetTurn.shown(model.presetAsked[key], at: i), ready.indices.contains(p) else { return t.question }
         return ready[p].shown
     }
     private var key: String { model.choiceKey(decision) }
@@ -270,7 +270,7 @@ private struct HelperPanel: View {
             }
             if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(Array(ready.enumerated()), id: \.offset) { p, q in Button(q.shown) { model.presetAsked[key] = p; model.askHelper(q.sent, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
+            if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(Array(ready.enumerated()), id: \.offset) { p, q in Button(q.shown) { model.askHelper(q.sent, preset: p, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
         }
         .padding(18)

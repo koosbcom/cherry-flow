@@ -34,6 +34,30 @@ func offeredOptions(_ d: Decision) -> [DecisionOption] {
     return [recommended].compactMap { $0 } + d.alternatives.filter(d.offers)
 }
 
+/// The turn of a helper conversation that a ready-question button sent, and which ready question it was. The screen shows that
+/// turn under the button's caption; any other turn, typed text included, shows as written.
+public struct PresetTurn: Equatable, Sendable {
+    public var turn: Int
+    public var preset: Int
+    public init(turn: Int, preset: Int) { self.turn = turn; self.preset = preset }
+
+    /// The marker once a question becomes turn `turn`: the button's when a button sent it, none for typed text at that turn.
+    public static func asking(_ current: PresetTurn?, turn: Int, preset: Int?) -> PresetTurn? {
+        if let preset { return PresetTurn(turn: turn, preset: preset) }
+        return current?.turn == turn ? nil : current
+    }
+
+    /// The marker once turn `turn` could not be sent and was taken back: it goes with its turn.
+    public static func rolledBack(_ current: PresetTurn?, turn: Int) -> PresetTurn? {
+        current?.turn == turn ? nil : current
+    }
+
+    /// The ready question whose caption turn `i` shows, or nil to show the turn as written.
+    public static func shown(_ current: PresetTurn?, at i: Int) -> Int? {
+        current?.turn == i ? current?.preset : nil
+    }
+}
+
 /// A brief as the screen shows it: the choices it names, under their labels in the app's language.
 public func displayed(_ brief: DecisionBrief, for d: Decision) -> DecisionBrief {
     let options = offeredOptions(d)
