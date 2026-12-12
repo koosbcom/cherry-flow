@@ -99,7 +99,7 @@ final class AppModel {
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
                 _ = outbox.undo(item.id)
-                giveBack(item, "This answer was not sent, because the dispatcher folder was changed.")
+                giveBack(item, String(localized: "This answer was not sent, because the dispatcher folder was changed.", table: "AppMessages", bundle: .cherry))
             }
             hurryTrello()
         }
@@ -238,7 +238,7 @@ final class AppModel {
         if stamp == filesStamp, files.problem == nil { files.lastGood = now; return }
         files = refreshed(files, at: now) {
             var data = try readDispatcherState(folder)
-            guard let e = try? Data(contentsOf: events) else { throw Problem(description: "The dispatcher folder could not be read") }
+            guard let e = try? Data(contentsOf: events) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
             data.events = loadEvents(e)
             faults = loadFaults(e, since: now.addingTimeInterval(-3600))
             return data
@@ -272,7 +272,7 @@ final class AppModel {
         if let access { return access }
         struct Config: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
-            throw Problem(description: "config.json could not be read")
+            throw Problem(description: String(localized: "config.json could not be read", table: "AppMessages", bundle: .cherry))
         }
         // On Cherry Flow the requests go to CherryAgent's socket without the Trello key, which is not needed or read.
         if case .cherry = store { return (TrelloReader(boardID: c.boardId, key: "", token: ""), TrelloWriter(key: "", token: "")) }
@@ -293,7 +293,7 @@ final class AppModel {
             guard folder == from else { return }
             status = board.status ?? 0
             if status == 401 { access = nil } // read the key and token again next time
-            guard status == 200 else { throw Problem(description: board.status.map { "\(storeName) answered with error \($0)" } ?? "\(storeName) did not answer") }
+            guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
             let lists = try decodeLists(board.data)
             if case .cherry = store { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
@@ -301,7 +301,7 @@ final class AppModel {
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from else { return }
-            if !unread.isEmpty { trello.problem = unread.count == 1 ? "1 question could not be read" : "\(unread.count) questions could not be read" }
+            if !unread.isEmpty { trello.problem = String(localized: "\(unread.count) questions could not be read", table: "AppMessages", bundle: .cherry) }
         } catch {
             guard folder == from else { return }
             trello = refreshed(trello, at: now) { throw error }
@@ -329,15 +329,15 @@ final class AppModel {
     private func readT3() async {
         nextT3 = now.addingTimeInterval(30)
         if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
-        guard let token = t3Token else { t3.problem = "Connect T3 in Settings to see stuck tasks"; return }
+        guard let token = t3Token else { t3.problem = String(localized: "Connect T3 in Settings to see stuck tasks", table: "AppMessages", bundle: .cherry); return }
         guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
         let r = await Web.load(t3ShellRequest(base: base, token: token))
         // Old activity would make every running task look stuck, so a failed read clears it.
         if r.status == 401 || r.status == 403 { t3Token = nil } // it may have been replaced in the Keychain
         if let problem = t3Problem(status: r.status) { t3 = Source(lastGood: t3.lastGood, problem: problem); return }
         do { t3 = Source(value: try decodeShell(r.data), lastGood: now) }
-        catch T3SelfTest.missing(let field) { t3 = Source(lastGood: t3.lastGood, problem: "This T3 version is not supported yet (no \(field))") }
-        catch { t3 = Source(lastGood: t3.lastGood, problem: "This T3 version is not supported yet") }
+        catch T3SelfTest.missing(let field) { t3 = Source(lastGood: t3.lastGood, problem: String(localized: "This T3 version is not supported yet (no \(field))", table: "AppMessages", bundle: .cherry)) }
+        catch { t3 = Source(lastGood: t3.lastGood, problem: String(localized: "This T3 version is not supported yet", table: "AppMessages", bundle: .cherry)) }
     }
 
     /// The card shows only the start of a review. The rest is in the reviewer's thread. True if something new was found.
@@ -416,9 +416,9 @@ final class AppModel {
     /// One line per source that is missing or out of date.
     var problems: [String] {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
-            problem.map { p in good.map { "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))" } ?? "\(name): \(p)" }
+            problem.map { p in good.map { String(localized: "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))", table: "AppMessages", bundle: .cherry) } ?? "\(name): \(p)" }
         }
-        return warnings + [line("Dispatcher", files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
 
     // MARK: Asking the helper
@@ -470,14 +470,14 @@ final class AppModel {
                 return
             }
             do {
-                guard let helper, let context = helperContext(decision, helper), let repo = repo(of: decision), let card = decision.card else { throw Problem(description: "The dispatcher folder could not be read") }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+                guard let helper, let context = helperContext(decision, helper), let repo = repo(of: decision), let card = decision.card else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
+                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision))
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
                 let said: String
                 do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
                 catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
-                guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+                guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
                 helperThreads.set(decision, thread: thread)
                 saveTalks()
                 await followTalk(decision, atLeast: 0)
@@ -485,7 +485,7 @@ final class AppModel {
                 // He can still ask a question, which starts a thread of its own.
                 var now = talks[key] ?? HelperTalk()
                 now.briefing = false
-                now.problem = "The helper could not explain this: \(error)"
+                now.problem = String(localized: "The helper could not explain this: \(String(describing: error))", table: "AppMessages", bundle: .cherry)
                 talks[key] = now
             }
         }
@@ -511,13 +511,13 @@ final class AppModel {
                 return
             }
             do {
-                guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else { throw Problem(description: "The dispatcher folder could not be read") }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+                guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
+                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
                 if let thread = helperThreads.thread(decision) {
                     _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
                 } else {
                     let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
-                    guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+                    guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
                     helperThreads.set(decision, thread: thread)
                     saveTalks()
                 }
@@ -525,7 +525,7 @@ final class AppModel {
             } catch {
                 // It may have started after all. Asking again is the user's choice.
                 var failed = before
-                failed.problem = "The question could not be sent: \(error)"
+                failed.problem = String(localized: "The question could not be sent: \(String(describing: error))", table: "AppMessages", bundle: .cherry)
                 talks[key] = failed
                 talkDrafts[key] = question
             }
@@ -558,7 +558,7 @@ final class AppModel {
         var begun = Date()
         while helperThreads.thread(decision) == thread {
             if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
-            var problem = t3Token == nil ? "Connect T3 in Settings to see the answer" : "T3 is not running"
+            var problem = t3Token == nil ? String(localized: "Connect T3 in Settings to see the answer", table: "AppMessages", bundle: .cherry) : String(localized: "T3 is not running", table: "AppMessages", bundle: .cherry)
             if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
                 if let p = t3Problem(status: r.status) { problem = p }
@@ -568,7 +568,7 @@ final class AppModel {
                     // A question or fix that was just sent may not be in the thread yet, and its run may not be listed yet.
                     // After a fix the old reply is still there, so it waits for the run.
                     let early = !busy && (!hasSaid(talk) || fixes > 0) && Date().timeIntervalSince(max(begun, want.since)) < 30
-                    if talk.turns.count < want.count || talk.fixesAsked < fixes { misses += 1; problem = "The question is not in the thread yet" }
+                    if talk.turns.count < want.count || talk.fixesAsked < fixes { misses += 1; problem = String(localized: "The question is not in the thread yet", table: "AppMessages", bundle: .cherry) }
                     else if !early {
                         misses = 0
                         if let due = fixToSend(talk, sentHere: fixesSent.contains(thread)), let helper, let node = Node.find(dispatcher: folder) {
@@ -588,13 +588,13 @@ final class AppModel {
                         if !busy { return }
                     }
                     if misses < 10 { try? await Task.sleep(for: .seconds(3)); continue }
-                } else { problem = "This T3 version is not supported yet" }
+                } else { problem = String(localized: "This T3 version is not supported yet", table: "AppMessages", bundle: .cherry) }
             }
             misses += 1
             if misses >= 10 {
                 var failed = talks[key] ?? HelperTalk()
                 failed.working = false; failed.briefing = false
-                failed.problem = "The answer could not be read. \(problem)."
+                failed.problem = String(localized: "The answer could not be read. \(problem).", table: "AppMessages", bundle: .cherry)
                 talks[key] = failed
                 return
             }
@@ -630,10 +630,10 @@ final class AppModel {
                 if let saved = try? JSONDecoder().decode(DeliverableBook.self, from: data) { book = saved } else {
                     let aside = file.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
                     try files.moveItem(at: file, to: aside)
-                    troubles.append(AnswerTrouble(title: "Deliverables", message: "The saved deliverables could not be understood. The file was kept as \(aside.lastPathComponent).", card: ""))
+                    troubles.append(AnswerTrouble(title: String(localized: "Deliverables", table: "AppMessages", bundle: .cherry), message: String(localized: "The saved deliverables could not be understood. The file was kept as \(aside.lastPathComponent).", table: "AppMessages", bundle: .cherry), card: ""))
                 }
             } catch {
-                troubles.append(AnswerTrouble(title: "Deliverables", message: "The saved deliverables could not be opened, so changes to them are not kept: \(error.localizedDescription)", card: ""))
+                troubles.append(AnswerTrouble(title: String(localized: "Deliverables", table: "AppMessages", bundle: .cherry), message: String(localized: "The saved deliverables could not be opened, so changes to them are not kept: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry), card: ""))
                 return
             }
         }
@@ -653,7 +653,7 @@ final class AppModel {
             try JSONEncoder().encode(next).write(to: bookFile(board), options: .atomic)
             bookSaveFailed = false
         } catch {
-            if !bookSaveFailed { troubles.append(AnswerTrouble(title: "Deliverables", message: "Your changes could not be saved: \(error.localizedDescription)", card: "")) }
+            if !bookSaveFailed { troubles.append(AnswerTrouble(title: String(localized: "Deliverables", table: "AppMessages", bundle: .cherry), message: String(localized: "Your changes could not be saved: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry), card: "")) }
             bookSaveFailed = true
         }
     }
@@ -674,7 +674,7 @@ final class AppModel {
         var ready: [Deliverable] = []
         edit { ready = $0.look(cards, dispatcher: data) }
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
-        for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
+        for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: String(localized: "\(d.name) is ready to try", table: "AppMessages", bundle: .cherry), body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
         for d in book.deliverables where d.needsRestart { restartStages(d.id) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
@@ -715,7 +715,7 @@ final class AppModel {
         edit { saved = $0.complain(id, text) }
         guard saved else {
             copy(text)
-            say("Not saved: a card joined this feature, so it is not ready any more. Your text is on the clipboard.")
+            say(String(localized: "Not saved: a card joined this feature, so it is not ready any more. Your text is on the clipboard.", table: "AppMessages", bundle: .cherry))
             return
         }
         notifier?.remove(["deliverable-\(id)"])
@@ -724,7 +724,7 @@ final class AppModel {
 
     /// Nil goes back to what Trello says. Trello itself is not changed.
     func setFeature(_ feature: String?, of card: String) {
-        guard sample || bookBoard != nil else { say("The board has not been read yet"); return }
+        guard sample || bookBoard != nil else { say(String(localized: "The board has not been read yet", table: "AppMessages", bundle: .cherry)); return }
         edit { $0.setFeature(feature, card: card) }
         rebuild()
         followDeliverables()
@@ -734,7 +734,7 @@ final class AppModel {
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        say("Copied")
+        say(String(localized: "Copied", table: "AppMessages", bundle: .cherry))
     }
 
     // MARK: Helpers for deliverables
@@ -747,12 +747,12 @@ final class AppModel {
     /// The text for a new one, from the feature's cards.
     func suggestDeliverable(project: String, feature: String) async throws -> DeliverableSuggestion {
         let cards = helperCards(project, feature)
-        guard !cards.isEmpty else { throw Problem(description: "No card has this feature yet") }
+        guard !cards.isEmpty else { throw Problem(description: String(localized: "No card has this feature yet", table: "AppMessages", bundle: .cherry)) }
         if sample { try? await Task.sleep(for: .seconds(1.5)); return DeliverableSuggestion(name: feature, promise: "This is the sample board, so no agent was started.", steps: "1. On your own board a helper writes the steps.", link: "https://example.com", rollout: cards.first?.id) }
         let thread = try await startHelper(draftPrompt(project: project, feature: feature, cards: cards), cards: cards, title: feature)
         defer { settleHelper(thread) }
         let found = parseSuggestion(try await answer(in: thread), cards: cards)
-        guard found != DeliverableSuggestion() else { throw Problem(description: "The helper found nothing to suggest") }
+        guard found != DeliverableSuggestion() else { throw Problem(description: String(localized: "The helper found nothing to suggest", table: "AppMessages", bundle: .cherry)) }
         return found
     }
 
@@ -793,7 +793,7 @@ final class AppModel {
                 let thread = try await startHelper(await prompt(), cards: cards, title: d.feature)
                 edit { $0.change(d.id) { $0.job = .init(kind: kind, thread: thread) } }
                 follow(.init(kind: kind, thread: thread), of: d.id)
-            } catch { jobProblems[d.id] = "The helper could not be started: \(error)" }
+            } catch { jobProblems[d.id] = String(localized: "The helper could not be started: \(String(describing: error))", table: "AppMessages", bundle: .cherry) }
         }
     }
 
@@ -820,16 +820,16 @@ final class AppModel {
             case .fix: d.complaint?.fix = fix
             }
         } }
-        if kind == .fix ? fix == nil && d.complaint != nil : found == DeliverableSuggestion() { jobProblems[id] = kind == .fix ? "The helper did not write a card." : "The helper found no link and no steps." }
+        if kind == .fix ? fix == nil && d.complaint != nil : found == DeliverableSuggestion() { jobProblems[id] = kind == .fix ? String(localized: "The helper did not write a card.", table: "AppMessages", bundle: .cherry) : String(localized: "The helper found no link and no steps.", table: "AppMessages", bundle: .cherry) }
         if kind == .fix, let fix, !d.stages.isEmpty { createStageFix(id, fix) }
     }
 
     private func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
-        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
-        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
+        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "None of its cards names a repo the dispatcher knows", table: "AppMessages", bundle: .cherry)) }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
         let said = try await withAppPick(.question, repo: repo, project: cards.first.map { parseTitle($0.title).project }) { pick in try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } }
-        guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+        guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
         return thread
     }
 
@@ -845,14 +845,14 @@ final class AppModel {
                     lastRead = Date()
                     if !talk.working {
                         if let answer = talk.turns.last?.answer { return answer }
-                        if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? "The helper gave no answer.") } // the run may not be listed at first
+                        if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? String(localized: "The helper gave no answer.", table: "AppMessages", bundle: .cherry)) } // the run may not be listed at first
                     }
                 }
             }
-            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: "The helper's answer could not be read in T3.") }
+            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: String(localized: "The helper's answer could not be read in T3.", table: "AppMessages", bundle: .cherry)) }
             try? await Task.sleep(for: .seconds(4))
         }
-        throw Problem(description: "The helper took longer than half an hour. Look at it in T3.")
+        throw Problem(description: String(localized: "The helper took longer than half an hour. Look at it in T3.", table: "AppMessages", bundle: .cherry))
     }
 
     func settleHelper(_ thread: String) {
@@ -895,7 +895,7 @@ final class AppModel {
         notifier.remove(found.remove)
         for alert in found.show { notifier.show(alert) }
         if let newest = watcher.newestWaiting, newest > trelloBegun { hurryTrello() } // its text is on the board by now
-        let wrong = [watcher.dispatcherProblem.map { "Dispatcher: \($0)" }, watcher.diskProblem.map { "Disk: \($0)" }].compactMap { $0 }
+        let wrong = [watcher.dispatcherProblem.map { String(localized: "Dispatcher: \($0)", table: "AppMessages", bundle: .cherry) }, watcher.diskProblem.map { String(localized: "Disk: \($0)", table: "AppMessages", bundle: .cherry) }].compactMap { $0 }
         if wrong != warnings { warnings = wrong }
         if watcher != before { try? JSONEncoder().encode(watcher).write(to: watcherFile, options: .atomic) }
     }
@@ -920,7 +920,7 @@ final class AppModel {
         NSApp.activate()
     }
 
-    func testNotification() { notifier?.show(CherryCore.Alert(id: "test", kind: .dispatcher, title: "Notifications work", body: "Cherry Flow will tell you when something needs you.")) }
+    func testNotification() { notifier?.show(CherryCore.Alert(id: "test", kind: .dispatcher, title: String(localized: "Notifications work", table: "AppMessages", bundle: .cherry), body: String(localized: "Cherry Flow will tell you when something needs you.", table: "AppMessages", bundle: .cherry))) }
     func checkNotifications() async { if let notifier { notificationProblem = await notifier.problem() } }
 
     // MARK: Answering
@@ -987,8 +987,8 @@ final class AppModel {
                 guard let due = self.outbox.begin(card, now: Date()) else { return nil }
                 return await self.post(due)
             })
-            for item in outbox.undoTogether(id) { giveBack(item, "This answer was not sent. \(trelloBusy)") }
-            if !result.sent.isEmpty, !sample { say(result.sent.count == added.count ? "Sent to all \(added.count) tasks." : "Sent to \(result.sent.count) of \(added.count) tasks.") }
+            for item in outbox.undoTogether(id) { giveBack(item, Self.trelloBusyNotice) }
+            if !result.sent.isEmpty, !sample { say(result.sent.count == added.count ? String(localized: "Sent to all \(added.count) tasks.", table: "AppMessages", bundle: .cherry) : String(localized: "Sent to \(result.sent.count) of \(added.count) tasks.", table: "AppMessages", bundle: .cherry)) }
         }
     }
 
@@ -1011,7 +1011,7 @@ final class AppModel {
         if sample { // it has no Trello access, so there is nothing to send with
             sent[item.id] = FollowedAnswer(card: item.id, window: AnswerWindow(askAt: now), title: item.title, at: now)
             outbox.finish(item.id)
-            say("Sample board: nothing was sent")
+            say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry))
             return .notSent("")
         }
         let from = folder
@@ -1025,8 +1025,8 @@ final class AppModel {
                 comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
             }
             vaultAnswer(card: item.id, title: item.title, text: item.text)
-            say("Answer sent. The dispatcher reads it within a minute.")
-        case .notSent(let why): giveBack(item, "This answer was not sent. \(why)")
+            say(String(localized: "Answer sent. The dispatcher reads it within a minute.", table: "AppMessages", bundle: .cherry))
+        case .notSent(let why): giveBack(item, why == trelloBusy ? Self.trelloBusyNotice : String(localized: "This answer was not sent. \(why)", table: "AppMessages", bundle: .cherry))
         case .unsure(let why): giveBack(item, why)
         }
         outbox.finish(item.id)
@@ -1040,7 +1040,7 @@ final class AppModel {
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {
         do {
             let t = try await trelloAccess()
-            guard self.folder == folder else { return .notSent("The dispatcher folder was changed.") }
+            guard self.folder == folder else { return .notSent(String(localized: "The dispatcher folder was changed.", table: "AppMessages", bundle: .cherry)) }
             return await AnswerSender(reader: t.reader, writer: t.writer, dispatcher: { try? readDispatcherState(folder) }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
         } catch { return .notSent("\(error).") }
     }
@@ -1059,7 +1059,7 @@ final class AppModel {
             let message = f.update(outcome(card: id, sent: s.window, dispatcher: data), now: now)
             if f == s { continue }
             if f.pickedAt != nil {
-                sent[id] = f; hurryTrello(); say("The dispatcher got your answer.")
+                sent[id] = f; hurryTrello(); say(String(localized: "The dispatcher got your answer.", table: "AppMessages", bundle: .cherry))
                 if let text = f.followUp { Task { await sendOverride(id, text, title: s.title) } }
             }
             else if f.finished { sent[id] = nil } // lost or stopped: it can be answered again
@@ -1070,21 +1070,21 @@ final class AppModel {
 
     /// Carries a typed answer's text to the builder after the dispatcher resumed the card to the checks, which pass it to nobody.
     private func sendOverride(_ card: String, _ text: String, title: String) async {
-        guard let data = files.value else { overrideFailed(card, text, title, "The dispatcher's files could not be read."); return }
+        guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
         if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
         do {
             let t = try await trelloAccess()
             let r = await Web.load(t.writer.comment(card: card, text: text))
-            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { "The comment was refused (error \($0))." } ?? "The comment could not be sent."); return }
+            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
             comments[card, default: []].append(TrelloComment(at: Date(), text: text))
-            say("Your text went to the builder as an override.")
+            say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
         } catch { overrideFailed(card, text, title, "\(error).") }
     }
 
     private func overrideFailed(_ card: String, _ text: String, _ title: String, _ why: String) {
         if onCherry { commentDrafts[card] = text } else { copy(text) }
-        let where_ = onCherry ? "It is in the card's comment box, ready to send." : "It is on the clipboard."
-        troubles.append(AnswerTrouble(title: title, message: "Your text did not reach the builder. \(why) \(where_)", card: card))
+        let where_ = onCherry ? String(localized: "It is in the card's comment box, ready to send.", table: "AppMessages", bundle: .cherry) : String(localized: "It is on the clipboard.", table: "AppMessages", bundle: .cherry)
+        troubles.append(AnswerTrouble(title: title, message: String(localized: "Your text did not reach the builder. \(why) \(where_)", table: "AppMessages", bundle: .cherry), card: card))
     }
 
     /// Internal for step 10's onboarding cards, which read the board fresh first.
@@ -1097,7 +1097,7 @@ final class AppModel {
             try JSONEncoder().encode(outbox).write(to: outboxFile, options: .atomic)
             outboxSaveFailed = false
         } catch {
-            if !outboxSaveFailed { say("Cherry Flow could not save answers on their way (\(error.localizedDescription)). If it quits now, it can't tell you about them later.") }
+            if !outboxSaveFailed { say(String(localized: "Cherry Flow could not save answers on their way (\(error.localizedDescription)). If it quits now, it can't tell you about them later.", table: "AppMessages", bundle: .cherry)) }
             outboxSaveFailed = true
         }
     }
@@ -1114,10 +1114,10 @@ final class AppModel {
         // Cherry Flow cards have no web page: their links, and Trello links to them, open the card panel.
         if url.scheme == "cherryflow" || (onCherry && url.host == "trello.com" && url.path.hasPrefix("/c/")) {
             let key = url.lastPathComponent
-            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) { openTask = t.id; loadDetails(t.id) } else { say("That card is not on the board any more") }
+            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) { openTask = t.id; loadDetails(t.id) } else { say(String(localized: "That card is not on the board any more", table: "AppMessages", bundle: .cherry)) }
             return
         }
-        if !sample { NSWorkspace.shared.open(url) } else { say("Sample board: this would open \(url.host ?? "a page")") }
+        if !sample { NSWorkspace.shared.open(url) } else { say(String(localized: "Sample board: this would open \(url.host ?? String(localized: "a page", table: "AppMessages", bundle: .cherry))", table: "AppMessages", bundle: .cherry)) }
     }
 
     // MARK: Cherry Flow only: moving, comments, new tasks
@@ -1131,7 +1131,7 @@ final class AppModel {
             guard let reader = try? await trelloAccess().reader else { return }
             let r = await Web.load(reader.comments(card: card))
             let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
-            details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? "The comments could not be read" : nil)
+            details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
         }
     }
 
@@ -1143,19 +1143,19 @@ final class AppModel {
         guard onCherry else { return false }
         let tasks = ids.compactMap { task($0) }.filter { canMove(from: $0.list, to: kind) }
         for t in tasks { move(t, to: kind) }
-        if tasks.isEmpty, !ids.isEmpty { say("Cards go by hand only to Ready, Backlog or Discarded") }
+        if tasks.isEmpty, !ids.isEmpty { say(String(localized: "Cards go by hand only to Ready, Backlog or Discarded", table: "AppMessages", bundle: .cherry)) }
         return !tasks.isEmpty
     }
 
     func move(_ task: TaskItem, to kind: ListKind) {
         guard onCherry, canMove(from: task.list, to: kind), !busyCards.contains(task.id) else { return }
-        if sample { say("Sample board: \(task.title) would move to \(kind.rawValue)"); return }
-        guard let list = lists[kind] else { say("\(kind.rawValue) is not on the board"); return }
+        if sample { say(String(localized: "Sample board: \(task.title) would move to \(kind.displayName)", table: "AppMessages", bundle: .cherry)); return }
+        guard let list = lists[kind] else { say(String(localized: "\(kind.displayName) is not on the board", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(task.id)
         Task {
             defer { busyCards.remove(task.id) }
             let r = await Web.load(CherryWriter().move(card: task.id, toList: list))
-            say(r.status == 200 ? "Moved to \(kind.rawValue)" : "Not moved. \(agentError(r))")
+            say(r.status == 200 ? String(localized: "Moved to \(kind.displayName)", table: "AppMessages", bundle: .cherry) : String(localized: "Not moved. \(agentError(r))", table: "AppMessages", bundle: .cherry))
             hurryTrello()
         }
     }
@@ -1164,8 +1164,8 @@ final class AppModel {
     func comment(on card: String) {
         let text = (commentDrafts[card] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, !text.isEmpty, !busyCards.contains(card) else { return }
-        if text.utf16.count > 16_384 { say("A comment takes at most 16,384 characters"); return }
-        if sample { commentDrafts[card] = nil; say("Sample board: nothing was sent"); return }
+        if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return }
+        if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
         Task {
             defer { busyCards.remove(card) }
@@ -1174,9 +1174,9 @@ final class AppModel {
                 commentDrafts[card] = nil
                 details[card]?.comments.insert(TrelloComment(at: Date(), text: text), at: 0)
                 commentsSeen[card] = nil
-                say("Comment added")
+                say(String(localized: "Comment added", table: "AppMessages", bundle: .cherry))
                 hurryTrello()
-            } else { say("Not sent. \(agentError(r))") }
+            } else { say(String(localized: "Not sent. \(agentError(r))", table: "AppMessages", bundle: .cherry)) }
         }
     }
 
@@ -1196,15 +1196,15 @@ final class AppModel {
         let open = snapshot.tasks.filter { $0.project == project && ![.done, .discarded].contains($0.list) }.prefix(40).map { "\($0.id) \($0.title)" }
         Task {
             do {
-                guard let helper, helper.repos[repo] != nil else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+                guard let helper, helper.repos[repo] != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
+                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
                 let said = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
                     taskStart(helper, repo: repo, promptFile: $0, pick: pick) ?? []
                 } }
-                guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+                guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
                 taskDraft.thread = thread
                 await followDraft(thread)
-            } catch { taskDraft = TaskDraftState(problem: "The helper could not start: \(error)") }
+            } catch { taskDraft = TaskDraftState(problem: String(localized: "The helper could not start: \(String(describing: error))", table: "AppMessages", bundle: .cherry)) }
         }
     }
 
@@ -1218,11 +1218,11 @@ final class AppModel {
             guard let talk = await Task.detached(operation: { decodeTalk(data) }).value, !talk.working, Date().timeIntervalSince(begun) > 20,
                   let answer = talk.turns.last?.answer else { continue }
             if let d = parseTaskDraft(answer) { taskDraft = TaskDraftState(title: d.title, desc: d.desc, thread: thread) }
-            else { taskDraft = TaskDraftState(problem: "The helper answered without a card. Its answer:\n\(answer.prefix(1500))", thread: thread) }
+            else { taskDraft = TaskDraftState(problem: String(localized: "The helper answered without a card. Its answer:\n\(String(answer.prefix(1500)))", table: "AppMessages", bundle: .cherry), thread: thread) }
             if let helper, let node = Node.find(dispatcher: folder) { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
             return
         }
-        if taskDraft.thread == thread { taskDraft = TaskDraftState(problem: "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.") }
+        if taskDraft.thread == thread { taskDraft = TaskDraftState(problem: String(localized: "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.", table: "AppMessages", bundle: .cherry)) }
     }
 
     func forgetDraft() { taskDraft = TaskDraftState() }
@@ -1231,21 +1231,24 @@ final class AppModel {
     func createTask(title: String, desc: String, in kind: ListKind) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, [.toDo, .backlog].contains(kind), !title.isEmpty else { return false }
-        if desc.utf16.count > 16_384 { say("A description takes at most 16,384 characters"); return false }
-        if sample { say("Sample board: nothing was created"); return true }
-        guard let list = lists[kind] else { say("\(kind.rawValue) is not on the board"); return false }
+        if desc.utf16.count > 16_384 { say(String(localized: "A description takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return false }
+        if sample { say(String(localized: "Sample board: nothing was created", table: "AppMessages", bundle: .cherry)); return true }
+        guard let list = lists[kind] else { say(String(localized: "\(kind.displayName) is not on the board", table: "AppMessages", bundle: .cherry)); return false }
         let r = await Web.load(CherryWriter().create(list: list, name: title, desc: desc))
-        guard r.status == 200 else { say("Not created. \(agentError(r))"); return false }
+        guard r.status == 200 else { say(String(localized: "Not created. \(agentError(r))", table: "AppMessages", bundle: .cherry)); return false }
         let id = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["id"] as? String ?? ""
-        say("Created \(id) in \(kind.rawValue)")
+        say(String(localized: "Created \(id) in \(kind.displayName)", table: "AppMessages", bundle: .cherry))
         taskDraft = TaskDraftState()
         hurryTrello()
         return true
     }
 
+    /// The whole notice for answers Trello held back. `trelloBusy` itself stays English: CherryCore matches on it.
+    static let trelloBusyNotice = String(localized: "This answer was not sent. Trello is asking for fewer requests. Try again in a few minutes.", table: "AppMessages", bundle: .cherry)
+
     private func agentError(_ r: (status: Int?, data: Data)) -> String {
         if let message = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["error"] as? String { return message }
-        return r.status.map { "CherryAgent answered with error \($0)." } ?? "CherryAgent did not answer. Is it running?"
+        return r.status.map { String(localized: "CherryAgent answered with error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "CherryAgent did not answer. Is it running?", table: "AppMessages", bundle: .cherry)
     }
 
     private func say(_ text: String) {
@@ -1303,15 +1306,15 @@ final class AppModel {
     /// Renames every card of the project, Done too, then the deliverables, colors and drafts that name it. Nil when done, else why not.
     func renameProject(_ from: String, to raw: String) async -> String? {
         let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canEditGroup(project: from) else { return "Projects can be renamed on Cherry Flow only." }
-        guard !groupBusy else { return "Something is being changed already." }
+        guard canEditGroup(project: from) else { return String(localized: "Projects can be renamed on Cherry Flow only.", table: "AppMessages", bundle: .cherry) }
+        guard !groupBusy else { return String(localized: "Something is being changed already.", table: "AppMessages", bundle: .cherry) }
         if let why = renameProblem(.renameProject(from), to: to) { return why }
-        guard sample || bookBoard != nil else { return "The board has not been read yet." }
+        guard sample || bookBoard != nil else { return String(localized: "The board has not been read yet.", table: "AppMessages", bundle: .cherry) }
         groupBusy = true
         defer { groupBusy = false }
         if !sample {
             let r = await Web.load(CherryWriter().renameProject(from: from, to: to))
-            guard r.status == 200 else { return "Not renamed. \(agentError(r))" }
+            guard r.status == 200 else { return String(localized: "Not renamed. \(agentError(r))", table: "AppMessages", bundle: .cherry) }
         }
         trello.value = trello.value.map { editingCards($0) { c in if let n = renamedTitle(c.name, from: from, to: to) { c.name = n } } }
         edit { $0.renameProject(from, to: to) }
@@ -1322,7 +1325,7 @@ final class AppModel {
         if let p = project, sameName(p, from) { project = to }
         rebuild()
         followDeliverables()
-        say(sample ? "Sample board: \(from) would be called \(to)" : "\(from) is now \(to)")
+        say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
         hurryTrello()
         return nil
     }
@@ -1330,10 +1333,10 @@ final class AppModel {
     /// Rewrites the `Topic:` line of every card of the feature, Done too; a feature set by hand or from a label is renamed in the book.
     func renameFeature(_ from: String, in project: String, to raw: String) async -> String? {
         let to = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canEditGroup(feature: from) else { return "Features can be renamed on Cherry Flow only." }
-        guard !groupBusy else { return "Something is being changed already." }
+        guard canEditGroup(feature: from) else { return String(localized: "Features can be renamed on Cherry Flow only.", table: "AppMessages", bundle: .cherry) }
+        guard !groupBusy else { return String(localized: "Something is being changed already.", table: "AppMessages", bundle: .cherry) }
         if let why = renameProblem(.renameFeature(project: project, feature: from), to: to) { return why }
-        guard let board = trustedBoard else { return "The board has not been read yet." }
+        guard let board = trustedBoard else { return String(localized: "The board has not been read yet.", table: "AppMessages", bundle: .cherry) }
         let cards = board.of(project: project, feature: from)
         let descs = Dictionary(cards.map { ($0.id, trelloCard($0.id)?.desc ?? "") }, uniquingKeysWith: { a, _ in a })
         let split = featureRenameSplit(cards, descs: descs, handSet: book.features, from: from)
@@ -1341,7 +1344,7 @@ final class AppModel {
         defer { groupBusy = false }
         if !sample, !split.store.isEmpty {
             let r = await Web.load(CherryWriter().renameTopic(cards: split.store, from: from, to: to))
-            guard r.status == 200 else { return "Not renamed. \(agentError(r))" }
+            guard r.status == 200 else { return String(localized: "Not renamed. \(agentError(r))", table: "AppMessages", bundle: .cherry) }
         }
         let rewritten = Set(split.store)
         trello.value = trello.value.map { editingCards($0) { c in if rewritten.contains(c.id), let d = renamedTopic(c.desc, from: from, to: to) { c.desc = d } } }
@@ -1351,14 +1354,14 @@ final class AppModel {
         if topic == from { topic = to }
         rebuild()
         followDeliverables()
-        say(sample ? "Sample board: \(from) would be called \(to)" : "\(from) is now \(to)")
+        say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
         hurryTrello()
         return nil
     }
 
     /// Discards every open card of the project, running ones too; Done cards and accepted deliverables stay.
     func deleteProject(_ project: String) async -> String? {
-        guard canEditGroup(project: project) else { return "Projects can be deleted on Cherry Flow only." }
+        guard canEditGroup(project: project) else { return String(localized: "Projects can be deleted on Cherry Flow only.", table: "AppMessages", bundle: .cherry) }
         return await discardGroup(.deleteProject(project)) {
             $0.dropProject(project)
             if let p = self.project, sameName(p, project) { self.project = nil; self.topic = nil }
@@ -1366,7 +1369,7 @@ final class AppModel {
     }
 
     func deleteFeature(_ feature: String, in project: String) async -> String? {
-        guard canEditGroup(feature: feature) else { return "Features can be deleted on Cherry Flow only." }
+        guard canEditGroup(feature: feature) else { return String(localized: "Features can be deleted on Cherry Flow only.", table: "AppMessages", bundle: .cherry) }
         return await discardGroup(.deleteFeature(project: project, feature: feature)) {
             $0.dropFeature(feature, in: project)
             if self.topic == feature { self.topic = nil }
@@ -1374,22 +1377,22 @@ final class AppModel {
     }
 
     private func discardGroup(_ e: GroupEdit, book change: (inout DeliverableBook) -> Void) async -> String? {
-        guard !groupBusy else { return "Something is being changed already." }
-        guard let board = trustedBoard else { return "The board has not been read yet." }
+        guard !groupBusy else { return String(localized: "Something is being changed already.", table: "AppMessages", bundle: .cherry) }
+        guard let board = trustedBoard else { return String(localized: "The board has not been read yet.", table: "AppMessages", bundle: .cherry) }
         let ids = cardsToDiscard(board, project: e.project, feature: e.feature).map(\.id)
         groupBusy = true
         defer { groupBusy = false }
         if !sample, !ids.isEmpty {
             let r = await Web.load(CherryWriter().discard(cards: ids))
-            guard r.status == 200 else { return "Not deleted. \(agentError(r))" }
+            guard r.status == 200 else { return String(localized: "Not deleted. \(agentError(r))", table: "AppMessages", bundle: .cherry) }
             justDiscarded.formUnion(ids)
         }
         trello.value = trello.value.map { discarding($0, cards: Set(ids)) }
         edit(change)
         rebuild()
         followDeliverables()
-        let what = e.feature ?? e.project, n = ids.count == 1 ? "1 card" : "\(ids.count) cards"
-        say(sample ? "Sample board: \(what) would be deleted, \(n) discarded" : ids.isEmpty ? "\(what) deleted" : "\(what) deleted: \(n) moved to Discarded")
+        let what = e.feature ?? e.project
+        say(sample ? String(localized: "Sample board: \(what) would be deleted, \(ids.count) cards discarded", table: "AppMessages", bundle: .cherry) : ids.isEmpty ? String(localized: "\(what) deleted", table: "AppMessages", bundle: .cherry) : String(localized: "\(what) deleted: \(ids.count) cards moved to Discarded", table: "AppMessages", bundle: .cherry))
         hurryTrello()
         return nil
     }
@@ -1411,6 +1414,8 @@ final class AppModel {
     private(set) var featureDrafts = FeatureDrafts()
     /// What a helper is doing for a draft right now, in words. Nothing else starts on that draft meanwhile.
     private(set) var featureWork: [String: String] = [:]
+    /// The one step that can't be cancelled; `featureWork` holds it as shown, so it is compared in the same language.
+    static let creatingCards = String(localized: "Creating the cards", table: "AppMessages", bundle: .cherry)
     private(set) var featureProblems: [String: String] = [:]
     /// The interviewer found nothing material open. Shown on the lock card until he locks or adds one more thing.
     private(set) var lockProposals: [String: DeliverableDraft] = [:]
@@ -1481,7 +1486,7 @@ final class AppModel {
     /// Throws a draft away for good, after he confirmed it.
     /// Research → cards → check → estimate, for the waiting screen.
     func planChecklist(_ d: FeatureDraft) -> [PlanStepRow] {
-        let working = featureWork[d.id] != nil && featureWork[d.id] != "Creating the cards" // the estimate runs once the check passed, in review
+        let working = featureWork[d.id] != nil && featureWork[d.id] != Self.creatingCards // the estimate runs once the check passed, in review
         return CherryCore.planChecklist(phase: d.phase, current: featureStep[d.id], working: working, failed: featureProblems[d.id] != nil, round: featureRound[d.id] ?? 0)
     }
 
@@ -1491,12 +1496,12 @@ final class AppModel {
     /// Stops waiting for the helper. The draft stays as it was before the step; Try again starts the step again.
     /// The helper's thread in T3 is not stopped. Creating the cards can't be cancelled: it is one call that either happens or not.
     func cancelFeatureWork(_ id: String) {
-        guard let task = featureTasks[id], featureWork[id] != "Creating the cards" else { return }
+        guard let task = featureTasks[id], featureWork[id] != Self.creatingCards else { return }
         task.cancel()
         featureTasks[id] = nil
         featureWork[id] = nil
     }
-    func canCancelFeatureWork(_ id: String) -> Bool { featureWork[id] != nil && featureWork[id] != "Creating the cards" }
+    func canCancelFeatureWork(_ id: String) -> Bool { featureWork[id] != nil && featureWork[id] != Self.creatingCards }
 
     private func step(_ id: String, _ s: PlanStep, round: Int? = nil) {
         featureStep[id] = s
@@ -1522,9 +1527,9 @@ final class AppModel {
         do {
             let found = try loadFeatureDrafts(from: featureFile(board), now: Date())
             featureDrafts = found.drafts
-            if let aside = found.keptAside { troubles.append(AnswerTrouble(title: "New feature", message: "The saved feature drafts could not be understood. The file was kept as \(aside.lastPathComponent).", card: "")) }
+            if let aside = found.keptAside { troubles.append(AnswerTrouble(title: String(localized: "New feature", table: "AppMessages", bundle: .cherry), message: String(localized: "The saved feature drafts could not be understood. The file was kept as \(aside.lastPathComponent).", table: "AppMessages", bundle: .cherry), card: "")) }
         } catch {
-            troubles.append(AnswerTrouble(title: "New feature", message: "The saved feature drafts could not be opened, so changes to them are not kept: \(error.localizedDescription)", card: ""))
+            troubles.append(AnswerTrouble(title: String(localized: "New feature", table: "AppMessages", bundle: .cherry), message: String(localized: "The saved feature drafts could not be opened, so changes to them are not kept: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry), card: ""))
             return
         }
         featureBoard = board
@@ -1543,7 +1548,7 @@ final class AppModel {
             try saveFeatureDrafts(next, to: featureFile(board))
             featureSaveFailed = false
         } catch {
-            if !featureSaveFailed { troubles.append(AnswerTrouble(title: "New feature", message: "Your feature draft could not be saved: \(error.localizedDescription)", card: "")) }
+            if !featureSaveFailed { troubles.append(AnswerTrouble(title: String(localized: "New feature", table: "AppMessages", bundle: .cherry), message: String(localized: "Your feature draft could not be saved: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry), card: "")) }
             featureSaveFailed = true
         }
     }
@@ -1610,7 +1615,7 @@ final class AppModel {
         var taken = false
         changeFeature(id) { taken = $0.answer(a, now: Date()) }
         guard taken, let next = featureDraft(id) else { // refused: the question stays on screen
-            featureProblems[id] = "That answer could not be taken. The question may have been answered already; reopen its line in the panel to change it."
+            featureProblems[id] = String(localized: "That answer could not be taken. The question may have been answered already; reopen its line in the panel to change it.", table: "AppMessages", bundle: .cherry)
             return
         }
         lockProposals[id] = nil
@@ -1646,7 +1651,7 @@ final class AppModel {
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
     /// with any file he attached meanwhile.
     private func interview(_ id: String, prompt: String, expecting: Set<String>, files: [FeatureFile] = []) {
-        work(id, "The interviewer is reading the code") {
+        work(id, String(localized: "The interviewer is reading the code", table: "AppMessages", bundle: .cherry)) {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
@@ -1673,9 +1678,9 @@ final class AppModel {
         let now = Date()
         if enough { d.enough(now: now) }
         let wanted = (name ?? d.deliverable.feature).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !wanted.isEmpty else { featureProblems[id] = "Give the feature a name first."; return }
+        guard !wanted.isEmpty else { featureProblems[id] = String(localized: "Give the feature a name first.", table: "AppMessages", bundle: .cherry); return }
         let taken = book.deliverables.filter { $0.project == d.project }.map(\.feature) + boardCards.features(project: d.project)
-        guard d.rename(feature: wanted, existing: taken, now: now) else { featureProblems[id] = "\(d.project) already has a feature called \(wanted). Choose another name."; return }
+        guard d.rename(feature: wanted, existing: taken, now: now) else { featureProblems[id] = String(localized: "\(d.project) already has a feature called \(wanted). Choose another name.", table: "AppMessages", bundle: .cherry); return }
         d.lock(now: now)
         lockProposals[id] = nil
         featureProblems[id] = nil
@@ -1688,7 +1693,7 @@ final class AppModel {
 
     /// Research, then the cards, then the check and the estimate (R76.a).
     private func planFeature(_ id: String) {
-        work(id, "Researching current practice") {
+        work(id, String(localized: "Researching current practice", table: "AppMessages", bundle: .cherry)) {
             guard let d = self.featureDraft(id) else { return }
             self.step(id, .research, round: 0)
             let repos = self.featureRepos(d.project)
@@ -1703,7 +1708,7 @@ final class AppModel {
     private func writeCards(_ id: String) async throws {
         guard let d = featureDraft(id) else { return }
         let notes = d.plan?.research ?? []
-        featureWork[id] = "Writing the cards"
+        featureWork[id] = String(localized: "Writing the cards", table: "AppMessages", bundle: .cherry)
         step(id, .cards, round: 0)
         let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files)
         guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true, files: d.files), for: id) else { return }
@@ -1715,7 +1720,7 @@ final class AppModel {
     func askForPlanChange(_ id: String, _ request: String) {
         let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = featureDraft(id), d.phase == .review, featureWork[id] == nil else { return }
-        work(id, "The planner is changing the plan") {
+        work(id, String(localized: "The planner is changing the plan", table: "AppMessages", bundle: .cherry)) {
             self.step(id, .cards, round: 0)
             self.changeFeature(id) { $0.phase = .cards }
             var new = d.unsent(for: .planner) // files he attached since the planner last heard: they go with this request
@@ -1739,7 +1744,7 @@ final class AppModel {
     private func check(_ id: String) async throws {
         for round in 0...2 {
             guard let d = featureDraft(id), let plan = d.plan else { return }
-            featureWork[id] = round == 0 ? "Checking the plan" : "Checking the fixed plan"
+            featureWork[id] = round == 0 ? String(localized: "Checking the plan", table: "AppMessages", bundle: .cherry) : String(localized: "Checking the fixed plan", table: "AppMessages", bundle: .cherry)
             step(id, .check, round: round + 1)
             let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
             settle(.refuter, of: id)
@@ -1747,7 +1752,7 @@ final class AppModel {
             var found = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
             if case .verdict(let v) = reply { found = v.findings + found }
             if found.isEmpty || round == 2 { break }
-            featureWork[id] = "Fixing what the check found"
+            featureWork[id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)
             changeFeature(id) { $0.phase = .cards }
             let before = plan.checkChanges
             guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: FeatureReplyKind.plan), for: id) else { return }
@@ -1762,7 +1767,7 @@ final class AppModel {
 
     /// A's estimate from past cards; the review comes next.
     private func estimate(_ id: String) async throws {
-        featureWork[id] = "Estimating from past cards"
+        featureWork[id] = String(localized: "Estimating from past cards", table: "AppMessages", bundle: .cherry)
         step(id, .estimate)
         guard let d = featureDraft(id), let plan = d.plan else { return }
         let history = pastHistory(d.project), calibration = calibration, seed = seed(id)
@@ -1776,10 +1781,10 @@ final class AppModel {
     /// A notification when the plan reaches review while its flow is not on screen.
     private func planReady(_ id: String) {
         guard let d = featureDraft(id), !(featureOpen && featureShown == id && NSApp.isActive) else { return }
-        let title = "\(d.deliverable.feature.isEmpty ? "The plan" : d.deliverable.feature) is ready for review"
+        let title = d.deliverable.feature.isEmpty ? String(localized: "The plan is ready for review", table: "AppMessages", bundle: .cherry) : String(localized: "\(d.deliverable.feature) is ready for review", table: "AppMessages", bundle: .cherry)
         let cards = d.plan?.cards.count ?? 0
-        let body = "\(d.project), \(cards) \(cards == 1 ? "card" : "cards")" + (d.estimate.map { ". " + estimateSentence($0) } ?? "")
-        if sample { say("Sample board: a notification would say \"\(title)\""); return }
+        let body = String(localized: "\(d.project), \(cards) cards", table: "AppMessages", bundle: .cherry) + (d.estimate.map { ". " + estimateSentence($0) } ?? "")
+        if sample { say(String(localized: "Sample board: a notification would say \"\(title)\"", table: "AppMessages", bundle: .cherry)); return }
         notifier?.show(CherryCore.Alert(id: "plan-\(id)", kind: .plan, title: title, body: body, card: id))
     }
 
@@ -1819,7 +1824,7 @@ final class AppModel {
     /// All or nothing (R76.b): every card in one CherryAgent call, then the deliverable. A refusal creates nothing and reopens the plan on that card.
     func createFeature(_ id: String) async -> Bool {
         guard let d = featureDraft(id), let plan = d.plan, d.phase == .review, featureWork[id] == nil, blockingProblems(planProblems(d)).isEmpty else { return false }
-        featureWork[id] = "Creating the cards"
+        featureWork[id] = Self.creatingCards
         featureProblems[id] = nil
         defer { featureWork[id] = nil }
         let byRef = Dictionary(plan.cards.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1833,16 +1838,16 @@ final class AppModel {
             switch decodeFeatureCreation(r.data) {
             case .created(let ids) where r.status == 200: created = ids
             case .refused(let card, let message):
-                featureProblems[id] = "Nothing was created. " + (card.map { "\($0): " } ?? "") + message
+                featureProblems[id] = String(localized: "Nothing was created.", table: "AppMessages", bundle: .cherry) + " " + (card.map { "\($0): " } ?? "") + message
                 if let card { featureFocus[id] = card }
                 return false
             default:
-                featureProblems[id] = "Nothing was created, as far as Cherry Flow can tell. \(agentError(r)) Look at To Do before you try again."
+                featureProblems[id] = String(localized: "Nothing was created, as far as Cherry Flow can tell. \(agentError(r)) Look at To Do before you try again.", table: "AppMessages", bundle: .cherry)
                 return false
             }
         }
         changeFeature(id) { $0.markCreated(created, now: Date()) } // the ids are saved with the draft, so a restart still finds the rollout
-        say("Created \(created.count) cards in To Do")
+        say(String(localized: "Created \(created.count) cards in To Do", table: "AppMessages", bundle: .cherry))
         hurryTrello()
         saveCreatedFeature(id)
         return true
@@ -1862,7 +1867,7 @@ final class AppModel {
                 ? Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
                 : Deliverable(draft: d.deliverable, project: d.project, rollout: nil, estimate: d.estimate, at: Date(), stageCards: stageCards, settings: projectBook.projects[d.project])
             guard save(deliverable) else {
-                featureProblems[id] = "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again."
+                featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
                 return
             }
             let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
@@ -1893,11 +1898,11 @@ final class AppModel {
     func prepareFeatureFile(_ url: URL, draft: String, have: [FeatureFile]) -> FeatureFile? {
         let files = FileManager.default, name = url.lastPathComponent
         func refuse(_ why: String) -> FeatureFile? { featureFileProblems[draft] = why; return nil }
-        guard let info = try? files.attributesOfItem(atPath: url.path) else { return refuse("\(name) could not be read.") }
-        if (info[.type] as? FileAttributeType) == .typeDirectory { return refuse("\(name) is a folder. Attach the files in it instead.") }
+        guard let info = try? files.attributesOfItem(atPath: url.path) else { return refuse(String(localized: "\(name) could not be read.", table: "AppMessages", bundle: .cherry)) }
+        if (info[.type] as? FileAttributeType) == .typeDirectory { return refuse(String(localized: "\(name) is a folder. Attach the files in it instead.", table: "AppMessages", bundle: .cherry)) }
         let bytes = (info[.size] as? NSNumber)?.int64Value ?? 0
-        guard bytes <= featureFileLimit else { return refuse("\(name) is \(fileSize(bytes)). Files can be up to \(fileSize(featureFileLimit)); attach a smaller copy or the part that matters.") }
-        guard !have.contains(where: { $0.name == name && $0.bytes == bytes }) else { return refuse("\(name) is attached already.") }
+        guard bytes <= featureFileLimit else { return refuse(String(localized: "\(name) is \(fileSize(bytes)). Files can be up to \(fileSize(featureFileLimit)); attach a smaller copy or the part that matters.", table: "AppMessages", bundle: .cherry)) }
+        guard !have.contains(where: { $0.name == name && $0.bytes == bytes }) else { return refuse(String(localized: "\(name) is attached already.", table: "AppMessages", bundle: .cherry)) }
         featureFileProblems[draft] = nil
         if sample { return FeatureFile(name: name, path: url.path, bytes: bytes, addedAt: Date()) }
         let folder = featureFolder(draft)
@@ -1908,7 +1913,7 @@ final class AppModel {
             try files.copyItem(at: url, to: copy)
             return FeatureFile(name: name, path: copy.path, bytes: bytes, addedAt: Date())
         } catch {
-            return refuse("\(name) could not be copied: \(error.localizedDescription)")
+            return refuse(String(localized: "\(name) could not be copied: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry))
         }
     }
 
@@ -2003,9 +2008,9 @@ final class AppModel {
             }
         case .research: planFeature(id)
         case .cards, .check:
-            if d.plan?.cards.isEmpty ?? true { work(id, "Writing the cards") { try await self.writeCards(id) } } // no plan yet: the planner's first prompt
-            else { work(id, "Checking the plan") { try await self.check(id) } }
-        case .review: if d.estimate == nil { work(id, "Estimating from past cards") { try await self.estimate(id) } }
+            if d.plan?.cards.isEmpty ?? true { work(id, String(localized: "Writing the cards", table: "AppMessages", bundle: .cherry)) { try await self.writeCards(id) } } // no plan yet: the planner's first prompt
+            else { work(id, String(localized: "Checking the plan", table: "AppMessages", bundle: .cherry)) { try await self.check(id) } }
+        case .review: if d.estimate == nil { work(id, String(localized: "Estimating from past cards", table: "AppMessages", bundle: .cherry)) { try await self.estimate(id) } }
         case .created: saveCreatedFeature(id)
         }
     }
@@ -2015,7 +2020,7 @@ final class AppModel {
     /// `files` are the attached files the prompt names: once the helper has answered they are marked as given to it, and any it says it
     /// could not open are shown with Try again.
     private func ask(_ role: FeatureRole, for id: String, prompt: String, expecting: Set<String>, fresh: Bool = false, files: [FeatureFile] = []) async throws -> FeatureReply {
-        guard let draft = featureDraft(id) else { throw Problem(description: "The draft is gone") }
+        guard let draft = featureDraft(id) else { throw Problem(description: String(localized: "The draft is gone", table: "AppMessages", bundle: .cherry)) }
         askedAt[id] = draft.revision
         if sample {
             try? await Task.sleep(for: .seconds(role == .interviewer ? 1.2 : 2.5))
@@ -2025,20 +2030,20 @@ final class AppModel {
             received(files, by: role, for: id, couldNotRead: SampleFeature.couldNotRead(files))
             return reply
         }
-        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
-        guard let repo = featureRepos(draft.project).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "The dispatcher has no T3 project for the repos of \(draft.project)") }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
+        guard let repo = featureRepos(draft.project).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "The dispatcher has no T3 project for the repos of \(draft.project)", table: "AppMessages", bundle: .cherry)) }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
-            guard let talk = await readTalk(t) else { throw Problem(description: "The \(role.rawValue)'s thread could not be read in T3, so its answer could not be told apart from the last one.") }
+            guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.displayName)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
             turn = talk.turns.count + 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
             thread = t
         } else {
             let name = draft.deliverable.feature.isEmpty ? String(draft.description.prefix(40)) : draft.deliverable.feature
-            guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: "The dispatcher has no T3 project for \(repo)") }
+            guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
             let said = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0, pick: pick) ?? [] } }
-            guard let t = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
             if let old = draft.threads[role] { settleHelper(old) }
             changeFeature(id) { $0.threads[role] = t }
             thread = t; turn = 1
@@ -2057,7 +2062,7 @@ final class AppModel {
             case .success(let reply):
                 received(files, by: role, for: id, couldNotRead: parseCouldNotRead(second) + parseCouldNotRead(answer))
                 return reply
-            case .failure(let again): throw Problem(description: "The \(role.rawValue) answered twice in a way Cherry Flow could not read: \(again.message)")
+            case .failure(let again): throw Problem(description: String(localized: "The \(role.displayName) answered twice in a way Cherry Flow could not read: \(again.message)", table: "AppMessages", bundle: .cherry))
             }
         }
     }
@@ -2089,12 +2094,12 @@ final class AppModel {
                 waiting?(talk.waitingFor) // T3 asks a person (an approval, a question): say so instead of "thinking"
                 if talk.turns.count >= turn, !talk.working {
                     if let answer = talk.turns.last?.answer { return answer }
-                    if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? "The helper gave no answer.") }
+                    if Date().timeIntervalSince(begun) > 30 { throw Problem(description: talk.problem ?? String(localized: "The helper gave no answer.", table: "AppMessages", bundle: .cherry)) }
                 }
             }
-            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: "The helper's answer could not be read in T3.") }
+            if Date().timeIntervalSince(lastRead) > 300 { throw Problem(description: String(localized: "The helper's answer could not be read in T3.", table: "AppMessages", bundle: .cherry)) }
         }
-        throw Problem(description: "The helper took longer than half an hour. Look at it in T3.")
+        throw Problem(description: String(localized: "The helper took longer than half an hour. Look at it in T3.", table: "AppMessages", bundle: .cherry))
     }
 
     private func settle(_ role: FeatureRole, of id: String) { if !sample, let t = featureDraft(id)?.threads[role] { settleHelper(t) } }
@@ -2288,9 +2293,9 @@ extension AppModel {
         Task {
             guard create, !owner.isEmpty else { await sync.markAsked(offer.project); return }
             if let why = await sync.createRepo(project: offer.project, owner: owner) {
-                say("The repo was not created, so the \(offer.project) vault stays on this Mac. GitHub said: \(why)")
+                say(String(localized: "The repo was not created, so the \(offer.project) vault stays on this Mac. GitHub said: \(why)", table: "AppMessages", bundle: .cherry))
             } else {
-                say("Created the private repo \(owner)/\(vaultRepoName(project: offer.project)). The vault is pushed every 5 minutes.")
+                say(String(localized: "Created the private repo \(owner)/\(vaultRepoName(project: offer.project)). The vault is pushed every 5 minutes.", table: "AppMessages", bundle: .cherry))
             }
             vaultStatus = await sync.status()
         }
@@ -2350,11 +2355,11 @@ extension AppModel {
         do {
             let t = try await trelloAccess()
             let r = await Web.load(t.writer.comment(card: card, text: text))
-            guard r.status == 200 else { say("Not sent to \(card): \(r.status.map { "error \($0)" } ?? "no answer")."); return false }
+            guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
             comments[card, default: []].append(TrelloComment(at: Date(), text: text))
             hurryTrello()
             return true
-        } catch { say("Not sent to \(card): \(error)."); return false }
+        } catch { say(String(localized: "Not sent to \(card): \(String(describing: error)).", table: "AppMessages", bundle: .cherry)); return false }
     }
 
     /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.
@@ -2368,7 +2373,7 @@ extension AppModel {
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
             vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: pins.joined(separator: ", "), round: stage.round, at: Date(), cards: after.cardOrder))
             if after.acceptedAt != nil { recordCalibration(id) }
-            say(after.acceptedAt != nil ? "\(after.name) accepted." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
+            say(after.acceptedAt != nil ? String(localized: "\(after.name) accepted.", table: "AppMessages", bundle: .cherry) : String(localized: "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.", table: "AppMessages", bundle: .cherry))
         }
     }
 
@@ -2414,15 +2419,43 @@ extension AppModel {
             defer { starting.remove("restart-\(id)") }
             if !stale.isEmpty { _ = await Web.load(CherryWriter().discard(cards: stale)) }
             let r = await Web.load(CherryWriter().createFeature(cards: cards.map { NewFeatureCard(ref: $0.ref, title: $0.title, desc: $0.desc, list: .toDo) }))
-            guard r.status == 200, case .created(let ids) = decodeFeatureCreation(r.data) else { jobProblems[id] = "The stages could not start again: \(agentError(r))"; return }
+            guard r.status == 200, case .created(let ids) = decodeFeatureCreation(r.data) else { jobProblems[id] = String(localized: "The stages could not start again: \(agentError(r))", table: "AppMessages", bundle: .cherry); return }
             let byKind = Dictionary(cards.compactMap { c in c.stage.flatMap { k in ids[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
             edit { $0.restartStages(id, cards: byKind) }
             if let after = book.deliverables.first(where: { $0.id == id }) {
                 vaultAdd(VaultEvent(id: "stage/\(id)/restart/\(after.stages.first?.round ?? 2)", project: after.project, message: "\(after.feature): stages restarted after a fix",
                                     changes: [.feature(featureFacts(after, cards: after.cardOrder))], at: Date()))
             }
-            say("The fix is done: \(d.feature) starts again from its first stage.")
+            say(String(localized: "The fix is done: \(d.feature) starts again from its first stage.", table: "AppMessages", bundle: .cherry))
             hurryTrello()
+        }
+    }
+}
+
+extension ListKind {
+    /// The column's name as shown. `rawValue` stays the Trello list name the app reads and writes.
+    var displayName: String {
+        switch self {
+        case .toDo: String(localized: "To Do", table: "AppMessages", bundle: .cherry)
+        case .ready: String(localized: "Ready", table: "AppMessages", bundle: .cherry)
+        case .building: String(localized: "Building", table: "AppMessages", bundle: .cherry)
+        case .verifying: String(localized: "Verifying", table: "AppMessages", bundle: .cherry)
+        case .needsYou: String(localized: "Needs you", table: "AppMessages", bundle: .cherry)
+        case .done: String(localized: "Done", table: "AppMessages", bundle: .cherry)
+        case .backlog: String(localized: "Backlog", table: "AppMessages", bundle: .cherry)
+        case .discarded: String(localized: "Discarded", table: "AppMessages", bundle: .cherry)
+        }
+    }
+}
+
+extension FeatureRole {
+    /// The helper's name as shown. `rawValue` stays English for prompts and thread titles.
+    var displayName: String {
+        switch self {
+        case .interviewer: String(localized: "interviewer", table: "AppMessages", bundle: .cherry)
+        case .researcher: String(localized: "researcher", table: "AppMessages", bundle: .cherry)
+        case .planner: String(localized: "planner", table: "AppMessages", bundle: .cherry)
+        case .refuter: String(localized: "refuter", table: "AppMessages", bundle: .cherry)
         }
     }
 }

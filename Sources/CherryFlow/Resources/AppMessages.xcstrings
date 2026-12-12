@@ -1,0 +1,1753 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ accepted.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aceite registrado: %@."
+          }
+        }
+      }
+    },
+    "%@ already has a feature called %@. Choose another name.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já tem uma funcionalidade chamada %@. Escolha outro nome."
+          }
+        }
+      }
+    },
+    "%@ answered with error %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ respondeu com o erro %lld"
+          }
+        }
+      }
+    },
+    "%@ approved. The next stage starts by itself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etapa %@ aprovada. A próxima começa sozinha."
+          }
+        }
+      }
+    },
+    "%@ could not be copied: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível copiar %@: %@"
+          }
+        }
+      }
+    },
+    "%@ could not be read.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler %@."
+          }
+        }
+      }
+    },
+    "%@ deleted": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exclusão concluída: %@"
+          }
+        }
+      }
+    },
+    "%@ deleted: %lld cards moved to Discarded": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ deleted: %lld card moved to Discarded"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@ deleted: %lld cards moved to Discarded"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Exclusão concluída: %@. %lld cartão foi para Descartadas"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartadas"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Exclusão concluída: %@. %lld cartões foram para Descartadas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ did not answer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não respondeu"
+          }
+        }
+      }
+    },
+    "%@ failed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ falhou"
+          }
+        }
+      }
+    },
+    "%@ is %@. Files can be up to %@; attach a smaller copy or the part that matters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tem %@. Os arquivos podem ter até %@; anexe uma cópia menor ou só a parte que importa."
+          }
+        }
+      }
+    },
+    "%@ is a folder. Attach the files in it instead.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ é uma pasta. Anexe os arquivos dentro dela."
+          }
+        }
+      }
+    },
+    "%@ is attached already.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O arquivo %@ já está anexado."
+          }
+        }
+      }
+    },
+    "%@ is not on the board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A lista %@ não está no board"
+          }
+        }
+      }
+    },
+    "%@ is now %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ agora se chama %@"
+          }
+        }
+      }
+    },
+    "%@ is ready for review": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já dá para revisar %@"
+          }
+        }
+      }
+    },
+    "%@ is ready to try": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já dá para testar %@"
+          }
+        }
+      }
+    },
+    "%@, %lld cards": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@, %lld card"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@, %lld cards"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@, %lld cartão"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@, %lld cartões"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%@, %lld cartões"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@: %@. Last read %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %@. Última leitura às %@"
+          }
+        }
+      }
+    },
+    "%lld questions could not be read": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld question could not be read"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld questions could not be read"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível ler %lld pergunta"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível ler %lld perguntas"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Não foi possível ler %lld perguntas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A comment takes at most %@ characters": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um comentário aceita no máximo %@ caracteres"
+          }
+        }
+      }
+    },
+    "A description takes at most %@ characters": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma descrição aceita no máximo %@ caracteres"
+          }
+        }
+      }
+    },
+    "Answer sent. The dispatcher reads it within a minute.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resposta enviada. O dispatcher a lê em até um minuto."
+          }
+        }
+      }
+    },
+    "Backlog": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backlog"
+          }
+        }
+      }
+    },
+    "Building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em construção"
+          }
+        }
+      }
+    },
+    "Cards go by hand only to Ready, Backlog or Discarded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "À mão, os cartões só vão para Prontas, Backlog ou Descartadas"
+          }
+        }
+      }
+    },
+    "Checking the fixed plan": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conferindo o plano corrigido"
+          }
+        }
+      }
+    },
+    "Checking the plan": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conferindo o plano"
+          }
+        }
+      }
+    },
+    "Cherry Flow could not save answers on their way (%@). If it quits now, it can't tell you about them later.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não conseguiu salvar as respostas a caminho (%@). Se ele fechar agora, não vai poder avisar sobre elas depois."
+          }
+        }
+      }
+    },
+    "Cherry Flow will tell you when something needs you.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow avisa quando algo precisar de você."
+          }
+        }
+      }
+    },
+    "CherryAgent answered with error %lld.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent respondeu com o erro %lld."
+          }
+        }
+      }
+    },
+    "CherryAgent did not answer. Is it running?": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent não respondeu. Ele está rodando?"
+          }
+        }
+      }
+    },
+    "Comment added": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentário adicionado"
+          }
+        }
+      }
+    },
+    "Connect T3 in Settings to see stuck tasks": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecte o T3 em Configurações para ver as tarefas paradas"
+          }
+        }
+      }
+    },
+    "Connect T3 in Settings to see the answer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecte o T3 em Configurações para ver a resposta"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        }
+      }
+    },
+    "Created %@ in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartão %@ criado em %@"
+          }
+        }
+      }
+    },
+    "Created %lld cards in To Do": {
+      "localizations": {
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartão criado em A fazer"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões criados em A fazer"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões criados em A fazer"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Created the private repo %@/%@. The vault is pushed every 5 minutes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositório privado %@/%@ criado. O vault é enviado a cada 5 minutos."
+          }
+        }
+      }
+    },
+    "Creating the cards": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criando os cartões"
+          }
+        }
+      }
+    },
+    "Deliverables": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entregas"
+          }
+        }
+      }
+    },
+    "Discarded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descartadas"
+          }
+        }
+      }
+    },
+    "Disk: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disco: %@"
+          }
+        }
+      }
+    },
+    "Dispatcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatcher"
+          }
+        }
+      }
+    },
+    "Dispatcher: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatcher: %@"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluído"
+          }
+        }
+      }
+    },
+    "Estimating from past cards": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimando a partir de cartões anteriores"
+          }
+        }
+      }
+    },
+    "Features can be deleted on Cherry Flow only.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funcionalidades só podem ser excluídas no Cherry Flow."
+          }
+        }
+      }
+    },
+    "Features can be renamed on Cherry Flow only.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funcionalidades só podem ser renomeadas no Cherry Flow."
+          }
+        }
+      }
+    },
+    "Fixing what the check found": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrigindo o que a conferência encontrou"
+          }
+        }
+      }
+    },
+    "Give the feature a name first.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dê um nome à funcionalidade primeiro."
+          }
+        }
+      }
+    },
+    "It is in the card's comment box, ready to send.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele está na caixa de comentário do cartão, pronto para enviar."
+          }
+        }
+      }
+    },
+    "It is on the clipboard.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele está na área de transferência."
+          }
+        }
+      }
+    },
+    "Keychain item %@/%@ was not found": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O item %@/%@ não foi encontrado nas Chaves"
+          }
+        }
+      }
+    },
+    "Moved to %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartão movido para %@"
+          }
+        }
+      }
+    },
+    "Needs you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa de você"
+          }
+        }
+      }
+    },
+    "New feature": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova funcionalidade"
+          }
+        }
+      }
+    },
+    "No card has this feature yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum cartão tem esta funcionalidade ainda"
+          }
+        }
+      }
+    },
+    "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum rascunho depois de 15 minutos. Veja a thread \"Cherry Flow new task\" no T3."
+          }
+        }
+      }
+    },
+    "None of its cards names a repo the dispatcher knows": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum dos cartões cita um repositório que o dispatcher conhece"
+          }
+        }
+      }
+    },
+    "Not created. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível criar. %@"
+          }
+        }
+      }
+    },
+    "Not deleted. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível excluir. %@"
+          }
+        }
+      }
+    },
+    "Not moved. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível mover. %@"
+          }
+        }
+      }
+    },
+    "Not renamed. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível renomear. %@"
+          }
+        }
+      }
+    },
+    "Not saved: a card joined this feature, so it is not ready any more. Your text is on the clipboard.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi salvo: um cartão entrou nesta funcionalidade, então ela não está mais pronta. Seu texto está na área de transferência."
+          }
+        }
+      }
+    },
+    "Not sent to %@: %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar para %@: %@."
+          }
+        }
+      }
+    },
+    "Not sent to %@: error %lld.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar para %@: erro %lld."
+          }
+        }
+      }
+    },
+    "Not sent to %@: no answer.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar para %@: sem resposta."
+          }
+        }
+      }
+    },
+    "Not sent. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar. %@"
+          }
+        }
+      }
+    },
+    "Nothing was created, as far as Cherry Flow can tell. %@ Look at To Do before you try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada foi criado, até onde o Cherry Flow sabe. %@ Confira A fazer antes de tentar de novo."
+          }
+        }
+      }
+    },
+    "Nothing was created.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada foi criado."
+          }
+        }
+      }
+    },
+    "Notifications work": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As notificações funcionam"
+          }
+        }
+      }
+    },
+    "Projects can be deleted on Cherry Flow only.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projetos só podem ser excluídos no Cherry Flow."
+          }
+        }
+      }
+    },
+    "Projects can be renamed on Cherry Flow only.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projetos só podem ser renomeados no Cherry Flow."
+          }
+        }
+      }
+    },
+    "Ready": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prontas"
+          }
+        }
+      }
+    },
+    "Researching current practice": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pesquisando a prática atual"
+          }
+        }
+      }
+    },
+    "Sample board: %@ would be called %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: %@ passaria a se chamar %@"
+          }
+        }
+      }
+    },
+    "Sample board: %@ would be deleted, %lld cards discarded": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Sample board: %@ would be deleted, %lld card discarded"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Sample board: %@ would be deleted, %lld cards discarded"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartão"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartões"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Board de exemplo: a exclusão de %@ descartaria %lld cartões"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Sample board: %@ would move to %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: %@ iria para %@"
+          }
+        }
+      }
+    },
+    "Sample board: a notification would say \"%@\"": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: uma notificação diria \"%@\""
+          }
+        }
+      }
+    },
+    "Sample board: nothing was created": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: nada foi criado"
+          }
+        }
+      }
+    },
+    "Sample board: nothing was sent": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: nada foi enviado"
+          }
+        }
+      }
+    },
+    "Sample board: this would open %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: isto abriria %@"
+          }
+        }
+      }
+    },
+    "Sent to %lld of %lld tasks.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviado para %lld de %lld tarefas."
+          }
+        }
+      }
+    },
+    "Sent to all %lld tasks.": {
+      "localizations": {
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enviado para %lld tarefa."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enviado para todas as %lld tarefas."
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enviado para todas as %lld tarefas."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Something is being changed already.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algo já está sendo alterado."
+          }
+        }
+      }
+    },
+    "T3 did not name the new thread": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O T3 não informou o nome da nova thread"
+          }
+        }
+      }
+    },
+    "T3 did not return a token": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O T3 não devolveu um token"
+          }
+        }
+      }
+    },
+    "T3 is not running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O T3 não está rodando"
+          }
+        }
+      }
+    },
+    "That answer could not be taken. The question may have been answered already; reopen its line in the panel to change it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível aceitar essa resposta. A pergunta pode já ter sido respondida; reabra a linha dela no painel para mudá-la."
+          }
+        }
+      }
+    },
+    "That card is not on the board any more": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esse cartão não está mais no board"
+          }
+        }
+      }
+    },
+    "The %@ answered twice in a way Cherry Flow could not read: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O %@ respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler: %@"
+          }
+        }
+      }
+    },
+    "The %@'s thread could not be read in T3, so its answer could not be told apart from the last one.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a thread do %@ no T3, então a resposta dele não pôde ser distinguida da anterior."
+          }
+        }
+      }
+    },
+    "The answer could not be read. %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a resposta. %@."
+          }
+        }
+      }
+    },
+    "The board has not been read yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O board ainda não foi lido"
+          }
+        }
+      }
+    },
+    "The board has not been read yet.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O board ainda não foi lido."
+          }
+        }
+      }
+    },
+    "The cards were created. The deliverable is not saved yet, because the board is being read or %@ already has one. Cherry Flow tries again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os cartões foram criados. A entrega ainda não foi salva, porque o board está sendo lido ou %@ já tem uma. O Cherry Flow tenta de novo."
+          }
+        }
+      }
+    },
+    "The comment could not be sent.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar o comentário."
+          }
+        }
+      }
+    },
+    "The comment was refused (error %lld).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O comentário foi recusado (erro %lld)."
+          }
+        }
+      }
+    },
+    "The comments could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler os comentários"
+          }
+        }
+      }
+    },
+    "The dispatcher folder could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a pasta do dispatcher"
+          }
+        }
+      }
+    },
+    "The dispatcher folder was changed.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta do dispatcher foi alterada."
+          }
+        }
+      }
+    },
+    "The dispatcher got your answer.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher recebeu sua resposta."
+          }
+        }
+      }
+    },
+    "The dispatcher has no T3 project for %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher não tem projeto no T3 para %@"
+          }
+        }
+      }
+    },
+    "The dispatcher has no T3 project for the repos of %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher não tem projeto no T3 para os repositórios de %@"
+          }
+        }
+      }
+    },
+    "The dispatcher's files could not be read.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler os arquivos do dispatcher."
+          }
+        }
+      }
+    },
+    "The dispatcher's settings could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler as configurações do dispatcher"
+          }
+        }
+      }
+    },
+    "The draft is gone": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O rascunho não existe mais"
+          }
+        }
+      }
+    },
+    "The fix is done: %@ starts again from its first stage.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A correção está pronta: %@ recomeça da primeira etapa."
+          }
+        }
+      }
+    },
+    "The helper answered without a card. Its answer:\n%@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente respondeu sem um cartão. A resposta dele:\n%@"
+          }
+        }
+      }
+    },
+    "The helper could not be started: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível iniciar o assistente: %@"
+          }
+        }
+      }
+    },
+    "The helper could not explain this: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não conseguiu explicar isto: %@"
+          }
+        }
+      }
+    },
+    "The helper could not start: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não conseguiu começar: %@"
+          }
+        }
+      }
+    },
+    "The helper did not write a card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não escreveu um cartão."
+          }
+        }
+      }
+    },
+    "The helper found no link and no steps.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não encontrou link nem passos."
+          }
+        }
+      }
+    },
+    "The helper found nothing to suggest": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não encontrou nada para sugerir"
+          }
+        }
+      }
+    },
+    "The helper gave no answer.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente não respondeu."
+          }
+        }
+      }
+    },
+    "The helper took longer than half an hour. Look at it in T3.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O assistente levou mais de meia hora. Veja no T3."
+          }
+        }
+      }
+    },
+    "The helper's answer could not be read in T3.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a resposta do assistente no T3."
+          }
+        }
+      }
+    },
+    "The interviewer is reading the code": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O entrevistador está lendo o código"
+          }
+        }
+      }
+    },
+    "The node command was not found": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O comando node não foi encontrado"
+          }
+        }
+      }
+    },
+    "The plan is ready for review": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O plano está pronto para revisão"
+          }
+        }
+      }
+    },
+    "The planner is changing the plan": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O planejador está mudando o plano"
+          }
+        }
+      }
+    },
+    "The question could not be sent: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível enviar a pergunta: %@"
+          }
+        }
+      }
+    },
+    "The question could not be written to a file": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar a pergunta em um arquivo"
+          }
+        }
+      }
+    },
+    "The question is not in the thread yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pergunta ainda não está na thread"
+          }
+        }
+      }
+    },
+    "The repo was not created, so the %@ vault stays on this Mac. GitHub said: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O repositório não foi criado, então o vault de %@ fica neste Mac. O GitHub disse: %@"
+          }
+        }
+      }
+    },
+    "The saved deliverables could not be opened, so changes to them are not kept: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível abrir as entregas salvas, então as mudanças nelas não serão guardadas: %@"
+          }
+        }
+      }
+    },
+    "The saved deliverables could not be understood. The file was kept as %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entender as entregas salvas. O arquivo foi guardado como %@."
+          }
+        }
+      }
+    },
+    "The saved feature drafts could not be opened, so changes to them are not kept: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível abrir os rascunhos de funcionalidade salvos, então as mudanças neles não serão guardadas: %@"
+          }
+        }
+      }
+    },
+    "The saved feature drafts could not be understood. The file was kept as %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entender os rascunhos de funcionalidade salvos. O arquivo foi guardado como %@."
+          }
+        }
+      }
+    },
+    "The stages could not start again: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível recomeçar as etapas: %@"
+          }
+        }
+      }
+    },
+    "The t3 command was not found in ~/.t3/bin": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O comando t3 não foi encontrado em ~/.t3/bin"
+          }
+        }
+      }
+    },
+    "The token could not be saved": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar o token"
+          }
+        }
+      }
+    },
+    "The token has unexpected characters": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O token tem caracteres inesperados"
+          }
+        }
+      }
+    },
+    "This T3 version is not supported yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versão do T3 ainda não é compatível"
+          }
+        }
+      }
+    },
+    "This T3 version is not supported yet (no %@)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta versão do T3 ainda não é compatível (sem %@)"
+          }
+        }
+      }
+    },
+    "This answer was not sent, because the dispatcher folder was changed.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta resposta não foi enviada, porque a pasta do dispatcher foi alterada."
+          }
+        }
+      }
+    },
+    "This answer was not sent. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta resposta não foi enviada. %@"
+          }
+        }
+      }
+    },
+    "This answer was not sent. Trello is asking for fewer requests. Try again in a few minutes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta resposta não foi enviada. O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
+          }
+        }
+      }
+    },
+    "To Do": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A fazer"
+          }
+        }
+      }
+    },
+    "Verifying": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em verificação"
+          }
+        }
+      }
+    },
+    "Writing the cards": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escrevendo os cartões"
+          }
+        }
+      }
+    },
+    "Your changes could not be saved: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar suas mudanças: %@"
+          }
+        }
+      }
+    },
+    "Your feature draft could not be saved: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar seu rascunho de funcionalidade: %@"
+          }
+        }
+      }
+    },
+    "Your text did not reach the builder. %@ %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seu texto não chegou ao builder. %@ %@"
+          }
+        }
+      }
+    },
+    "Your text went to the builder as an override.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seu texto foi para o builder como override."
+          }
+        }
+      }
+    },
+    "a page": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma página"
+          }
+        }
+      }
+    },
+    "config.json could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler o config.json"
+          }
+        }
+      }
+    },
+    "interviewer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "entrevistador"
+          }
+        }
+      }
+    },
+    "planner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "planejador"
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "refuter": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "refutador"
+          }
+        }
+      }
+    },
+    "researcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pesquisador"
+          }
+        }
+      }
+    },
+    "state.json could not be understood": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entender o state.json"
+          }
+        }
+      }
+    },
+    "t3ctl failed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O t3ctl falhou"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
