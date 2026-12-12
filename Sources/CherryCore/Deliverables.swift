@@ -305,8 +305,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     /// What he should know beside the status, in the app's language (shown on the Deliverables screen only).
     public var hints: [String] { hints(locale: .current) }
 
-    /// `hints`, with counts written the way `locale` writes numbers.
-    public func hints(locale: Locale) -> [String] {
+    /// The language the app's strings were loaded in, which picks plural forms. Numbers follow `Locale.current` instead.
+    public static var appLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
+
+    /// `hints`, with counts written the way `locale` writes numbers and plural forms chosen by `language`'s rules.
+    public func hints(locale: Locale, language: String = Deliverable.appLanguage) -> [String] {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
@@ -316,11 +319,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
         if acceptedAt != nil {
             guard grown > 0 else { return found }
-            return found + [countText("%lld new cards since you accepted it", one: "%lld new card since you accepted it", grown, locale)]
+            return found + [countText("%lld new cards since you accepted it", one: "%lld new card since you accepted it", grown, language: language, numbers: locale)]
         }
         if awaitsFix { found.append(coreText("Waiting for a fix card with the feature %@", table: "Deliverables", feature)) }
         else if grown > 0, status != .ready {
-            found.append(countText("%lld new cards since it was ready", one: "%lld new card since it was ready", grown, locale))
+            found.append(countText("%lld new cards since it was ready", one: "%lld new card since it was ready", grown, language: language, numbers: locale))
         }
         if self.cards.isEmpty { found.append(coreText("No card has the feature %@ yet", table: "Deliverables", feature)) }
         else if stages.isEmpty, rollout == nil {
@@ -381,11 +384,17 @@ private func hours(_ seconds: TimeInterval, _ locale: Locale) -> String {
     return f.string(from: NSNumber(value: h)) ?? String(h)
 }
 
-/// One plural key (`%lld`, one/other in the catalog) with its count written the way `locale` writes numbers.
-/// The app's hook returns the catalog's plural format; with no hook, English picks `one` for 1 here.
-private func countText(_ key: String, one: String, _ n: Int, _ locale: Locale = .current) -> String {
+/// One plural key (`%lld`, one/other in the catalog). The plural form follows `language`, the language the strings were
+/// loaded in, so a Russian number locale never picks Russian plural rules for English text. The count is then written
+/// the way `numbers` writes it (1 234 in ru_RU). The app's hook returns the catalog's plural format; with no hook,
+/// English picks `one` for 1 here.
+private func countText(_ key: String, one: String, _ n: Int, language: String, numbers: Locale) -> String {
     let format = CoreText.current?(key, "Deliverables") ?? (n == 1 ? one : key)
-    return String(format: format, locale: locale, arguments: [n])
+    let rules = Locale(identifier: language)
+    let text = String(format: format, locale: rules, arguments: [n])
+    let asLanguage = shownNumber(n, rules), asUser = shownNumber(n, numbers)
+    guard asLanguage != asUser, let range = text.range(of: asLanguage) else { return text }
+    return text.replacingCharacters(in: range, with: asUser)
 }
 
 func webAddress(_ text: String) -> URL? {

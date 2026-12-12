@@ -109,6 +109,22 @@ private func seen(_ stage: CardStage) -> SeenCard { SeenCard(title: "Task", shor
         #expect(withCoreText(Self.pt) { d.hints(locale: Locale(identifier: "pt_BR")) }.contains("PT:1.234 new cards since it was ready"))
     }
 
+    @Test("CF-220 F7 plural forms follow the app's language, digits follow the user's locale", arguments: [1, 21, 1234])
+    func pluralByLanguage(_ n: Int) {
+        var book = DeliverableBook()
+        var board = [card("R", .done)]
+        _ = book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "R"), board: board, dispatcher: DispatcherData())
+        _ = book.look(board, dispatcher: DispatcherData())
+        board += (0..<n).map { card("N\($0)", .moving) }
+        _ = book.look(board, dispatcher: DispatcherData())
+        let hints = book.deliverables[0].hints(locale: Locale(identifier: "ru_RU"), language: "en")
+        let expected = [1: "1 new card since it was ready", 21: "21 new cards since it was ready",
+                        1234: "1\u{00A0}234 new cards since it was ready"][n]!
+        // Russian groups digits with a no-break space; accept the narrow one too, which newer ICU data uses.
+        let found = hints.map { $0.replacingOccurrences(of: "\u{202F}", with: "\u{00A0}") }
+        #expect(found.contains(expected), "\(hints)")
+    }
+
     @Test("CF-220 estimateLine: both variants, hours in the user's locale") func estimate() {
         var d = Deliverable(project: "Storefront", feature: "PI-33", name: "Saved cart", rollout: "id-B")
         d.cards = ["id-B": SeenCard(title: "B", shortLink: "BBBB0001", stage: .moving, started: true)]
