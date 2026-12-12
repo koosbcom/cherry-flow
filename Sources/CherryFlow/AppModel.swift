@@ -79,6 +79,9 @@ final class AppModel {
     var forward = true // which side the next decision comes from
     private(set) var talks: [String: HelperTalk] = [:] // questions to the helper, by card and question, see `choiceKey`
     var talkDrafts: [String: String] = [:]
+    /// Per decision (its choice key), the turn a ready-question button sent and which ready question it was. Set with that turn and
+    /// removed when the turn is rolled back, so typed text never shows as a caption. The helper always gets the English question.
+    var presetAsked: [String: PresetTurn] = [:]
     var drafts: [String: String] = [:] // typed answers by card id
     private(set) var reviews: [String: FailedReview] = [:] // by card id
     var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`
@@ -492,7 +495,7 @@ final class AppModel {
     }
 
     /// Starts or continues the conversation about this decision. It never touches the card or the builder.
-    func askHelper(_ question: String, about decision: Decision) {
+    func askHelper(_ question: String, preset: Int? = nil, about decision: Decision) {
         let key = choiceKey(decision), before = talks[key] ?? HelperTalk()
         guard canAsk(decision), mayAsk(talks[key], briefStarting: briefsStarting.contains(key)) else { return }
         talkDrafts[key] = nil
@@ -501,6 +504,7 @@ final class AppModel {
         asking.working = true
         asking.problem = nil
         talks[key] = asking
+        presetAsked[key] = PresetTurn.asking(presetAsked[key], turn: before.turns.count, preset: preset)
         Task {
             if sample {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -525,6 +529,7 @@ final class AppModel {
             } catch {
                 // It may have started after all. Asking again is the user's choice.
                 var failed = before
+                presetAsked[key] = PresetTurn.rolledBack(presetAsked[key], turn: before.turns.count) // the marker goes with its turn
                 failed.problem = String(localized: "The question could not be sent: \(String(describing: error))", table: "AppMessages", bundle: .cherry)
                 talks[key] = failed
                 talkDrafts[key] = question
