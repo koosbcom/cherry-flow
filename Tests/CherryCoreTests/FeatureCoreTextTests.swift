@@ -87,6 +87,32 @@ import Testing
         #expect(withCoreText(Self.pt) { shownStagesText(d.deliverable.stages!) }.hasSuffix("prod (PT:production): Dropped in the interview: mine"))
     }
 
+    @Test("CF-224 a draft saved before the stage flags reads the same once reopened") func legacyDraft() throws {
+        // A draft from before this change: the stage answer "local" dropped dev and prod; no flags in the JSON.
+        var d = FeatureDraft(project: "Shop", description: "x", at: Date(timeIntervalSince1970: 0))
+        d.asked = [FeatureQuestion(id: "q1", text: "Where does it run?", why: "", field: .runsIn,
+                                   recommended: .init(label: "local"), alternatives: [])]
+        d.answers = [FeatureAnswer(question: "q1", chosen: ["local"], tookRecommendation: true, at: Date(timeIntervalSince1970: 0))]
+        d.deliverable.stages = [StageChoice(kind: .local, on: true),
+                                StageChoice(kind: .dev, on: false, reason: "Dropped in the interview: local", environment: "dev"),
+                                StageChoice(kind: .prod, on: false, reason: "Dropped in the interview: we ship later", environment: "production")]
+        let json = String(decoding: try JSONEncoder().encode(d), as: UTF8.self)
+        #expect(!json.contains("defaultEnvironment") && !json.contains("droppedInInterview"))
+        let reopened = try JSONDecoder().decode(FeatureDraft.self, from: Data(json.utf8))
+        // dev's reason repeats his answer, so Cherry Flow wrote it; prod's matches no answer, so it is his and stays verbatim.
+        let shown = withCoreText(Self.pt) { shownStagesText(reopened.shownDeliverable(settings: nil).stages!) }
+        #expect(shown == "PT:local · off: dev (PT:dev): PT:Dropped in the interview: local; prod (PT:production): Dropped in the interview: we ship later")
+        // Settings that name prod "production" make the name his.
+        let named = withCoreText(Self.pt) { shownStagesText(reopened.shownDeliverable(settings: ProjectSettings(stages: [.local], prodName: "production")).stages!) }
+        #expect(named.contains("prod (production)"))
+        // A reason he typed that reads like the generated one stays his.
+        var typed = reopened
+        typed.answers = [FeatureAnswer(question: "q1", chosen: ["local"], typed: "Dropped in the interview: local", tookRecommendation: false, at: Date())]
+        #expect(withCoreText(Self.pt) { shownStagesText(typed.shownDeliverable(settings: nil).stages!) }.contains("dev (PT:dev): Dropped in the interview: local"))
+        // Nothing is rewritten: the stored draft keeps its text and no flags.
+        #expect(reopened.deliverable.stages == d.deliverable.stages)
+    }
+
     /// The app's catalog: pt-BR numbers and words, as `Bundle.cherry` would give them.
     static let ptBR: CoreTextHook = { key, table in
         guard table == "Feature" else { return key }

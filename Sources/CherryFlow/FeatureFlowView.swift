@@ -1188,6 +1188,7 @@ private struct DeliverablePanel: View {
     let glows: [DeliverableField: Int]
     let working: Bool
     let reopen: (DeliverableField) -> Void
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -1214,7 +1215,7 @@ private struct DeliverablePanel: View {
     }
 
     private func line(_ field: DeliverableField) -> some View {
-        let value = deliverableLine(draft.deliverable, field)
+        let value = deliverableLine(draft.shownDeliverable(settings: model.projectBook.projects[draft.project]), field)
         let filled = !value.isEmpty
         return Button { reopen(field) } label: {
             VStack(alignment: .leading, spacing: 3) {

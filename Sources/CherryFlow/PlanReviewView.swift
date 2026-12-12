@@ -189,12 +189,13 @@ struct CountingHours: View, Animatable {
 private struct PinnedDeliverable: View {
     let draft: FeatureDraft
     let lock: Namespace.ID
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var sealed = false
     @State private var full = false
 
     var body: some View {
-        let d = draft.deliverable, created = draft.phase == .created
+        let d = draft.shownDeliverable(settings: model.projectBook.projects[draft.project]), created = draft.phase == .created
         Button { full = true } label: {
             HStack(spacing: 10) {
                 Image(systemName: !sealed ? "lock.open" : created ? "checkmark.seal.fill" : "lock.fill")

@@ -107,6 +107,37 @@ private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
     return shown ? coreText("%@ · off: %@", table: "Feature", list, offList) : list + " · off: " + offList
 }
 
+extension FeatureDraft {
+    /// The deliverable as the screen shows it. Stage choices saved before `defaultEnvironment` and `droppedInInterview` existed
+    /// (both nil) get them from the draft and the project's settings: a default name is one the settings do not set, and a
+    /// dropped reason is one that repeats a stage answer he gave, as `stageChoices` writes it. Text that can't be told apart from
+    /// his own, such as a reason he typed, stays his and is shown verbatim.
+    public func shownDeliverable(settings: ProjectSettings?) -> DeliverableDraft {
+        var d = deliverable
+        guard let stages = d.stages else { return d }
+        let stageQuestions = Set(asked.filter { $0.field == .runsIn }.map(\.id))
+        let answered = answers.filter { stageQuestions.contains($0.question) }.map { a -> (generated: String, typed: String) in
+            let chosen = a.chosen.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let typed = (a.typed ?? "").components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            return ((chosen.isEmpty ? typed : chosen).joined(separator: ", "), typed.joined(separator: " "))
+        }
+        d.stages = stages.map { c in
+            var c = c
+            if c.defaultEnvironment == nil, let env = c.environment {
+                let named = c.kind == .dev ? settings?.devName : c.kind == .prod ? settings?.prodName : nil
+                if named == nil, env == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil) { c.defaultEnvironment = true }
+            }
+            if c.droppedInInterview == nil, !c.on, let r = c.reason, r.hasPrefix(droppedPrefix) {
+                let rest = String(r.dropFirst(droppedPrefix.count))
+                // Generated from an answer, and not a reason he typed that happens to read the same.
+                if answered.contains(where: { $0.generated == rest }), !answered.contains(where: { $0.typed == r }) { c.droppedInInterview = true }
+            }
+            return c
+        }
+        return d
+    }
+}
+
 /// `feature/saved-cart-eu` for "Saved cart / EU".
 public func featureBranch(_ feature: String) -> String {
     let slug = feature.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined().split(separator: "-").joined(separator: "-")
