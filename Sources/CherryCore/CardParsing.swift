@@ -96,11 +96,11 @@ public enum GroupKind: Sendable { case project, feature }
 /// Why a project or feature can't take this name, or nil.
 public func groupNameProblem(_ name: String, _ kind: GroupKind) -> String? {
     let n = name.trimmingCharacters(in: .whitespacesAndNewlines), most = kind == .project ? 60 : 80
-    if n.isEmpty { return "Give it a name." }
-    if n.contains(where: \.isNewline) { return "A name takes one line." }
-    if n.count > most { return "A name takes at most \(most) characters." }
-    if kind == .project, n.contains("[") || n.contains("]") { return "A project name can't hold [ or ]." }
-    if kind == .project, sameName(n, "Other") { return "Other is where cards with no project go, so no project can be called that." }
+    if n.isEmpty { return coreText("Give it a name.", table: "AddProject") }
+    if n.contains(where: \.isNewline) { return coreText("A name takes one line.", table: "AddProject") }
+    if n.count > most { return coreText("A name takes at most %lld characters.", table: "AddProject", most) }
+    if kind == .project, n.contains("[") || n.contains("]") { return coreText("A project name can't hold [ or ].", table: "AddProject") }
+    if kind == .project, sameName(n, "Other") { return coreText("Other is where cards with no project go, so no project can be called that.", table: "AddProject") }
     return nil
 }
 

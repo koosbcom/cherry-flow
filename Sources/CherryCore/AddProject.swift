@@ -78,13 +78,20 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     /// The start of README and AGENTS.md / CLAUDE.md, so the interviewer needs no file access (it runs in another T3 project,
     /// where opening these folders would wait for an approval). Optional so drafts saved before it still decode.
     public var excerpts: String?
+    /// True when `requiredChecks` holds `unnamedRequiredWorkflowsName` as detection's stand-in (a ruleset requiring workflows it
+    /// does not name), not as a check GitHub names. Nil in drafts saved before it.
+    public var unnamedRequiredWorkflows: Bool?
+    /// True when GitHub itself names a required check `unnamedRequiredWorkflowsName`. Nil in drafts saved before it.
+    public var namedWorkflowsCheck: Bool?
     public init(folder: String, github: String? = nil, otherRemote: String? = nil, baseBranch: String = "main", isGit: Bool = false, dirty: Bool = false,
                 stack: [String] = [], ciFiles: [String] = [], hasAgentsFile: Bool = false, hasPrivacyCheck: Bool = false, requiredChecks: [String]? = nil,
-                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil) {
+                children: [DetectedRepo] = [], planLimited: Bool = false, baseHasCommits: Bool = true, excerpts: String? = nil,
+                unnamedRequiredWorkflows: Bool? = nil, namedWorkflowsCheck: Bool? = nil) {
         self.folder = folder; self.github = github; self.otherRemote = otherRemote; self.baseBranch = baseBranch; self.isGit = isGit; self.dirty = dirty
         self.stack = stack; self.ciFiles = ciFiles; self.hasAgentsFile = hasAgentsFile; self.hasPrivacyCheck = hasPrivacyCheck
         self.requiredChecks = requiredChecks; self.children = children; self.planLimited = planLimited; self.baseHasCommits = baseHasCommits
-        self.excerpts = excerpts
+        self.excerpts = excerpts; self.unnamedRequiredWorkflows = unnamedRequiredWorkflows
+        self.namedWorkflowsCheck = namedWorkflowsCheck
     }
 }
 
@@ -150,38 +157,38 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
     if let p = groupNameProblem(sheet.name, .project) { add(p) }
     let business = normalizedBusiness(sheet.business), name = normalizedBusiness(sheet.name)
     let isNew = sheet.existing.business.map(normalizedBusiness) != business
-    if business.isEmpty { add("Give it a business.") }
+    if business.isEmpty { add(coreText("Give it a business.", table: "AddProject")) }
     else if isNew {
         if otherBusinesses.contains(where: { let o = normalizedBusiness($0); return o == business || o + "s" == business || business + "s" == o }) {
-            add("Another project already uses the business \"\(sheet.business)\".")
+            add(coreText("Another project already uses the business \"%@\".", table: "AddProject", sheet.business))
         } else if name != business { // a new business matches card titles by its exact name (step 10 kit: no plural rule)
-            add("The business must be the project name: the dispatcher finds cards by [\(sheet.name.trimmingCharacters(in: .whitespaces))].")
+            add(coreText("The business must be the project name: the dispatcher finds cards by [%@].", table: "AddProject", sheet.name.trimmingCharacters(in: .whitespaces)))
         }
     }
-    if isNew, !(1...5).contains(sheet.wip) { add("WIP must be 1 to 5.") } else if sheet.wip < 1 { add("WIP must be at least 1.") }
+    if isNew, !(1...5).contains(sheet.wip) { add(coreText("WIP must be 1 to 5.", table: "AddProject")) } else if sheet.wip < 1 { add(coreText("WIP must be at least 1.", table: "AddProject")) }
     let all = detected.flatMap { [$0] + $0.children }
-    for d in detected where !d.isGit && d.children.isEmpty { add("\(shortName(d.folder)) is not a git repo.") }
-    if sheet.repos.isEmpty { add("Pick a folder with at least one git repo.") }
+    for d in detected where !d.isGit && d.children.isEmpty { add(coreText("%@ is not a git repo.", table: "AddProject", shortName(d.folder))) }
+    if sheet.repos.isEmpty { add(coreText("Pick a folder with at least one git repo.", table: "AddProject")) }
     let others = Dictionary(otherRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
     let taken = Dictionary(sheet.existing.takenRepos.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
     let mine = Set(sheet.existing.repos.map { $0.lowercased() })
     var seen: Set<String> = []
     for r in sheet.repos {
         let key = r.github.lowercased(), d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
-        if d?.isGit == false { add("\(n) is not a git repo.") }
-        if let p = others[key], !mine.contains(key) { add("\(r.github) is already used by \(p).") }
-        else if let b = taken[key] { add("\(r.github) is already used by \(b).") }
-        if let o = d?.otherRemote { add("\(n): origin points elsewhere: \(remoteParts(o)?.host ?? o).") }
+        if d?.isGit == false { add(coreText("%@ is not a git repo.", table: "AddProject", n)) }
+        if let p = others[key], !mine.contains(key) { add(coreText("%@ is already used by %@.", table: "AddProject", r.github, p)) }
+        else if let b = taken[key] { add(coreText("%@ is already used by %@.", table: "AddProject", r.github, b)) }
+        if let o = d?.otherRemote { add(coreText("%@: origin points elsewhere: %@.", table: "AddProject", n, remoteParts(o)?.host ?? o)) }
         if r.createRemote, !r.github.contains("/") {
-            add("Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/\(r.github).")
+            add(coreText("Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@.", table: "AddProject", r.github))
         } else if r.createRemote, !isGitHubRepoName(r.github) {
-            add("GitHub repo \"\(r.github)\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.")
+            add(coreText("GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.", table: "AddProject", r.github))
         }
         if !r.createRemote, let d, d.isGit, d.github == nil {
-            add("\(n) has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.")
+            add(coreText("%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.", table: "AddProject", n))
         }
-        if r.createRemote, d?.baseHasCommits == false { add("\(n) has no commits on \(r.baseBranch) yet: commit first.") }
-        if !seen.insert(key).inserted { add("Two repos are both \(key).") }
+        if r.createRemote, d?.baseHasCommits == false { add(coreText("%@ has no commits on %@ yet: commit first.", table: "AddProject", n, r.baseBranch)) }
+        if !seen.insert(key).inserted { add(coreText("Two repos are both %@.", table: "AddProject", key)) }
     }
     return problems
 }
@@ -191,12 +198,14 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
 public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo], waiting: Int = 0) -> [String] {
     let all = detected.flatMap { [$0] + $0.children }
     var notes: [String] = []
-    if waiting > 0 { notes.append(waiting == 1 ? "1 waiting card of this project becomes buildable." : "\(waiting) waiting cards of this project become buildable.") }
+    if waiting > 0 {
+        notes.append(addProjectCount("%lld waiting cards of this project become buildable.", one: "%lld waiting card of this project becomes buildable.", waiting))
+    }
     for r in sheet.repos {
         let d = all.first { $0.folder == r.folder }, n = shortName(r.folder)
-        if r.createRemote, d?.dirty == true { notes.append("\(n) has uncommitted changes; only commits are pushed.") }
+        if r.createRemote, d?.dirty == true { notes.append(coreText("%@ has uncommitted changes; only commits are pushed.", table: "AddProject", n)) }
         if r.planLimited || d?.planLimited == true {
-            notes.append("\(n): GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.")
+            notes.append(coreText("%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.", table: "AddProject", n))
         }
     }
     return notes
@@ -206,6 +215,22 @@ public func sheetNotes(_ sheet: ProjectSheet, detected: [DetectedRepo], waiting:
 public func waitingBuildable(_ tasks: [TaskItem], sheet: ProjectSheet) -> Int {
     let repos = Set(sheet.repos.map { $0.github.lowercased() }), name = normalizedBusiness(sheet.name)
     return tasks.filter { [.toDo, .ready].contains($0.list) && normalizedBusiness($0.project) == name && $0.repo.map { repos.contains($0.lowercased()) } == true }.count
+}
+
+/// `text`, written with `language`'s plural rules and digits, with the count `n` rewritten the way `numbers` writes it
+/// (١٬٢٣٤ in ar_EG, 1 234 in ru_RU). Formatting with the user's own locale instead would pick that locale's plural rule
+/// (Russian 21 is "one"). Same approach as CF-220's `countText`.
+public func withUserDigits(_ text: String, _ n: Int, language: String, numbers: Locale = .current) -> String {
+    let asLanguage = shownNumber(n, Locale(identifier: language)), asUser = shownNumber(n, numbers)
+    guard asLanguage != asUser, let range = text.range(of: asLanguage) else { return text }
+    return text.replacingCharacters(in: range, with: asUser)
+}
+
+/// One plural key (`%lld`, one/other in the catalog): the plural form follows `language`, the count `numbers`' digits.
+/// The app's hook returns the catalog's plural format; with no hook, English picks `one` for 1 here, as before.
+func addProjectCount(_ key: String, one: String, _ n: Int, language: String = Deliverable.appLanguage, numbers: Locale = .current) -> String {
+    let format = CoreText.current?(key, "AddProject") ?? (n == 1 ? one : key)
+    return withUserDigits(String(format: format, locale: Locale(identifier: language), arguments: [n]), n, language: language, numbers: numbers)
 }
 
 /// A business key as the dispatcher compares it: trimmed, inner spaces collapsed, lower-cased.
@@ -295,12 +320,12 @@ public func defaultPurpose(_ detected: [DetectedRepo]) -> String {
 public func defaultRisk(_ sheet: ProjectSheet) -> String {
     var lines: [String] = []
     for r in sheet.repos {
-        if r.createRemote { lines.append("\(r.github) is new on GitHub: its first push sends the whole history, so private words must not be in it.") }
-        if r.planLimited { lines.append("\(r.github): GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.") }
-        else if r.needsRequiredCheck { lines.append("\(r.github) has no required check on \(r.baseBranch) yet: until one exists, CI can't hold a PR back.") }
+        if r.createRemote { lines.append(coreText("%@ is new on GitHub: its first push sends the whole history, so private words must not be in it.", table: "AddProject", r.github)) }
+        if r.planLimited { lines.append(coreText("%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.", table: "AddProject", r.github)) }
+        else if r.needsRequiredCheck { lines.append(coreText("%@ has no required check on %@ yet: until one exists, CI can't hold a PR back.", table: "AddProject", r.github, r.baseBranch)) }
     }
     if !sheet.existing.repos.isEmpty || sheet.existing.cards > 0 {
-        lines.append("It already has cards or repos on the board: registering it can make waiting cards buildable.")
+        lines.append(coreText("It already has cards or repos on the board: registering it can make waiting cards buildable.", table: "AddProject"))
     }
     return lines.map { "- " + $0 }.joined(separator: "\n")
 }
@@ -335,7 +360,7 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
     let e = sheet.existing
     var steps = [SetupStep(kind: .settings)]
     if let folder = e.vaultFolder, let repo = e.vaultRepo {
-        steps.append(SetupStep(kind: .vault, state: .skipped("The vault (\(folder)) and its private repo \(repo) are already there.")))
+        steps.append(SetupStep(kind: .vault, state: .skipped(coreText("The vault (%@) and its private repo %@ are already there.", table: "AddProject", folder, repo))))
     } else {
         steps.append(SetupStep(kind: .vault))
     }
@@ -348,14 +373,14 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
         let folder = t3Folder(for: r.folder, detected: detected)
         guard folders.insert(folder).inserted else { continue }
         if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
-            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped("T3 already has this folder as project \(id).")))
+            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
         } else {
             steps.append(SetupStep(kind: .t3Project(folder: folder)))
         }
     }
     let served = Set(e.repos)
     if let b = e.business, b.lowercased() == sheet.business.lowercased(), !sheet.repos.isEmpty, sheet.repos.allSatisfy({ served.contains($0.github) }) {
-        steps.append(SetupStep(kind: .dispatcher, state: .skipped("The dispatcher already takes \(b) cards for every repo.")))
+        steps.append(SetupStep(kind: .dispatcher, state: .skipped(coreText("The dispatcher already takes %@ cards for every repo.", table: "AddProject", b))))
     } else {
         steps.append(SetupStep(kind: .dispatcher))
     }

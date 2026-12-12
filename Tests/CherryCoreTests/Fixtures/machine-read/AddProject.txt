@@ -1,0 +1,2 @@
+# CF-223: Add project… text that stays English. Each line: <string> # <reason>.
+Cherry Flow add project \() interviewer # the T3 thread title the interviewer runs in; the busy line quotes it so he can find the thread

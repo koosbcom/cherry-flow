@@ -1,0 +1,5139 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "\"%@\" could not be created. Retry creates the cards still missing." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" could not be created. Retry creates the cards still missing."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível criar \"%@\". Tentar de novo cria os cartões que ainda faltam."
+          }
+        }
+      }
+    },
+    "\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" não é um nome de branch que o Cherry Flow vá enviar. Defina a branch base na ficha e tente de novo."
+          }
+        }
+      }
+    },
+    "\"Project Overview\" note in the vault" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"Project Overview\" note in the vault"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nota \"Project Overview\" no vault"
+          }
+        }
+      }
+    },
+    "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"Project Overview.md\" vai para o vault na próxima gravação (um já existente é mantido)."
+          }
+        }
+      }
+    },
+    "%1$@ has %2$@ checked out, and its privacy check reads the checked-out files, not %3$@. Check out %3$@, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ has %2$@ checked out, and its privacy check reads the checked-out files, not %3$@. Check out %3$@, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ está com %2$@ em checkout, e a verificação de privacidade lê os arquivos em checkout, não %3$@. Faça checkout de %3$@ e tente de novo."
+          }
+        }
+      }
+    },
+    "%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O origin de %1$@ é %2$@, não %3$@, então nada foi enviado. Aponte o origin para %3$@ ou tire-o da ficha e tente de novo."
+          }
+        }
+      }
+    },
+    "%@ (shown, not used)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (shown, not used)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (mostrado, não usado)"
+          }
+        }
+      }
+    },
+    "%@ The dispatcher takes them once its step 9 and 10 kits are applied." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ The dispatcher takes them once its step 9 and 10 kits are applied."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ O dispatcher passa a usá-los quando os kits das etapas 9 e 10 forem aplicados."
+          }
+        }
+      }
+    },
+    "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já existe no GitHub e o Cherry Flow não conseguiu saber se está vazio, então nada será enviado para ele. Tente de novo quando o GitHub responder."
+          }
+        }
+      }
+    },
+    "%@ already exists on GitHub and belongs to %@, so Cherry Flow will not push to it. Pick another name." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ already exists on GitHub and belongs to %@, so Cherry Flow will not push to it. Pick another name."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já existe no GitHub e pertence a %@, então o Cherry Flow não vai enviar para ele. Escolha outro nome."
+          }
+        }
+      }
+    },
+    "%@ already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já existe no GitHub e tem commits que o Cherry Flow não fez, então não vai enviar para ele. Escolha outro nome, ou envie você mesmo."
+          }
+        }
+      }
+    },
+    "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não tem remote do GitHub: deixe \"Criar no GitHub\" ligado, ou adicione um origin e comece de novo."
+          }
+        }
+      }
+    },
+    "%@ has no T3 project yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no T3 project yet"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não tem projeto no T3"
+          }
+        }
+      }
+    },
+    "%@ has no base branch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no base branch"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não tem branch base"
+          }
+        }
+      }
+    },
+    "%@ has no commits on %@ yet: commit first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no commits on %@ yet: commit first."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não tem commits em %@: faça um commit primeiro."
+          }
+        }
+      }
+    },
+    "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não tem verificação obrigatória em %@: até existir uma, o CI não consegue segurar um PR."
+          }
+        }
+      }
+    },
+    "%@ has no usable model on %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no usable model on %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não tem modelo utilizável em %@"
+          }
+        }
+      }
+    },
+    "%@ has no usable model on any provider" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has no usable model on any provider"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não tem modelo utilizável em nenhum provedor"
+          }
+        }
+      }
+    },
+    "%@ has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tem alterações não commitadas, e a verificação de privacidade lê os arquivos como estão agora, não o que seria enviado. Faça commit ou stash delas e tente de novo."
+          }
+        }
+      }
+    },
+    "%@ has uncommitted changes; only commits are pushed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ has uncommitted changes; only commits are pushed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tem alterações não commitadas; só os commits são enviados."
+          }
+        }
+      }
+    },
+    "%@ holds %@, which the dispatcher reads as a placeholder to fill: write it another way" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ holds %@, which the dispatcher reads as a placeholder to fill: write it another way"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ contém %@, que o dispatcher lê como um marcador a preencher: escreva de outro jeito"
+          }
+        }
+      }
+    },
+    "%@ is already a project: what it has is kept, only what is missing is added." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is already a project: what it has is kept, only what is missing is added."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já é um projeto: o que ele tem fica, só o que falta é adicionado."
+          }
+        }
+      }
+    },
+    "%@ is already on GitHub, private and empty." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is already on GitHub, private and empty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já está no GitHub, privado e vazio."
+          }
+        }
+      }
+    },
+    "%@ is already used by %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is already used by %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já é usado por %@."
+          }
+        }
+      }
+    },
+    "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ é novo no GitHub: o primeiro envio manda o histórico inteiro, então palavras privadas não podem estar nele."
+          }
+        }
+      }
+    },
+    "%@ is no longer on the sheet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is no longer on the sheet"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não está mais na ficha"
+          }
+        }
+      }
+    },
+    "%@ is not a git repo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is not a git repo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não é um repositório git."
+          }
+        }
+      }
+    },
+    "%@ is not an owner/name repo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is not an owner/name repo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não é um repositório dono/nome"
+          }
+        }
+      }
+    },
+    "%@ is on GitHub, private (created by Cherry Flow)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is on GitHub, private (created by Cherry Flow)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está no GitHub, privado (criado pelo Cherry Flow)."
+          }
+        }
+      }
+    },
+    "%@ · WIP %lld · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · WIP %lld · %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · WIP %lld · %@"
+          }
+        }
+      }
+    },
+    "%@'s T3 project %@ is one config.json's repos use" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s T3 project %@ is one config.json's repos use"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o projeto no T3 %2$@ de %1$@ é usado por repositórios do config.json"
+          }
+        }
+      }
+    },
+    "%@'s builder and verifier are both on %@; an author never reviews their own code" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s builder and verifier are both on %@; an author never reviews their own code"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o builder e o verificador de %@ estão ambos em %@; quem escreve nunca revisa o próprio código"
+          }
+        }
+      }
+    },
+    "%@'s folder %@ is not an absolute path" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s folder %@ is not an absolute path"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a pasta %2$@ de %1$@ não é um caminho absoluto"
+          }
+        }
+      }
+    },
+    "%@'s folder %@ is one config.json's repos use" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s folder %@ is one config.json's repos use"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a pasta %2$@ de %1$@ é usada por repositórios do config.json"
+          }
+        }
+      }
+    },
+    "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: o plano do GitHub não permite exigir verificações neste repositório privado, então um CI vermelho não bloqueia o merge."
+          }
+        }
+      }
+    },
+    "%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: o plano do GitHub não permite verificações obrigatórias neste repositório privado; o CI roda, mas não é exigido."
+          }
+        }
+      }
+    },
+    "%@: origin points elsewhere: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: origin points elsewhere: %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: o origin aponta para outro lugar: %@."
+          }
+        }
+      }
+    },
+    "%lld cards on the board" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld card on the board"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards on the board"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão no Board"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões no Board"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld problems to fix before locking" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problem to fix before locking"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problems to fix before locking"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problema a corrigir antes de travar"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld problemas a corrigir antes de travar"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld repos" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repo"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repos"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repositório"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld repositórios"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld things to fix" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld thing to fix"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld things to fix"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld coisa a corrigir"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld coisas a corrigir"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld waiting cards of this project become buildable." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld waiting card of this project becomes buildable."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld waiting cards of this project become buildable."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartão pendente deste projeto passa a poder ser construído."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões pendentes deste projeto passam a poder ser construídos."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A name takes at most %lld characters." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A name takes at most %lld characters."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um nome tem no máximo %lld caracteres."
+          }
+        }
+      }
+    },
+    "A name takes one line." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A name takes one line."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um nome ocupa uma linha."
+          }
+        }
+      }
+    },
+    "A new repo's verifier would run on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A new repo's verifier would run on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O verificador de um novo repositório rodaria em %@, o mesmo provedor do builder. Quem escreve nunca revisa o próprio código: escolha outro provedor para um deles em Configurações ▸ Modelos."
+          }
+        }
+      }
+    },
+    "A project name can't hold [ or ]." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A project name can't hold [ or ]."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um nome de projeto não pode conter [ ou ]."
+          }
+        }
+      }
+    },
+    "A shop" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A shop"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma loja"
+          }
+        }
+      }
+    },
+    "A step above waits for your approval" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A step above waits for your approval"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma etapa acima aguarda sua aprovação"
+          }
+        }
+      }
+    },
+    "AGENTS.md or CLAUDE.md present" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AGENTS.md or CLAUDE.md present"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AGENTS.md ou CLAUDE.md presente"
+          }
+        }
+      }
+    },
+    "Add Project…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Project…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar projeto…"
+          }
+        }
+      }
+    },
+    "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar um projeto a partir das pastas: detecção, algumas perguntas e a configuração (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Add project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add project"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar projeto"
+          }
+        }
+      }
+    },
+    "Add project… for %@ is not finished. Resume its checklist, or cancel it, before starting another." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add project… for %@ is not finished. Resume its checklist, or cancel it, before starting another."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar projeto… para %@ não terminou. Retome a lista de configuração, ou cancele, antes de começar outro."
+          }
+        }
+      }
+    },
+    "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar projeto… para outro projeto não terminou. Retome a lista de configuração, ou cancele, antes de começar outro."
+          }
+        }
+      }
+    },
+    "Add the folder in T3 (Add project in its sidebar), then Retry" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the folder in T3 (Add project in its sidebar), then Retry"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicione a pasta no T3 (Add project na barra lateral) e tente de novo"
+          }
+        }
+      }
+    },
+    "Add the onboarding cards to To Do" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add the onboarding cards to To Do"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar os cartões de onboarding a A fazer"
+          }
+        }
+      }
+    },
+    "Added %@ to T3 as project %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added %@ to T3 as project %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ adicionado ao T3 como projeto %@."
+          }
+        }
+      }
+    },
+    "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adiciona o origin e envia para o repositório PRIVADO %@. Quando o repositório tem scripts/check-private.sh, ele precisa passar antes, na branch enviada, e cada commit anterior dessa branch também é conferido contra .private-words (o primeiro envio manda o histórico inteiro)."
+          }
+        }
+      }
+    },
+    "Agent rules" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent rules"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras para agentes"
+          }
+        }
+      }
+    },
+    "Already there" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already there"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já existe"
+          }
+        }
+      }
+    },
+    "An internal tool" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An internal tool"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma ferramenta interna"
+          }
+        }
+      }
+    },
+    "Another project already uses the business \"%@\"." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another project already uses the business \"%@\"."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outro projeto já usa o negócio \"%@\"."
+          }
+        }
+      }
+    },
+    "Approve" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar"
+          }
+        }
+      }
+    },
+    "Approve: create %@ (private)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve: create %@ (private)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar: criar %@ (privado)"
+          }
+        }
+      }
+    },
+    "Approve: push to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approve: push to %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar: enviar para %@"
+          }
+        }
+      }
+    },
+    "Asks once more before creating it, and again before the first push" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks once more before creating it, and again before the first push"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta mais uma vez antes de criar, e de novo antes do primeiro envio"
+          }
+        }
+      }
+    },
+    "Base branch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Base branch"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Branch base"
+          }
+        }
+      }
+    },
+    "Before locking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Before locking"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes de travar"
+          }
+        }
+      }
+    },
+    "Cancel…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar…"
+          }
+        }
+      }
+    },
+    "Cards at once (WIP): %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cards at once (WIP): %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cartões ao mesmo tempo (WIP): %lld"
+          }
+        }
+      }
+    },
+    "Cards at once, WIP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cards at once, WIP"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cartões ao mesmo tempo, WIP"
+          }
+        }
+      }
+    },
+    "Cards can be created only on Cherry Flow's own board." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cards can be created only on Cherry Flow's own board."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cartões só podem ser criados no board do próprio Cherry Flow."
+          }
+        }
+      }
+    },
+    "Check: %@" : {
+      "comment" : "The interviewer's Check note: the label is translated, the note is the model's text.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar: %@"
+          }
+        }
+      }
+    },
+    "Cherry Flow is still busy (%@). Lock when it is done." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow is still busy (%@). Lock when it is done."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow ainda está ocupado (%@). Trave quando terminar."
+          }
+        }
+      }
+    },
+    "Cherry Flow reads the folders, then drafts the sheet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow reads the folders, then drafts the sheet."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow lê as pastas e depois faz o rascunho da ficha."
+          }
+        }
+      }
+    },
+    "Choose" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher"
+          }
+        }
+      }
+    },
+    "Choose a folder first" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a folder first"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma pasta primeiro"
+          }
+        }
+      }
+    },
+    "Choose folders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose folders"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher pastas"
+          }
+        }
+      }
+    },
+    "Choose folders…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose folders…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolher pastas…"
+          }
+        }
+      }
+    },
+    "Choose the project's folder, or one folder per repo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose the project's folder, or one folder per repo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha a pasta do projeto, ou uma pasta por repositório"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar"
+          }
+        }
+      }
+    },
+    "Close (Esc)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close (Esc)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar (Esc)"
+          }
+        }
+      }
+    },
+    "Close (Esc). The draft is kept; Add project… opens it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close (Esc). The draft is kept; Add project… opens it again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar (Esc). O rascunho fica guardado; Adicionar projeto… o abre de novo."
+          }
+        }
+      }
+    },
+    "Close and keep the draft" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close and keep the draft"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fechar e guardar o rascunho"
+          }
+        }
+      }
+    },
+    "Closes Add project…. New Feature… can plan for %@ now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes Add project…. New Feature… can plan for %@ now."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fecha Adicionar projeto…. Nova funcionalidade… já pode planejar para %@."
+          }
+        }
+      }
+    },
+    "Closes Add project…. New Feature… can plan for the project now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes Add project…. New Feature… can plan for the project now."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fecha Adicionar projeto…. Nova funcionalidade… já pode planejar para o projeto."
+          }
+        }
+      }
+    },
+    "Continue adding %@ (⇧⌘N)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue adding %@ (⇧⌘N)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar adicionando %@ (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Continue adding %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue adding %@…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar adicionando %@…"
+          }
+        }
+      }
+    },
+    "Could not add origin to %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not add origin to %@: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível adicionar o origin a %@: %@"
+          }
+        }
+      }
+    },
+    "Create it on GitHub, private" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create it on GitHub, private"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar no GitHub, privado"
+          }
+        }
+      }
+    },
+    "Create the PRIVATE GitHub repo %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create the PRIVATE GitHub repo %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar o repositório PRIVADO no GitHub %@"
+          }
+        }
+      }
+    },
+    "Create the T3 project for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create the T3 project for %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar o projeto no T3 para %@"
+          }
+        }
+      }
+    },
+    "Created %@ on GitHub, private." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Created %@ on GitHub, private."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ criado no GitHub, privado."
+          }
+        }
+      }
+    },
+    "Created %lld onboarding cards in To Do." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Created %lld onboarding card in To Do."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Created %lld onboarding cards in To Do."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Criado %lld cartão de onboarding em A fazer."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Criados %lld cartões de onboarding em A fazer."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Created %lld onboarding cards in To Do; the others were already there." : {
+      "comment" : "Can be 0 (every card was already on the board). Zero is spelled out in both languages, so a region that counts 0 as “one” still reads right; English says “cards” for any count, as before.",
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Created %lld onboarding cards in To Do; the others were already there."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Created %lld onboarding cards in To Do; the others were already there."
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Created %lld onboarding cards in To Do; the others were already there."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Criado %lld cartão de onboarding em A fazer; os outros já estavam lá."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Criados %lld cartões de onboarding em A fazer; os outros já estavam lá."
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cartões de onboarding criados em A fazer; os outros já estavam lá."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Creating %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criando %@"
+          }
+        }
+      }
+    },
+    "Dev URL" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dev URL"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL de dev"
+          }
+        }
+      }
+    },
+    "Dev name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dev name"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome de dev"
+          }
+        }
+      }
+    },
+    "Dispatcher business" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatcher business"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Negócio no dispatcher"
+          }
+        }
+      }
+    },
+    "Dispatcher business %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatcher business %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Negócio no dispatcher %@"
+          }
+        }
+      }
+    },
+    "Dispatcher business %@, WIP %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatcher business %@, WIP %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Negócio no dispatcher %@, WIP %lld"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Concluído"
+          }
+        }
+      }
+    },
+    "Draft" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Draft"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rascunho"
+          }
+        }
+      }
+    },
+    "Drafted: check it" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drafted: check it"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rascunho pronto: confira"
+          }
+        }
+      }
+    },
+    "Drops this Add project… draft. Steps already finished stay done." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drops this Add project… draft. Steps already finished stay done."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarta este rascunho de Adicionar projeto…. As etapas já concluídas continuam feitas."
+          }
+        }
+      }
+    },
+    "Earlier commits of %@ hold words from .private-words (%@), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Earlier commits of %@ hold words from .private-words (%@), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commits anteriores de %@ contêm palavras de .private-words (%@), então nada foi enviado. O primeiro envio manda o histórico inteiro: reescreva esses commits ou comece uma branch nova e tente de novo."
+          }
+        }
+      }
+    },
+    "Failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falhou"
+          }
+        }
+      }
+    },
+    "Fix these before locking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fix these before locking"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija isto antes de travar"
+          }
+        }
+      }
+    },
+    "Folders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folders"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pastas"
+          }
+        }
+      }
+    },
+    "GitHub could not say whether %@ is private, so nothing was pushed. Retry when GitHub answers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub could not say whether %@ is private, so nothing was pushed. Retry when GitHub answers."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O GitHub não conseguiu dizer se %@ é privado, então nada foi enviado. Tente de novo quando o GitHub responder."
+          }
+        }
+      }
+    },
+    "GitHub created %@ but could not say whether it is private, so nothing will be pushed yet. Retry in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub created %@ but could not say whether it is private, so nothing will be pushed yet. Retry in a moment."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O GitHub criou %@, mas não conseguiu dizer se é privado, então nada será enviado ainda. Tente de novo em instantes."
+          }
+        }
+      }
+    },
+    "GitHub did not create %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub did not create %@: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O GitHub não criou %@: %@"
+          }
+        }
+      }
+    },
+    "GitHub repo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub repo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório no GitHub"
+          }
+        }
+      }
+    },
+    "GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O repositório no GitHub \"%@\" não é um nome que o GitHub aceita: dono/nome, com letras, dígitos, - . ou _."
+          }
+        }
+      }
+    },
+    "GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O GitHub diz que %@ é %@, não privado, então nada será enviado para ele. Torne-o privado no GitHub e tente de novo."
+          }
+        }
+      }
+    },
+    "Give it a business." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give it a business."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê um negócio a ele."
+          }
+        }
+      }
+    },
+    "Give it a name." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give it a name."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê um nome."
+          }
+        }
+      }
+    },
+    "Holds" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Holds"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contém"
+          }
+        }
+      }
+    },
+    "If you cancel, finished steps stay done." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If you cancel, finished steps stay done."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se você cancelar, as etapas concluídas continuam feitas."
+          }
+        }
+      }
+    },
+    "It already has cards or repos on the board: registering it can make waiting cards buildable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It already has cards or repos on the board: registering it can make waiting cards buildable."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele já tem cartões ou repositórios no Board: registrá-lo pode fazer cartões pendentes passarem a poder ser construídos."
+          }
+        }
+      }
+    },
+    "Keep going" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep going"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar"
+          }
+        }
+      }
+    },
+    "Lock the sheet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock the sheet"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travar a ficha"
+          }
+        }
+      }
+    },
+    "Locked" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locked"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travada"
+          }
+        }
+      }
+    },
+    "Locking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locking"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travando"
+          }
+        }
+      }
+    },
+    "Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trava a ficha e planeja a configuração. Nada roda antes de você clicar em Executar (⌘↩)."
+          }
+        }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome"
+          }
+        }
+      }
+    },
+    "Name the project first" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name the project first"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dê um nome ao projeto primeiro"
+          }
+        }
+      }
+    },
+    "Needs your approval" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs your approval"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Precisa da sua aprovação"
+          }
+        }
+      }
+    },
+    "No builder model is set: choose one in Settings ▸ Models before adding a project." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No builder model is set: choose one in Settings ▸ Models before adding a project."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum modelo de builder definido: escolha um em Configurações ▸ Modelos antes de adicionar um projeto."
+          }
+        }
+      }
+    },
+    "No folder yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No folder yet."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma pasta ainda."
+          }
+        }
+      }
+    },
+    "No onboarding cards were needed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No onboarding cards were needed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum cartão de onboarding foi necessário."
+          }
+        }
+      }
+    },
+    "No required check on GitHub: a card in To Do asks for one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No required check on GitHub: a card in To Do asks for one."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma verificação obrigatória no GitHub: um cartão em A fazer pede uma."
+          }
+        }
+      }
+    },
+    "No verifier model is set: choose one in Settings ▸ Models before adding a project." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No verifier model is set: choose one in Settings ▸ Models before adding a project."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum modelo de verificador definido: escolha um em Configurações ▸ Modelos antes de adicionar um projeto."
+          }
+        }
+      }
+    },
+    "Notes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notes"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notas"
+          }
+        }
+      }
+    },
+    "Nothing to set up: everything is already there." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing to set up: everything is already there."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada a configurar: tudo já existe."
+          }
+        }
+      }
+    },
+    "Nothing yet: %@ is new." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing yet: %@ is new."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada ainda: %@ é novo."
+          }
+        }
+      }
+    },
+    "Onboarding cards in To Do" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onboarding cards in To Do"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cartões de onboarding em A fazer"
+          }
+        }
+      }
+    },
+    "One folder, a folder holding several repos, or one folder per repo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "One folder, a folder holding several repos, or one folder per repo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma pasta, uma pasta com vários repositórios, ou uma pasta por repositório"
+          }
+        }
+      }
+    },
+    "Other is where cards with no project go, so no project can be called that." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other is where cards with no project go, so no project can be called that."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other é onde ficam os cartões sem projeto, então nenhum projeto pode ter esse nome."
+          }
+        }
+      }
+    },
+    "Other remote" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other remote"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outro remote"
+          }
+        }
+      }
+    },
+    "Owner on GitHub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Owner on GitHub"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dono no GitHub"
+          }
+        }
+      }
+    },
+    "Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dono no GitHub está vazio: preencha, e o novo repositório vira <dono>/%@."
+          }
+        }
+      }
+    },
+    "PRIVATE GitHub repo %@, then a push of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PRIVATE GitHub repo %@, then a push of %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório PRIVADO no GitHub %@, depois um envio de %@"
+          }
+        }
+      }
+    },
+    "Pick a folder with at least one git repo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick a folder with at least one git repo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha uma pasta com pelo menos um repositório git."
+          }
+        }
+      }
+    },
+    "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha as pastas do projeto. O Cherry Flow lê o que elas já dizem, pergunta só o resto e mostra uma ficha que você trava antes de qualquer configuração."
+          }
+        }
+      }
+    },
+    "Privacy check" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Privacy check"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificação de privacidade"
+          }
+        }
+      }
+    },
+    "Private vault repo (offered once)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Private vault repo (offered once)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório privado do vault (oferecido uma vez)"
+          }
+        }
+      }
+    },
+    "Prod URL" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prod URL"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "URL de prod"
+          }
+        }
+      }
+    },
+    "Prod name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prod name"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome de prod"
+          }
+        }
+      }
+    },
+    "Project name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project name"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nome do projeto"
+          }
+        }
+      }
+    },
+    "Purpose" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Purpose"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Propósito"
+          }
+        }
+      }
+    },
+    "Push %@ to the PRIVATE repo %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push %@ to the PRIVATE repo %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar %@ para o repositório PRIVADO %@"
+          }
+        }
+      }
+    },
+    "Pushed %@ to %@ (private)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pushed %@ to %@ (private)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ enviado para %@ (privado)."
+          }
+        }
+      }
+    },
+    "Pushing %@ to %@ failed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pushing %@ to %@ failed: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O envio de %@ para %@ falhou: %@"
+          }
+        }
+      }
+    },
+    "Question %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Question %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta %lld"
+          }
+        }
+      }
+    },
+    "Reading the folders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading the folders"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lendo as pastas"
+          }
+        }
+      }
+    },
+    "Reads the folders and drafts the sheet for you to check (⌘↩)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reads the folders and drafts the sheet for you to check (⌘↩)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lê as pastas e faz o rascunho da ficha para você conferir (⌘↩)"
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recommended"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendado"
+          }
+        }
+      }
+    },
+    "Register the business and its repos with the dispatcher" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Register the business and its repos with the dispatcher"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registrar o negócio e os repositórios dele no dispatcher"
+          }
+        }
+      }
+    },
+    "Remove %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover %@"
+          }
+        }
+      }
+    },
+    "Repo %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repo %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório %@"
+          }
+        }
+      }
+    },
+    "Repo %@ for the dispatcher (level C, no auto-merge)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repo %@ for the dispatcher (level C, no auto-merge)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório %@ para o dispatcher (nível C, sem merge automático)"
+          }
+        }
+      }
+    },
+    "Repo %@, already served" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repo %@, already served"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório %@, já atendido"
+          }
+        }
+      }
+    },
+    "Require CI before merging" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Require CI before merging"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exigir CI antes do merge"
+          }
+        }
+      }
+    },
+    "Required checks" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Required checks"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificações obrigatórias"
+          }
+        }
+      }
+    },
+    "Retry" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Retry: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo: %@"
+          }
+        }
+      }
+    },
+    "Risk" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Risk"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Risco"
+          }
+        }
+      }
+    },
+    "Rules for the builder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rules for the builder"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras para o builder"
+          }
+        }
+      }
+    },
+    "Rules for the verifier" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rules for the verifier"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras para o verificador"
+          }
+        }
+      }
+    },
+    "Run" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Executar"
+          }
+        }
+      }
+    },
+    "Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Executa cada etapa pendente que pode rodar sem perguntar; para na que precisa da sua aprovação (⌘↩)."
+          }
+        }
+      }
+    },
+    "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Roda gh repo create --private. O Cherry Flow para se o GitHub não disser que o repositório é privado."
+          }
+        }
+      }
+    },
+    "Sample board: nothing is set up for real." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sample board: nothing is set up for real."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Board de exemplo: nada é configurado de verdade."
+          }
+        }
+      }
+    },
+    "Sample: nothing real." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sample: nothing real."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exemplo: nada real."
+          }
+        }
+      }
+    },
+    "Sample: nothing was written." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sample: nothing was written."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exemplo: nada foi gravado."
+          }
+        }
+      }
+    },
+    "Save the project's settings: stages, environments, vault owner" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save the project's settings: stages, environments, vault owner"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvar as configurações do projeto: estágios, ambientes, dono do vault"
+          }
+        }
+      }
+    },
+    "Saved %@'s stages, environments and vault owner." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved %@'s stages, environments and vault owner."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estágios, ambientes e dono do vault de %@ salvos."
+          }
+        }
+      }
+    },
+    "Set up" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set up"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurado"
+          }
+        }
+      }
+    },
+    "Setting up" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setting up"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurando"
+          }
+        }
+      }
+    },
+    "Setting up: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setting up: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configurando: %@"
+          }
+        }
+      }
+    },
+    "Setup" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setup"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configuração"
+          }
+        }
+      }
+    },
+    "Sheet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sheet"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ficha"
+          }
+        }
+      }
+    },
+    "Show what stops the lock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show what stops the lock"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar o que impede travar"
+          }
+        }
+      }
+    },
+    "Skipped" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorado"
+          }
+        }
+      }
+    },
+    "Skipped: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorado: %@"
+          }
+        }
+      }
+    },
+    "Something else…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something else…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outra coisa…"
+          }
+        }
+      }
+    },
+    "Stack: %@" : {
+      "comment" : "VoiceOver label for the detected stack (Swift, SwiftPM, …).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stack: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tecnologias: %@"
+          }
+        }
+      }
+    },
+    "Stage %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stage %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estágio %@"
+          }
+        }
+      }
+    },
+    "Stages" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stages"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estágios"
+          }
+        }
+      }
+    },
+    "Start" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Começar"
+          }
+        }
+      }
+    },
+    "Step" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Etapa"
+          }
+        }
+      }
+    },
+    "Steps already finished stay done: nothing is undone. The answers and the sheet are dropped." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steps already finished stay done: nothing is undone. The answers and the sheet are dropped."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As etapas já concluídas continuam feitas: nada é desfeito. As respostas e a ficha são descartadas."
+          }
+        }
+      }
+    },
+    "Stop adding" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop adding"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar de adicionar"
+          }
+        }
+      }
+    },
+    "Stop adding %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop adding %@?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar de adicionar %@?"
+          }
+        }
+      }
+    },
+    "Stop adding this project?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop adding this project?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar de adicionar este projeto?"
+          }
+        }
+      }
+    },
+    "T3 added %@, but t3ctl does not list it yet. Retry in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 adicionou %@, mas o t3ctl ainda não o lista. Tente de novo em instantes."
+          }
+        }
+      }
+    },
+    "T3 already has this folder as project %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 already has this folder as project %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 já tem esta pasta como projeto %@."
+          }
+        }
+      }
+    },
+    "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 não conseguiu adicionar %@: %@. Adicione a pasta no T3 (Add project na barra lateral) e tente de novo"
+          }
+        }
+      }
+    },
+    "T3 did not name the new thread" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 did not name the new thread"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 não informou o nome da nova conversa"
+          }
+        }
+      }
+    },
+    "T3 has no project for %@ yet: finish its T3 step first." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 has no project for %@ yet: finish its T3 step first."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 ainda não tem projeto para %@: conclua a etapa do T3 primeiro."
+          }
+        }
+      }
+    },
+    "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")" : {
+      "comment" : "The quoted text is the T3 thread's title, which stays English.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 está esperando %@ na conversa do entrevistador: responda no T3 (\"Cherry Flow add project … interviewer\")"
+          }
+        }
+      }
+    },
+    "T3 project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 project"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projeto no T3"
+          }
+        }
+      }
+    },
+    "T3 project %@ for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 project %@ for %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projeto no T3 %@ para %@"
+          }
+        }
+      }
+    },
+    "T3 project for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 project for %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projeto no T3 para %@"
+          }
+        }
+      }
+    },
+    "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O T3 recebeu o pedido para adicionar %@, mas ainda não o lista. Tente de novo em instantes, ou adicione no T3 (Add project na barra lateral) e tente de novo"
+          }
+        }
+      }
+    },
+    "T3's project list could not be read (%@). Is T3 running? Retry when it is." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3's project list could not be read (%@). Is T3 running? Retry when it is."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler a lista de projetos do T3 (%@). O T3 está rodando? Tente de novo quando estiver."
+          }
+        }
+      }
+    },
+    "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler o board agora, então nenhum cartão foi criado (tentar de novo não pode gerar duplicados). Tente de novo em instantes."
+          }
+        }
+      }
+    },
+    "The business must be the project name: the dispatcher finds cards by [%@]." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The business must be the project name: the dispatcher finds cards by [%@]."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O negócio precisa ser o nome do projeto: o dispatcher encontra os cartões por [%@]."
+          }
+        }
+      }
+    },
+    "The dispatcher already takes %@ cards for every repo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher already takes %@ cards for every repo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher já recebe cartões de %@ para todos os repositórios."
+          }
+        }
+      }
+    },
+    "The dispatcher gets the %@ business (WIP %lld) and %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher gets the %@ business (WIP %lld) and %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher recebe o negócio %@ (WIP %lld) e %@."
+          }
+        }
+      }
+    },
+    "The dispatcher gets the %@ business (WIP %lld)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher gets the %@ business (WIP %lld)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher recebe o negócio %@ (WIP %lld)."
+          }
+        }
+      }
+    },
+    "The dispatcher has no T3 project to run the interviewer in" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher has no T3 project to run the interviewer in"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não tem projeto no T3 para rodar o entrevistador"
+          }
+        }
+      }
+    },
+    "The dispatcher's settings could not be read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher's settings could not be read"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler as configurações do dispatcher"
+          }
+        }
+      }
+    },
+    "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O t3ctl do dispatcher não foi encontrado. Defina-o em Configurações ▸ Avançado e tente de novo."
+          }
+        }
+      }
+    },
+    "The folders have not been read yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The folders have not been read yet."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As pastas ainda não foram lidas."
+          }
+        }
+      }
+    },
+    "The history of %@ could not be read, so nothing was pushed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The history of %@ could not be read, so nothing was pushed: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler o histórico de %@, então nada foi enviado: %@"
+          }
+        }
+      }
+    },
+    "The interviewer answered twice in a way Cherry Flow could not read (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer answered twice in a way Cherry Flow could not read (%@)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler (%@)"
+          }
+        }
+      }
+    },
+    "The interviewer answered twice in a way Cherry Flow could not read." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer answered twice in a way Cherry Flow could not read."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler."
+          }
+        }
+      }
+    },
+    "The interviewer has no thread" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer has no thread"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador não tem conversa"
+          }
+        }
+      }
+    },
+    "The interviewer is reading the folders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer is reading the folders"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador está lendo as pastas"
+          }
+        }
+      }
+    },
+    "The interviewer is thinking" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer is thinking"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador está pensando"
+          }
+        }
+      }
+    },
+    "The interviewer stopped: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interviewer stopped: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador parou: %@"
+          }
+        }
+      }
+    },
+    "The node command was not found" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The node command was not found"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O comando node não foi encontrado"
+          }
+        }
+      }
+    },
+    "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A verificação de privacidade (scripts/check-private.sh) falhou, então nada foi enviado:\n%@"
+          }
+        }
+      }
+    },
+    "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O propósito, os riscos e as regras à direita são um rascunho feito a partir das pastas. Corrija o que estiver errado, confirme as notas de verificação e trave. Nada roda antes de você clicar em Executar."
+          }
+        }
+      }
+    },
+    "The rules for agents hold what looks like a secret (%@). Take it out: rules go to the dispatcher and the vault." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The rules for agents hold what looks like a secret (%@). Take it out: rules go to the dispatcher and the vault."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As regras para os agentes contêm algo que parece um segredo (%@). Tire: as regras vão para o dispatcher e para o vault."
+          }
+        }
+      }
+    },
+    "The sample interviewer asks one question." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sample interviewer asks one question."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador de exemplo faz uma pergunta."
+          }
+        }
+      }
+    },
+    "The sheet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sheet"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A ficha"
+          }
+        }
+      }
+    },
+    "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A ficha já tem o que as pastas dizem. Um rascunho mais completo do propósito, dos riscos e das regras substitui o que você não alterou."
+          }
+        }
+      }
+    },
+    "The sheet comes once the folders are read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sheet comes once the folders are read"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A ficha vem depois que as pastas forem lidas"
+          }
+        }
+      }
+    },
+    "The sheet is gone" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sheet is gone"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A ficha sumiu"
+          }
+        }
+      }
+    },
+    "The vault (%@) and its private repo %@ are already there." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The vault (%@) and its private repo %@ are already there."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O vault (%@) e o repositório privado dele %@ já existem."
+          }
+        }
+      }
+    },
+    "The vault is at %@, pushed to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The vault is at %@, pushed to %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O vault está em %@, enviado para %@."
+          }
+        }
+      }
+    },
+    "The vault is at %@. Cherry Flow offers its private repo now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The vault is at %@. Cherry Flow offers its private repo now."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O vault está em %@. O Cherry Flow oferece o repositório privado dele agora."
+          }
+        }
+      }
+    },
+    "The vaults are not ready yet. Retry in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The vaults are not ready yet. Retry in a moment."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os vaults ainda não estão prontos. Tente de novo em instantes."
+          }
+        }
+      }
+    },
+    "There is no overview to write yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is no overview to write yet."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não há visão geral para gravar."
+          }
+        }
+      }
+    },
+    "This sheet is already locked." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This sheet is already locked."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ficha já está travada."
+          }
+        }
+      }
+    },
+    "Try again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try again"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Two repos are both %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two repos are both %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dois repositórios são ambos %@."
+          }
+        }
+      }
+    },
+    "Vault folder %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault folder %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta do vault %@"
+          }
+        }
+      }
+    },
+    "Vault folder for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault folder for %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta do vault para %@"
+          }
+        }
+      }
+    },
+    "Vault folder for the project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault folder for the project"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta do vault para o projeto"
+          }
+        }
+      }
+    },
+    "Vault folder, and the offer of its private repo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault folder, and the offer of its private repo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta do vault, e a oferta do repositório privado dele"
+          }
+        }
+      }
+    },
+    "Vault repo %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vault repo %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório do vault %@"
+          }
+        }
+      }
+    },
+    "WIP must be 1 to 5." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WIP must be 1 to 5."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O WIP precisa ser de 1 a 5."
+          }
+        }
+      }
+    },
+    "WIP must be at least 1." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WIP must be at least 1."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O WIP precisa ser pelo menos 1."
+          }
+        }
+      }
+    },
+    "Wait for the running step" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wait for the running step"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguarde a etapa em andamento"
+          }
+        }
+      }
+    },
+    "Waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando"
+          }
+        }
+      }
+    },
+    "Waiting for your yes." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for your yes."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando o seu sim."
+          }
+        }
+      }
+    },
+    "What agents must do or never do here" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What agents must do or never do here"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que os agentes devem fazer ou nunca fazer aqui"
+          }
+        }
+      }
+    },
+    "What can go wrong, in your words" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What can go wrong, in your words"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que pode dar errado, com suas palavras"
+          }
+        }
+      }
+    },
+    "What is this project for, in one sentence?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What is this project for, in one sentence?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para que serve este projeto, em uma frase?"
+          }
+        }
+      }
+    },
+    "What the folders say" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What the folders say"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que as pastas dizem"
+          }
+        }
+      }
+    },
+    "What the project is for, in a short paragraph" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What the project is for, in a short paragraph"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para que serve o projeto, em um parágrafo curto"
+          }
+        }
+      }
+    },
+    "What the verifier checks besides the cards" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What the verifier checks besides the cards"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que o verificador confere além dos cartões"
+          }
+        }
+      }
+    },
+    "Will be added" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Will be added"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Será adicionado"
+          }
+        }
+      }
+    },
+    "Working tree" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Working tree"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Árvore de trabalho"
+          }
+        }
+      }
+    },
+    "Write \"Project Overview\" in the vault" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write \"Project Overview\" in the vault"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escrever \"Project Overview\" no vault"
+          }
+        }
+      }
+    },
+    "You can lock now; open lines keep their defaults" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can lock now; open lines keep their defaults"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você já pode travar; as linhas em aberto ficam com os padrões"
+          }
+        }
+      }
+    },
+    "Your answer…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your answer…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua resposta…"
+          }
+        }
+      }
+    },
+    "Your own answer. Return sends it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your own answer. Return sends it."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua própria resposta. Return envia."
+          }
+        }
+      }
+    },
+    "a GitHub token" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a GitHub token"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "um token do GitHub"
+          }
+        }
+      }
+    },
+    "a private key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a private key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave privada"
+          }
+        }
+      }
+    },
+    "an API key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an API key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave de API"
+          }
+        }
+      }
+    },
+    "an AWS access key" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an AWS access key"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma chave de acesso da AWS"
+          }
+        }
+      }
+    },
+    "an answer" : {
+      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an answer"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma resposta"
+          }
+        }
+      }
+    },
+    "an approval" : {
+      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "an approval"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uma aprovação"
+          }
+        }
+      }
+    },
+    "another added project also has the business %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "another added project also has the business %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "outro projeto adicionado também tem o negócio %@"
+          }
+        }
+      }
+    },
+    "another added repo is also named %@ but for case" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "another added repo is also named %@ but for case"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "outro repositório adicionado também se chama %@, só muda maiúsculas e minúsculas"
+          }
+        }
+      }
+    },
+    "config.json already has %@, and keeps it" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json already has %@, and keeps it"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o config.json já tem %@ e o mantém"
+          }
+        }
+      }
+    },
+    "config.json already has the business %@ (with or without a final s), and keeps it" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json already has the business %@ (with or without a final s), and keeps it"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o config.json já tem o negócio %@ (com ou sem s no final) e o mantém"
+          }
+        }
+      }
+    },
+    "creating %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "creating %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "criando %@"
+          }
+        }
+      }
+    },
+    "found (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "found (%@)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "encontrado (%@)"
+          }
+        }
+      }
+    },
+    "internal" : {
+      "comment" : "GitHub's repo visibility, inside “GitHub says %@ is %@, not private…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "internal"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "interno"
+          }
+        }
+      }
+    },
+    "it changes level C, where only Sergio merges" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it changes level C, where only Sergio merges"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "muda o nível C, em que só o Sergio faz merge"
+          }
+        }
+      }
+    },
+    "it force-pushes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it force-pushes"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "faz push forçado"
+          }
+        }
+      }
+    },
+    "it mentions auto-merge, which Add project… keeps off" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it mentions auto-merge, which Add project… keeps off"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "menciona merge automático, que Adicionar projeto… mantém desligado"
+          }
+        }
+      }
+    },
+    "it merges without review or checks" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it merges without review or checks"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "faz merge sem revisão ou verificações"
+          }
+        }
+      }
+    },
+    "it skips git hooks with --no-verify" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it skips git hooks with --no-verify"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pula os hooks do git com --no-verify"
+          }
+        }
+      }
+    },
+    "it skips or turns off tests, checks or CI" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it skips or turns off tests, checks or CI"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pula ou desliga testes, verificações ou CI"
+          }
+        }
+      }
+    },
+    "no AGENTS.md — an onboarding card will write one" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no AGENTS.md — an onboarding card will write one"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sem AGENTS.md — um cartão de onboarding vai escrever um"
+          }
+        }
+      }
+    },
+    "no CI files" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no CI files"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sem arquivos de CI"
+          }
+        }
+      }
+    },
+    "no GitHub remote — a private repo will be offered" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no GitHub remote — a private repo will be offered"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sem remote do GitHub — um repositório privado será oferecido"
+          }
+        }
+      }
+    },
+    "no branch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no branch"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhuma branch"
+          }
+        }
+      }
+    },
+    "no message" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no message"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sem mensagem"
+          }
+        }
+      }
+    },
+    "no stages" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "no stages"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhum estágio"
+          }
+        }
+      }
+    },
+    "none — a card will ask for one" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "none — a card will ask for one"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhuma — um cartão vai pedir uma"
+          }
+        }
+      }
+    },
+    "not a git repository" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not a git repository"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "não é um repositório git"
+          }
+        }
+      }
+    },
+    "not known (GitHub did not say)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "not known (GitHub did not say)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "desconhecidas (o GitHub não informou)"
+          }
+        }
+      }
+    },
+    "onboarding cards" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "onboarding cards"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cartões de onboarding"
+          }
+        }
+      }
+    },
+    "owner of the vault repo and new repos" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "owner of the vault repo and new repos"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dono do repositório do vault e dos novos repositórios"
+          }
+        }
+      }
+    },
+    "owner/name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "owner/name"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dono/nome"
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "project settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "project settings"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "configurações do projeto"
+          }
+        }
+      }
+    },
+    "public" : {
+      "comment" : "GitHub's repo visibility, inside “GitHub says %@ is %@, not private…”.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "public"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "público"
+          }
+        }
+      }
+    },
+    "pushing to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pushing to %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "enviando para %@"
+          }
+        }
+      }
+    },
+    "required workflows" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "required workflows"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "workflows obrigatórios"
+          }
+        }
+      }
+    },
+    "scripts/check-private.sh runs before any push" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "scripts/check-private.sh runs before any push"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "scripts/check-private.sh roda antes de qualquer envio"
+          }
+        }
+      }
+    },
+    "the T3 project for %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the T3 project for %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o projeto no T3 para %@"
+          }
+        }
+      }
+    },
+    "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o WIP de %@ precisa ser um número inteiro de 1 a 5 (é %lld)"
+          }
+        }
+      }
+    },
+    "the business \"%@\" cannot be carried in a card title (no ])" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the business \"%@\" cannot be carried in a card title (no ])"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o negócio \"%@\" não cabe no título de um cartão (sem ])"
+          }
+        }
+      }
+    },
+    "the business %@ was added before, and %@ is the same with or without a final s" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the business %@ was added before, and %@ is the same with or without a final s"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o negócio %@ foi adicionado antes, e %@ é o mesmo com ou sem s no final"
+          }
+        }
+      }
+    },
+    "the business name is empty or not usable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the business name is empty or not usable"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o nome do negócio está vazio ou não pode ser usado"
+          }
+        }
+      }
+    },
+    "the dispatcher" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the dispatcher"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o dispatcher"
+          }
+        }
+      }
+    },
+    "the starter note" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the starter note"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a nota inicial"
+          }
+        }
+      }
+    },
+    "the vault" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the vault"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o vault"
+          }
+        }
+      }
+    },
+    "uncommitted changes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uncommitted changes"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "alterações não commitadas"
+          }
+        }
+      }
+    },
+    "will be created" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "will be created"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "será criado"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
