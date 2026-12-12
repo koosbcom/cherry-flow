@@ -17,7 +17,7 @@ func run(_ path: String, _ arguments: [String], input: String? = nil) async thro
         try inPipe.fileHandleForWriting.close()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw Problem(description: "\((path as NSString).lastPathComponent) failed") }
+        guard process.terminationStatus == 0 else { throw Problem(description: String(localized: "\((path as NSString).lastPathComponent) failed", table: "AppMessages", bundle: .cherry)) }
         return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }.value
 }
@@ -64,7 +64,7 @@ struct Node {
     /// The prompt goes through a file that only this user can read, and that is deleted right after.
     func run(prompt: String, _ arguments: (String) -> [String]) async throws -> String {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-flow-\(UUID().uuidString).md")
-        guard FileManager.default.createFile(atPath: file.path, contents: Data(prompt.utf8), attributes: [.posixPermissions: 0o600]) else { throw Problem(description: "The question could not be written to a file") }
+        guard FileManager.default.createFile(atPath: file.path, contents: Data(prompt.utf8), attributes: [.posixPermissions: 0o600]) else { throw Problem(description: String(localized: "The question could not be written to a file", table: "AppMessages", bundle: .cherry)) }
         defer { try? FileManager.default.removeItem(at: file) }
         return try await run(arguments(file.path))
     }
@@ -76,13 +76,13 @@ enum Keychain {
 
     static func read(service: String, account: String) async throws -> String {
         do { return try await run(tool, ["find-generic-password", "-s", service, "-a", account, "-w"]) }
-        catch { throw Problem(description: "Keychain item \(service)/\(account) was not found") }
+        catch { throw Problem(description: String(localized: "Keychain item \(service)/\(account) was not found", table: "AppMessages", bundle: .cherry)) }
     }
 
     static func save(service: String, account: String, secret: String) async throws {
-        guard secret.allSatisfy({ $0.isASCII && !$0.isWhitespace && $0 != "\"" && $0 != "\\" && $0 != "'" }) else { throw Problem(description: "The token has unexpected characters") }
+        guard secret.allSatisfy({ $0.isASCII && !$0.isWhitespace && $0 != "\"" && $0 != "\\" && $0 != "'" }) else { throw Problem(description: String(localized: "The token has unexpected characters", table: "AppMessages", bundle: .cherry)) }
         _ = try await run(tool, ["-i"], input: "add-generic-password -U -s \(service) -a \(account) -w \(secret)\n")
-        guard try await read(service: service, account: account) == secret else { throw Problem(description: "The token could not be saved") }
+        guard try await read(service: service, account: account) == secret else { throw Problem(description: String(localized: "The token could not be saved", table: "AppMessages", bundle: .cherry)) }
     }
 }
 
@@ -109,8 +109,8 @@ enum Web {
 
 /// The part of the dispatcher's files that says what it is waiting for.
 func readDispatcherState(_ folder: String) throws -> DispatcherData {
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")) else { throw Problem(description: "The dispatcher folder could not be read") }
-    guard let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { throw Problem(description: "state.json could not be understood") }
+    guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
+    guard let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { throw Problem(description: String(localized: "state.json could not be understood", table: "AppMessages", bundle: .cherry)) }
     return DispatcherData(cards: cards, readiness: readiness)
 }
 
@@ -124,9 +124,9 @@ enum T3 {
 
     static func issueToken() async throws -> String {
         let tool = home.appendingPathComponent("bin/t3").path
-        guard FileManager.default.isExecutableFile(atPath: tool) else { throw Problem(description: "The t3 command was not found in ~/.t3/bin") }
+        guard FileManager.default.isExecutableFile(atPath: tool) else { throw Problem(description: String(localized: "The t3 command was not found in ~/.t3/bin", table: "AppMessages", bundle: .cherry)) }
         let token = try await run(tool, ["auth", "session", "issue", "--scope", "orchestration:read", "--ttl", "90d", "--label", "cherry-flow", "--subject", "cherry-flow", "--token-only"])
-        guard !token.isEmpty else { throw Problem(description: "T3 did not return a token") }
+        guard !token.isEmpty else { throw Problem(description: String(localized: "T3 did not return a token", table: "AppMessages", bundle: .cherry)) }
         return token
     }
 }
