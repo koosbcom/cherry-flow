@@ -30,6 +30,8 @@ struct HubScreen: View {
         .tabViewStyle(.sidebarAdaptable)
         // On launch and each time the app comes to the front; nothing else reads while it is open.
         .task { await model.refresh() }
+        // Disconnect or a new pairing ends this screen: answers still waiting would otherwise go to whichever Mac comes next.
+        .onDisappear { model.leaving("This answer was not sent, because this iPad was disconnected.") }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } } else { model.leaving() }
         }

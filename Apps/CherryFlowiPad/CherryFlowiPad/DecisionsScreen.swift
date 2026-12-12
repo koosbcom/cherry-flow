@@ -6,6 +6,7 @@ import SwiftUI
 /// list on the refresh after Mac said 200.
 struct DecisionsScreen: View {
     let model: RemoteBoardModel
+    @State private var openCard: RemoteCard?
 
     var body: some View {
         NavigationStack {
@@ -21,12 +22,13 @@ struct DecisionsScreen: View {
                     }
                 } else {
                     List(model.decisions) { decision in
-                        DecisionRow(decision: decision, model: model)
+                        DecisionRow(decision: decision, model: model, open: { openCard = $0 })
                     }
                     .refreshable { await model.refresh() }
                 }
             }
             .navigationTitle("Decisions")
+            .sheet(item: $openCard) { card in CardSheet(card: card, model: model) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { Task { await model.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
@@ -55,6 +57,7 @@ struct DecisionsScreen: View {
 private struct DecisionRow: View {
     let decision: RemoteSnapshot.Decision
     @Bindable var model: RemoteBoardModel
+    let open: (RemoteCard) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -68,6 +71,9 @@ private struct DecisionRow: View {
 
             if let pending = model.answers.pending(decision.card) {
                 PendingView(pending: pending) { model.undo(decision.card) }
+            } else if model.answers.answered(decision) {
+                // The Mac took an answer to this question; it leaves the list once a refresh shows the dispatcher has it.
+                EmptyView()
             } else if decision.answerWindow == nil {
                 Text("The dispatcher is not waiting for an answer right now.").font(.callout).foregroundStyle(.secondary)
             } else if !decision.replies.isEmpty {
@@ -86,11 +92,19 @@ private struct DecisionRow: View {
                 }
             }
 
-            // Pull requests open in the browser; the card itself is on the Board tab.
-            let links = decision.options.filter { $0.action == .openPR && $0.url != nil }
+            // Pull requests open in the browser; the card opens in the same sheet as on the Board tab.
+            let links = decision.options.filter { ($0.action == .openPR && $0.url != nil) || $0.action == .openCard }
             if !links.isEmpty {
                 HStack(spacing: 12) {
-                    ForEach(links, id: \.label) { o in if let url = o.url { Link(o.label, destination: url).font(.callout) } }
+                    ForEach(links, id: \.label) { o in
+                        if o.action == .openCard {
+                            let card = model.board?.card(decision.card)
+                            Button(o.label) { if let card { open(card) } }
+                                .font(.callout).buttonStyle(.borderless).disabled(card == nil)
+                        } else if let url = o.url {
+                            Link(o.label, destination: url).font(.callout)
+                        }
+                    }
                 }
             }
 

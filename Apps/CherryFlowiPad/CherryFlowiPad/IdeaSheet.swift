@@ -15,11 +15,14 @@ struct IdeaSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Project", selection: $project) {
-                        Text("No project").tag("")
-                        ForEach(model.projects, id: \.self) { Text($0).tag($0) }
+                    Group {
+                        Picker("Project", selection: $project) {
+                            Text("No project").tag("")
+                            ForEach(model.projects, id: \.self) { Text($0).tag($0) }
+                        }
+                        TextField("Title", text: $title)
                     }
-                    TextField("Title", text: $title)
+                    .disabled(model.ideaSending)
                 } footer: {
                     if model.projects.isEmpty { Text("Projects come from the board. Without one, your Mac asks which it is.") }
                 }
@@ -27,6 +30,8 @@ struct IdeaSheet: View {
                     TextField("What should it do, and for whom?", text: $idea, axis: .vertical)
                         .lineLimit(5...14)
                 }
+                // Nothing changes while it is on its way, so what is cleared after a send is exactly what was sent.
+                .disabled(model.ideaSending)
                 Section {
                     Button {
                         Task { await send() }

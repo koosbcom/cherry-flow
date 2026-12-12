@@ -55,6 +55,8 @@ final class RemoteBoardModel {
     var statusLine: String {
         let time = lastUpdated.map { $0.formatted(date: .omitted, time: .shortened) }
         if let problem { return time.map { "\(problem) · Last updated \($0)" } ?? problem }
+        // The board is fresh but the flags are not: say so, since their badges are hidden until a read works.
+        if let time, snapshot != nil, snapshotProblem != nil { return "Last updated \(time) · Running and stuck could not be read" }
         if let time { return "Last updated \(time)" }
         return refreshing ? "Reading the board…" : ""
     }
@@ -90,7 +92,8 @@ final class RemoteBoardModel {
     }
 
     /// The running and stuck flags the Mac shows for a card.
-    func flags(_ card: String) -> RemoteSnapshot.Card? { snapshot?.card(card) }
+    /// Nil while the last snapshot read failed, so no badge from an older read is shown as current.
+    func flags(_ card: String) -> RemoteSnapshot.Card? { snapshotProblem == nil ? snapshot?.card(card) : nil }
 
     /// Every project on the board, for the idea's project picker.
     var projects: [String] {
@@ -190,16 +193,18 @@ final class RemoteBoardModel {
     // MARK: Answering, as on the Mac
 
     /// Starts the 5 seconds: the Mac's `answerProblem` first, then the outbox. Nothing leaves the iPad before they are over.
+    /// The answer belongs to the pairing it was given on and is posted to that one only.
     func answer(_ text: String, typed: Bool, to decision: RemoteSnapshot.Decision) {
+        guard let agent = agent() else { answerNotes[decision.card] = "This answer was not sent. Couldn't reach your Mac."; return }
         if let problem = answers.add(text, typed: typed, to: decision, now: Date()) { answerNotes[decision.card] = problem; return }
         if typed { answerDrafts[decision.card] = nil }
         answerNotes[decision.card] = nil
-        let card = decision.card, window = decision.answerWindow
+        let card = decision.card
         Task {
             while let item = answers.pending(card), !item.sending {
                 let left = item.sendAt.timeIntervalSinceNow
                 if left > 0 { try? await Task.sleep(for: .seconds(left)); continue }
-                if let due = answers.begin(card, now: Date()) { await post(due, window: window) }
+                if let due = answers.begin(card, now: Date()) { await post(due, on: agent) }
             }
         }
     }
@@ -210,21 +215,41 @@ final class RemoteBoardModel {
         if item.typed { answerDrafts[card] = item.text }
     }
 
-    /// The app left the front: what has not been handed over yet is taken back, since it may not run again for a while.
-    func leaving() {
+    /// The app left the front, or the pairing went: what has not been handed over yet is taken back, since it may not run
+    /// again for a while or would go to another Mac.
+    func leaving(_ why: String = "This answer was not sent, because Cherry Flow left the screen before the 5 seconds were over.") {
         for item in answers.takeBackAll() {
-            giveBack(item, "This answer was not sent, because Cherry Flow left the screen before the 5 seconds were over.")
+            giveBack(item, why)
         }
     }
 
-    /// The one place the iPad answers: the Mac's `CherryWriter().comment`, sent once.
-    private func post(_ item: PendingAnswer, window: AnswerWindow?) async {
-        guard let agent = agent(), let request = RemoteSnapshot.answerRequest(card: item.id, text: item.text) else {
-            answers.finished(item.id, sent: false, window: window)
-            giveBack(item, "This answer was not sent. Couldn't reach your Mac.")
+    /// The one place the iPad answers: the Mac's `CherryWriter().comment`, sent once, to the pairing the answer was given on,
+    /// and only after a fresh snapshot shows that its question is still the one open.
+    private func post(_ item: PendingAnswer, on queued: RemoteAgent) async {
+        guard let current = agent(), current.isSame(as: queued) else {
+            answers.finished(item.id, sent: false, window: nil)
+            giveBack(item, "This answer was not sent, because this iPad was disconnected or paired again.")
             return
         }
-        let r = await Self.send(agent, request)
+        let read = await Self.send(queued, RemoteSnapshot.request)
+        guard read.status == 200, let fresh = try? RemoteSnapshot(data: read.data) else {
+            answers.finished(item.id, sent: false, window: nil)
+            giveBack(item, "This answer was not sent. Your Mac could not show whether the question is still open.")
+            return
+        }
+        if let problem = answers.problem(item, now: fresh) {
+            answers.finished(item.id, sent: false, window: nil)
+            giveBack(item, "This answer was not sent. \(problem)")
+            await refresh()
+            return
+        }
+        let window = fresh.decisions.first { $0.card == item.id }?.answerWindow
+        guard let request = RemoteSnapshot.answerRequest(card: item.id, text: item.text) else {
+            answers.finished(item.id, sent: false, window: nil)
+            return
+        }
+        let r = await Self.send(queued, request)
+        // After a 200 this question takes no second answer, whether or not the refresh below works.
         answers.finished(item.id, sent: r.status == 200, window: window)
         let message = RemoteSnapshot.answerMessage(status: r.status, data: r.data)
         if r.status == 200 {
@@ -244,6 +269,8 @@ final class RemoteBoardModel {
 
     /// POST remote/feature-ideas. Returns what to say and whether it was sent.
     func sendIdea(project: String?, title: String, idea: String) async -> (sent: Bool, message: String) {
+        // One at a time: the Mac keeps every idea it gets, so a second tap would make a second draft.
+        guard !ideaSending else { return (false, "An idea is already on its way. Wait for your Mac's answer.") }
         if let problem = RemoteSnapshot.ideaProblem(title: title, idea: idea) { return (false, problem) }
         guard let agent = agent() else { return (false, "Not sent. Couldn't reach your Mac.") }
         ideaSending = true

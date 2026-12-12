@@ -139,7 +139,12 @@ public struct RemoteSnapshot: Decodable, Equatable, Sendable {
 
     /// What the iPad says after sending an idea.
     public static func ideaMessage(status: Int?, data: Data) -> String {
-        status == 200 ? "Sent to your Mac. Open New feature there to go on." : "Not sent. \(RemoteBoard.problem(status: status, data: data))"
+        switch status {
+        case 200?: "Sent to your Mac. Open New feature there to go on."
+        // Nothing came back in time, so the Mac may have kept it: sending again could make a second draft.
+        case nil: "Your Mac did not confirm this idea. It may have arrived, so look in New feature on your Mac before you send it again."
+        default: "Not sent. \(RemoteBoard.problem(status: status, data: data))"
+        }
     }
 
     /// What the iPad says after an answer was posted.
@@ -163,12 +168,28 @@ public struct RemoteAnswers: Sendable {
 
     /// Starts the 5 seconds, or says why not: the Mac's `answerProblem` first, then one answer per card.
     public mutating func add(_ text: String, typed: Bool, to d: RemoteSnapshot.Decision, now: Date) -> String? {
+        if answered(d) { return "You already answered this. The dispatcher has not picked it up yet." }
         if let problem = d.answerProblem(text) { return problem }
         guard outbox.add(card: d.card, title: d.title, text: text, typed: typed, ask: d.ask, now: now) else { return "An answer to this card is already on its way." }
         return nil
     }
 
     public func pending(_ card: String) -> PendingAnswer? { outbox.items.first { $0.id == card } }
+
+    /// An answer to this very question came back 200, so another would be a second answer, whether or not a refresh worked since.
+    public func answered(_ d: RemoteSnapshot.Decision) -> Bool {
+        guard let at = sent[d.card] else { return false }
+        return d.answerWindow.map { $0.askAt == at } ?? true
+    }
+
+    /// Why a due answer must not be posted, judged on a snapshot read just before, or nil: the question must still be open and
+    /// the same one it was written to, and the Mac's `answerProblem` must still take the text.
+    public func problem(_ item: PendingAnswer, now snapshot: RemoteSnapshot) -> String? {
+        guard let d = snapshot.decisions.first(where: { $0.card == item.id }) else { return "The question was answered or closed, so nobody would read this answer." }
+        guard let window = d.answerWindow else { return RemoteSnapshot.notWaiting }
+        if window.askAt != item.ask.at { return "The question on the card changed." }
+        return answerProblem(item.text, window)
+    }
 
     /// The answer taken back, or nil when it is already being sent.
     public mutating func undo(_ card: String) -> PendingAnswer? { outbox.undo(card) }
