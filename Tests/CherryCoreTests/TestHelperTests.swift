@@ -56,7 +56,7 @@ private let good = #"{"needs": ["The iPad on Tailscale", "The test buyer account
         #expect(wordingKey(d, note: nil) != k && wordingKey(d, note: nil) == wordingKey(d, note: StageNote()))
         // Separators keep the parts apart.
         var a = d; a.scenarios = [AcceptanceScenario(id: "S1", text: "a"), AcceptanceScenario(id: "S2", text: "b")]
-        var b = d; b.scenarios = [AcceptanceScenario(id: "S1", text: "a S2=b"), ]
+        var b = d; b.scenarios = [AcceptanceScenario(id: "S1", text: "a S2=b")]
         #expect(wordingKey(a, note: nil) != wordingKey(b, note: nil))
     }
 
@@ -64,7 +64,7 @@ private let good = #"{"needs": ["The iPad on Tailscale", "The test buyer account
         var d = Deliverable(id: "k", project: "P", feature: "F", name: "N")
         d.scenarios = [AcceptanceScenario(id: "S1", text: "I open it")]
         let k = wordingKey(d, note: StageNote(pins: ["acme/app@abc1234"]))
-        // Written once, by hand from the FNV-1a 64 of the key's text: it must not move between launches.
+        // The key is FNV-1a 64 of its text, checked against the published values, so it cannot move between launches.
         #expect(k == wordingKey(d, note: StageNote(pins: ["acme/app@abc1234"])))
         #expect(k.allSatisfy { $0.isHexDigit } && k.count == 16)
         #expect(fnv1a64("") == "cbf29ce484222325" && fnv1a64("a") == "af63dc4c8601ec8c")
