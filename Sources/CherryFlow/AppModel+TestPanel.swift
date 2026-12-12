@@ -6,7 +6,8 @@ import Foundation
 // Compiled on Linux by specs/linux-check: no SwiftUI here.
 
 /// Whether Open it…'s address answers. Only http(s) links are checked (HEAD, 3 s).
-enum LinkState: Equatable { case notChecked, checking, answers, noAnswer(String), notWeb }
+/// `notCheckedHTTP`: a plain http address off the local network, which App Transport Security does not let the app reach.
+enum LinkState: Equatable { case notChecked, checking, answers, noAnswer(String), notWeb, notCheckedHTTP }
 
 /// What the panel needs that is not in the deliverable book.
 struct TestPanelState {
@@ -45,7 +46,16 @@ private func isInside(_ path: String, _ folder: URL) -> Bool {
 
 extension AppModel {
     static let testShots = AppModel.support.appendingPathComponent("test-shots")
+    /// `--sample` keeps its screenshots in a temporary folder, never in Application Support.
+    static let sampleShots = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-flow-sample-shots")
+    var shotsFolder: URL { sample ? AppModel.sampleShots : AppModel.testShots }
     static let proofFolder = AppModel.support.appendingPathComponent("proof")
+
+    /// A stage waits but its note is not among the comments read so far.
+    func noteUnread(_ d: Deliverable) -> Bool {
+        guard let card = d.awaiting?.card else { return false }
+        return stageNote(card).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     /// The note of the stage waiting for him, read. Nil when no stage waits.
     func testNote(_ d: Deliverable) -> StageNote? { d.awaiting?.card.map { parseStageNote(stageNote($0)) } }
@@ -89,8 +99,10 @@ extension AppModel {
     func addScreenshot(_ id: String, scenario: String, file: URL) {
         let ext = file.pathExtension.lowercased()
         guard screenshotTypes.contains(ext) else { say("Only images can be added: png, jpg, gif, heic or tiff."); return }
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
-        guard let size, size < 20_000_000 else { say(size == nil ? "\(file.lastPathComponent) could not be read." : "\(file.lastPathComponent) is over 20 MB."); return }
+        // A link or anything but a plain file is refused: only what he sees in the Finder is copied.
+        let values = try? file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
+        guard let values, values.isSymbolicLink != true, values.isRegularFile == true, let size = values.fileSize else { say("\(file.lastPathComponent) is not a plain image file."); return }
+        guard size < 20_000_000 else { say("\(file.lastPathComponent) is over 20 MB."); return }
         saveScreenshot(id, scenario: scenario, ext: ext) { try FileManager.default.copyItem(at: file, to: $0) }
     }
     /// A pasted image (PNG data), saved to test-shots.
@@ -103,7 +115,7 @@ extension AppModel {
         guard let d = deliverable(id) else { return }
         let plan = testPlan(d)
         guard plan.phase == .testing, plan.items.contains(where: { $0.id == scenario }) else { return }
-        let folder = AppModel.testShots.appendingPathComponent(safeName(id))
+        let folder = shotsFolder.appendingPathComponent(safeName(id))
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let name = screenshotName(scenario: scenario, at: Date(), ext: ext) { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
@@ -119,7 +131,7 @@ extension AppModel {
         let plan = testPlan(d)
         let had = testRun(d)?.checks.first { $0.scenario == scenario }?.screenshots ?? []
         edit { $0.setScreenshots(id, scenario: scenario, paths: had.filter { $0 != path }, plan: plan) }
-        if isInside(path, AppModel.testShots) { try? FileManager.default.removeItem(atPath: path) } // the app's own copy
+        if isInside(path, shotsFolder) { try? FileManager.default.removeItem(atPath: path) } // the app's own copy
     }
 
     /// A file the panel may show as an image: an existing image file under test-shots or the proof folder. Nil for anything else.
@@ -127,7 +139,7 @@ extension AppModel {
         guard path.hasPrefix("/") || path.hasPrefix("~") else { return nil }
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath()
         guard screenshotTypes.contains(url.pathExtension.lowercased()), FileManager.default.fileExists(atPath: url.path),
-              isInside(url.path, AppModel.testShots) || isInside(url.path, AppModel.proofFolder) else { return nil }
+              isInside(url.path, shotsFolder) || isInside(url.path, AppModel.proofFolder) else { return nil }
         return url
     }
 
@@ -144,6 +156,7 @@ extension AppModel {
         guard let d = deliverable(id) else { return }
         let plan = testPlan(d)
         guard plan.phase == .testing else { say("Nothing waits for your results yet."); return }
+        guard !noteUnread(d) else { say("The stage note is not read yet. Try again in a moment."); return }
         guard !stalePins(d, plan: plan) else { return }
         switch testOutcome(d) {
         case .allWork: break
@@ -158,24 +171,27 @@ extension AppModel {
         }
         guard let after = deliverable(id) else { return }
         let line = resultsLine(testRun(after) ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins), plan: plan)
-        if after.awaiting != nil { approveStage(id, results: line) } else { accept(id) }
+        if after.awaiting != nil { approveStage(id, results: line, pins: plan.pins, link: plan.link) } else { accept(id) }
     }
 
     /// Decision 8: one reject with every failure, then one fix card.
     func sendBack(_ id: String) {
         guard let d = deliverable(id) else { return }
         let plan = testPlan(d)
-        guard plan.phase == .testing, !stalePins(d, plan: plan) else { return }
+        guard plan.phase == .testing else { return }
+        guard !noteUnread(d) else { say("The stage note is not read yet. Try again in a moment."); return }
+        guard !stalePins(d, plan: plan) else { return }
         guard case .someDontWork(let ids) = testOutcome(d), let run = testRun(d) else { say("Nothing is marked Doesn't work."); return }
         let unsaid = ids.filter { id in run.checks.first { $0.scenario == id }?.saw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true }
         guard unsaid.isEmpty else { say("Say what you saw for \(unsaid.joined(separator: ", ")) first."); return }
         let report = failureReport(d, run: run, plan: plan)
-        if d.awaiting != nil { rejectStage(id, report, results: resultsLine(run, plan: plan)) } else { complain(id, report) }
+        if d.awaiting != nil { rejectStage(id, report, results: resultsLine(run, plan: plan), pins: plan.pins) }
+        else if complain(id, report) { edit { $0.endTestRun(id) } } // the complaint keeps what failed; the next ready plan starts fresh
     }
 
     /// Decision 6: results recorded against other pins are reset first, and nothing is decided on them.
     private func stalePins(_ d: Deliverable, plan: TestPlan) -> Bool {
-        guard let run = testRun(d), run.pins != plan.pins else { return false }
+        guard !plan.pins.isEmpty, let run = testRun(d), run.pins != plan.pins else { return false }
         edit { $0.syncTestRun(d.id, plan: plan) }
         say("New commits arrived; your results were reset")
         return true
@@ -208,16 +224,17 @@ extension AppModel {
 
     func linkState(_ d: Deliverable) -> LinkState {
         guard let web = webLink(d) else { return .notWeb }
+        if blockedByATS(web.url) { return .notCheckedHTTP }
         return testPanel.links[web.link] ?? .notChecked
     }
 
     /// HEAD with a 3 s limit. Any HTTP status means it answers (a 401 still means it is up). Not again within a minute.
     func checkLink(_ d: Deliverable) {
-        guard let (link, url) = webLink(d) else { return }
+        guard let (link, url) = webLink(d), !blockedByATS(url) else { return }
         if testPanel.links[link] == .checking { return }
         if let at = linkCheckedAt[link], Date().timeIntervalSince(at) < 60 { return }
         linkCheckedAt[link] = Date()
-        if sample { testPanel.links[link] = .answers; return }
+        if sample { testPanel.links[link] = url.host == "localhost" ? .answers : .noAnswer("No answer in 3 seconds. (Sample board: nothing was checked.)"); return }
         testPanel.links[link] = .checking
         Task {
             let state = await AppModel.head(url)
@@ -237,14 +254,29 @@ extension AppModel {
         do {
             let (_, response) = try await linkSession.data(for: request)
             return response is HTTPURLResponse ? .answers : .noAnswer("It gave no HTTP answer.")
-        } catch { return .noAnswer((error as? URLError)?.code == .timedOut ? "No answer in 3 seconds." : error.localizedDescription) }
+        } catch {
+            switch (error as? URLError)?.code {
+            case .timedOut?: return .noAnswer("No answer in 3 seconds.")
+            case .appTransportSecurityRequiresSecureConnection?: return .notCheckedHTTP
+            default: return .noAnswer(error.localizedDescription)
+            }
+        }
+    }
+
+    /// App Transport Security lets the app reach plain http only on the local network (NSAllowsLocalNetworking in
+    /// build-app.sh): localhost, IP addresses, names without a dot and `.local`. Any other http host is not checked.
+    private func blockedByATS(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "http", let host = url.host?.lowercased() else { return false }
+        let ip = host.contains(":") || host.split(separator: ".").count == 4 && host.split(separator: ".").allSatisfy { UInt8($0) != nil }
+        return !(host == "localhost" || host.hasSuffix(".localhost") || ip || !host.contains(".") || host.hasSuffix(".local"))
     }
 
     // MARK: Haiku's wording (decision 2)
 
     /// Starts the wording for a plan being tested whose cached wording is for other pins or scenarios. Once per key.
     private func startWording(_ d: Deliverable, plan: TestPlan) {
-        guard plan.phase == .testing, !plan.items.isEmpty, !plan.items.contains(where: \.suggested), !testPanel.wording.contains(d.id) else { return }
+        // A note not read yet would give wording for no pins; the cached wording stays until it is read.
+        guard plan.phase == .testing, !plan.items.isEmpty, !plan.items.contains(where: \.suggested), !testPanel.wording.contains(d.id), !noteUnread(d) else { return }
         let note = testNote(d), key = wordingKey(d, note: note)
         guard d.wording?.key != key, wordingFailedFor[d.id] != key else { return }
         let id = d.id, ids = plan.items.map(\.id), cards = helperCards(d.project, d.feature)
@@ -259,8 +291,9 @@ extension AppModel {
                 let first = try await answer(in: started)
                 var read = parseTestWording(first, scenarios: ids, key: key)
                 if read.wording == nil, !read.problems.isEmpty {
+                    let turns = await readTalk(started)?.turns.count ?? 1
                     try await sendToHelper(testWordingFixRequest(read.problems), thread: started)
-                    read = parseTestWording(try await nextAnswer(in: started, after: first), scenarios: ids, key: key)
+                    read = parseTestWording(try await nextAnswer(in: started, after: turns), scenarios: ids, key: key)
                 }
                 if let wording = read.wording { edit { $0.setWording(id, wording) } }
                 else { failWording(id, key: key, read.problems.first ?? "it gave none") }
@@ -334,14 +367,16 @@ extension AppModel {
         _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }
     }
 
-    /// The helper's next answer after `old`. Gives up after ten minutes.
-    private func nextAnswer(in thread: String, after old: String) async throws -> String {
+    /// The answer of a turn after the first `turns`, once the helper is done. Gives up after ten minutes in all.
+    private func nextAnswer(in thread: String, after turns: Int) async throws -> String {
         let begun = Date()
         while Date().timeIntervalSince(begun) < 600 {
             try? await Task.sleep(for: .seconds(4))
-            let now = try await answer(in: thread)
-            if now != old { return now }
+            if let talk = await readTalk(thread), !talk.working, talk.turns.count > turns {
+                guard let answer = talk.turns.last?.answer else { throw Problem(description: talk.problem ?? "the helper gave no answer to the fix request") }
+                return answer
+            }
         }
-        throw Problem(description: "the helper did not answer the fix request")
+        throw Problem(description: "the helper did not answer the fix request in ten minutes")
     }
 }

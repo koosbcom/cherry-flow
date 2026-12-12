@@ -339,6 +339,9 @@ extension DeliverableBook {
         return saved
     }
 
+    /// After a send back without stages: the run is over, and the complaint keeps what failed.
+    public mutating func endTestRun(_ id: String) { change(id) { $0.testRun = nil } }
+
     /// Decision 7: he keeps (and maybe edited) the suggested scenarios.
     public mutating func keepScenarios(_ id: String, _ scenarios: [AcceptanceScenario]) {
         change(id) { d in d.scenarios = scenarios; d.suggested.remove("scenarios") }

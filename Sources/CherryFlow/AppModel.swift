@@ -711,17 +711,19 @@ final class AppModel {
     }
     func reopen(_ id: String) { edit { $0.reopen(id) }; followDeliverables() }
     func confirmSuggestions(_ id: String) { edit { $0.change(id) { $0.suggested = [] } } }
-    func complain(_ id: String, _ text: String) {
-        if book.deliverables.first(where: { $0.id == id })?.awaiting != nil { rejectStage(id, text); return }
+    /// True when the complaint was saved here (without stages). A stage's reject is sent on its own and counts as false.
+    @discardableResult func complain(_ id: String, _ text: String) -> Bool {
+        if book.deliverables.first(where: { $0.id == id })?.awaiting != nil { rejectStage(id, text); return false }
         var saved = false
         edit { saved = $0.complain(id, text) }
         guard saved else {
             copy(text)
             say("Not saved: a card joined this feature, so it is not ready any more. Your text is on the clipboard.")
-            return
+            return false
         }
         notifier?.remove(["deliverable-\(id)"])
         askForFix(id)
+        return true
     }
 
     /// Nil goes back to what Trello says. Trello itself is not changed.
@@ -2360,25 +2362,25 @@ extension AppModel {
     }
 
     /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.
-    /// `results` (step 12) is his results line, written after the pins in the vault event.
-    func approveStage(_ id: String, results: String? = nil) {
+    /// Step 12: the test panel passes the pins and link its plan showed, and his results line, written first in the vault event.
+    func approveStage(_ id: String, results: String? = nil, pins planPins: [String]? = nil, link planLink: String? = nil) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
-        let note = stageNote(card), pins = pinsIn(note), link = stageLinkIn(note)
+        let note = stageNote(card), pins = planPins ?? pinsIn(note), link = planPins != nil ? planLink : stageLinkIn(note)
         Task {
             guard await postComment(card, stageApprovalAnswer(pins: pins)) else { return }
             edit { $0.approveStage(id, pins: pins, link: link, now: Date()) }
             notifier?.remove(["deliverable-\(id)"])
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
-            let text = [pins.joined(separator: ", "), results ?? ""].filter { !$0.isEmpty }.joined(separator: ". ")
-            vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: text, round: stage.round, at: Date(), cards: after.cardOrder))
+            let text = results.map { [$0, shortPins(pins)] } ?? [pins.joined(separator: ", ")]
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: text.filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
             if after.acceptedAt != nil { recordCalibration(id) }
             say(after.acceptedAt != nil ? "\(after.name) accepted." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
         }
     }
 
     /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
-    /// `results` (step 12) is his results line, written first in the vault event.
-    func rejectStage(_ id: String, _ text: String, results: String? = nil) {
+    /// `results` and `pins` (step 12): his results line and the pins he tested, written before his text in the vault event.
+    func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = []) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         Task {
@@ -2387,7 +2389,7 @@ extension AppModel {
             edit { saved = $0.rejectStage(id, text: text, now: Date()) }
             guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
             notifier?.remove(["deliverable-\(id)"])
-            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
+            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", pins.isEmpty ? "" : shortPins(pins), text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
             askForFix(id)
         }
     }

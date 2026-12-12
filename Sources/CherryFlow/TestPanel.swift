@@ -219,6 +219,8 @@ private struct LinkStateView: View {
             Text("No answer: \(why)").font(.system(size: 13)).foregroundStyle(Color.amber).lineLimit(2)
         case .checking:
             Text("Checking…").font(.system(size: 13)).foregroundStyle(Color.soft)
+        case .notCheckedHTTP:
+            Text("Not checked (http)").font(.system(size: 13)).foregroundStyle(Color.soft)
         case .notChecked, .notWeb:
             EmptyView()
         }
