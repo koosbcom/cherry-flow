@@ -278,3 +278,13 @@ private func normalised(_ s: String) -> String {
 private func collapsed(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 /// For comparing names: spaces collapsed, case and accents ignored.
 private func folded(_ s: String) -> String { collapsed(s).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+
+extension FeatureDraft {
+    /// The deliverable saved once its cards are created, with the language the feature started in. With stages, the rollout is
+    /// the last stage card that is on; without, it is `rollout`.
+    public func createdDeliverable(rollout: String?, stageCards: [StageKind: String], settings: ProjectSettings?, at: Date) -> Deliverable {
+        deliverable.stages == nil
+            ? Deliverable(draft: deliverable, project: project, rollout: rollout, estimate: estimate, at: at, language: language)
+            : Deliverable(draft: deliverable, project: project, rollout: nil, estimate: estimate, at: at, stageCards: stageCards, settings: settings, language: language)
+    }
+}

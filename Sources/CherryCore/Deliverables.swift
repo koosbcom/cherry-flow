@@ -128,6 +128,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var stages: [Stage] = []
     /// Stages of earlier rounds, voided when a fix restarted them.
     public var history: [Stage] = []
+    /// The language its helpers write in, copied from the feature's draft at lock. Nil for older data and hand-made deliverables: English.
+    public var language: OutputLanguage?
+    /// The language to pass to its prompts.
+    public var outputLanguage: OutputLanguage { language ?? .en }
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -137,16 +141,18 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// From a locked draft. Lines filled with a default after "That's enough" stay marked suggested.
-    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date) {
+    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date, language: OutputLanguage? = nil) {
         self.init(project: project, feature: draft.feature, name: draft.name, promise: draft.promise, steps: draft.steps, link: draft.link, rollout: rollout)
+        self.language = language
         scenarios = draft.scenarios; runsIn = draft.runsIn; outOfScope = draft.outOfScope; self.estimate = estimate; plannedAt = at
         suggested = Set(draft.defaulted.compactMap { f in [DeliverableField.steps: "steps", .link: "link"][f] })
     }
 
     /// Step 8: from a locked draft with stages, and the stage cards created for it.
     public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date,
-                stageCards: [StageKind: String], settings: ProjectSettings?) {
-        self.init(draft: draft, project: project, rollout: rollout ?? (draft.stages?.last(where: \.on)).flatMap { stageCards[$0.kind] }, estimate: estimate, at: at)
+                stageCards: [StageKind: String], settings: ProjectSettings?, language: OutputLanguage? = nil) {
+        self.init(draft: draft, project: project, rollout: rollout ?? (draft.stages?.last(where: \.on)).flatMap { stageCards[$0.kind] }, estimate: estimate, at: at,
+                  language: language)
         let defaults = defaultStageChoices(settings)
         stages = (draft.stages ?? []).map { c in
             let env = c.kind == .local ? nil : c.environment ?? defaults.first { $0.kind == c.kind }?.environment
@@ -158,6 +164,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case id, project, feature, name, promise, steps, link, rollout, suggested, cards, complaint, acceptedAt, job, finishTried, announced, settled
         case scenarios, runsIn, outOfScope, estimate, plannedAt
         case stages, history
+        case language
     }
     /// Files written before step 4 have none of its fields.
     public init(from decoder: any Decoder) throws {
@@ -177,6 +184,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         plannedAt = try c.decodeIfPresent(Date.self, forKey: .plannedAt)
         stages = try c.decodeIfPresent([Stage].self, forKey: .stages) ?? []
         history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
+        language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
     }
 
     /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:

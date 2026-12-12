@@ -138,10 +138,11 @@ extension AppModel {
         }
         draft.detected = detected
         draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
+        draft.language = draft.language ?? .app // the app's language when the sheet opened, kept for the rest of the interview
         projectDraft = draft
         saveProjectDraft()
         projectSays(String(localized: "The interviewer is reading the folders", table: "AddProject", bundle: .cherry), token)
-        let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected)
+        let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected, language: draft.language ?? .en)
         projectWork = Task { await interview(first: prompt, token: token) }
     }
 
@@ -158,7 +159,7 @@ extension AppModel {
         guard !text.isEmpty, projectQuestion != nil, let sheet = projectDraft?.sheet, let token = claimProject(String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)) else { return }
         projectProblem = nil
         changeProjectDraft { $0.answers.append(text) }
-        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet, asked: projectDraft?.asked.count ?? 0)
+        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet, asked: projectDraft?.asked.count ?? 0, language: projectDraft?.language ?? .en)
         projectWork = Task { await interview(next: prompt, token: token) }
     }
 

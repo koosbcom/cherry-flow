@@ -36,6 +36,13 @@ enum Localization {
         CoreText.install { key, table in bundle.localizedString(forKey: key, value: key, table: table) }
     }
 
+    /// `coreText` translations into one language, whatever the app shows now: the catalog's `<language>.lproj`. Nil when the
+    /// bundle has none, so the caller falls back to the app's own language.
+    static func coreTextHook(for language: OutputLanguage) -> CoreTextHook? {
+        guard let path = Bundle.cherry.path(forResource: language.rawValue, ofType: "lproj"), let bundle = Bundle(path: path) else { return nil }
+        return { key, table in bundle.localizedString(forKey: key, value: key, table: table) }
+    }
+
     /// The tables compiled into `Bundle.cherry`, one per `.xcstrings` file, by name.
     static var tables: [String] {
         let files = ["strings", "stringsdict"].flatMap {

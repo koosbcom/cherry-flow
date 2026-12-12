@@ -1,0 +1,59 @@
+Escrevi quatro cartões: dois constroem o carrinho salvo, um testa os cenários de ponta a ponta e o último leva para produção.
+
+=== REPLY ===
+{
+  "kind": "plan",
+  "cards": [
+    {
+      "ref": "D1",
+      "title": "[Loja] Guardar o carrinho no servidor",
+      "repo": "acme/shop-api",
+      "desc": "Topic: Carrinhos salvos\nType: build\nRepo: acme/shop-api · Path: Sources/Cart · Spec: none\nDepends on: none\nNeeds access: none\n\n## Goal\nO carrinho sobrevive a um reinício do app.\n\n## Context\n- A API já guarda pedidos; o carrinho usa a mesma tabela.\n\n## Scope\n1. Salvar o carrinho a cada mudança.\n\n## Acceptance criteria\n- `swift test` passa com um teste que reinicia o servidor e encontra o livro no carrinho.\n- O log mostra `carrinho salvo` depois de cada mudança.\n\n## Red tests\n- `CartStoreTests` falha antes da mudança.\nLocked test changes: none\n\n## Verify\n- `swift test`\n\n## Definition of Done\n- PR merged, required checks green.\n\n## Open questions\n- [NEEDS CLARIFICATION: Por quantos dias guardar o carrinho? — default: 30 dias — owner: Sergio]",
+      "dependsOn": [],
+      "scenarios": ["S1", "S2"],
+      "isEndToEnd": false,
+      "isRollout": false,
+      "size": "small",
+      "lookAlikes": ["CF-12"]
+    },
+    {
+      "ref": "D2",
+      "title": "[Loja] Mostrar o carrinho salvo no app",
+      "repo": "acme/shop-app",
+      "desc": "Topic: Carrinhos salvos\nType: build\nRepo: acme/shop-app · Path: App/Cart · Spec: none\nDepends on: D1 {{D1}}, D9 CF-12\nNeeds access: none\n\n## Goal\nO app mostra o carrinho que o servidor guardou.\n\n## Context\n- O selo do carrinho veio do CF-12.\n\n## Scope\n1. Ler o carrinho ao abrir o app.\n\n## Acceptance criteria\n- O teste de interface abre o app, reinicia e vê o livro no carrinho.\n- O carrinho vazio continua vazio depois de reiniciar, num teste.\n\n## Red tests\n- `CartViewTests` falha antes da mudança.\nLocked test changes: none\n\n## Verify\n- `swift test`\n\n## Definition of Done\n- PR merged, required checks green.\n\n## Open questions\nNenhuma.",
+      "dependsOn": ["D1", "CF-12"],
+      "scenarios": ["S1", "S2"],
+      "isEndToEnd": false,
+      "isRollout": false,
+      "size": "medium",
+      "lookAlikes": []
+    },
+    {
+      "ref": "D3",
+      "title": "[Loja] Testes de ponta a ponta do carrinho salvo",
+      "repo": "acme/shop-app",
+      "desc": "Topic: Carrinhos salvos\nType: build\nRepo: acme/shop-app · Path: Tests/E2E · Spec: none\nDepends on: D1 {{D1}}, D2 {{D2}}\nNeeds access: none\n\n## Goal\nCada cenário vira um teste de ponta a ponta.\n\n## Context\n- Os cenários S1 e S2 da entrega.\n\n## Scope\n1. Um teste por cenário.\n\n## Acceptance criteria\n- Os testes de S1 e S2 passam no CI.\n\n## Red tests\n- Os dois testes falham antes de D1 e D2.\nLocked test changes: none\n\n## Verify\n- `swift test --filter E2E`\n\n## Definition of Done\n- PR merged, required checks green.\n\n## Open questions\nNenhuma.",
+      "dependsOn": ["D1", "D2"],
+      "scenarios": ["S1", "S2"],
+      "isEndToEnd": true,
+      "isRollout": false,
+      "size": "small",
+      "lookAlikes": []
+    },
+    {
+      "ref": "D4",
+      "title": "[Loja] Levar o carrinho salvo para produção",
+      "repo": "acme/shop-api",
+      "desc": "Topic: Carrinhos salvos\nType: infra\nRepo: acme/shop-api · Path: deploy · Spec: none\nDepends on: D3 {{D3}}\nNeeds access: none\n\n## Goal\nO carrinho salvo chega à produção.\n\n## Context\n- Depois dos testes de ponta a ponta.\n\n## Scope\n1. Publicar a versão.\n\n## Acceptance criteria\n- O workflow de deploy termina verde.\n\n## Red tests\nNenhum.\nLocked test changes: none\n\n## Verify\n- O log do deploy mostra a versão nova.\n\n## Definition of Done\n- PR merged, required checks green.\n\n## Open questions\nNenhuma.",
+      "dependsOn": ["D3"],
+      "scenarios": [],
+      "isEndToEnd": false,
+      "isRollout": true,
+      "size": "small",
+      "lookAlikes": []
+    }
+  ],
+  "research": [{"text": "Guardar o carrinho no servidor evita perder itens entre aparelhos.", "source": "https://example.com/carrinho (2026-10-01)"}],
+  "checkChanges": []
+}
+=== END ===

@@ -475,7 +475,7 @@ final class AppModel {
             do {
                 guard let helper, let context = helperContext(decision, helper), let repo = repo(of: decision), let card = decision.card else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-                let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision))
+                let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision), language: .app)
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
                 let said: String
                 do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
@@ -520,7 +520,7 @@ final class AppModel {
                 if let thread = helperThreads.thread(decision) {
                     _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
                 } else {
-                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
+                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question, language: .app)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
                     guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
                     helperThreads.set(decision, thread: thread)
                     saveTalks()
@@ -754,7 +754,7 @@ final class AppModel {
         let cards = helperCards(project, feature)
         guard !cards.isEmpty else { throw Problem(description: String(localized: "No card has this feature yet", table: "AppMessages", bundle: .cherry)) }
         if sample { try? await Task.sleep(for: .seconds(1.5)); return DeliverableSuggestion(name: feature, promise: "This is the sample board, so no agent was started.", steps: "1. On your own board a helper writes the steps.", link: "https://example.com", rollout: cards.first?.id) }
-        let thread = try await startHelper(draftPrompt(project: project, feature: feature, cards: cards), cards: cards, title: feature)
+        let thread = try await startHelper(draftPrompt(project: project, feature: feature, cards: cards, language: .app), cards: cards, title: feature)
         defer { settleHelper(thread) }
         let found = parseSuggestion(try await answer(in: thread), cards: cards)
         guard found != DeliverableSuggestion() else { throw Problem(description: String(localized: "The helper found nothing to suggest", table: "AppMessages", bundle: .cherry)) }
@@ -772,7 +772,7 @@ final class AppModel {
                 let r = await Web.load(reader.comments(card: card))
                 if r.status == 200 { said = (try? decodeComments(r.data)) ?? [] }
             }
-            return finishPrompt(d, cards: cards, comments: said)
+            return finishPrompt(d, cards: cards, comments: said, language: d.outputLanguage)
         }
     }
 
@@ -780,7 +780,7 @@ final class AppModel {
     func askForFix(_ id: String) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let problem = d.complaint?.text else { return }
         let cards = helperCards(d.project, d.feature)
-        startJob(.fix, d, cards) { fixPrompt(d, problem: problem, cards: cards) }
+        startJob(.fix, d, cards) { fixPrompt(d, problem: problem, cards: cards, language: d.outputLanguage) }
     }
 
     private func startJob(_ kind: Deliverable.Job.Kind, _ d: Deliverable, _ cards: [HelperCard], _ prompt: @escaping () async -> String) {
@@ -1598,12 +1598,13 @@ final class AppModel {
     func startFeature(id: String = UUID().uuidString, project: String, description: String, attachments: [String], files: [FeatureFile] = []) {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canPlanFeatures, !text.isEmpty, !project.isEmpty else { return }
-        var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date())
+        // The app's language now, kept with the draft: its helpers write in it even if he switches the language midway.
+        var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date(), language: .app)
         d.files = files
         d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget)
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage)
         interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
@@ -1702,7 +1703,7 @@ final class AppModel {
             guard let d = self.featureDraft(id) else { return }
             self.step(id, .research, round: 0)
             let repos = self.featureRepos(d.project)
-            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos, files: d.files), expecting: FeatureReplyKind.research, fresh: true, files: d.files)
+            let research = try await self.ask(.researcher, for: id, prompt: researcherPrompt(deliverable: d.deliverable, repos: repos, files: d.files, language: d.outputLanguage), expecting: FeatureReplyKind.research, fresh: true, files: d.files)
             self.settle(.researcher, of: id)
             guard self.take(research, for: id) else { return }
             try await self.writeCards(id)
@@ -1715,7 +1716,7 @@ final class AppModel {
         let notes = d.plan?.research ?? []
         featureWork[id] = String(localized: "Writing the cards", table: "AppMessages", bundle: .cherry)
         step(id, .cards, round: 0)
-        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files)
+        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files, language: d.outputLanguage)
         guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true, files: d.files), for: id) else { return }
         if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
         try await check(id)
@@ -1731,7 +1732,7 @@ final class AppModel {
             var new = d.unsent(for: .planner) // files he attached since the planner last heard: they go with this request
             var prompt: String
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything, every file included
-                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project), files: d.files)
+                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project), files: d.files, language: d.outputLanguage)
                     + "\n\n" + plannerRevision(request: text, plan: d.plan)
                 new = d.files
             } else {
@@ -1751,14 +1752,14 @@ final class AppModel {
             guard let d = featureDraft(id), let plan = d.plan else { return }
             featureWork[id] = round == 0 ? String(localized: "Checking the plan", table: "AppMessages", bundle: .cherry) : String(localized: "Checking the fixed plan", table: "AppMessages", bundle: .cherry)
             step(id, .check, round: round + 1)
-            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
+            let reply = try await ask(.refuter, for: id, prompt: refuterPrompt(plan: plan, deliverable: d.deliverable, files: d.files, language: d.outputLanguage), expecting: FeatureReplyKind.verdict, fresh: true, files: d.files)
             settle(.refuter, of: id)
             guard take(reply, for: id), let checked = featureDraft(id) else { return }
-            // The planner reads these findings, so they stay in English whatever language the app shows; the review shows them
-            // in the app's language when the planner writes no notes of its own. The refuter's findings are kept as written.
+            // The planner reads these findings, so they stay in English whatever language the app shows; when the planner writes
+            // no notes of its own they are saved as the Check notes, in the feature's language. The refuter's findings are kept as written.
             var found = withCoreText({ key, _ in key }) { blockingProblems(planProblems(checked)) }
                 .map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
-            var shown = blockingProblems(planProblems(checked)).map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
+            var shown = inFeatureLanguage(checked.outputLanguage, translations: Localization.coreTextHook(for: checked.outputLanguage)) { blockingProblems(planProblems(checked)) }.map { RefuterVerdict.Finding(card: $0.card, problem: $0.message) }
             if case .verdict(let v) = reply { found = v.findings + found; shown = v.findings + shown }
             if found.isEmpty || round == 2 { break }
             featureWork[id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)
@@ -1872,9 +1873,7 @@ final class AppModel {
             let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
             let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
             let stageCards = Dictionary((d.plan?.cards ?? []).compactMap { c in c.stage.flatMap { k in d.created[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
-            let deliverable = d.deliverable.stages == nil
-                ? Deliverable(draft: d.deliverable, project: d.project, rollout: rollout, estimate: d.estimate, at: Date())
-                : Deliverable(draft: d.deliverable, project: d.project, rollout: nil, estimate: d.estimate, at: Date(), stageCards: stageCards, settings: projectBook.projects[d.project])
+            let deliverable = d.createdDeliverable(rollout: rollout, stageCards: stageCards, settings: projectBook.projects[d.project], at: Date())
             guard save(deliverable) else {
                 featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
                 return
@@ -2007,7 +2006,7 @@ final class AppModel {
         switch d.phase {
         case .deliverable:
             if d.deliverable.feature.isEmpty && d.asked.isEmpty {
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget),
+                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)

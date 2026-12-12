@@ -406,6 +406,8 @@ public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
     /// Repos Cherry Flow created on GitHub, and folders it asked T3 to add: a Retry trusts the first and only looks the second up.
     public var createdRepos: Set<String> = []
     public var t3Added: Set<String> = []
+    /// The language the interviewer writes in, from the app's language when the sheet opened. Nil for older drafts: English.
+    public var language: OutputLanguage?
     public var created: Date
     public init(id: String, folders: [String], created: Date) { self.id = id; self.folders = folders; self.created = created }
 }
@@ -428,11 +430,18 @@ public enum ProjectInterviewTurn: Equatable, Sendable {
 }
 
 /// The interviewer's first prompt: detection, what exists, what to ask and the reply format (part 3).
-public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo]) -> String { projectInterviewPromptBody(sheet: sheet, detected: detected) }
+public func projectInterviewPrompt(sheet: ProjectSheet, detected: [DetectedRepo], language: OutputLanguage = .en) -> String {
+    inLanguage(projectInterviewPromptBody(sheet: sheet, detected: detected), language, alsoVerbatim: projectVerbatim)
+}
 
 /// The next turn's prompt after his answer (part 3).
 /// `asked`: questions asked so far.
-public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet, asked: Int = 0) -> String { projectInterviewTurnPromptBody(answer: answer, sheet: sheet, asked: asked) }
+public func projectInterviewTurnPrompt(answer: String, sheet: ProjectSheet, asked: Int = 0, language: OutputLanguage = .en) -> String {
+    inLanguage(projectInterviewTurnPromptBody(answer: answer, sheet: sheet, asked: asked), language, alsoVerbatim: projectVerbatim)
+}
+
+/// What the Add project interviewer keeps in English beyond the shared list: repo names and stage values are read by the app.
+private let projectVerbatim = ["repo names (`owner/name`)", "the `stages` values `local`, `dev` and `prod`"]
 
 /// The interviewer's reply, read from between `=== REPLY ===` and `=== END ===` (part 3). Nil: not readable; ask once to fix.
 /// `repos`: the sheet's "owner/name"s; when given, rule keys must be one of them (any case) and come back in the sheet's spelling.

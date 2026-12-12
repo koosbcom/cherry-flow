@@ -449,13 +449,13 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 /// The first message of the interviewer's thread.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
-                              stages: [StageChoice]? = nil, budget: Int? = nil) -> String {
+                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
         ? "For where it runs, label the options exactly \"production\" or the bare name of the environment, such as \"staging\", with no prefix: Cherry Flow fills the line from the label he picks."
         : "Ask about the stages only when this feature calls for a change from the defaults, with field `runsIn` and options labelled as stage lists, such as \"local, staging, production\". If he drops a stage, his typed words become the reason. In `proposeLock`, write `runsIn` as \"stages\": Cherry Flow keeps the stages he chose."
-    return """
+    let text = """
     Sergio wants a new feature in the project \(project). Interview him to settle the deliverable: what he will be able to do when it is done, and how he will check it. A planner writes the cards later from what you settle, so you do not plan the work.
 
     How the interview goes
@@ -469,7 +469,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
     - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
-    - Write in plain English and keep it short.
+    - Write in plain \(language.promptName) and keep it short.
 
     Rules
     - \(readOnly)
@@ -487,7 +487,11 @@ public func interviewerPrompt(project: String, description: String, attachments:
 
     \(replyFormat(["started", "question", "proposeLock"]))
     """
+    return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
 }
+
+/// Cherry Flow reads the `runsIn` option he picks word for word, so these stay English in every language.
+let runsInLabels = "the option labels of a `runsIn` question: \"production\", environment names such as \"staging\", and stage lists such as \"local, staging, production\", spelled exactly so"
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
@@ -525,8 +529,8 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
 // MARK: - Researcher
 
 /// The researcher's only message. It runs once the deliverable is locked, before the planner.
-public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], files: [FeatureFile] = []) -> String {
-    """
+public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], files: [FeatureFile] = [], language: OutputLanguage = .en) -> String {
+    let text = """
     Sergio has locked the deliverable below for the feature "\(deliverable.feature)". Before a planner writes the cards, find out how this kind of feature is built well today, so the plan follows current practice rather than habit.
 
     What to find, in one pass
@@ -547,12 +551,14 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 
     \(replyFormat(["research"]))
     """
+    return inLanguage(text, language)
 }
 
 // MARK: - Planner
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
-public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = []) -> String {
+public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = [],
+                          language: OutputLanguage = .en) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let rolloutRule = deliverable.stages.map { stages in
         let local = stages.contains { $0.kind == .local && $0.on }
@@ -565,7 +571,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     let past = history.prefix(300).map { c in
         "\(c.id) · \(c.repo) · \(c.type) · \(c.done ? "done" : "not done") · \(hours(c.agents)) agents, \(hours(c.you)) waiting · \(c.title)"
     }.joined(separator: "\n")
-    return """
+    let text = """
     Write every card that builds the feature "\(feature)". The deliverable below is locked: Sergio settled it in an interview. Cherry Flow shows him your plan, has it checked, estimates it from past cards and then creates all the cards at once. You create nothing yourself.
 
     How cards run
@@ -578,7 +584,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Apart from the end-to-end card, make a card depend only on what it needs merged first. Cards that do not need each other run side by side, which is how the feature finishes sooner.
 
     Every card
-    - Follows the card contract below, in English, with a title that starts with "[\(name)] " and then says what the card does.
+    - Follows the card contract below, \(language == .en ? "in English" : "with its labels and headings in English"), with a title that starts with "[\(name)] " and then says what the card does.
     - Starts with the line `Topic: \(feature)`, so the board groups it with the feature.
     - Has a `Depends on:` line naming the same cards as `dependsOn`: write `D<n> {{D<n>}}` for a planned card, for example `Depends on: D1 {{D1}}, D3 {{D3}}`, and `D<n> CF-<n>` for an existing card from the list below, using a D number no planned card has. Write `Depends on: none` when it waits for nothing. Cherry Flow replaces each {{D<n>}} with the real id when it creates the cards, in dependency order, so write {{D<n>}} only for a card it waits for, directly or through others; any other card has no id yet when this one is created.
     - Lists the scenarios it serves in `scenarios`, a size (small, medium or large), and up to 5 look-alike past card ids from the history below in `lookAlikes`, most similar first. The estimate draws on how long those cards took, so choose by the kind of work, the repo and the size rather than by topic. Leave it empty when nothing is similar.
@@ -619,6 +625,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
 
     \(replyFormat(["plan"]).replacingOccurrences(of: "[<project>]", with: "[\(name)]"))
     """
+    return inLanguage(text, language)
 }
 
 /// Sends the refuter's findings back to the planner.
@@ -662,8 +669,8 @@ private func planText(_ plan: FeaturePlan) -> String {
 }
 
 /// The refuter's only message, in a fresh thread, so it judges the plan without the planner's reasoning.
-public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, files: [FeatureFile] = []) -> String {
-    """
+public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, files: [FeatureFile] = [], language: OutputLanguage = .en) -> String {
+    let text = """
     Check the plan below before Sergio sees it. A planner wrote these cards to build the feature "\(deliverable.feature)". Coding agents build each card on its own, in one run on an isolated branch, one pull request per card, and a card starts only once the cards it depends on are merged. Your job is to find what would make the plan fail, not to improve it.
 
     Go through this checklist:
@@ -690,6 +697,7 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, file
 
     \(replyFormat(["verdict"]))
     """
+    return inLanguage(text, language)
 }
 
 // MARK: - History

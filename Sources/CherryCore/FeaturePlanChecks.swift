@@ -29,9 +29,12 @@ public func checkPlan(_ plan: FeaturePlan, deliverable: DeliverableDraft, projec
     for c in plan.cards {
         problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0) }
         problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0) }
-        problems += needsSergio(c.desc).map { line, sergio in
-            sergio ? PlanProblem(card: c.ref, message: coreText("This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”", table: "Feature", line))
-                   : PlanProblem(card: c.ref, message: coreText("May need a person: %@", table: "Feature", line), blocking: false)
+        problems += needsSergio(c.desc).map { line, need in
+            switch need {
+            case .sergio: PlanProblem(card: c.ref, message: coreText("This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”", table: "Feature", line))
+            case .namedApprover: PlanProblem(card: c.ref, message: coreText("This acceptance criterion waits for a named person's approval; make it a test, log, PR state or diff: “%@”", table: "Feature", line))
+            case .maybe: PlanProblem(card: c.ref, message: coreText("May need a person: %@", table: "Feature", line), blocking: false)
+            }
         }
     }
     problems += cycles(plan).map { PlanProblem(card: $0.first, message: coreText("Dependency cycle: %@", table: "Feature", $0.joined(separator: " → "))) }
@@ -123,17 +126,22 @@ func dependencyProblems(_ c: CardDraft, refs: Set<String>, existing: Set<String>
     return out
 }
 
-/// Lines under `## Acceptance criteria` that name Sergio (`true`, blocking) or may need another person (`false`, a warning).
-func needsSergio(_ desc: String) -> [(line: String, sergio: Bool)] {
-    var inSection = false, out: [(line: String, sergio: Bool)] = []
+/// Why an acceptance criterion may need a person. `sergio` and `namedApprover` block the plan; `maybe` is a warning.
+enum PersonNeed: Equatable { case sergio, namedApprover, maybe }
+
+/// Lines under `## Acceptance criteria` that name Sergio or a named approver (blocking) or may need another person (a warning).
+/// The `##` heading stays English in every language; the line itself may be English or Brazilian Portuguese.
+func needsSergio(_ desc: String) -> [(line: String, need: PersonNeed)] {
+    var inSection = false, out: [(line: String, need: PersonNeed)] = []
     for raw in desc.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
         let line = raw.trimmingCharacters(in: .whitespaces)
         if line.wholeMatch(of: /## Acceptance criteria\s*/) != nil { inSection = true; continue }
         if line.prefixMatch(of: /#{1,2}\s/) != nil { inSection = false; continue }
         guard inSection, !line.isEmpty else { continue }
         let text = line.replacing(/^[-*]\s*(?:\[[ xX]\]\s*)?/, with: "")
-        if text.firstMatch(of: /\bS[eé]rgio\b/.ignoresCase()) != nil { out.append((text, true)) }
-        else if mayNeedAPerson(text) { out.append((text, false)) }
+        if text.firstMatch(of: /\bS[eé]rgio\b/.ignoresCase()) != nil { out.append((text, .sergio)) }
+        else if approvedByNamePT(text) { out.append((text, .namedApprover)) }
+        else if mayNeedAPerson(text) || mayNeedAPersonPT(text) { out.append((text, .maybe)) }
     }
     return out
 }
@@ -155,6 +163,57 @@ func mayNeedAPerson(_ line: String) -> Bool {
                                   "Dependabot", "Copilot", "Mergify", "Codecov", "Middleware", "Server", "App", "Store", "Script", "Workflow"]
     return line.matches(of: /\b([A-Z][a-z]+) (?:reviews|approves|signs off)\b/).contains { !notPeople.contains(String($0.1)) }
 }
+
+/// "Aprovado por Ana antes do merge": a pt-BR criterion that waits for a named person's approval. It blocks, as the
+/// pt-BR card decided, because nobody is there to give it. Quoted text is evidence the app shows, not a gate, and tools approve
+/// automatically, so neither counts.
+func approvedByNamePT(_ line: String) -> Bool {
+    unquoted(line).matches(of: /\b(?i:aprovad[oa]s?|assinad[oa]s?|validad[oa]s?) (?i:por|pel[oa]) ([A-ZÀ-Ý][\p{L}]*)(?!\p{L})/)
+        .contains { isPersonPT(String($0.1)) }
+}
+
+/// The same idea as `mayNeedAPerson`, in Brazilian Portuguese: an approval, a review or a sign-off by someone, a manual check
+/// ("validação manual", "QA manual"; `\bmanual\b` and `\bQA\b` already match those) or a named person confirming.
+func mayNeedAPersonPT(_ line: String) -> Bool {
+    let line = unquoted(line)
+    // "aprovado por/pelo <someone>": a person or a role, not a tool such as GitHub or the CI.
+    let by = line.matches(of: /\b(?:aprovad|revisad|assinad|validad|homologad)[oa]s? (?:por|pel[oa]) (?:a |o |um |uma )?([\p{L}]+)/.ignoresCase())
+    if by.contains(where: { isPersonPT(String($0.1)) }) { return true }
+    // "A aprovação de Ana é necessária": an approval from a named person or a role, not from a tool or of a thing ("do pagamento").
+    let named = line.matches(of: /\b(?i:aprovação) (?i:de|do|da|dos|das) ([A-ZÀ-Ý][\p{L}]*)/)
+    if named.contains(where: { isPersonPT(String($0.1)) }) { return true }
+    if line.firstMatch(of: approvalOfRolePT) != nil { return true }
+    let patterns: [Regex<Substring>] = [
+        /\bvisto (?:de|do|da)\b/.ignoresCase(),
+        /\b(?:é|são|for|forem|foi|foram|ser|seja|sejam|esteja)\s+(?:aprovad|homologad|assinad)[oa]s?\b(?! (?:por|pel[oa])\b)/.ignoresCase(),
+        /\bmanualmente\b|\bà mão\b|\bpessoalmente\b/.ignoresCase(),
+        /\b[Pp]edir? (?:para|a|ao|à) [A-ZÀ-Ý][a-zà-ÿ]+\b/,
+        roleDoesPT,
+    ]
+    if patterns.contains(where: { line.firstMatch(of: $0) != nil }) { return true }
+    // "Ana revisa o PR": a capitalised word doing what people do. Not sentence starters and tools.
+    return line.matches(of: /\b([A-ZÀ-Ý][\p{L}]*) (?:revisa|aprova|confirma|assina)\b/).contains { isPersonPT(String($0.1)) }
+}
+
+/// People and roles who may be asked to sign off, as a regex alternation.
+private let rolesPT = "equipe|time|designer|revisor|revisora|dono|dona|responsável|PM|lead|cliente|alguém|pessoa|humano|produto|QA"
+/// "A equipe de QA confirma o fluxo": a role doing what people do.
+nonisolated(unsafe) private let roleDoesPT = try! Regex<Substring>("\\b(?:\(rolesPT))s?\\s+(?:revisa|confere|confirma|aprova|valida|verifica|assina|aceita|testa|homologa)m?\\b").ignoresCase()
+/// "A aprovação do gerente": an approval from a role, plus a few roles that only come up there.
+nonisolated(unsafe) private let approvalOfRolePT = try! Regex<Substring>("\\baprovação (?:de|do|da|dos|das) (?:um |uma )?(?:\(rolesPT)|gerente|diretor|diretora|jurídico)s?\\b").ignoresCase()
+
+/// The line without text in quotes or backticks: "O teste mostra “Aprovado por Ana”" names what the screen shows.
+private func unquoted(_ line: String) -> String { line.replacing(/“[^”]*”|"[^"]*"|«[^»]*»|`[^`]*`|'[^']*'/, with: "…") }
+
+/// Not a sentence starter, a pronoun or a tool that approves on its own.
+private func isPersonPT(_ word: String) -> Bool { !notPeoplePT.contains(word.lowercased()) }
+
+/// Words that start pt-BR sentences or name tools and automation, never a person who signs off. Lower case.
+private let notPeoplePT: Set<String> = ["o", "a", "os", "as", "um", "uma", "isso", "isto", "este", "esta", "esse", "essa", "cada", "todo", "toda", "ele", "ela",
+                                        "agente", "refuter", "dispatcher", "bot", "bots", "servidor", "app", "script", "workflow", "middleware", "teste", "testes",
+                                        "lint", "playwright", "jest", "danger", "renovate", "dependabot", "copilot", "mergify", "codecov", "ninguém", "nada",
+                                        "github", "gitlab", "ci", "actions", "jenkins", "pipeline", "sistema", "robô", "automação", "linter", "verificador",
+                                        "checagem", "checagens", "check", "checks", "cherry", "flow", "revisor-automático"]
 
 // MARK: The whole plan
 
