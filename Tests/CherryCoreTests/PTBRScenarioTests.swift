@@ -108,11 +108,12 @@ func allValues(_ entry: Any?, _ language: String) -> [String] {
     return walk(((entry as? [String: Any])?["localizations"] as? [String: Any])?[language])
 }
 
-/// The keys CherryCore passes to its translating calls (`coreText`, `countText`, `settingsText`) as a plain literal.
-func coreKeys(in files: [String]) throws -> [(file: String, key: String)] {
+/// The keys CherryCore passes to its translating calls as a plain literal: `coreText`, `countText`, `settingsText`,
+/// `addProjectCount`, and `VaultRelocateError.message`, whose key `settingsText` translates when the error is shown.
+func coreKeys(in files: [String], calls: Set<String> = ["coreText", "countText", "settingsText", "addProjectCount", "message"]) throws -> [(file: String, key: String)] {
     try files.flatMap { file in
         sourceLiterals(try sourceLines(file))
-            .filter { ["coreText", "countText", "settingsText"].contains($0.call ?? "") && $0.argument == 0 && $0.label == nil && $0.complete }
+            .filter { calls.contains($0.call ?? "") && $0.argument == 0 && $0.label == nil && $0.complete }
             .map { (file, unescaped($0.text)) }
     }
 }
@@ -234,7 +235,14 @@ private func fixture(_ path: String) throws -> String {
 
         // Keys that reach coreText through a variable: run the code that builds them and check every key it asks for.
         let pt = try catalogHook("pt-BR"), asked = AskedKeys()
+        let vaultMessages = try coreKeys(in: ["Sources/CherryCore/VaultSync.swift"], calls: ["message"]).map(\.key)
+        #expect(vaultMessages.count >= 5)
         withCoreText({ key, table in asked.add(key, table); return pt(key, table) }) {
+            // A vault problem is kept as its key and shown later, as an error or as a saved problem.
+            for key in vaultMessages {
+                _ = VaultRelocateError.message(key, ["a", "b", "c"]).description
+                _ = VaultProblem.message(key: key, args: ["a", "b", "c"]).text
+            }
             _ = ListKind.allCases.map(\.title) + [notPickedUp] + DeliverableStatus.allCases.map(\.shown)
             let phases: [Phase?] = [.starting, .building, .ci, .verifying, .deciding, .waiting, .asking, .approval, .done, .stopped, nil]
             for p in phases { for l in ListKind.allCases { _ = taskStatus(p, in: l) } }
@@ -252,6 +260,15 @@ private func fixture(_ path: String) throws -> String {
             #expect(asked.all.contains { $0.key == key && $0.table == "Feature" }, "Feature: \(key) was not asked for")
         }
         #expect(asked.all.count > 40)
+        let settingsAsked = asked.all.filter { $0.table == "Settings" && vaultMessages.contains($0.key) }
+        #expect(Set(settingsAsked.map(\.key)).count >= 5 && Set(settingsAsked.map(\.key)) == Set(vaultMessages))
+        // Counts Add project builds: each key is in the AddProject table with a pt-BR value.
+        let counts = try coreKeys(in: swiftFiles("Sources/CherryCore"), calls: ["addProjectCount"]).map(\.key)
+        #expect(!counts.isEmpty)
+        for key in counts {
+            let values = allValues(tables["AddProject"]?[key], "pt-BR")
+            #expect(!values.isEmpty && values.allSatisfy { !$0.isEmpty }, "AddProject: \(key)")
+        }
         #expect(asked.all.filter { allValues(tables[$0.table]?[$0.key], "pt-BR").isEmpty }.map { "\($0.table): \($0.key)" } == [])
 
         // Every notification the watcher builds reads in pt-BR: what Cherry Flow wrote differs from English. An access alert's
