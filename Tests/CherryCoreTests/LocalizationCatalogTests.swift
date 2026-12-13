@@ -171,6 +171,12 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
         }
         return i
     }
+    /// A quote, or a run of `#`s followed by one, opens a string; `##` alone (as in a regex literal) does not.
+    func opensString(_ i: Int) -> Bool {
+        var j = i
+        while at(j) == "#" { j += 1 }
+        return at(j) == "\""
+    }
     /// Skips a string literal whose opening `#`s or quote start at `i`; returns its text and the index after it.
     func readString(_ start: Int) -> (String, Int) {
         var i = start, hashes = 0
@@ -188,7 +194,7 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
                     var depth = 0, k = j
                     while k < chars.count {
                         if let end = skipComment(k) { k = end; continue }
-                        if chars[k] == "\"" || (chars[k] == "#" && (at(k + 1) == "\"" || at(k + 1) == "#")) { k = readString(k).1; continue }
+                        if opensString(k) { k = readString(k).1; continue }
                         if chars[k] == "(" { depth += 1 } else if chars[k] == ")" { depth -= 1; if depth == 0 { k += 1; break } }
                         k += 1
                     }
@@ -210,7 +216,7 @@ func sourceLiterals(_ lines: [String]) -> [SourceLiteral] {
         let frame = stack.last!
         if c.isWhitespace { i += 1; continue }
         if let end = skipComment(i) { i = end; continue }
-        if c == "\"" || (c == "#" && (at(i + 1) == "\"" || at(i + 1) == "#")) {
+        if opensString(i) {
             let (text, after) = readString(i)
             frame.literals.append((text, frame.argument, frame.label, frame.tokens == 0))
             frame.bump(); lastIdentifier = nil; i = after
@@ -450,6 +456,13 @@ private func isSentence(_ text: String) -> Bool {
         // The literal must be the whole key, not the start of a longer expression.
         #expect(untranslatedSentences(in: [#"coreText("The board could not be read".lowercased(), table: "Common")"#], allow: "None").count == 1)
         #expect(untranslatedSentences(in: [#"Text("The board could not be read" + suffix, bundle: .cherry)"#], allow: "None").count == 1)
+    }
+
+    @Test("CF-229 a regex literal with ## does not open a raw string") func regexHashes() {
+        let line = #"if s.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { out.append(coreText("It needs an Acceptance criteria section.", table: "Feature")) }"#
+        #expect(untranslatedSentences(in: [line], allow: "None").isEmpty)
+        #expect(untranslatedSentences(in: [#"let r = /## Goal/; problems.append("The board could not be read")"#], allow: "None") == ["The board could not be read"])
+        #expect(unlocalizedLiterals(in: [##"Text(#"Raw "quoted""#)"##]) == [##"Text("Raw "quoted"")"##])
     }
 
     @Test("CF-218 a // comment ends at a CRLF line end") func crlfLineEnds() {

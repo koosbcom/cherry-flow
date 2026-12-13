@@ -122,20 +122,20 @@ public func dispatcherBusiness(project: String, businesses: Set<String>) -> Stri
 /// (CherryAgent keeps the title, so the dispatcher still takes its cards). No rename may move cards into or out of a business,
 /// and two projects can't end up with one name if one of them is a business. Without the businesses nobody can tell: refused.
 public func projectRenameProblem(from: String, to: String, businesses: Set<String>?, shown: [String: String] = [:]) -> String? {
-    if sameName(from, "Other") { return "Other holds the cards with no project, so it has no name to change." }
+    if sameName(from, "Other") { return coreText("Other holds the cards with no project, so it has no name to change.", table: "AddProject") }
     if let why = groupNameProblem(to, .project) { return why }
-    guard let businesses else { return "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute." }
+    guard let businesses else { return coreText("The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute.", table: "AddProject") }
     let name = to.trimmingCharacters(in: .whitespaces)
     let stored = shown.first { sameName($0.value, from) }?.key ?? from
     if let other = shown.first(where: { !sameName($0.key, stored) && sameName($0.value, name) }) {
-        return "\(name) is what the dispatcher's \(other.key) cards are called now. Choose another name."
+        return coreText("%1$@ is what the dispatcher's %2$@ cards are called now. Choose another name.", table: "AddProject", name, other.key)
     }
     let mine = dispatcherBusiness(project: stored, businesses: businesses), theirs = dispatcherBusiness(project: name, businesses: businesses)
     if let mine {
-        if let theirs, theirs != mine { return "\(name) is another of the dispatcher's businesses. Choose another name." }
+        if let theirs, theirs != mine { return coreText("%@ is another of the dispatcher's businesses. Choose another name.", table: "AddProject", name) }
         return nil
     }
-    if theirs != nil { return "The dispatcher works on every card titled [\(name)], so it would start on these cards. Add them to the dispatcher on purpose instead." }
+    if theirs != nil { return coreText("The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead.", table: "AddProject", name) }
     return nil
 }
 

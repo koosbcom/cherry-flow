@@ -1,0 +1,5 @@
+Li as duas pastas.
+
+=== REPLY ===
+{"ask":{"question":"Para que serve a Loja?","why":"Isso vai para a nota de visão geral.","options":["Uma loja de livros","Uma ferramenta interna","Outra coisa"]}}
+=== END ===

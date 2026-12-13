@@ -1351,6 +1351,22 @@
         }
       }
     },
+    "The helper's reply could not be shown. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper's reply could not be shown. Ask again, or look at it in T3."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível mostrar a resposta do ajudante. Pergunte de novo ou veja no T3."
+          }
+        }
+      }
+    },
     "The next review is told not to fail because of them." : {
       "localizations" : {
         "pt-BR" : {
