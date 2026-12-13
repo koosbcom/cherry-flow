@@ -466,6 +466,13 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         var found: [Deliverable] = []
         for i in deliverables.indices {
             deliverables[i].follow(board, dispatcher)
+            // Step 12c: the last stage approved on its card, not in the app, still accepts the deliverable.
+            let d = deliverables[i]
+            if d.acceptedAt == nil, d.complaint == nil, !d.stages.isEmpty, d.stages.allSatisfy(d.passed),
+               let last = d.stages.last(where: { $0.decided != .skipped }), d.approvedOnCard(last) {
+                deliverables[i].settle()
+                deliverables[i].acceptedAt = last.card.flatMap { dispatcher.cards[$0]?.doneAt } ?? Date()
+            }
             switch deliverables[i].status {
             case .ready:
                 if !deliverables[i].announced { deliverables[i].complaint = nil; deliverables[i].settle(); found.append(deliverables[i]) }

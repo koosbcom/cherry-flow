@@ -63,6 +63,15 @@ private func dispatcher(_ cards: [String: (Phase, String?)]) -> DispatcherData {
         #expect(d.hints.contains("The production stage stopped. Open its card to see why; move it to Ready to start it again."))
     }
 
+    @Test("the last stage approved on its card accepts the deliverable, at the time the card was done") func lastOnCard() {
+        var b = book()
+        let done = Date(timeIntervalSince1970: 1_797_000_000)
+        var data = dispatcher(["CF-16": (.done, nil)]); data.cards["CF-16"]?.doneAt = done
+        _ = b.look(board(["CF-14": (.done, true), "CF-16": (.done, true)]), dispatcher: data)
+        #expect(b.deliverables[0].status == .accepted)
+        #expect(b.deliverables[0].acceptedAt == done)
+    }
+
     @Test("without the dispatcher's word, a stage card that needs him is still his approval (as before)") func noDispatcherData() {
         var b = book()
         _ = b.look(board(["CF-14": (.needsYou, true), "CF-16": (.resting, false)]), dispatcher: DispatcherData())
