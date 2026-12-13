@@ -175,7 +175,7 @@ private struct BeforeYouStart: View {
     @State private var ticked: Set<String> = []
 
     var body: some View {
-        if !plan.needs.isEmpty || plan.link != nil {
+        if !plan.needs.isEmpty || plan.link != nil || !startCommands(plan).isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Before you start").font(.system(size: 14, weight: .semibold))
                 ForEach(plan.needs, id: \.self) { need in
@@ -184,7 +184,14 @@ private struct BeforeYouStart: View {
                     }
                     .toggleStyle(.checkbox)
                 }
-                if let link = plan.link {
+                if let start = startCommands(plan).first {
+                    // Step 12b: the first command starts the test. Opening the link instead could skip its flags (such as --sample).
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Start the test: paste this in Terminal").font(.system(size: 13, weight: .medium)).padding(.top, 4)
+                        CommandBox(command: start)
+                    }
+                }
+                if let link = plan.link, startCommands(plan).isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Button("Open it…") { model.openTestLink(deliverable) }.buttonStyle(.bordered)
                         Text(link).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).lineLimit(2)
@@ -231,16 +238,49 @@ private struct StepList: View {
     let steps: [String]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("Steps").font(.system(size: 14, weight: .semibold))
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                let parts = stepParts(step)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(i + 1).").foregroundStyle(Color.soft).monospacedDigit().frame(width: 24, alignment: .trailing)
-                    Text(step).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !parts.words.isEmpty { Text(parts.words).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                        ForEach(Array(parts.commands.enumerated()), id: \.offset) { _, command in CommandBox(command: command) }
+                    }
                 }
                 .font(.system(size: 14))
             }
         }
+    }
+}
+
+/// A command to paste in Terminal, whole, with a Copy button. Step 12b.
+private struct CommandBox: View {
+    let command: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(command).font(.system(size: 12.5, design: .monospaced)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { copy() } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").frame(minWidth: 64) }
+                .buttonStyle(.bordered).controlSize(.small)
+                .help("Copy this command, then paste it in Terminal")
+                .accessibilityLabel(copied ? "Copied" : "Copy the command")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.12)) }
+        .animation(Motion.a(Motion.snap, still), value: copied)
+    }
+
+    private func copy() {
+        model.copy(command)
+        copied = true
+        Task { try? await Task.sleep(for: .seconds(1.6)); copied = false }
     }
 }
 

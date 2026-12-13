@@ -358,3 +358,46 @@ extension DeliverableBook {
     /// Stores Haiku's wording.
     public mutating func setWording(_ id: String, _ wording: TestWording) { change(id) { $0.wording = wording } }
 }
+
+// MARK: Commands in a step (step 12b)
+
+/// A step split into what he reads and the commands he copies.
+public struct StepParts: Equatable, Sendable {
+    /// The step's words, with each command replaced by "the command below" and other backticks dropped.
+    public var words: String
+    /// The commands, whole and in order.
+    public var commands: [String]
+    public init(words: String, commands: [String]) { self.words = words; self.commands = commands }
+}
+
+/// Words that start a shell command, beside paths (`/…`, `./…`, `~/…`).
+private let commandWords: Set<String> = [
+    "open", "cd", "bash", "sh", "zsh", "swift", "swiftc", "xcodebuild", "xcrun", "git", "gh", "npm", "npx", "pnpm", "yarn", "bun", "node",
+    "python", "python3", "pip", "pip3", "make", "brew", "tailscale", "defaults", "killall", "pkill", "curl", "ssh", "scp", "docker",
+    "terraform", "aws", "export", "env", "sudo", "cat", "ls", "tail", "grep", "osascript", "launchctl", "plutil", "kubectl",
+]
+
+/// Whether text in backticks is a command to copy, not a key, a name or a link.
+public func isCommand(_ text: String) -> Bool {
+    let t = text.trimmingCharacters(in: .whitespaces)
+    guard t.count >= 4, !t.contains("://") else { return false }
+    let first = String(t.prefix { !$0.isWhitespace })
+    if first.hasPrefix("/") || first.hasPrefix("./") || first.hasPrefix("~/") { return first.count > 2 }
+    return commandWords.contains(first) && t.contains(" ")
+}
+
+/// Splits a step on its backticks. An unclosed backtick leaves the step as it is. The words keep what comes before the first
+/// command and after the last, with "run the command below" where they were.
+public func stepParts(_ step: String) -> StepParts {
+    let pieces = step.split(separator: "`", omittingEmptySubsequences: false).map(String.init)
+    guard pieces.count > 1, pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
+    let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
+    guard let first = found.first, let last = found.last else { return StepParts(words: pieces.joined(), commands: []) }
+    let here = found.count == 1 ? "run the command below" : "run the commands below"
+    let words = (pieces[..<first].joined() + here + pieces[(last + 1)...].joined()).trimmingCharacters(in: .whitespaces)
+    return StepParts(words: words == here || words == here + "." ? "" : words,
+                     commands: found.map { pieces[$0].trimmingCharacters(in: .whitespaces) })
+}
+
+/// Every command of the plan's steps, in order. The first one starts the test.
+public func startCommands(_ plan: TestPlan) -> [String] { plan.steps.flatMap { stepParts($0).commands } }
