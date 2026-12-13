@@ -108,7 +108,8 @@ private struct DeliverableDetail: View {
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
-                    if !panel {
+                    // Step 12c: once there are scenarios, the panel or its preview says how to try it; the free text goes.
+                    if !panel && plan.items.isEmpty {
                         HowToTry(deliverable: d)
                         if d.status == .ready { Verdict(deliverable: d) }
                     }
@@ -459,14 +460,21 @@ private struct StageRows: View {
         case .rejected: "Rejected"
         case .void: "Void"
         case .skipped: "Skipped"
-        case nil: deliverable.awaiting?.kind == s.kind ? "Waiting for you" : s.card == nil ? "Not planned" : "Not ready yet"
+        case nil:
+            if deliverable.approvedOnCard(s) { "Approved on its card" }
+            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind { stuck.trouble == .question ? "Has a question for you" : "Stopped" }
+            else if deliverable.awaiting?.kind == s.kind { "Waiting for you" }
+            else { s.card == nil ? "Not planned" : "Not ready yet" }
         }
     }
     private func color(_ s: Stage) -> Color {
         switch s.decided {
         case .approved: Color.live
         case .rejected: Color.amber
-        default: deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft
+        default:
+            if deliverable.approvedOnCard(s) { Color.live }
+            else if deliverable.stuck?.stage.kind == s.kind { Color.amber }
+            else { deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft }
         }
     }
 }

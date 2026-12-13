@@ -120,6 +120,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var testRun: TestRun?
     /// Step 12: Haiku's wording for the plan, used while its key matches.
     public var wording: TestWording?
+    /// Step 12c: what the dispatcher says of each stage card, refreshed on every look and not saved: `resume.to` while the card
+    /// asks him ("stage" is his approval), and the cards it stopped.
+    public var stageAsks: [String: String] = [:]
+    public var stoppedStages: Set<String> = []
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -240,10 +244,28 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     /// The stage waiting for his approval: the first undecided one, its card asking him, every stage before it approved or skipped.
     public var awaiting: Stage? {
         for s in stages {
-            if s.decided == .approved || s.decided == .skipped { continue }
-            guard s.decided == nil, let card = s.card, counted[card]?.stage == .needsYou else { return nil }
+            if passed(s) { continue }
+            guard s.decided == nil, let card = s.card, counted[card]?.stage == .needsYou, (stageAsks[card] ?? "stage") == "stage" else { return nil }
             return s
         }
+        return nil
+    }
+
+    /// Step 12c: approved in the app, skipped, or its card done without his answer in the app (he approved on the card).
+    public func passed(_ s: Stage) -> Bool {
+        if s.decided == .approved || s.decided == .skipped { return true }
+        return s.decided == nil && s.card.flatMap { counted[$0] }?.stage == .done
+    }
+    /// Step 12c: approved on its card, not in the app.
+    public func approvedOnCard(_ s: Stage) -> Bool { s.decided == nil && passed(s) }
+
+    /// Why the next stage is not moving: its card asks him something other than his approval, or the dispatcher stopped it.
+    public enum StageTrouble: Equatable, Sendable { case question, stopped }
+    /// Step 12c: the first stage not passed, when it is stuck.
+    public var stuck: (stage: Stage, trouble: StageTrouble)? {
+        guard let s = stages.first(where: { !passed($0) }), s.decided == nil, let card = s.card, let seen = counted[card] else { return nil }
+        if seen.stage == .needsYou, let to = stageAsks[card], to != "stage" { return (s, .question) }
+        if stoppedStages.contains(card), seen.stage != .done { return (s, .stopped) }
         return nil
     }
 
@@ -291,6 +313,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         func cards(_ n: Int) -> String { n == 1 ? "1 new card" : "\(n) new cards" }
         if stages.isEmpty, case .test(let env) = runsIn { found.append("Runs in \(env)") }
+        if let (s, trouble) = stuck {
+            let name = s.kind == .local ? "local" : s.environment ?? s.kind.rawValue
+            found.append(trouble == .question ? "The \(name) stage has a question for you. Open its card to answer it."
+                                              : "The \(name) stage stopped. Open its card to see why; move it to Ready to start it again.")
+        }
         for s in stages where s.decided == .skipped { found.append("\(s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()) skipped: \(s.reason ?? "not chosen")") }
         if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
         if awaitsFix { found.append("Waiting for a fix card with the feature \(feature)") }
@@ -327,6 +354,12 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
         for c in board.of(project: project, feature: feature) { next[c.id] = c.seen }
         cards = next
+        stageAsks = [:]; stoppedStages = []
+        for id in stages.compactMap(\.card) {
+            guard let st = dispatcher.cards[id] else { continue }
+            if st.phase == .asking, let to = st.resumeTo { stageAsks[id] = to }
+            if st.phase == .stopped { stoppedStages.insert(id) }
+        }
     }
     fileprivate mutating func settle() { announced = true; settled = Set(counted.keys) }
 }

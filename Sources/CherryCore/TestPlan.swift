@@ -155,7 +155,7 @@ private func placeWords(_ d: Deliverable) -> String { if case .test(let env) = d
 /// The plan for the deliverable now. `note` is the note of the stage waiting for him (nil when none waits).
 public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan {
     let testing = d.awaiting != nil || (d.stages.isEmpty && d.status == .ready)
-    let stage = d.awaiting ?? d.stages.first { $0.decided != .approved && $0.decided != .skipped }
+    let stage = d.awaiting ?? d.stages.first { !d.passed($0) }
     let phase: TestPlan.Phase = testing ? .testing
         : d.acceptedAt != nil ? .preview(place: "")
         : .preview(place: stage.map(placeWords) ?? (d.stages.isEmpty ? placeWords(d) : ""))

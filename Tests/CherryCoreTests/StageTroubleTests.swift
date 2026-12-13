@@ -70,3 +70,14 @@ private func dispatcher(_ cards: [String: (Phase, String?)]) -> DispatcherData {
         #expect(b.deliverables[0].stuck == nil)
     }
 }
+
+@Suite struct ProdPinsTextTests {
+    @Test("the prod stage card says that after a local stage the promote merge commits are the approved pins") func prodText() {
+        var choices = defaultStageChoices(settings); choices[1] = StageChoice(kind: .dev, on: false, reason: "not chosen")
+        let draft = DeliverableDraft(feature: "iPad", name: "iPad", promise: "x", scenarios: scenarios, stages: choices)
+        let plan = withStages(FeaturePlan(cards: [CardDraft(ref: "D1", title: "[Cherry Flow] Build it", repo: "acme/app", desc: "Repo: acme/app\nDepends on: none", isEndToEnd: true)]),
+                              deliverable: draft, project: "Cherry Flow", settings: settings)
+        let prod = plan.cards.first { $0.stage == .prod }
+        #expect(prod?.desc.contains("after a local stage, the merge commits of its promote pull requests") == true)
+    }
+}

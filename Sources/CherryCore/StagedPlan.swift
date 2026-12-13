@@ -99,7 +99,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
         place = "in \(environment ?? "production")"
         goal = "Ship the feature \(d.feature) to \(environment ?? "production")\(url.map { " (\($0))" } ?? "") and show that each scenario works there."
         rules = """
-        - Deploy exactly the commits in the `Approved pins:` lines of the answer that approved the dev stage, or of the local stage when there is no dev stage. If what you would deploy differs, end with `RESULT: BLOCKED decision: pins differ`.
+        - Deploy exactly the commits in the `Approved pins:` lines the dispatcher gives you: what was approved on the dev stage, or, after a local stage, the merge commits of its promote pull requests (they hold exactly what was approved locally). If what you would deploy differs, end with `RESULT: BLOCKED decision: pins differ`.
         - Before deploying, write the version that runs now in a `Rollback:` line.
         - Application code only. Database migrations, Terraform apply, secrets, IAM and feature-flag changes end with `RESULT: QUESTION`.
         """
