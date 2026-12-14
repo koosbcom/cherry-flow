@@ -27,12 +27,15 @@ import Testing
         // Generated default prod (prodName == nil): defaultStageName is true
         var defaultBook = DeliverableBook()
         _ = defaultBook.save(deliverable(ProjectSettings(stages: [.local, .prod])), board: prodWaiting, dispatcher: DispatcherData())
+        #expect(defaultBook.deliverables[0].stages.last?.defaultEnvironment == true)
         let defaultPlan = testPlan(defaultBook.deliverables[0], note: nil)
         #expect(defaultPlan.stage == .prod && defaultPlan.stageName == "production" && defaultPlan.defaultStageName == true)
 
         // Explicitly configured environment named "production": defaultStageName is false (stays as entered)
         var configuredBook = DeliverableBook()
         _ = configuredBook.save(deliverable(ProjectSettings(stages: [.local, .prod], prodName: "production")), board: prodWaiting, dispatcher: DispatcherData())
+        #expect(configuredBook.deliverables[0].stages.last?.defaultEnvironment == false)
+        // Saved as configured, so it stays "production" even without the project's settings.
         let configuredPlan = testPlan(configuredBook.deliverables[0], note: nil)
         #expect(configuredPlan.stage == .prod && configuredPlan.stageName == "production" && configuredPlan.defaultStageName == false)
 
@@ -47,7 +50,7 @@ import Testing
         defaultBook.restartStages(defaultBook.deliverables[0].id, cards: [.local: "CF-24", .prod: "CF-26"])
         configuredBook.restartStages(configuredBook.deliverables[0].id, cards: [.local: "CF-34", .prod: "CF-36"])
         #expect(defaultBook.deliverables[0].stages.last?.defaultEnvironment == true)
-        #expect(configuredBook.deliverables[0].stages.last?.defaultEnvironment == nil)
+        #expect(configuredBook.deliverables[0].stages.last?.defaultEnvironment == false)
 
         // Unstaged deliverable: default production -> true; explicit test env named "production" -> false
         var unstagedDefault = Deliverable(project: "Loja", feature: "F", name: "F", rollout: "CF-1")
@@ -56,6 +59,44 @@ import Testing
         var unstagedConfigured = unstagedDefault
         unstagedConfigured.runsIn = .test("production")
         #expect(testPlan(unstagedConfigured, note: nil).defaultStageName == false)
+    }
+
+    @Test("F1: a stage saved before defaultEnvironment existed reads its name against the project's settings")
+    func legacyStageName() throws {
+        let pt = try catalogHook("pt-BR")
+        let legacy = Stage(kind: .prod, environment: "production")
+        #expect(legacy.defaultEnvironment == nil)
+        #expect(legacy.usesDefaultEnvironment && legacy.usesDefaultEnvironment(settings: nil))
+        #expect(legacy.usesDefaultEnvironment(settings: ProjectSettings(stages: [.local, .prod])))
+        #expect(!legacy.usesDefaultEnvironment(settings: ProjectSettings(stages: [.local, .prod], prodName: "production")))
+        let live = Stage(kind: .prod, environment: "live")
+        #expect(!live.usesDefaultEnvironment(settings: nil) && !live.usesDefaultEnvironment(settings: ProjectSettings(stages: [.local, .prod], prodName: "live")))
+        // A flag saved on the stage wins over the settings.
+        #expect(!Stage(kind: .prod, environment: "production", defaultEnvironment: false).usesDefaultEnvironment(settings: nil))
+        #expect(Stage(kind: .prod, environment: "production", defaultEnvironment: true).usesDefaultEnvironment(settings: ProjectSettings(stages: [.local, .prod], prodName: "production")))
+
+        var d = Deliverable(project: "Loja", feature: "Loja", name: "Loja", rollout: "CF-16")
+        d.language = .ptBR
+        d.scenarios = [AcceptanceScenario(id: "S1", text: "Abre a loja")]
+        d.stages = [Stage(kind: .local, card: "CF-14", decided: .approved), Stage(kind: .prod, environment: "production", card: "CF-16")]
+        let run = TestRun(stage: .prod, round: 1, checks: [ScenarioCheck(scenario: "S1", result: .doesntWork, saw: "Erro")])
+        let unset = ProjectSettings(stages: [.local, .prod]), configured = ProjectSettings(stages: [.local, .prod], prodName: "production")
+
+        for settings in [nil, unset] {
+            let plan = testPlan(d, note: nil, settings: settings)
+            #expect(plan.stage == .prod && plan.defaultStageName == true)
+            #expect(withCoreText(pt) { failureReport(d, run: run, plan: plan) }.contains("em produção (rodada 1)"))
+        }
+        let configuredPlan = testPlan(d, note: nil, settings: configured)
+        #expect(configuredPlan.defaultStageName == false)
+        #expect(withCoreText(pt) { failureReport(d, run: run, plan: configuredPlan) }.contains("em production (rodada 1)"))
+
+        var approved = d
+        approved.stages[1].decided = .approved
+        approved.stages[1].pins = ["acme/shop@abcdef1234567"]
+        #expect(withCoreText(pt) { acceptedText(approved, settings: unset) } == "produção em shop@abcdef1")
+        #expect(withCoreText(pt) { acceptedText(approved, settings: configured) } == "production em shop@abcdef1")
+        #expect("\(withCoreText(pt) { acceptEvent(approved, at: Self.noon, settings: configured) }.changes)".contains("production em shop@abcdef1"))
     }
 
     @Test("F2: shownResetBecause localizes both reset explanations, including saved runs, preserving commit IDs")
@@ -75,23 +116,33 @@ import Testing
         #expect(ptNext != next && ptNext.contains("shop@abc1234 → shop@def5678") && !ptNext.contains("The agent"))
     }
 
-    @Test("F3: stepParts localizes singular and plural command phrases without doubling verbs, preserving commands")
+    @Test("F7: stepParts reads the command as a noun after a verb, and adds the verb when the words lack one")
     func stepPartsLocalized() throws {
         let pt = try catalogHook("pt-BR")
         let single = "Execute `swift test` no Terminal."
         let multi = "Execute `/tmp/a.sh`, depois `swift test --filter L10n` no Terminal."
 
         let enSingle = stepParts(single)
-        #expect(enSingle.words == "Execute run the command below no Terminal.")
+        #expect(enSingle.words == "Execute the command below no Terminal.")
         #expect(enSingle.commands == ["swift test"])
+        #expect(stepParts("Run `swift test` in Terminal.").words == "Run the command below in Terminal.")
 
+        // The verb is there: the command reads as a noun.
         let ptSingle = withCoreText(pt) { stepParts(single) }
         #expect(ptSingle.commands == ["swift test"])
         #expect(ptSingle.words == "Execute o comando abaixo no Terminal.")
-
         let ptMulti = withCoreText(pt) { stepParts(multi) }
         #expect(ptMulti.commands == ["/tmp/a.sh", "swift test --filter L10n"])
         #expect(ptMulti.words == "Execute os comandos abaixo no Terminal.")
+
+        // No verb before the command: the phrase brings its own.
+        #expect(withCoreText(pt) { stepParts("No Terminal, `swift test` para validar a instalação.") }.words
+            == "No Terminal, execute o comando abaixo para validar a instalação.")
+        #expect(withCoreText(pt) { stepParts("No Terminal, `swift build`, depois `swift test` para validar a instalação.") }.words
+            == "No Terminal, execute os comandos abaixo para validar a instalação.")
+        let optional = withCoreText(pt) { stepParts("Opcional: `/tmp/l10n-smoke.sh`, depois `swift test --filter L10n`.") }
+        #expect(optional.words == "Opcional: execute os comandos abaixo.")
+        #expect(optional.commands == ["/tmp/l10n-smoke.sh", "swift test --filter L10n"])
 
         // Command-only step still drops words in PT-BR.
         let ptOnly = withCoreText(pt) { stepParts("`bash scripts/start.sh`") }

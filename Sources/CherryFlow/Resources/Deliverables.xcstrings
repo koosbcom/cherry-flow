@@ -3224,7 +3224,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "o comando abaixo"
+            "value": "execute o comando abaixo"
           }
         }
       }
@@ -3234,7 +3234,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "os comandos abaixo"
+            "value": "execute os comandos abaixo"
           }
         }
       }
@@ -3245,6 +3245,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "passos"
+          }
+        }
+      }
+    },
+    "the command below": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o comando abaixo"
+          }
+        }
+      }
+    },
+    "the commands below": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "os comandos abaixo"
           }
         }
       }

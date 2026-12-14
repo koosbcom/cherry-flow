@@ -61,7 +61,7 @@ extension AppModel {
     func testNote(_ d: Deliverable) -> StageNote? { d.awaiting?.card.map { parseStageNote(stageNote($0)) } }
 
     /// The plan for this deliverable now, from its stage note and cached wording.
-    func testPlan(_ d: Deliverable) -> TestPlan { CherryCore.testPlan(d, note: testNote(d)) }
+    func testPlan(_ d: Deliverable) -> TestPlan { CherryCore.testPlan(d, note: testNote(d), settings: projectBook.projects[d.project]) }
     /// His results against that plan, after a pins check (decision 6).
     func testRun(_ d: Deliverable) -> TestRun? {
         let plan = testPlan(d)

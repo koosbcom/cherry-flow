@@ -153,7 +153,7 @@ private func stageName(_ s: Stage) -> String {
 private func placeWords(_ d: Deliverable) -> String { if case .test(let env) = d.runsIn { "on \(env)" } else { "in production" } }
 
 /// The plan for the deliverable now. `note` is the note of the stage waiting for him (nil when none waits).
-public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan {
+public func testPlan(_ d: Deliverable, note: StageNote?, settings: ProjectSettings? = nil) -> TestPlan {
     let testing = d.awaiting != nil || (d.stages.isEmpty && d.status == .ready)
     let stage = d.awaiting ?? d.stages.first { !d.passed($0) }
     let phase: TestPlan.Phase = testing ? .testing
@@ -174,7 +174,7 @@ public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan {
                              proof: n?.proof ?? [], evidence: n?.evidence, suggested: suggested)
     }
     let link = note?.link ?? (trimmed(d.link).isEmpty ? nil : trimmed(d.link))
-    let defaultName: Bool = if let stage { stage.usesDefaultEnvironment } else if d.stages.isEmpty { d.runsIn == nil || d.runsIn == .production } else { false }
+    let defaultName: Bool = if let stage { stage.usesDefaultEnvironment(settings: settings) } else if d.stages.isEmpty { d.runsIn == nil || d.runsIn == .production } else { false }
     return TestPlan(phase: phase, stage: stage?.kind, stageName: stage.map(stageName) ?? (d.stages.isEmpty ? d.place : ""), defaultStageName: defaultName, round: stage?.round ?? 1,
                     link: link, needs: needs, steps: steps, items: items, pins: (note?.pins ?? []).sorted(), worded: wording != nil)
 }
@@ -428,6 +428,14 @@ public func isCommand(_ text: String) -> Bool {
     return commandWords.contains(first) && t.contains(" ")
 }
 
+/// Words that, just before a command, already say to run it (or take it as a noun), in English and Portuguese.
+private let commandVerbs: Set<String> = [
+    "execute", "executar", "executando", "rode", "rodar", "rodando", "digite", "digitar", "digitando", "cole", "colar", "colando",
+    "use", "usar", "usando", "com", "via", "pelo", "pela", "run", "running", "executing", "type", "typing", "paste", "pasting", "using", "with",
+]
+/// Punctuation that ends the words before a command, so the command needs its own verb.
+private let stepPunctuation = [":", ",", ";", ".", "—", "–", "-", "(", "["]
+
 /// Splits a step on its backticks. An unclosed backtick leaves the step as it is. The words keep what comes before the first
 /// command and after the last, with "run the command below" where they were.
 public func stepParts(_ step: String) -> StepParts {
@@ -435,9 +443,13 @@ public func stepParts(_ step: String) -> StepParts {
     guard pieces.count > 1, pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
     let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
     guard let first = found.first, let last = found.last else { return StepParts(words: pieces.joined(), commands: []) }
-    let here = found.count == 1
-        ? coreText("run the command below", table: "Deliverables")
-        : coreText("run the commands below", table: "Deliverables")
+    // "Execute `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
+    let before = pieces[..<first].joined().trimmingCharacters(in: .whitespaces)
+    let lastWord = before.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
+    let hasVerb = !before.isEmpty && !stepPunctuation.contains(where: before.hasSuffix) && commandVerbs.contains(lastWord)
+    let here = hasVerb
+        ? (found.count == 1 ? coreText("the command below", table: "Deliverables") : coreText("the commands below", table: "Deliverables"))
+        : (found.count == 1 ? coreText("run the command below", table: "Deliverables") : coreText("run the commands below", table: "Deliverables"))
     let words = (pieces[..<first].joined() + here + pieces[(last + 1)...].joined()).trimmingCharacters(in: .whitespaces)
     return StepParts(words: words == here || words == here + "." ? "" : words,
                      commands: found.map { pieces[$0].trimmingCharacters(in: .whitespaces) })

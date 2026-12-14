@@ -79,7 +79,7 @@ public func prodApprovalProblem(_ kind: StageKind, pins: [String]) -> String? {
 }
 
 /// "production at cherry-flow@abc1234", or that the pins were not recorded.
-public func acceptedText(_ d: Deliverable) -> String {
+public func acceptedText(_ d: Deliverable, settings: ProjectSettings? = nil) -> String {
     guard let last = d.stages.last(where: { $0.decided != .skipped }) else {
         return d.place == "production" ? coreText("production", table: "Deliverables") : d.place
     }
@@ -87,7 +87,7 @@ public func acceptedText(_ d: Deliverable) -> String {
     case .local: coreText("local", table: "Deliverables")
     case .dev: last.environment ?? "dev"
     case .prod:
-        if let env = last.environment, !env.isEmpty, !(last.usesDefaultEnvironment && env == "production") { env }
+        if let env = last.environment, !env.isEmpty, !(last.usesDefaultEnvironment(settings: settings) && env == "production") { env }
         else { coreText("production", table: "Deliverables") }
     }
     if last.decided == .approved, !last.pins.isEmpty {
@@ -99,10 +99,10 @@ public func acceptedText(_ d: Deliverable) -> String {
 }
 
 /// R163-style line in the decisions log when a deliverable is accepted.
-public func acceptEvent(_ d: Deliverable, at: Date) -> VaultEvent {
+public func acceptEvent(_ d: Deliverable, at: Date, settings: ProjectSettings? = nil) -> VaultEvent {
     let round = d.stages.first?.round ?? 1, id = "accept/\(d.id)/\(round)"
     return VaultEvent(id: id, project: d.project, message: "\(d.feature): deliverable accepted",
-                      changes: [.log(line: decisionLine(at: at, card: d.feature, what: "deliverable accepted", text: acceptedText(d), id: id), id: id)], at: at)
+                      changes: [.log(line: decisionLine(at: at, card: d.feature, what: "deliverable accepted", text: acceptedText(d, settings: settings), id: id), id: id)], at: at)
 }
 
 // MARK: Pins differ
@@ -153,13 +153,13 @@ public let testAgainAnswer = stageRejectAnswer("pins differ, test it again from 
 // MARK: Notifications and the build
 
 /// "Cherry Flow for iPad: production is ready to test" for a stage, else as before.
-public func deliverableAlert(_ d: Deliverable) -> Alert {
+public func deliverableAlert(_ d: Deliverable, settings: ProjectSettings? = nil) -> Alert {
     if let s = d.awaiting {
         let place: String = switch s.kind {
         case .local: coreText("the local stage", table: "AppMessages")
         case .dev: s.environment ?? s.kind.rawValue
         case .prod:
-            if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment && env == "production") { env }
+            if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment(settings: settings) && env == "production") { env }
             else { coreText("production", table: "Deliverables") }
         }
         return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@: %@ is ready to test", table: "AppMessages", d.name, place),

@@ -684,11 +684,11 @@ final class AppModel {
         edit { ready = $0.look(cards, dispatcher: data) }
         // Step 13: accepted on a card counts as shipped too, with its line in the decisions log.
         for d in book.deliverables where d.acceptedAt != nil && !acceptedBefore.contains(d.id) && !d.stages.isEmpty {
-            vaultAdd(inFeatureLanguage(d.outputLanguage, translations: Localization.coreTextHook(for: d.outputLanguage)) { acceptEvent(d, at: d.acceptedAt ?? Date()) })
+            vaultAdd(inFeatureLanguage(d.outputLanguage, translations: Localization.coreTextHook(for: d.outputLanguage)) { acceptEvent(d, at: d.acceptedAt ?? Date(), settings: projectBook.projects[d.project]) })
         }
         keepStageNotes()
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
-        for d in ready { notifier?.show(deliverableAlert(d)) }
+        for d in ready { notifier?.show(deliverableAlert(d, settings: projectBook.projects[d.project])) }
         for d in book.deliverables where d.needsRestart { restartStages(d.id) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
@@ -2449,7 +2449,7 @@ extension AppModel {
             vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: text.filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
             if after.acceptedAt != nil {
                 recordCalibration(id)
-                vaultAdd(inFeatureLanguage(after.outputLanguage, translations: Localization.coreTextHook(for: after.outputLanguage)) { acceptEvent(after, at: Date()) })
+                vaultAdd(inFeatureLanguage(after.outputLanguage, translations: Localization.coreTextHook(for: after.outputLanguage)) { acceptEvent(after, at: Date(), settings: projectBook.projects[after.project]) })
             }
             say(after.acceptedAt != nil ? String(localized: "\(after.name) shipped.", table: "AppMessages", bundle: .cherry) : String(localized: "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.", table: "AppMessages", bundle: .cherry))
         }

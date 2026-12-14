@@ -133,7 +133,7 @@ private struct DeliverableDetail: View {
                     if d.status == .accepted {
                         HStack(spacing: 12) {
                             let date = d.acceptedAt.map { $0.formatted(date: .abbreviated, time: .omitted) }
-                            let summary = d.stages.isEmpty ? nil : acceptedText(d)
+                            let summary = d.stages.isEmpty ? nil : acceptedText(d, settings: model.projectBook.projects[d.project])
                             Group {
                                 if let date, let summary { Text("Shipped on \(date): \(summary)", tableName: "Deliverables", bundle: .cherry) }
                                 else if let date { Text("Shipped on \(date)", tableName: "Deliverables", bundle: .cherry) }
@@ -142,7 +142,7 @@ private struct DeliverableDetail: View {
                             }.foregroundStyle(Color.soft)
                             Button { model.reopen(d.id) } label: { Text("Reopen", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
                         }
-                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen) }
+                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen, settings: model.projectBook.projects[d.project]) }
                     }
                     cards
                 }
@@ -490,7 +490,7 @@ private struct StageRows: View {
     }
 
     private func title(_ s: Stage) -> String {
-        let env = s.kind == .prod && s.usesDefaultEnvironment && s.environment == "production" ? String(localized: "production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue
+        let env = s.kind == .prod && s.usesDefaultEnvironment(settings: model.projectBook.projects[deliverable.project]) && s.environment == "production" ? String(localized: "production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue
         let name = s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .dev ? String(localized: "Dev (\(env))", table: "Deliverables", bundle: .cherry) : String(localized: "Prod (\(env))", table: "Deliverables", bundle: .cherry)
         return s.round > 1 ? String(localized: "\(name), round \(s.round)", table: "Deliverables", bundle: .cherry) : name
     }
@@ -528,15 +528,16 @@ private struct StageRows: View {
 /// After it shipped: how to open it, from the note of the last stage first; earlier stages folded underneath.
 private struct HowToOpen: View {
     let notes: [OpenNote]
+    let settings: ProjectSettings?
     @State private var earlier = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("How to open it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
-            if let first = notes.first { StageOpen(open: first) }
+            if let first = notes.first { StageOpen(open: first, settings: settings) }
             if notes.count > 1 {
                 DisclosureGroup(isExpanded: $earlier) {
-                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n) } }.padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n, settings: settings) } }.padding(.top, 8)
                 } label: { Text("Earlier stages", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft) }
             }
         }
@@ -549,11 +550,12 @@ private struct HowToOpen: View {
 /// One stage's link, needs, steps (commands with Copy) and pins.
 private struct StageOpen: View {
     let open: OpenNote
+    let settings: ProjectSettings?
 
     var body: some View {
         let s = open.stage, n = open.note
         VStack(alignment: .leading, spacing: 8) {
-            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .prod && s.usesDefaultEnvironment ? String(localized: "Production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .prod && s.usesDefaultEnvironment(settings: settings) ? String(localized: "Production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
             if let link = n.link { Text(link).font(.system(size: 14)).textSelection(.enabled).lineLimit(2) }
             ForEach(n.needs, id: \.self) { Text("Needs: \($0)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if !n.steps.isEmpty { StepList(steps: n.steps) }

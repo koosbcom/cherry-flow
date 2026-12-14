@@ -170,13 +170,13 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
                 isDefault = nil
             } else if let chosen = c.environment {
                 if let explicit = c.defaultEnvironment {
-                    isDefault = explicit ? true : nil
+                    isDefault = explicit
                 } else {
                     let named = c.kind == .dev ? settings?.devName : c.kind == .prod ? settings?.prodName : nil
-                    isDefault = (named == nil && chosen == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil)) ? true : nil
+                    isDefault = named == nil && chosen == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil)
                 }
             } else {
-                isDefault = fallback?.defaultEnvironment == true ? true : nil
+                isDefault = fallback?.defaultEnvironment == true
             }
             return c.on
                 ? Stage(kind: c.kind, environment: env, defaultEnvironment: isDefault, card: stageCards[c.kind])

@@ -186,8 +186,14 @@ public struct Stage: Codable, Equatable, Sendable {
     public var shipReason: String?
     public var shipPins: [String]?
     /// True when this stage's name is Cherry Flow's generated default rather than a configured environment name.
-    public var usesDefaultEnvironment: Bool {
-        kind == .local || environment == nil || defaultEnvironment == true
+    public var usesDefaultEnvironment: Bool { usesDefaultEnvironment(settings: nil) }
+    /// Stages saved before `defaultEnvironment` existed (nil) are read against the project's settings, as `shownDeliverable` does:
+    /// a default name is one the settings do not set.
+    public func usesDefaultEnvironment(settings: ProjectSettings?) -> Bool {
+        if kind == .local || environment == nil { return true }
+        if let defaultEnvironment { return defaultEnvironment }
+        let named = kind == .dev ? settings?.devName : kind == .prod ? settings?.prodName : nil
+        return named == nil && environment == (kind == .dev ? "dev" : kind == .prod ? "production" : nil)
     }
 
     public init(kind: StageKind, environment: String? = nil, defaultEnvironment: Bool? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
