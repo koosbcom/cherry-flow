@@ -252,10 +252,12 @@ private struct CardExtras: View {
                     }
                 }
             }
-            TextField("Comment, e.g. override: keep the old API", text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
-                .lineLimit(2...6).textFieldStyle(.roundedBorder)
-            Button("Add comment") { model.comment(on: task.id) }
-                .buttonStyle(.glass).disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if let stage = model.book.waitingStage(card: task.id) { StageHandoff(deliverable: stage) } else {
+                TextField("Comment, e.g. override: keep the old API", text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
+                    .lineLimit(2...6).textFieldStyle(.roundedBorder)
+                Button("Add comment") { model.comment(on: task.id) }
+                    .buttonStyle(.glass).disabled(busy || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
     }
 }

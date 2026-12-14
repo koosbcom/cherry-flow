@@ -1013,6 +1013,7 @@ private struct AdvancedTab: View {
     var body: some View {
         Form {
             SettingsProblems()
+            BuildSection()
             T3Section()
             VaultSyncSection()
             PathsSection()
@@ -1115,6 +1116,18 @@ private struct UpkeepSection: View {
                 ForEach(3...15, id: \.self) { n in Text("\(n)").tag(Int?.some(n)) }
             }
             Caption(text: "Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.")
+        }
+    }
+}
+
+/// Step 13: which commit this copy of the app was built from, and whether main has moved since.
+private struct BuildSection: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Section("This build") {
+            Text(model.builtCommit.map { "Built from \(String($0.prefix(7)))" } ?? "Built without scripts/build-app.sh: the commit is not known").textSelection(.enabled)
+            if model.buildIsStale { Text("main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.").foregroundStyle(Color.amber) }
+            Caption(text: "scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.")
         }
     }
 }

@@ -4,10 +4,12 @@ import SwiftUI
 struct DeliverablesView: View {
     @Environment(AppModel.self) private var model
     @State private var form: Deliverable?
+    @State private var showShipped = false
 
     var body: some View {
         let all = model.deliverables
-        let current = all.first { $0.id == model.pickedDeliverable } ?? all.first
+        let open = all.filter { !$0.shipped }, shipped = all.filter(\.shipped)
+        let current = all.first { $0.id == model.pickedDeliverable } ?? open.first ?? all.first
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Deliverables").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
@@ -17,7 +19,21 @@ struct DeliverablesView: View {
             }
             if let current {
                 HStack(alignment: .top, spacing: 22) {
-                    ScrollView { LazyVStack(spacing: 4) { ForEach(all) { row($0, on: $0.id == current.id) } } }.frame(width: 290)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(open) { row($0, on: $0.id == current.id) }
+                            // Step 13: shipped ones leave the list, folded at the bottom.
+                            if !shipped.isEmpty {
+                                DisclosureGroup(isExpanded: $showShipped) {
+                                    ForEach(shipped) { row($0, on: $0.id == current.id) }
+                                } label: {
+                                    Text("Shipped (\(shipped.count))").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+                                }
+                                .padding(.horizontal, 13).padding(.top, open.isEmpty ? 0 : 10)
+                            }
+                        }
+                    }
+                    .frame(width: 290)
                     DeliverableDetail(deliverable: current) { form = current }.id(current.id)
                 }
             } else {
@@ -104,6 +120,7 @@ private struct DeliverableDetail: View {
                     if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
+                    if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -115,9 +132,10 @@ private struct DeliverableDetail: View {
                     }
                     if d.status == .accepted {
                         HStack(spacing: 12) {
-                            Text("You accepted it\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")").foregroundStyle(Color.soft)
+                            Text("Shipped\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")\(d.stages.isEmpty ? "" : ": " + acceptedText(d))").foregroundStyle(Color.soft)
                             Button("Reopen") { model.reopen(d.id) }.buttonStyle(.glass)
                         }
+                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen) }
                     }
                     cards
                 }
@@ -462,7 +480,7 @@ private struct StageRows: View {
         case .skipped: "Skipped"
         case nil:
             if deliverable.approvedOnCard(s) { "Approved on its card" }
-            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind { stuck.trouble == .question ? "Has a question for you" : "Stopped" }
+            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind { stuck.trouble == .question ? "Has a question for you" : stuck.trouble == .pinsDiffer ? "Would ship other code" : "Stopped" }
             else if deliverable.awaiting?.kind == s.kind { "Waiting for you" }
             else { s.card == nil ? "Not planned" : "Not ready yet" }
         }
@@ -475,6 +493,113 @@ private struct StageRows: View {
             if deliverable.approvedOnCard(s) { Color.live }
             else if deliverable.stuck?.stage.kind == s.kind { Color.amber }
             else { deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft }
+        }
+    }
+}
+
+// MARK: Step 13
+
+/// After it shipped: how to open it, from the note of the last stage first; earlier stages folded underneath.
+private struct HowToOpen: View {
+    let notes: [OpenNote]
+    @State private var earlier = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("How to open it").font(.system(size: 14, weight: .semibold))
+            if let first = notes.first { StageOpen(open: first) }
+            if notes.count > 1 {
+                DisclosureGroup(isExpanded: $earlier) {
+                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n) } }.padding(.top, 8)
+                } label: { Text("Earlier stages").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// One stage's link, needs, steps (commands with Copy) and pins.
+private struct StageOpen: View {
+    let open: OpenNote
+
+    var body: some View {
+        let s = open.stage, n = open.note
+        VStack(alignment: .leading, spacing: 8) {
+            Text(s.kind == .local ? "Local" : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+            if let link = n.link { Text(link).font(.system(size: 14)).textSelection(.enabled).lineLimit(2) }
+            ForEach(n.needs, id: \.self) { Text("Needs: \($0)").font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if !n.steps.isEmpty { StepList(steps: n.steps) }
+            Text(open.pinsLine).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled)
+        }
+    }
+}
+
+/// Prod would ship other commits than he approved: what each side holds, and his two choices.
+private struct PinsChoice: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+    @State private var anyway = false
+    @State private var reason = ""
+
+    var body: some View {
+        let p = model.pinsDiffer(deliverable)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Prod would ship code you didn't approve").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
+            if let p {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow { Text("Approved").foregroundStyle(Color.soft); Text(p.approved.isEmpty ? "none" : shortPins(p.approved)).textSelection(.enabled) }
+                    GridRow { Text("Would ship").foregroundStyle(Color.soft); Text(p.would.isEmpty ? "not reported" : shortPins(p.would)).textSelection(.enabled) }
+                }
+                .font(.system(size: 14))
+                ForEach(Array(compareLinks(p).enumerated()), id: \.offset) { _, link in
+                    Button("See the commits between them in \(link.repo)") { model.open(link.url) }.buttonStyle(.link)
+                }
+                Text(p.blocked ? "Nothing was deployed." : "The stage note already pins these commits: check what is running before you choose.")
+                    .font(.system(size: 13)).foregroundStyle(Color.soft)
+            } else {
+                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading the card").font(.system(size: 13)).foregroundStyle(Color.soft) }
+            }
+            HStack(spacing: 10) {
+                Button("Test it again from local") { model.testAgain(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                if !anyway { Button("Ship it anyway…") { anyway = true }.buttonStyle(.bordered).disabled(p?.would.isEmpty ?? true) }
+            }
+            .controlSize(.large)
+            if anyway {
+                HStack(alignment: .top, spacing: 8) {
+                    TextField("Why is it fine to ship these commits?", text: $reason, axis: .vertical)
+                        .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...3)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
+                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
+                    Button("Ship it anyway") { model.shipAnyway(deliverable.id, reason: reason) }
+                        .buttonStyle(.borderedProminent).tint(Color.cherry).disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Cancel") { anyway = false }.buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.amber.opacity(0.10), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// On a decision or a card panel: a stage waiting for him is tested and approved on its deliverable, never by typing here.
+struct StageHandoff: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let pins = deliverable.stuck?.trouble == .pinsDiffer
+        VStack(alignment: .leading, spacing: 10) {
+            Text(pins ? "Prod would ship code you didn't approve. Choose on the deliverable: test it again from local, or ship it anyway with a reason."
+                      : "This stage is tested and approved on its deliverable, where the steps are. The approval there records which commits you approved.")
+                .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            Button { model.openDeliverable(deliverable.id) } label: {
+                Text(pins ? "Choose on \(deliverable.name)" : "Test and approve").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+            }
+            .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
         }
     }
 }

@@ -234,7 +234,7 @@ private struct LinkStateView: View {
     }
 }
 
-private struct StepList: View {
+struct StepList: View {
     let steps: [String]
 
     var body: some View {
@@ -256,7 +256,7 @@ private struct StepList: View {
 }
 
 /// A command to paste in Terminal, whole, with a Copy button. Step 12b.
-private struct CommandBox: View {
+struct CommandBox: View {
     let command: String
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still

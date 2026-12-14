@@ -113,6 +113,7 @@ private struct DecisionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if let stage = model.book.waitingStage(card: id) { StageHandoff(deliverable: stage) } else {
                 if model.canAsk(decision) { HelperPanel(decision: decision) }
                 if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let review {
@@ -136,6 +137,7 @@ private struct DecisionCard: View {
                     }
                 }
                 if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
+                }
             }
             .padding(.horizontal, 34).padding(.vertical, 30)
             .frame(maxWidth: .infinity, alignment: .leading)

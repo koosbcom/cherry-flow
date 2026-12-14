@@ -20,7 +20,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            VStack(spacing: 10) { AnswersOnTheirWay().frame(maxWidth: 620); notice }.padding(.bottom, 22)
+            VStack(spacing: 10) { StaleBuildBanner().frame(maxWidth: 620); AnswersOnTheirWay().frame(maxWidth: 620); notice }.padding(.bottom, 22)
         }
         // While the flow is open the app behind it recedes and is out of reach: no clicks, no focus, nothing read aloud.
         .scaleEffect(open && !still ? 0.97 : 1)
@@ -144,7 +144,7 @@ private struct Sidebar: View {
         case .overview: nil
         case .decisions: model.decisions.count
         case .board: model.snapshot.columns(project: model.project).map(\.tasks.count).reduce(0, +)
-        case .deliverables: model.deliverables.count
+        case .deliverables: model.deliverables.filter { !$0.shipped }.count
         case .backlog: model.snapshot.tasks(in: .backlog, project: model.project).count
         case .discarded: model.snapshot.tasks(in: .discarded, project: model.project).count
         }
@@ -228,5 +228,27 @@ private struct RepoOfferSheet: View {
         }
         .padding(24).frame(width: 440)
         .onAppear { owner = offer.owner }
+    }
+}
+
+/// Step 13: newer code is merged than this copy of the app was built from.
+private struct StaleBuildBanner: View {
+    @Environment(AppModel.self) private var model
+    @State private var copied = false
+    private let command = "bash scripts/build-app.sh --open"
+
+    var body: some View {
+        if model.buildIsStale {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Newer code is merged").fontWeight(.semibold)
+                    Text("Quit Cherry Flow, then run this in the cherry-flow folder: \(command)").font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+                Button(copied ? "Copied" : "Copy") { model.copy(command); copied = true }.buttonStyle(.glass)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+            .surfaceCapsule()
+        }
     }
 }

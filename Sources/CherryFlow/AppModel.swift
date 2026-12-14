@@ -89,6 +89,7 @@ final class AppModel {
     var onCherry: Bool { if case .cherry = store { true } else { sample } }
     var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
+    var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -219,6 +220,7 @@ final class AppModel {
         followDeliverables()
         syncVaults()
         settingsTick()
+        checkBuild(now: now)
         watch()
         lastTick = Date()
     }
@@ -673,9 +675,13 @@ final class AppModel {
         if cards != boardCards { boardCards = cards }
         unhideProjects(cards)
         var ready: [Deliverable] = []
+        let acceptedBefore = Set(book.deliverables.filter { $0.acceptedAt != nil }.map(\.id))
         edit { ready = $0.look(cards, dispatcher: data) }
+        // Step 13: accepted on a card counts as shipped too, with its line in the decisions log.
+        for d in book.deliverables where d.acceptedAt != nil && !acceptedBefore.contains(d.id) && !d.stages.isEmpty { vaultAdd(acceptEvent(d, at: d.acceptedAt ?? Date())) }
+        keepStageNotes()
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
-        for d in ready { notifier?.show(CherryCore.Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)) }
+        for d in ready { notifier?.show(deliverableAlert(d)) }
         for d in book.deliverables where d.needsRestart { restartStages(d.id) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
@@ -2343,6 +2349,11 @@ extension AppModel {
     /// The stage agent's note on the stage waiting for him: link, steps, pins, evidence.
     func stageEvidence(_ d: Deliverable) -> String? { d.awaiting?.card.map { stageNote($0).replacingOccurrences(of: "Builder | ", with: "") } }
 
+    /// Step 13: every comment text of a card that the app holds, oldest first.
+    func cardTexts(_ card: String) -> [String] {
+        ((comments[card] ?? []) + (details[card]?.comments ?? [])).sorted { $0.at < $1.at }.map(\.text)
+    }
+
     /// The note the stage agent left on its card, which the dispatcher posts as `Builder | …`.
     func stageNote(_ card: String) -> String {
         let all = (comments[card] ?? []) + (details[card]?.comments ?? [])
@@ -2366,15 +2377,17 @@ extension AppModel {
     func approveStage(_ id: String, results: String? = nil, pins planPins: [String]? = nil, link planLink: String? = nil) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
         let note = stageNote(card), pins = planPins ?? pinsIn(note), link = planPins != nil ? planLink : stageLinkIn(note)
+        // Step 13: the record always says which code went to production.
+        if let problem = prodApprovalProblem(stage.kind, pins: pins) { say(problem); return }
         Task {
             guard await postComment(card, stageApprovalAnswer(pins: pins)) else { return }
-            edit { $0.approveStage(id, pins: pins, link: link, now: Date()) }
+            edit { $0.approveStage(id, pins: pins, link: link, now: Date(), note: note.isEmpty ? nil : note) }
             notifier?.remove(["deliverable-\(id)"])
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
             let text = results.map { [$0, shortPins(pins)] } ?? [pins.joined(separator: ", ")]
             vaultAdd(stageEvent(after, kind: stage.kind, approved: true, text: text.filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
-            if after.acceptedAt != nil { recordCalibration(id) }
-            say(after.acceptedAt != nil ? "\(after.name) accepted." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
+            if after.acceptedAt != nil { recordCalibration(id); vaultAdd(acceptEvent(after, at: Date())) }
+            say(after.acceptedAt != nil ? "\(after.name) shipped." : "\(stage.kind.rawValue.capitalized) approved. The next stage starts by itself.")
         }
     }
 
@@ -2409,6 +2422,17 @@ extension AppModel {
     fileprivate func restartStages(_ id: String) {
         guard onCherry, !sample, let d = book.deliverables.first(where: { $0.id == id }), let c = d.complaint, !starting.contains("restart-\(id)") else { return }
         guard let fix = d.cardOrder.first(where: { !c.cards.contains($0) }) else { return }
+        restartStages(d, after: fix, why: "stages restarted after a fix", done: "The fix is done: \(d.feature) starts again from its first stage.")
+    }
+
+    /// Step 13: "Test it again from local" after pins differ: no fix card, the first stage starts at once.
+    func restartFromLocal(_ id: String) {
+        guard onCherry, !sample, let d = book.deliverables.first(where: { $0.id == id }), !starting.contains("restart-\(id)") else { return }
+        restartStages(d, after: nil, why: "stages restarted from local after pins differed", done: "\(d.feature) starts again from its first stage.")
+    }
+
+    private func restartStages(_ d: Deliverable, after fix: String?, why: String, done: String) {
+        let id = d.id
         starting.insert("restart-\(id)")
         let repos = Array(Set(d.cardOrder.compactMap { card in snapshot.tasks.first { $0.id == card }?.repo })).sorted()
         let main = repos.max { a, b in
@@ -2425,10 +2449,10 @@ extension AppModel {
             let byKind = Dictionary(cards.compactMap { c in c.stage.flatMap { k in ids[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
             edit { $0.restartStages(id, cards: byKind) }
             if let after = book.deliverables.first(where: { $0.id == id }) {
-                vaultAdd(VaultEvent(id: "stage/\(id)/restart/\(after.stages.first?.round ?? 2)", project: after.project, message: "\(after.feature): stages restarted after a fix",
+                vaultAdd(VaultEvent(id: "stage/\(id)/restart/\(after.stages.first?.round ?? 2)", project: after.project, message: "\(after.feature): \(why)",
                                     changes: [.feature(featureFacts(after, cards: after.cardOrder))], at: Date()))
             }
-            say("The fix is done: \(d.feature) starts again from its first stage.")
+            say(done)
             hurryTrello()
         }
     }
