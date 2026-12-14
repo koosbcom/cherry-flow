@@ -1,0 +1,3 @@
+# CF-222: Settings window text that stays English. Each line: <string> # <reason>.
+# CF-229: sentences in the CherryCore files this table covers that stay English.
+Cherry Flow new task # the T3 thread title passed to t3ctl new

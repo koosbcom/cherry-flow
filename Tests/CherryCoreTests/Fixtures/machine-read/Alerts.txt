@@ -1,0 +1,5 @@
+# Machine-read strings in Notifier.swift and AppModel+Nudges9.swift that stay English, one `<string> # <reason>` per line.
+# None: alert ids, notification kinds and userInfo keys are not sentences, and every message the user reads is in Alerts.xcstrings.
+# CF-229: sentences in the CherryCore files this table covers that stay English.
+It keeps failing: # prefix used to read back a dispatcher warning saved as English by an earlier version
+It has not done anything for # prefix used to read back a dispatcher warning saved as English by an earlier version

@@ -1,0 +1,1921 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ also came up in %lld earlier reviews" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ also came up in %lld earlier review"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ also came up in %lld earlier reviews"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ também apareceu em %lld revisão anterior"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ também apareceu em %lld revisões anteriores"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ on %lld tasks" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ on %lld task"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ on %lld tasks"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ em %lld tarefas"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ em %lld tarefa"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@ em %lld tarefas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@: %lld tasks" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@: %lld tarefa"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%@: %lld tarefas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld asks to you" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ask to you"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld asks to you"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld pergunta para você"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld perguntas para você"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of %lld findings settled, %lld open" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de %lld achados resolvidos, %lld em aberto"
+          }
+        }
+      }
+    },
+    "%lld on the same commit" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld no mesmo commit"
+          }
+        }
+      }
+    },
+    "%lld reviews" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld review"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld reviews"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisão"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld revisões"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld tasks wait for checks that do not exist" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task waits for checks that do not exist"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks wait for checks that do not exist"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tarefa espera verificações que não existem"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tarefas esperam verificações que não existem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "(error %lld)" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(erro %lld)"
+          }
+        }
+      }
+    },
+    "1. Make a check required on GitHub, for the branch the pull request goes to.\n2. Let the review start without one: set “requireCi”: false for the repo in the dispatcher’s config.json. It applies to every task in that repo." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1. Torne uma verificação obrigatória no GitHub, no branch para onde o pull request vai.\n2. Deixe a revisão começar sem ela: defina “requireCi”: false para o repo no config.json do dispatcher. Isso vale para todas as tarefas desse repo."
+          }
+        }
+      }
+    },
+    "A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um ajudante à parte lê o cartão e o código, e responde só a você. Nada do que você escreve aqui vai para o cartão nem para o builder."
+          }
+        }
+      }
+    },
+    "A step failed. Try again?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma etapa falhou. Tentar de novo?"
+          }
+        }
+      }
+    },
+    "Add what is missing. The dispatcher checks by itself." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicione o que falta. O dispatcher verifica sozinho."
+          }
+        }
+      }
+    },
+    "After that, choose Check again on each task." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois disso, escolha Verificar de novo em cada tarefa."
+          }
+        }
+      }
+    },
+    "Agents that start later only see the first 700 characters. This has %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentes que começarem depois só veem os primeiros 700 caracteres. Esta tem %@."
+          }
+        }
+      }
+    },
+    "Agents that start later will not see this answer, because it begins with retry, re-run or go." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agentes que começarem depois não vão ver esta resposta, porque ela começa com retry, re-run ou go."
+          }
+        }
+      }
+    },
+    "Answer them together" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Responda todas juntas"
+          }
+        }
+      }
+    },
+    "Answer to %lld tasks: %@" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Answer to %lld task: %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Answer to %lld tasks: %@"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Resposta para %lld tarefa: %@"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Resposta para %lld tarefas: %@"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Answer: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resposta: %@"
+          }
+        }
+      }
+    },
+    "Answering does not help" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Responder não ajuda"
+          }
+        }
+      }
+    },
+    "Any answer makes this keep waiting. The builder will not get your text." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qualquer resposta faz isto continuar esperando. O builder não vai receber seu texto."
+          }
+        }
+      }
+    },
+    "Ask" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntar"
+          }
+        }
+      }
+    },
+    "Ask about this" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntar sobre isto"
+          }
+        }
+      }
+    },
+    "Ask the helper something else" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunte outra coisa ao ajudante"
+          }
+        }
+      }
+    },
+    "Check again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificar de novo"
+          }
+        }
+      }
+    },
+    "Cherry Flow quit while sending this answer. It may have arrived, so look at the card first." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow fechou enquanto enviava esta resposta. Ela pode ter chegado, então olhe o cartão primeiro."
+          }
+        }
+      }
+    },
+    "Decisions" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decisões"
+          }
+        }
+      }
+    },
+    "Describe as a new task" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descrever como nova tarefa"
+          }
+        }
+      }
+    },
+    "Dismiss" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispensar"
+          }
+        }
+      }
+    },
+    "Drops %@. Nothing is left open, so the reviewed commit counts as passed." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descarta %@. Nada fica em aberto, então o commit revisado conta como aprovado."
+          }
+        }
+      }
+    },
+    "Explain this in plain words" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Explique isto em palavras simples"
+          }
+        }
+      }
+    },
+    "First check T3 for a leftover thread of this card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antes, veja no T3 se sobrou uma thread deste cartão."
+          }
+        }
+      }
+    },
+    "Fix all of them" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigir todos"
+          }
+        }
+      }
+    },
+    "Fix the %lld ticked ones" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fix the ticked one"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Fix the %lld ticked ones"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Corrigir o marcado"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Corrigir os %lld marcados"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Goes back to the checks. If the repo has none, it will ask again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volta para as verificações. Se o repo não tiver nenhuma, vai perguntar de novo."
+          }
+        }
+      }
+    },
+    "Here the dispatcher only understands the word retry." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aqui o dispatcher só entende a palavra retry."
+          }
+        }
+      }
+    },
+    "I added it, check again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionei, verifique de novo"
+          }
+        }
+      }
+    },
+    "It failed %lld reviews so far. The builder gets one round. If that fails too, it comes straight back to you." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "It failed %lld review so far. The builder gets one round. If that fails too, it comes straight back to you."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "It failed %lld reviews so far. The builder gets one round. If that fails too, it comes straight back to you."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Foi reprovada em %lld revisão até agora. O builder tem uma rodada. Se ela também falhar, volta direto para você."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Foi reprovada em %lld revisões até agora. O builder tem uma rodada. Se ela também falhar, volta direto para você."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "It failed %lld reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "It failed %lld review so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "It failed %lld reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Foi reprovada em %lld revisão até agora. O que você desmarcar sai desta tarefa: vira uma tarefa de acompanhamento e nenhuma revisão pode reprovar por causa disso. Desmarque tudo para aceitar o commit que foi revisado."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Foi reprovada em %lld revisões até agora. O que você desmarcar sai desta tarefa: vira uma tarefa de acompanhamento e nenhuma revisão pode reprovar por causa disso. Desmarque tudo para aceitar o commit que foi revisado."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "It keeps failing review. What should change?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua reprovando na revisão. O que deve mudar?"
+          }
+        }
+      }
+    },
+    "It resumes by itself when the other one is done." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retoma sozinho quando o outro terminar."
+          }
+        }
+      }
+    },
+    "Keep waiting" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar esperando"
+          }
+        }
+      }
+    },
+    "Keep waiting for the other pull request?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar esperando o outro pull request?"
+          }
+        }
+      }
+    },
+    "Leave out \"override:\". The agent would get this answer twice." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tire o \"override:\". O agente receberia esta resposta duas vezes."
+          }
+        }
+      }
+    },
+    "Leave them out" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deixar de fora"
+          }
+        }
+      }
+    },
+    "Look at the pull request" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver o pull request"
+          }
+        }
+      }
+    },
+    "Move all to follow-ups" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover todos para tarefas de acompanhamento"
+          }
+        }
+      }
+    },
+    "Move it to follow-ups" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movê-lo para tarefas de acompanhamento"
+          }
+        }
+      }
+    },
+    "Move them to follow-ups" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movê-los para tarefas de acompanhamento"
+          }
+        }
+      }
+    },
+    "No explanation: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem explicação: %@"
+          }
+        }
+      }
+    },
+    "No recommendation was given" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma recomendação foi dada"
+          }
+        }
+      }
+    },
+    "Nothing needs you" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada precisa de você"
+          }
+        }
+      }
+    },
+    "Only the first 600 characters are recorded. This has %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só os primeiros 600 caracteres ficam registrados. Esta tem %@."
+          }
+        }
+      }
+    },
+    "Open the board" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir o Board"
+          }
+        }
+      }
+    },
+    "Open the card" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir o cartão"
+          }
+        }
+      }
+    },
+    "Open the list" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir a lista"
+          }
+        }
+      }
+    },
+    "Opens it on GitHub." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre no GitHub."
+          }
+        }
+      }
+    },
+    "Opens the task" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre a tarefa"
+          }
+        }
+      }
+    },
+    "Or ask the helper your own question" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ou faça sua própria pergunta ao ajudante"
+          }
+        }
+      }
+    },
+    "Or choose another way" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ou escolha outro caminho"
+          }
+        }
+      }
+    },
+    "Read everything on Trello." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leia tudo no Trello."
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendado"
+          }
+        }
+      }
+    },
+    "Recommended by the agent that looked into it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendado pelo agente que investigou."
+          }
+        }
+      }
+    },
+    "Resumes from where it stopped." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retoma de onde parou."
+          }
+        }
+      }
+    },
+    "Review and merge on GitHub" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar e fazer o merge no GitHub"
+          }
+        }
+      }
+    },
+    "Send" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar"
+          }
+        }
+      }
+    },
+    "Sending your answer" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviando sua resposta"
+          }
+        }
+      }
+    },
+    "Sending, %lld left" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Enviando, falta %lld"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Enviando, faltam %lld"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Some tasks need access this Mac does not have" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algumas tarefas precisam de acessos que este Mac não tem"
+          }
+        }
+      }
+    },
+    "Start it again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciar de novo"
+          }
+        }
+      }
+    },
+    "Stop" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar"
+          }
+        }
+      }
+    },
+    "Stop the answers that were not sent yet" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar as respostas que ainda não foram enviadas"
+          }
+        }
+      }
+    },
+    "The agents have what they need." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os agentes têm o que precisam."
+          }
+        }
+      }
+    },
+    "The answer is empty." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A resposta está vazia."
+          }
+        }
+      }
+    },
+    "The builder continues." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder continua."
+          }
+        }
+      }
+    },
+    "The builder describes them in a comment on the card. The new task is yours to create." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder os descreve num comentário no cartão. Criar a nova tarefa fica com você."
+          }
+        }
+      }
+    },
+    "The builder did not start. Try again?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder não começou. Tentar de novo?"
+          }
+        }
+      }
+    },
+    "The builder failed. Try again?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder falhou. Tentar de novo?"
+          }
+        }
+      }
+    },
+    "The builder needs access" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder precisa de acesso"
+          }
+        }
+      }
+    },
+    "The builder says these findings are wrong. Move them to follow-ups?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder diz que estes achados estão errados. Movê-los para tarefas de acompanhamento?"
+          }
+        }
+      }
+    },
+    "The card is not with the builder or the checks now, so the dispatcher would not read it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão não está com o builder nem nas verificações agora, então o dispatcher não o leria."
+          }
+        }
+      }
+    },
+    "The card moves to Done by itself when you merge." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão vai para Done sozinho quando você fizer o merge."
+          }
+        }
+      }
+    },
+    "The card was archived." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão foi arquivado."
+          }
+        }
+      }
+    },
+    "The card was moved to %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão foi movido para %@."
+          }
+        }
+      }
+    },
+    "The checks did not turn green. Look again?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As verificações não ficaram verdes. Olhar de novo?"
+          }
+        }
+      }
+    },
+    "The dispatcher asks all of these for the same thing. Each gets the reply “%@”" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher pede a mesma coisa em todas estas. Cada uma recebe a resposta “%@”"
+          }
+        }
+      }
+    },
+    "The dispatcher is not following this card any more." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não está mais acompanhando este cartão."
+          }
+        }
+      }
+    },
+    "The dispatcher is not following this card, so nobody will read an answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não está acompanhando este cartão, então ninguém vai ler uma resposta."
+          }
+        }
+      }
+    },
+    "The dispatcher is not waiting for an answer right now." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não está esperando uma resposta agora."
+          }
+        }
+      }
+    },
+    "The dispatcher is waiting for the pull request, not for an answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher está esperando o pull request, não uma resposta."
+          }
+        }
+      }
+    },
+    "The dispatcher lists them on the card as follow-ups when the task finishes." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher os lista no cartão como tarefas de acompanhamento quando a tarefa termina."
+          }
+        }
+      }
+    },
+    "The dispatcher read your answer but could not pass it on. Check the task in T3, then answer again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher leu sua resposta, mas não conseguiu repassá-la. Veja a tarefa no T3 e responda de novo."
+          }
+        }
+      }
+    },
+    "The dispatcher stopped this task before reading your answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher parou esta tarefa antes de ler sua resposta."
+          }
+        }
+      }
+    },
+    "The dispatcher stopped working on this task, so nobody will read an answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher parou de trabalhar nesta tarefa, então ninguém vai ler uma resposta."
+          }
+        }
+      }
+    },
+    "The dispatcher waits for a required check on the pull request, and found none. “Check again” makes it wait another hour and ask again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher espera uma verificação obrigatória no pull request e não encontrou nenhuma. “Verificar de novo” faz ele esperar mais uma hora e perguntar de novo."
+          }
+        }
+      }
+    },
+    "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher tomaria isto por uma mensagem de um agente, porque começa com algumas palavras e uma barra ( | ). Escreva sem a barra."
+          }
+        }
+      }
+    },
+    "The dispatcher's files could not be read." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler os arquivos do dispatcher."
+          }
+        }
+      }
+    },
+    "The findings are cut on the card, and the complete review could not be read in T3. The last one may miss its end." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os achados estão cortados no cartão, e não foi possível ler a revisão completa no T3. O último pode estar sem o final."
+          }
+        }
+      }
+    },
+    "The findings are not on the card, and the reviewer's thread in T3 could not be read." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os achados não estão no cartão, e não foi possível ler a thread do revisor no T3."
+          }
+        }
+      }
+    },
+    "The helper gave no answer. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante não deu nenhuma resposta. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
+    "The helper gave no explanation. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante não deu nenhuma explicação. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
+    "The helper is looking into it. This can take a minute or two." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante está investigando. Isso pode levar um ou dois minutos."
+          }
+        }
+      }
+    },
+    "The helper is writing the brief. You can ask once it is done." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante está escrevendo o resumo. Você pode perguntar quando ele terminar."
+          }
+        }
+      }
+    },
+    "The helper stopped before it answered. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante parou antes de responder. Pergunte de novo, ou veja no T3."
+          }
+        }
+      }
+    },
+    "The helper stopped before it explained this." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O ajudante parou antes de explicar isto."
+          }
+        }
+      }
+    },
+    "The helper's reply could not be shown. Ask again, or look at it in T3." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The helper's reply could not be shown. Ask again, or look at it in T3."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível mostrar a resposta do ajudante. Pergunte de novo ou veja no T3."
+          }
+        }
+      }
+    },
+    "The next review is told not to fail because of them." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A próxima revisão é avisada para não reprovar por causa deles."
+          }
+        }
+      }
+    },
+    "The next reviewer only sees the first 700 characters, so it will not know everything you left out." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O próximo revisor só vê os primeiros 700 caracteres, então não vai saber tudo o que você deixou de fora."
+          }
+        }
+      }
+    },
+    "The others" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os demais"
+          }
+        }
+      }
+    },
+    "The question has no findings to choose from." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pergunta não tem achados para escolher."
+          }
+        }
+      }
+    },
+    "The question on the card changed." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pergunta no cartão mudou."
+          }
+        }
+      }
+    },
+    "The review has no findings to choose from." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A revisão não tem achados para escolher."
+          }
+        }
+      }
+    },
+    "The reviewer keeps finding new things. Move them to follow-ups?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O revisor continua encontrando coisas novas. Movê-las para tarefas de acompanhamento?"
+          }
+        }
+      }
+    },
+    "The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O revisor continua levantando achados novos, em vez de os mesmos continuarem quebrados. Mover o resto para tarefas de acompanhamento costuma ser o certo."
+          }
+        }
+      }
+    },
+    "The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Os mesmos achados continuam voltando, então o builder não os está corrigindo. Diga o que mudar, ou divida a tarefa."
+          }
+        }
+      }
+    },
+    "Then: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois: %@"
+          }
+        }
+      }
+    },
+    "These wait for checks that do not exist" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estas esperam verificações que não existem"
+          }
+        }
+      }
+    },
+    "They are dropped from this task." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eles saem desta tarefa."
+          }
+        }
+      }
+    },
+    "This answer is recorded for all %lld questions." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta resposta fica registrada para todas as %lld perguntas."
+          }
+        }
+      }
+    },
+    "This answer was not sent, because Cherry Flow quit before the 5 seconds were over." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta resposta não foi enviada, porque o Cherry Flow fechou antes de passarem os 5 segundos."
+          }
+        }
+      }
+    },
+    "This is ready to merge" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto está pronto para o merge"
+          }
+        }
+      }
+    },
+    "This reply is %@ characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta resposta tem %@ caracteres, e o Trello aceita no máximo 16.384. Desmarque alguns achados, ou escreva sua própria resposta abaixo."
+          }
+        }
+      }
+    },
+    "This sends the card back to the checks. Once the dispatcher has it, Cherry Flow gives your text to the builder as an override." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto manda o cartão de volta para as verificações. Quando o dispatcher pegar a resposta, o Cherry Flow passa seu texto ao builder como override."
+          }
+        }
+      }
+    },
+    "This task is finished, so nobody will read an answer." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tarefa terminou, então ninguém vai ler uma resposta."
+          }
+        }
+      }
+    },
+    "This task is under a special review. The dispatcher skips normal answers on it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta tarefa está numa revisão especial. O dispatcher ignora respostas normais nela."
+          }
+        }
+      }
+    },
+    "Those that unblock the most work come first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As que liberam mais trabalho vêm primeiro"
+          }
+        }
+      }
+    },
+    "Tick at least one, or write your own answer below." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marque pelo menos um, ou escreva sua própria resposta abaixo."
+          }
+        }
+      }
+    },
+    "Tick what the builder should fix" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marque o que o builder deve corrigir"
+          }
+        }
+      }
+    },
+    "Trello did not confirm it%@, and the answer is not on the card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello não confirmou o envio%@, e a resposta não está no cartão."
+          }
+        }
+      }
+    },
+    "Trello did not confirm it%@. It may have arrived, so look at the card first." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello não confirmou o envio%@. A resposta pode ter chegado, então olhe o cartão primeiro."
+          }
+        }
+      }
+    },
+    "Trello did not show the card%@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello não mostrou o cartão%@."
+          }
+        }
+      }
+    },
+    "Trello did not show the comments on the card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello não mostrou os comentários do cartão."
+          }
+        }
+      }
+    },
+    "Trello is asking for fewer requests. Try again in a few minutes." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
+          }
+        }
+      }
+    },
+    "Trello refused the comment%@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello recusou o comentário%@."
+          }
+        }
+      }
+    },
+    "Trello takes at most 16,384 characters." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Trello aceita no máximo 16.384 caracteres."
+          }
+        }
+      }
+    },
+    "Try again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Two ways out" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duas saídas"
+          }
+        }
+      }
+    },
+    "Undo" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desfazer"
+          }
+        }
+      }
+    },
+    "Undo all %lld answers" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Desfazer %lld resposta"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Desfazer todas as %lld respostas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Undo the answer to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desfazer a resposta para %@"
+          }
+        }
+      }
+    },
+    "What happens with each choice?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que acontece com cada escolha?"
+          }
+        }
+      }
+    },
+    "What the builder gets" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que o builder recebe"
+          }
+        }
+      }
+    },
+    "What would you do, and why?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que você faria, e por quê?"
+          }
+        }
+      }
+    },
+    "What you can do" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que você pode fazer"
+          }
+        }
+      }
+    },
+    "You already answered this. The dispatcher has not picked it up yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você já respondeu isto. O dispatcher ainda não pegou a resposta."
+          }
+        }
+      }
+    },
+    "Your answer" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua resposta"
+          }
+        }
+      }
+    },
+    "Your answer is on the card, but the dispatcher has not read it for 3 minutes. Check that it is running. Cherry Flow keeps watching." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua resposta está no cartão, mas o dispatcher não a leu em 3 minutos. Veja se ele está rodando. O Cherry Flow continua acompanhando."
+          }
+        }
+      }
+    },
+    "Your answer to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua resposta para %@"
+          }
+        }
+      }
+    },
+    "no finding came back" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "nenhum achado voltou"
+          }
+        }
+      }
+    },
+    "only you see this" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "só você vê isto"
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "some findings came back" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "alguns achados voltaram"
+          }
+        }
+      }
+    },
+    "the agents" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "os agentes"
+          }
+        }
+      }
+    },
+    "the builder" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o builder"
+          }
+        }
+      }
+    },
+    "the dispatcher" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o dispatcher"
+          }
+        }
+      }
+    },
+    "the verifier" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o verificador"
+          }
+        }
+      }
+    },
+    "to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "para %@"
+          }
+        }
+      }
+    },
+    "to the helper" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "para o ajudante"
+          }
+        }
+      }
+    },
+    "waiting %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "esperando há %@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

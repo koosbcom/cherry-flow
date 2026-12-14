@@ -69,26 +69,28 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
 
     // Efforts the provider takes, on every pick set here (defaults included: they are valid).
     var everyPick: [(String, ModelPick)] = []
-    for (role, p) in sortedRoles(settings.models.picks) { everyPick.append(("the \(role)", p)) }
-    for (role, list) in sortedRoles(settings.models.fallback) { for p in list { everyPick.append(("the \(role)'s fallback", p)) } }
-    for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { everyPick.append(("the \(role) of \(repo)", p)) } }
-    for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { everyPick.append(("the \(role) of \(name)", p)) } }
+    for (role, p) in sortedRoles(settings.models.picks) { everyPick.append((coreText("the %@", table: "Settings", roleWord(role)), p)) }
+    for (role, list) in sortedRoles(settings.models.fallback) { for p in list { everyPick.append((coreText("the %@'s fallback", table: "Settings", roleWord(role)), p)) } }
+    for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { everyPick.append((coreText("the %@ of %@", table: "Settings", roleWord(role), repo), p)) } }
+    for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { everyPick.append((coreText("the %@ of %@", table: "Settings", roleWord(role), name), p)) } }
     for (place, p) in everyPick {
         guard let e = p.effort, !efforts(for: p.provider).contains(e) else { continue }
         let allowed = efforts(for: p.provider)
-        add("\(p.provider) takes \(allowed.isEmpty ? "no effort setting" : "only the efforts " + allowed.map(\.rawValue).joined(separator: ", ")), not \(e.rawValue) (chosen for \(place)).")
+        let takes = allowed.isEmpty ? coreText("no effort setting", table: "Settings")
+            : coreText("only the efforts %@", table: "Settings", allowed.map(effortWord).joined(separator: ", "))
+        add(coreText("%@ takes %@, not %@ (chosen for %@).", table: "Settings", p.provider, takes, effortWord(e), place))
     }
 
     // Fallbacks: at most 3, each on a provider the chain does not use yet (a spent quota is per provider).
     for (role, list) in sortedRoles(settings.models.fallback) {
-        if list.count > 3 { add("The fallback order for the \(role) lists \(list.count) models; at most 3 are allowed.") }
+        if list.count > 3 { add(coreText("The fallback order for the %@ lists %lld models; at most 3 are allowed.", table: "Settings", roleWord(role), list.count)) }
         var heads: [(String, ModelPick?)] = [("", settings.models.picks[role])]
-        for (name, s) in named { if let p = s.models?[role] { heads.append((" in the project \(name)", p)) } }
-        if ModelRole(rawValue: role)?.isDispatcher == true { for (repo, r) in repos { if let p = r.models[role] { heads.append((" in \(repo)", p)) } } }
+        for (name, s) in named { if let p = s.models?[role] { heads.append((coreText(" in the project %@", table: "Settings", name), p)) } }
+        if ModelRole(rawValue: role)?.isDispatcher == true { for (repo, r) in repos { if let p = r.models[role] { heads.append((coreText(" in %@", table: "Settings", repo), p)) } } }
         for (scope, head) in heads {
             var used = Set(head.map { [$0.provider] } ?? [])
             for p in list where !used.insert(p.provider).inserted {
-                add("The fallback order for the \(role)\(scope) uses \(p.provider) twice. Quota runs out per provider, so each fallback must be on another provider.")
+                add(coreText("The fallback order for the %@%@ uses %@ twice. Quota runs out per provider, so each fallback must be on another provider.", table: "Settings", roleWord(role), scope, p.provider))
             }
         }
     }
@@ -96,23 +98,24 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
     if let known {
         let defaults = RoleModels.defaults
         var picks: [(String, ModelPick)] = []
-        for (role, p) in sortedRoles(settings.models.picks) where defaults.picks[role] != p { picks.append(("the \(role)", p)) }
-        for (role, list) in sortedRoles(settings.models.fallback) { for p in list { picks.append(("the \(role)'s fallback", p)) } }
-        for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append(("the \(role) of \(repo)", p)) } }
-        for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append(("the \(role) of \(name)", p)) } }
+        for (role, p) in sortedRoles(settings.models.picks) where defaults.picks[role] != p { picks.append((coreText("the %@", table: "Settings", roleWord(role)), p)) }
+        for (role, list) in sortedRoles(settings.models.fallback) { for p in list { picks.append((coreText("the %@'s fallback", table: "Settings", roleWord(role)), p)) } }
+        for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), repo), p)) } }
+        for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), name), p)) } }
         for (place, p) in picks {
             guard let ids = known[p.provider] else { continue }
-            if !ids.contains(resolveModelID(p)) && !ids.contains(p.model) { add("\(p.provider) has no model \"\(resolveModelID(p))\" (chosen for \(place)).") }
+            if !ids.contains(resolveModelID(p)) && !ids.contains(p.model) { add(coreText("%@ has no model \"%@\" (chosen for %@).", table: "Settings", p.provider, resolveModelID(p), place)) }
         }
     }
 
     let q = settings.quota
     if !(0...1).contains(q.down) || !(0...1).contains(q.up) {
-        add("The quota band must lie between 0 % and 100 %.")
+        add(coreText("The quota band must lie between 0 %% and 100 %%.", table: "Settings"))
     } else if q.down >= q.up {
-        add("The quota band must switch down below a smaller share than the one it comes back above (now \(Int((q.down * 100).rounded())) % and \(Int((q.up * 100).rounded())) %).")
+        add(coreText("The quota band must switch down below a smaller share than the one it comes back above (now %lld %% and %lld %%).", table: "Settings",
+                     Int((q.down * 100).rounded()), Int((q.up * 100).rounded())))
     }
-    if q.coolDownMinutes < 0 { add("The cool-down between switches cannot be negative.") }
+    if q.coolDownMinutes < 0 { add(coreText("The cool-down between switches cannot be negative.", table: "Settings")) }
 
     // The dispatcher never lets an author review their own code, so a verifier on the builder's provider is refused up front:
     // globally, and for every repo with every project (a repo's pick wins over a project's, role by role).
@@ -130,19 +133,19 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
             let fromSettings = [ModelRole.builder, .verifier].contains { modelPick($0, settings: settings, project: project?.1, repo: repo) != nil }
             guard fromSettings else { continue }
             let scope = switch (repo, project?.0) {
-            case (nil, nil): "the global models"
+            case (nil, nil): coreText("the global models", table: "Settings")
             case (let r?, nil): r
-            case (nil, let n?): "the project \(n)"
-            case (let r?, let n?): "\(r) for the project \(n)"
+            case (nil, let n?): coreText("the project %@", table: "Settings", n)
+            case (let r?, let n?): coreText("%@ for the project %@", table: "Settings", r, n)
             }
-            add("In \(scope) the verifier runs on \(v.provider), the builder's provider. An author never reviews their own code: pick another provider for one of them.")
+            add(coreText("In %@ the verifier runs on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them.", table: "Settings", scope, v.provider))
         }
     }
 
     // A decider only for a repo whose config.json has one.
     for (repo, r) in repos where r.models[ModelRole.decider.rawValue] != nil {
         if let own = configPicks[repo], own[ModelRole.decider.rawValue] == nil {
-            add("\(repo) has no decider in the dispatcher's config.json, so it cannot get a decider model here.")
+            add(coreText("%@ has no decider in the dispatcher's config.json, so it cannot get a decider model here.", table: "Settings", repo))
         }
     }
 
@@ -153,17 +156,46 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
         for (business, list) in byBusiness.sorted(by: { $0.key < $1.key }) where list.count > 1 {
             for i in list.indices { for j in list.indices where j > i {
                 let (a, x) = list[i], (c, y) = list[j]
-                func disagree(_ what: String) { add("\(a) and \(c) both feed the \(business) dispatcher business and disagree on \(what). Set it in one of them only, or the same in both.") }
-                if let w1 = x.wip, let w2 = y.wip, w1 != w2 { disagree("the WIP") }
-                if let g1 = x.graphify, let g2 = y.graphify, g1 != g2 { disagree("graphify") }
-                if let v1 = x.vaultPath, let v2 = y.vaultPath, v1 != v2 { disagree("the vault folder") }
+                func disagree(_ what: String) { add(coreText("%@ and %@ both feed the %@ dispatcher business and disagree on %@. Set it in one of them only, or the same in both.", table: "Settings", a, c, business, what)) }
+                if let w1 = x.wip, let w2 = y.wip, w1 != w2 { disagree(coreText("the WIP", table: "Settings")) }
+                if let g1 = x.graphify, let g2 = y.graphify, g1 != g2 { disagree(coreText("graphify", table: "Settings")) }
+                if let v1 = x.vaultPath, let v2 = y.vaultPath, v1 != v2 { disagree(coreText("the vault folder", table: "Settings")) }
                 for role in dispatcherRoles {
-                    if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree("the \(role.rawValue)") }
+                    if let p1 = x.models?[role.rawValue], let p2 = y.models?[role.rawValue], p1 != p2 { disagree(coreText("the %@", table: "Settings", roleWord(role.rawValue))) }
                 }
             } }
         }
     }
     return problems
+}
+
+/// A role's name inside a models problem: its raw value in English ("planner", "newTask"), as before; translated through the
+/// Settings table. A name Cherry Flow does not know stays as it is.
+func roleWord(_ raw: String) -> String {
+    switch raw {
+    case "interviewer": coreText("interviewer", table: "Settings")
+    case "researcher": coreText("researcher", table: "Settings")
+    case "planner": coreText("planner", table: "Settings")
+    case "refuter": coreText("refuter", table: "Settings")
+    case "question": coreText("question", table: "Settings")
+    case "brief": coreText("brief", table: "Settings")
+    case "digest": coreText("digest", table: "Settings")
+    case "newTask": coreText("newTask", table: "Settings")
+    case "builder": coreText("builder", table: "Settings")
+    case "verifier": coreText("verifier", table: "Settings")
+    case "decider": coreText("decider", table: "Settings")
+    default: raw
+    }
+}
+
+/// An effort inside a models problem: its raw value in English ("xhigh"), as before; translated through the Settings table.
+func effortWord(_ e: Effort) -> String {
+    switch e {
+    case .low: coreText("low", table: "Settings")
+    case .medium: coreText("medium", table: "Settings")
+    case .high: coreText("high", table: "Settings")
+    case .xhigh: coreText("xhigh", table: "Settings")
+    }
 }
 
 /// The efforts a provider takes. Empty: none (leave the effort out).

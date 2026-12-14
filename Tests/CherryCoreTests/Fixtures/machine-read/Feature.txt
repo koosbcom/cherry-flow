@@ -1,0 +1,4 @@
+# Machine-read strings in FeatureFlowView.swift and PlanReviewView.swift. Each line: <string> # <reason>.
+# None: what this screen sends to the helpers (answers, planner requests, findings) is built in AppModel.swift and CherryCore.
+# CF-229: sentences in the CherryCore files this table covers that stay English.
+Dropped in the interview: # stored stage reason prefix, read back and sent in English; the screen translates it through coreText

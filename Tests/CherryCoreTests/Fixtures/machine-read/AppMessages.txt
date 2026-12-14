@@ -1,0 +1,8 @@
+# CF-226: AppModel.swift and Services.swift text that stays English. Each line: <string> # <reason>.
+Watching the dispatcher # the reason given to macOS for a process activity; no one reads it in the app
+Documents/Cherry Flow Vaults # a folder path on disk
+This is the sample board, so no agent was started. # sample board stand-in for a helper's reply, saved as the deliverable's data like a real reply
+CARD:\n[\()] \() Fix it\n\nThis is the sample board, so no agent was started. # sample board stand-in for the helper's reply, parsed for its CARD: block
+LINK: https://example.com\nSTEPS:\n1. Open it # sample board stand-in for the helper's reply, parsed for its LINK: and STEPS: lines
+Repo: \()\nDepends on: none\n\n## Goal\n\()\n## Acceptance criteria\n- (sample: a helper writes these on your own board) # sample board card description in the card contract format the dispatcher parses
+Use the documents he just attached where they matter. # sent to the planner as a plan change request (prompt text)

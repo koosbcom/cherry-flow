@@ -14,8 +14,15 @@ public struct StageChoice: Codable, Equatable, Sendable {
     public var reason: String?
     /// The environment's name, such as "staging": dev and prod only.
     public var environment: String?
-    public init(kind: StageKind, on: Bool, reason: String? = nil, environment: String? = nil) {
+    /// The environment name is Cherry Flow's default ("dev", "production"), not one set in Settings or by a helper.
+    /// The screen translates it; nil in drafts from before.
+    public var defaultEnvironment: Bool?
+    /// The reason is the one Cherry Flow wrote when the interview dropped the stage, not one he typed. The screen translates it.
+    public var droppedInInterview: Bool?
+    public init(kind: StageKind, on: Bool, reason: String? = nil, environment: String? = nil,
+                defaultEnvironment: Bool? = nil, droppedInInterview: Bool? = nil) {
         self.kind = kind; self.on = on; self.reason = reason; self.environment = environment
+        self.defaultEnvironment = defaultEnvironment; self.droppedInInterview = droppedInInterview
     }
 }
 
@@ -42,8 +49,8 @@ public struct ProjectBook: Codable, Equatable, Sendable {
 public func defaultStageChoices(_ s: ProjectSettings?) -> [StageChoice] {
     let on = s?.stages ?? [.prod]
     return [StageChoice(kind: .local, on: on.contains(.local)),
-            StageChoice(kind: .dev, on: on.contains(.dev), environment: s?.devName ?? "dev"),
-            StageChoice(kind: .prod, on: on.contains(.prod), environment: s?.prodName ?? "production")]
+            StageChoice(kind: .dev, on: on.contains(.dev), environment: s?.devName ?? "dev", defaultEnvironment: s?.devName == nil ? true : nil),
+            StageChoice(kind: .prod, on: on.contains(.prod), environment: s?.prodName ?? "production", defaultEnvironment: s?.prodName == nil ? true : nil)]
 }
 
 /// The stages an answer names ("local and production", "staging, prod"), read against the current choices. A stage that was on
@@ -64,21 +71,75 @@ public func stageChoices(from answer: String, current: [StageChoice], typedReaso
         var c = c
         let was = c.on
         c.on = named(c)
-        c.reason = c.on ? nil : was ? (reason.flatMap { $0.isEmpty ? nil : $0 } ?? "Dropped in the interview: \(answer)") : c.reason
+        let typed = reason.flatMap { $0.isEmpty ? nil : $0 }
+        if c.on { c.reason = nil; c.droppedInInterview = nil }
+        else if was { c.reason = typed ?? droppedPrefix + answer; c.droppedInInterview = typed == nil ? true : nil }
         return c
     }
 }
 
-/// "local, dev (staging), prod (production)", then the stages that are off with why.
-public func stagesText(_ stages: [StageChoice]) -> String {
+/// "local, dev (staging), prod (production)", then the stages that are off with why. In English always: prompts read it.
+public func stagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, shown: false) }
+
+/// The same line for the screen, in the app's language. Stage kinds, environment names and reasons stay as written.
+public func shownStagesText(_ stages: [StageChoice]) -> String { stagesLine(stages, shown: true) }
+
+/// What `stageChoices` writes when a stage is dropped without a typed reason. Stored and sent in English.
+private let droppedPrefix = "Dropped in the interview: "
+
+private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
+    // On screen, only the words Cherry Flow wrote are translated: a default environment name and the reason it wrote when the
+    // interview dropped a stage. A name or reason set in Settings, typed by him or written by a helper stays as written.
+    func environment(_ c: StageChoice, _ env: String) -> String {
+        shown && c.defaultEnvironment == true ? coreText(env == "production" ? "production" : "dev", table: "Feature") : env
+    }
+    func reason(_ c: StageChoice, _ r: String) -> String {
+        guard shown, c.droppedInInterview == true else { return r }
+        return coreText("Dropped in the interview: %@", table: "Feature", r.hasPrefix(droppedPrefix) ? String(r.dropFirst(droppedPrefix.count)) : r)
+    }
     // The environment only when it says more than the stage ("dev (dev)" says nothing twice).
     func name(_ c: StageChoice) -> String {
         guard let env = c.environment, env.lowercased() != c.kind.rawValue else { return c.kind.rawValue }
-        return "\(c.kind.rawValue) (\(env))"
+        return "\(c.kind.rawValue) (\(environment(c, env)))"
     }
     // A stage that is off is named on its own; only a reason he gave is added.
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in c.reason.map { "\(name(c)): \($0)" } ?? name(c) }
-    return (on.isEmpty ? "none" : on.joined(separator: ", ")) + (off.isEmpty ? "" : " · off: " + off.joined(separator: "; "))
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in c.reason.map { "\(name(c)): \(reason(c, $0))" } ?? name(c) }
+    let list = on.isEmpty ? (shown ? coreText("none", table: "Feature") : "none") : on.joined(separator: ", ")
+    // Every shown line is the catalog's, so a language can reorder or punctuate it.
+    if off.isEmpty { return shown ? coreText("%@", table: "Feature", list) : list }
+    let offList = off.joined(separator: "; ")
+    return shown ? coreText("%@ · off: %@", table: "Feature", list, offList) : list + " · off: " + offList
+}
+
+extension FeatureDraft {
+    /// The deliverable as the screen shows it. Stage choices saved before `defaultEnvironment` and `droppedInInterview` existed
+    /// (both nil) get them from the draft and the project's settings: a default name is one the settings do not set, and a
+    /// dropped reason is one that repeats a stage answer he gave, as `stageChoices` writes it. Text that can't be told apart from
+    /// his own, such as a reason he typed, stays his and is shown verbatim.
+    public func shownDeliverable(settings: ProjectSettings?) -> DeliverableDraft {
+        var d = deliverable
+        guard let stages = d.stages else { return d }
+        let stageQuestions = Set(asked.filter { $0.field == .runsIn }.map(\.id))
+        let answered = answers.filter { stageQuestions.contains($0.question) }.map { a -> (generated: String, typed: String) in
+            let chosen = a.chosen.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let typed = (a.typed ?? "").components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            return ((chosen.isEmpty ? typed : chosen).joined(separator: ", "), typed.joined(separator: " "))
+        }
+        d.stages = stages.map { c in
+            var c = c
+            if c.defaultEnvironment == nil, let env = c.environment {
+                let named = c.kind == .dev ? settings?.devName : c.kind == .prod ? settings?.prodName : nil
+                if named == nil, env == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil) { c.defaultEnvironment = true }
+            }
+            if c.droppedInInterview == nil, !c.on, let r = c.reason, r.hasPrefix(droppedPrefix) {
+                let rest = String(r.dropFirst(droppedPrefix.count))
+                // Generated from an answer, and not a reason he typed that happens to read the same.
+                if answered.contains(where: { $0.generated == rest }), !answered.contains(where: { $0.typed == r }) { c.droppedInInterview = true }
+            }
+            return c
+        }
+        return d
+    }
 }
 
 /// `feature/saved-cart-eu` for "Saved cart / EU".
@@ -93,7 +154,7 @@ extension FeatureDraft {
     @discardableResult public mutating func setStage(_ kind: StageKind, on: Bool, reason: String?, now: Date) -> Bool {
         let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !locked, var stages = deliverable.stages, let i = stages.firstIndex(where: { $0.kind == kind }), on || !why.isEmpty else { return false }
-        stages[i].on = on; stages[i].reason = on ? nil : why
+        stages[i].on = on; stages[i].reason = on ? nil : why; stages[i].droppedInInterview = nil
         deliverable.stages = stages
         revision += 1; touchedAt = now
         return true
@@ -108,6 +169,8 @@ public enum StageDecision: String, Codable, Sendable { case approved, rejected, 
 public struct Stage: Codable, Equatable, Sendable {
     public var kind: StageKind
     public var environment: String?
+    /// True when `environment` is Cherry Flow's generated default ("dev", "production") rather than one configured in Settings.
+    public var defaultEnvironment: Bool?
     /// Its stage card. Nil while skipped.
     public var card: String?
     public var round: Int
@@ -122,9 +185,20 @@ public struct Stage: Codable, Equatable, Sendable {
     /// Step 13: he chose to ship other commits than the approved ones, with this reason.
     public var shipReason: String?
     public var shipPins: [String]?
-    public init(kind: StageKind, environment: String? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
+    /// True when this stage's name is Cherry Flow's generated default rather than a configured environment name.
+    public var usesDefaultEnvironment: Bool { usesDefaultEnvironment(settings: nil) }
+    /// Stages saved before `defaultEnvironment` existed (nil) are read against the project's settings, as `shownDeliverable` does:
+    /// a default name is one the settings do not set.
+    public func usesDefaultEnvironment(settings: ProjectSettings?) -> Bool {
+        if kind == .local || environment == nil { return true }
+        if let defaultEnvironment { return defaultEnvironment }
+        let named = kind == .dev ? settings?.devName : kind == .prod ? settings?.prodName : nil
+        return named == nil && environment == (kind == .dev ? "dev" : kind == .prod ? "production" : nil)
+    }
+
+    public init(kind: StageKind, environment: String? = nil, defaultEnvironment: Bool? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
                 pins: [String] = [], link: String? = nil, at: Date? = nil, reason: String? = nil) {
-        self.kind = kind; self.environment = environment; self.card = card; self.round = round; self.decided = decided
+        self.kind = kind; self.environment = environment; self.defaultEnvironment = defaultEnvironment; self.card = card; self.round = round; self.decided = decided
         self.pins = pins; self.link = link; self.at = at; self.reason = reason
     }
 }

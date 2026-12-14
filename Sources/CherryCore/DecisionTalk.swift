@@ -24,10 +24,63 @@ public func toBrief(_ queue: [String], current: String?) -> [String] {
     return Array(queue.dropFirst(at).prefix(2))
 }
 
-/// The choices as the screen shows them: the recommendation, then the alternatives it offers.
-public func optionLabels(_ d: Decision) -> [String] {
+/// The choices the screen shows, by their English keys: the recommendation, then the alternatives it offers.
+/// The brief prompt names them this way and the brief is read back with them, whatever language the screen is in.
+public func optionLabels(_ d: Decision) -> [String] { offeredOptions(d).map(\.key) }
+
+/// The options the screen offers: the recommendation when it is offered, then the alternatives that are.
+func offeredOptions(_ d: Decision) -> [DecisionOption] {
     let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
-    return ([recommended].compactMap { $0 } + d.alternatives.filter(d.offers)).map(\.label)
+    return [recommended].compactMap { $0 } + d.alternatives.filter(d.offers)
+}
+
+/// The turn of a helper conversation that a ready-question button sent, and which ready question it was. The screen shows that
+/// turn under the button's caption; any other turn, typed text included, shows as written.
+public struct PresetTurn: Equatable, Sendable {
+    public var turn: Int
+    public var preset: Int
+    public init(turn: Int, preset: Int) { self.turn = turn; self.preset = preset }
+
+    /// The marker once a question becomes turn `turn`: the button's when a button sent it, none for typed text at that turn.
+    public static func asking(_ current: PresetTurn?, turn: Int, preset: Int?) -> PresetTurn? {
+        if let preset { return PresetTurn(turn: turn, preset: preset) }
+        return current?.turn == turn ? nil : current
+    }
+
+    /// The marker once turn `turn` could not be sent and was taken back: it goes with its turn.
+    public static func rolledBack(_ current: PresetTurn?, turn: Int) -> PresetTurn? {
+        current?.turn == turn ? nil : current
+    }
+
+    /// The ready question whose caption turn `i` shows, or nil to show the turn as written.
+    public static func shown(_ current: PresetTurn?, at i: Int) -> Int? {
+        current?.turn == i ? current?.preset : nil
+    }
+}
+
+/// A brief as the screen shows it: the choices it names, under their labels in the app's language.
+public func displayed(_ brief: DecisionBrief, for d: Decision) -> DecisionBrief {
+    let options = offeredOptions(d)
+    func shown(_ key: String) -> String { options.first { sameChoice($0.key, key) }?.label ?? key }
+    var b = brief
+    b.options = b.options.map { var n = $0; n.label = shown(n.label); return n }
+    b.blocks = b.blocks.map { block in
+        guard case .compare(let compared) = block else { return block }
+        return .compare(compared.map { var c = $0; c.name = shown(c.name); return c })
+    }
+    return b
+}
+
+/// Runs `body` with `coreText` giving English, for text an agent or the dispatcher reads.
+func inEnglish<T>(_ body: () -> T) -> T { withCoreText({ key, _ in key }, body) }
+
+/// One catalog key with plural forms in English and pt-BR, its numbers in the user's format. With no hook (tests, Linux) or
+/// inside `inEnglish` the key comes back as is: then the English `one` form is used for 1, and numbers are formatted with
+/// `en_US_POSIX` for prompts and tests.
+func countText(_ key: String, one: String, table: String, count: Int, locale: Locale = .current, _ args: CVarArg...) -> String {
+    let found = CoreText.current?(key, table) ?? key
+    if found == key { return String(format: count == 1 ? one : key, locale: Locale(identifier: "en_US_POSIX"), arguments: args) }
+    return String(format: found, locale: locale, arguments: args)
 }
 
 /// What the brief says this choice leads to, matched by its label whatever the case, spacing or trailing period. Nil when it says nothing.
@@ -75,5 +128,10 @@ public func shouldFollow(_ talk: HelperTalk?, hasThread: Bool, followed: Bool) -
 
 /// Who gets his own answer, for the answer box. A decider passes it on to the agents that wait.
 public func answerTarget(_ asker: Asker) -> String {
-    asker == .decider ? "the agents" : "the \(asker.rawValue)"
+    switch asker {
+    case .decider: coreText("the agents", table: "Decisions")
+    case .builder: coreText("the builder", table: "Decisions")
+    case .verifier: coreText("the verifier", table: "Decisions")
+    case .dispatcher: coreText("the dispatcher", table: "Decisions")
+    }
 }

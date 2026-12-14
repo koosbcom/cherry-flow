@@ -17,7 +17,6 @@ struct GroupEditSheet: View {
     }
 
     private var old: String { edit.feature ?? edit.project }
-    private var kind: String { edit.feature == nil ? "project" : "feature" }
     private var renaming: Bool {
         switch edit {
         case .renameProject, .renameFeature: return true
@@ -30,17 +29,17 @@ struct GroupEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(renaming ? "Rename the \(kind) \(old)" : "Delete the \(kind) \(old)?")
+            Text(title)
                 .font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if renaming {
-                TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.system(size: 15)).focused($focused)
+                TextField(String(localized: "Name", table: "Shell", bundle: .cherry), text: $name).textFieldStyle(.roundedBorder).font(.system(size: 15)).focused($focused)
                     .onSubmit { if canRename { run() } }
                 Text(renameNote).font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(alignment: .leading, spacing: 6) { ForEach(deleteNotes, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) } }
                     .font(.callout)
                 if counts.running > 0 {
-                    Text(counts.running == 1 ? "1 card is being worked on now. Its agent stops when the card is discarded." : "\(counts.running) cards are being worked on now. Their agents stop when the cards are discarded.")
+                    Text(String(localized: "\(counts.running) cards are being worked on now. Their agents stop when the cards are discarded.", table: "Shell", bundle: .cherry))
                         .font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -48,11 +47,11 @@ struct GroupEditSheet: View {
             HStack {
                 if model.groupBusy { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.groupBusy)
+                Button(String(localized: "Cancel", table: "Common", bundle: .cherry)) { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.groupBusy)
                 if renaming {
-                    Button("Rename") { run() }.keyboardShortcut(.defaultAction).disabled(!canRename)
+                    Button(String(localized: "Rename", table: "Shell", bundle: .cherry)) { run() }.keyboardShortcut(.defaultAction).disabled(!canRename)
                 } else {
-                    Button("Delete", role: .destructive) { run() }.tint(Color.cherry).disabled(model.groupBusy) // no Return shortcut: deleting takes a click
+                    Button(String(localized: "Delete", table: "Shell", bundle: .cherry), role: .destructive) { run() }.tint(Color.cherry).disabled(model.groupBusy) // no Return shortcut: deleting takes a click
                 }
             }
             .controlSize(.large)
@@ -65,18 +64,26 @@ struct GroupEditSheet: View {
 
     private var canRename: Bool { !unchanged && nameProblem == nil && !model.groupBusy }
 
+    private var title: String {
+        switch (renaming, edit.feature == nil) {
+        case (true, true): String(localized: "Rename the project \(old)", table: "Shell", bundle: .cherry)
+        case (true, false): String(localized: "Rename the feature \(old)", table: "Shell", bundle: .cherry)
+        case (false, true): String(localized: "Delete the project \(old)?", table: "Shell", bundle: .cherry)
+        case (false, false): String(localized: "Delete the feature \(old)?", table: "Shell", bundle: .cherry)
+        }
+    }
+
     private var renameNote: String {
-        let n = counts.all == 1 ? "1 card" : "\(counts.all) cards"
+        let n = String(localized: "\(counts.all) cards", table: "Shell", bundle: .cherry)
         return edit.feature == nil
-            ? "The title of every card in \(old) is rewritten, Done ones too: \(n). A name another project uses already joins the two."
-            : "Every card of \(old) is renamed, Done ones too: \(n). A name another feature of \(edit.project) uses already joins the two."
+            ? String(localized: "The title of every card in \(old) is rewritten, Done ones too: \(n). A name another project uses already joins the two.", table: "Shell", bundle: .cherry)
+            : String(localized: "Every card of \(old) is renamed, Done ones too: \(n). A name another feature of \(edit.project) uses already joins the two.", table: "Shell", bundle: .cherry)
     }
 
     private var deleteNotes: [String] {
-        let open = counts.open == 1 ? "1 open card goes" : "\(counts.open) open cards go"
-        var lines = [counts.open == 0 ? "No open card is left to discard." : "\(open) to Discarded. You can move any of them back from there."]
-        lines.append("Done cards stay, so history and estimates keep them.")
-        if counts.deliverables > 0 { lines.append(counts.deliverables == 1 ? "Its deliverable is deleted. Accepted ones stay." : "\(counts.deliverables) deliverables not yet accepted are deleted. Accepted ones stay.") }
+        var lines = [counts.open == 0 ? String(localized: "No open card is left to discard.", table: "Shell", bundle: .cherry) : String(localized: "\(counts.open) open cards go to Discarded. You can move any of them back from there.", table: "Shell", bundle: .cherry)]
+        lines.append(String(localized: "Done cards stay, so history and estimates keep them.", table: "Shell", bundle: .cherry))
+        if counts.deliverables > 0 { lines.append(String(localized: "\(counts.deliverables) deliverables not yet accepted are deleted. Accepted ones stay.", table: "Shell", bundle: .cherry)) }
         return lines
     }
 
@@ -105,14 +112,14 @@ struct GroupEditMenu: View {
     var body: some View {
         if let feature {
             if model.canEditGroup(feature: feature) {
-                Button("Rename Feature…") { model.groupEdit = .renameFeature(project: project, feature: feature) }
+                Button(String(localized: "Rename Feature…", table: "Shell", bundle: .cherry)) { model.groupEdit = .renameFeature(project: project, feature: feature) }
                 Divider()
-                Button("Delete Feature…", role: .destructive) { model.groupEdit = .deleteFeature(project: project, feature: feature) }
+                Button(String(localized: "Delete Feature…", table: "Shell", bundle: .cherry), role: .destructive) { model.groupEdit = .deleteFeature(project: project, feature: feature) }
             }
         } else if model.canEditGroup(project: project) {
-            Button("Rename Project…") { model.groupEdit = .renameProject(project) }
+            Button(String(localized: "Rename Project…", table: "Shell", bundle: .cherry)) { model.groupEdit = .renameProject(project) }
             Divider()
-            Button("Delete Project…", role: .destructive) { model.groupEdit = .deleteProject(project) }
+            Button(String(localized: "Delete Project…", table: "Shell", bundle: .cherry), role: .destructive) { model.groupEdit = .deleteProject(project) }
         }
     }
 }

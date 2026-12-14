@@ -34,8 +34,10 @@ public struct Sighting: Sendable {
     public var t3Settled: Bool
     /// Cards with an answer on its way.
     public var answered: Set<String>
-    public init(now: Date, awakeSince: Date, dispatcher: DispatcherData? = nil, stateSaved: Date? = nil, faults: [DispatcherFault] = [], freeBytes: Int64? = nil, board: BoardSnapshot? = nil, t3Settled: Bool = true, answered: Set<String> = []) {
-        self.now = now; self.awakeSince = awakeSince; self.dispatcher = dispatcher; self.stateSaved = stateSaved; self.faults = faults; self.freeBytes = freeBytes; self.board = board; self.t3Settled = t3Settled; self.answered = answered
+    /// Formats the numbers the notifications show.
+    public var locale: Locale
+    public init(now: Date, awakeSince: Date, dispatcher: DispatcherData? = nil, stateSaved: Date? = nil, faults: [DispatcherFault] = [], freeBytes: Int64? = nil, board: BoardSnapshot? = nil, t3Settled: Bool = true, answered: Set<String> = [], locale: Locale = .current) {
+        self.now = now; self.awakeSince = awakeSince; self.dispatcher = dispatcher; self.stateSaved = stateSaved; self.faults = faults; self.freeBytes = freeBytes; self.board = board; self.t3Settled = t3Settled; self.answered = answered; self.locale = locale
     }
 }
 
@@ -65,10 +67,15 @@ public struct Watcher: Codable, Equatable, Sendable {
     private var lists: [String: String]? // the same for access lists, which only Trello has
     private var stuck: [String: String]? // card to the phase in which it was announced
     private var waiting: [String: Date] = [:] // questions without their text, and since when
-    /// What is wrong right now, also after it was announced.
-    public private(set) var dispatcherProblem: String?
-    public private(set) var diskProblem: String?
+    // What is wrong right now, also after it was announced. Kept as facts, so a saved warning reads in the language shown now.
+    private var dispatcherIssue: WatcherWarning?
+    private var diskIssue: WatcherWarning?
     public init() {}
+
+    /// What is wrong with the dispatcher right now, in the current language.
+    public var dispatcherProblem: String? { dispatcherIssue?.text() }
+    /// What is wrong with the disk right now, in the current language.
+    public var diskProblem: String? { diskIssue?.text() }
 
     /// New questions whose text is not here yet.
     public var waitingForText: Bool { !waiting.isEmpty }
@@ -106,10 +113,10 @@ public struct Watcher: Codable, Equatable, Sendable {
             let text = found.flatMap { d in d.ask.map { $0.at > q.since.addingTimeInterval(-60) } == true ? d.question : nil }
             guard text != nil || o.now.timeIntervalSince(since) > Watcher.patience else { waiting[key] = since; continue }
             waiting[key] = nil
-            ready.append((key, Alert(id: "decision-\(key)", kind: .decision, title: found?.card.map(name) ?? "A task needs you", body: text ?? "Open Cherry Flow to see what it needs.", card: q.card)))
+            ready.append((key, Alert(id: "decision-\(key)", kind: .decision, title: found?.card.map(name) ?? coreText("A task needs you", table: "Alerts"), body: text ?? coreText("Open Cherry Flow to see what it needs.", table: "Alerts"), card: q.card)))
         }
         if ready.count > 3 {
-            let all = Alert(id: "decisions-\(ready[0].key)", kind: .decision, title: "\(ready.count) new decisions", body: "Open Cherry Flow to answer them.")
+            let all = Alert(id: "decisions-\(ready[0].key)", kind: .decision, title: coreText("%@ new decisions", table: "Alerts", shownNumber(ready.count, o.locale)), body: coreText("Open Cherry Flow to answer them.", table: "Alerts"))
             show.append(all)
             for r in ready { now[r.key] = all.id }
         } else {
@@ -126,7 +133,7 @@ public struct Watcher: Codable, Equatable, Sendable {
         var now = before.filter { open[$0.key] != nil }
         remove += closed(before, now)
         for (key, d) in open.sorted(by: { $0.key < $1.key }) where now[key] == nil {
-            let alert = Alert(id: "access-\(key)", kind: .decision, title: "Access is missing", body: d.question, card: d.card?.id)
+            let alert = Alert(id: "access-\(key)", kind: .decision, title: coreText("Access is missing", table: "Alerts"), body: d.question, card: d.card?.id)
             show.append(alert); now[key] = alert.id
         }
         lists = now
@@ -142,7 +149,7 @@ public struct Watcher: Codable, Equatable, Sendable {
             for t in board.stuck() where now[t.id] == nil {
                 now[t.id] = phase(t)
                 remove.removeAll { $0 == "stuck-\(t.id)" } // the new one takes its place
-                show.append(Alert(id: "stuck-\(t.id)", kind: .stuck, title: name(t), body: "Stuck: \(t.stuck ?? "")", card: t.id))
+                show.append(Alert(id: "stuck-\(t.id)", kind: .stuck, title: name(t), body: coreText("Stuck: %@", table: "Alerts", t.stuck ?? ""), card: t.id))
             }
         }
         stuck = now
@@ -152,33 +159,103 @@ public struct Watcher: Codable, Equatable, Sendable {
         let recent = o.faults.filter { o.now.timeIntervalSince($0.at) < Watcher.window }
         let crashes = recent.filter(\.fatal), rounds = recent.filter { !$0.fatal }
         let quiet = o.stateSaved.map { o.now.timeIntervalSince($0) } ?? 0
-        var problem: String?
+        var problem: WatcherWarning?
         // A full disk causes other errors after it, so it is the one to name.
         func reason(_ f: [DispatcherFault]) -> String { String((f.last { $0.message.contains("ENOSPC") } ?? f.max { $0.at < $1.at })?.message.prefix(140) ?? "") }
-        if crashes.count >= 3 { problem = "It crashed \(crashes.count) times in 10 minutes: \(reason(crashes))" }
-        else if rounds.count >= 10 { problem = "It keeps failing: \(reason(rounds))" }
+        if crashes.count >= 3 { problem = .crashed(times: crashes.count, reason: reason(crashes)) }
+        else if rounds.count >= 10 { problem = .failing(reason: reason(rounds)) }
         else if quiet > Watcher.silence {
             // Right after waking, everything looks old. That proves nothing, good or bad.
             if o.now.timeIntervalSince(o.awakeSince) <= Watcher.silence { return }
-            problem = "It has not done anything for \(Int(quiet / 60)) minutes, so no task moves."
+            problem = .silent(minutes: Int(quiet / 60))
         } else if o.stateSaved == nil { return }
-        if let problem, dispatcherProblem == nil { show.append(Alert(id: "dispatcher", kind: .dispatcher, title: "The dispatcher is not working", body: problem)) }
-        if problem == nil, dispatcherProblem != nil { remove.append("dispatcher") }
-        dispatcherProblem = problem
+        if let problem, dispatcherIssue == nil { show.append(Alert(id: "dispatcher", kind: .dispatcher, title: coreText("The dispatcher is not working", table: "Alerts"), body: problem.text(o.locale))) }
+        if problem == nil, dispatcherIssue != nil { remove.append("dispatcher") }
+        dispatcherIssue = problem
     }
 
     private mutating func lookAtDisk(_ o: Sighting, _ show: inout [Alert], _ remove: inout [String]) {
         guard let free = o.freeBytes else { return }
         if free >= Watcher.enoughDisk {
-            if diskProblem != nil { diskProblem = nil; remove.append("disk") }
-        } else if free < Watcher.lowDisk || diskProblem != nil {
-            let body = "\(free / 1_000_000_000) GB left. The dispatcher crashes when there is no space."
-            if diskProblem == nil { show.append(Alert(id: "disk", kind: .disk, title: "Your disk is almost full", body: body)) }
-            diskProblem = body
+            if diskIssue != nil { diskIssue = nil; remove.append("disk") }
+        } else if free < Watcher.lowDisk || diskIssue != nil {
+            let issue = WatcherWarning.lowDisk(gigabytes: free / 1_000_000_000)
+            if diskIssue == nil { show.append(Alert(id: "disk", kind: .disk, title: coreText("Your disk is almost full", table: "Alerts"), body: issue.text(o.locale))) }
+            diskIssue = issue
         }
+    }
+
+    private enum CodingKeys: String, CodingKey { case known, lists, stuck, waiting, dispatcherIssue, diskIssue, dispatcherProblem, diskProblem }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        known = try c.decodeIfPresent([String: String].self, forKey: .known)
+        lists = try c.decodeIfPresent([String: String].self, forKey: .lists)
+        stuck = try c.decodeIfPresent([String: String].self, forKey: .stuck)
+        waiting = try c.decodeIfPresent([String: Date].self, forKey: .waiting) ?? [:]
+        // State saved before warnings were kept as facts holds their English text.
+        dispatcherIssue = try c.decodeIfPresent(WatcherWarning.self, forKey: .dispatcherIssue)
+            ?? c.decodeIfPresent(String.self, forKey: .dispatcherProblem).map(WatcherWarning.init(english:))
+        diskIssue = try c.decodeIfPresent(WatcherWarning.self, forKey: .diskIssue)
+            ?? c.decodeIfPresent(String.self, forKey: .diskProblem).map(WatcherWarning.init(english:))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(known, forKey: .known)
+        try c.encodeIfPresent(lists, forKey: .lists)
+        try c.encodeIfPresent(stuck, forKey: .stuck)
+        try c.encode(waiting, forKey: .waiting)
+        try c.encodeIfPresent(dispatcherIssue, forKey: .dispatcherIssue)
+        try c.encodeIfPresent(diskIssue, forKey: .diskIssue)
     }
 
     private func name(_ t: TaskItem) -> String { "\(t.project): \(t.title)" }
     /// Notifications that announced something before and nothing that is still open.
     private func closed(_ before: [String: String], _ now: [String: String]) -> [String] { Set(before.values).subtracting(now.values).subtracting([""]).sorted() }
+}
+
+/// A warning the watcher keeps while it lasts, as facts rather than text.
+enum WatcherWarning: Codable, Equatable, Sendable {
+    case crashed(times: Int, reason: String)
+    case failing(reason: String)
+    case silent(minutes: Int)
+    case lowDisk(gigabytes: Int64)
+    /// Saved text that matched none of the above.
+    case text(String)
+
+    func text(_ locale: Locale = .current) -> String {
+        switch self {
+        case let .crashed(times, reason): coreText("It crashed %@ times in 10 minutes: %@", table: "Alerts", shownNumber(times, locale), reason)
+        case let .failing(reason): coreText("It keeps failing: %@", table: "Alerts", reason)
+        case let .silent(minutes): coreText("It has not done anything for %@ minutes, so no task moves.", table: "Alerts", shownNumber(minutes, locale))
+        case let .lowDisk(gigabytes): coreText("%@ GB left. The dispatcher crashes when there is no space.", table: "Alerts", shownNumber(gigabytes, locale))
+        case let .text(text): text
+        }
+    }
+
+    /// Reads a warning saved as English text by an earlier version.
+    init(english s: String) {
+        func number(_ text: Substring) -> Int64? { Int64(text.filter(\.isNumber)) }
+        if s.hasPrefix("It crashed "), let cut = s.range(of: " times in 10 minutes: "), let n = number(s[s.index(s.startIndex, offsetBy: 11)..<cut.lowerBound]) {
+            self = .crashed(times: Int(n), reason: String(s[cut.upperBound...]))
+        } else if s.hasPrefix("It keeps failing: ") {
+            self = .failing(reason: String(s.dropFirst("It keeps failing: ".count)))
+        } else if s.hasPrefix("It has not done anything for "), let cut = s.range(of: " minutes, so no task moves."),
+                  let n = number(s[s.index(s.startIndex, offsetBy: 29)..<cut.lowerBound]) {
+            self = .silent(minutes: Int(n))
+        } else if let cut = s.range(of: " GB left."), let n = number(s[..<cut.lowerBound]) {
+            self = .lowDisk(gigabytes: n)
+        } else {
+            self = .text(s)
+        }
+    }
+}
+
+/// A count shown to the user, grouped the way their locale writes it (1.000 in pt-BR). Never used for stored text.
+func shownNumber<N: BinaryInteger>(_ n: N, _ locale: Locale = .current) -> String {
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.locale = locale
+    return f.string(from: NSNumber(value: Int64(n))) ?? "\(n)"
 }

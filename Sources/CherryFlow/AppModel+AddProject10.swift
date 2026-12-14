@@ -81,7 +81,7 @@ extension AppModel {
     private func configRepoBusinesses() -> [String: String] {
         struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
         guard let data = configData, let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
-        return (c.repos ?? [:]).mapValues { $0.business ?? "the dispatcher" }
+        return (c.repos ?? [:]).mapValues { $0.business ?? String(localized: "the dispatcher", table: "AddProject", bundle: .cherry) }
     }
 
     /// True when a locked draft still has steps to finish.
@@ -93,10 +93,11 @@ extension AppModel {
     /// Refused while a locked checklist is unfinished: he resumes or cancels it first.
     func startAddProject(name: String, folders: [URL]) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !folders.isEmpty, let token = claimProject("Reading the folders") else { return }
+        guard !name.isEmpty, !folders.isEmpty, let token = claimProject(String(localized: "Reading the folders", table: "AddProject", bundle: .cherry)) else { return }
         loadProjectDraft()
         if unfinishedSetup, let d = projectDraft {
-            projectProblem = "Add project… for \(d.sheet?.name ?? "another project") is not finished. Resume its checklist, or cancel it, before starting another."
+            projectProblem = d.sheet.map { String(localized: "Add project… for \($0.name) is not finished. Resume its checklist, or cancel it, before starting another.", table: "AddProject", bundle: .cherry) }
+                ?? String(localized: "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another.", table: "AddProject", bundle: .cherry)
             addingProject = true
             releaseProject(token)
             return
@@ -137,10 +138,11 @@ extension AppModel {
         }
         draft.detected = detected
         draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
+        draft.language = draft.language ?? .app // the app's language when the sheet opened, kept for the rest of the interview
         projectDraft = draft
         saveProjectDraft()
-        projectSays("The interviewer is reading the folders", token)
-        let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected)
+        projectSays(String(localized: "The interviewer is reading the folders", table: "AddProject", bundle: .cherry), token)
+        let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected, language: draft.language ?? .en)
         projectWork = Task { await interview(first: prompt, token: token) }
     }
 
@@ -154,10 +156,10 @@ extension AppModel {
     /// His answer to the current question.
     func answerProjectQuestion(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, projectQuestion != nil, let sheet = projectDraft?.sheet, let token = claimProject("The interviewer is thinking") else { return }
+        guard !text.isEmpty, projectQuestion != nil, let sheet = projectDraft?.sheet, let token = claimProject(String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)) else { return }
         projectProblem = nil
         changeProjectDraft { $0.answers.append(text) }
-        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet, asked: projectDraft?.asked.count ?? 0)
+        let prompt = projectInterviewTurnPrompt(answer: text, sheet: sheet, asked: projectDraft?.asked.count ?? 0, language: projectDraft?.language ?? .en)
         projectWork = Task { await interview(next: prompt, token: token) }
     }
 
@@ -229,8 +231,9 @@ extension AppModel {
             if sample {
                 try await Task.sleep(for: .seconds(1.2))
                 turn = (projectDraft?.answers.isEmpty ?? true)
-                    ? .ask(ProjectQuestion(question: "What is this project for, in one sentence?", why: "The sample interviewer asks one question.", options: ["A shop", "An internal tool"]))
-                    : .propose(purpose: projectDraft?.answers.last ?? "", risk: "Sample: nothing real.", rules: [:], stages: [.prod], devName: nil, prodName: "production")
+                    ? .ask(ProjectQuestion(question: String(localized: "What is this project for, in one sentence?", table: "AddProject", bundle: .cherry), why: String(localized: "The sample interviewer asks one question.", table: "AddProject", bundle: .cherry),
+                                           options: [String(localized: "A shop", table: "AddProject", bundle: .cherry), String(localized: "An internal tool", table: "AddProject", bundle: .cherry)]))
+                    : .propose(purpose: projectDraft?.answers.last ?? "", risk: String(localized: "Sample: nothing real.", table: "AddProject", bundle: .cherry), rules: [:], stages: [.prod], devName: nil, prodName: "production")
             } else {
                 turn = try await interviewTurn(first: first, next: next)
             }
@@ -267,9 +270,9 @@ extension AppModel {
             guard owns(token) else { return }
             releaseProject(token)
             // He can try the same turn again, or fill the sheet himself and lock it.
-            projectProblem = "The interviewer stopped: \(error)"
+            projectProblem = String(localized: "The interviewer stopped: \(String(describing: error))", table: "AddProject", bundle: .cherry)
             projectRetry = { [weak self] in
-                guard let self, let again = self.claimProject("The interviewer is thinking") else { return }
+                guard let self, let again = self.claimProject(String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)) else { return }
                 projectWork = Task { await self.interview(first: first, next: next, token: again) }
             }
         }
@@ -278,16 +281,18 @@ extension AppModel {
     /// While T3 waits for a person in the interviewer's thread, the busy line says so (and where to answer).
     private func waitingNote(_ what: String?) {
         guard projectBusy != nil else { return }
-        projectBusy = what.map { "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")" }
-            ?? "The interviewer is thinking"
+        // Helper.swift names what T3 waits for in English ("an answer", "an approval"); shown in his language.
+        let waitsFor = what.map { $0 == "an answer" ? String(localized: "an answer", table: "AddProject", bundle: .cherry) : $0 == "an approval" ? String(localized: "an approval", table: "AddProject", bundle: .cherry) : $0 }
+        projectBusy = waitsFor.map { String(localized: "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")", table: "AddProject", bundle: .cherry) }
+            ?? String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
     }
 
     private func interviewTurn(first: String?, next: String?) async throws -> ProjectInterviewTurn {
-        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AddProject", bundle: .cherry)) }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AddProject", bundle: .cherry)) }
         // An existing T3 project runs the interviewer (read-only, given the new folders' paths): the new one may not exist yet.
         guard let repo = taskRepos.first(where: { helper.repos[$0] != nil }), let host = helper.repos[repo] else {
-            throw Problem(description: "The dispatcher has no T3 project to run the interviewer in")
+            throw Problem(description: String(localized: "The dispatcher has no T3 project to run the interviewer in", table: "AddProject", bundle: .cherry))
         }
         let name = projectDraft?.sheet?.name ?? "project"
         let repos = projectDraft?.sheet?.repos.map(\.github) ?? []
@@ -300,11 +305,11 @@ extension AppModel {
                 try await node.run(prompt: first ?? "") { [helper.t3ctl, "new", "--project", host.project, "--title", "Cherry Flow add project \(name) interviewer"]
                     + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-opus-5-5"]) + ["--prompt-file", $0] }
             }
-            guard let t = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AddProject", bundle: .cherry)) }
             changeProjectDraft { $0.thread = t }
             thread = t
         }
-        guard let thread else { throw Problem(description: "The interviewer has no thread") }
+        guard let thread else { throw Problem(description: String(localized: "The interviewer has no thread", table: "AddProject", bundle: .cherry)) }
         let reply = try await featureAnswer(in: thread, turn: turn, waiting: waitingNote)
         if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
         let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
@@ -312,7 +317,10 @@ extension AppModel {
         _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
         let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
-            throw Problem(description: "The interviewer answered twice in a way Cherry Flow could not read (\(projectTurnProblem(again, repos: repos) ?? problem))")
+            let why = projectTurnProblem(again, repos: repos) ?? problem
+            // `why` is the parser's English note, also sent to the interviewer as the fix request: shown only in English.
+            throw Problem(description: AppLanguage.current == .en ? String(localized: "The interviewer answered twice in a way Cherry Flow could not read (\(why))", table: "AddProject", bundle: .cherry)
+                          : String(localized: "The interviewer answered twice in a way Cherry Flow could not read.", table: "AddProject", bundle: .cherry))
         }
         return parsed
     }
@@ -334,8 +342,8 @@ extension AppModel {
 
     /// Problems that block locking. Empty: locked, and the checklist is planned. Warnings about loosened rules go to `projectWarnings`.
     func lockProjectSheet(_ sheet: ProjectSheet) -> [String] {
-        guard projectBusy == nil else { return ["Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done."] }
-        guard projectDraft?.locked != true else { return ["This sheet is already locked."] }
+        guard projectBusy == nil else { return [String(localized: "Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done.", table: "AddProject", bundle: .cherry)] }
+        guard projectDraft?.locked != true else { return [String(localized: "This sheet is already locked.", table: "AddProject", bundle: .cherry)] }
         let data = configData
         var businesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         var repos = configRepoBusinesses()
@@ -354,7 +362,7 @@ extension AppModel {
             sheet.repos[i].t3Project = sheet.existing.t3Projects[t3Folder(for: sheet.repos[i].folder, detected: detected)] ?? sheet.existing.t3Projects[sheet.repos[i].folder]
         }
         let secrets = sheet.repos.flatMap { ruleSecrets($0.repoRules + "\n" + $0.verifierRules) }
-            .map { "The rules for agents hold what looks like a secret (\($0)). Take it out: rules go to the dispatcher and the vault." }
+            .map { String(localized: "The rules for agents hold what looks like a secret (\($0)). Take it out: rules go to the dispatcher and the vault.", table: "AddProject", bundle: .cherry) }
         var problems = sheetProblems(sheet, otherBusinesses: businesses, otherRepos: repos, detected: detected) + secrets
         if !sample { problems += addedPicksProblems(settings: appSettings, configPicks: configPicks()) + addedProblems(sheet: sheet, configData: data) }
         projectWarnings = sheet.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
@@ -368,7 +376,7 @@ extension AppModel {
 
     /// Runs every waiting step it may run without asking; stops at a step that needs his approval, or one that failed.
     func runProjectSetup() async {
-        guard let token = claimProject("Setting up") else { return } // one run at a time
+        guard let token = claimProject(String(localized: "Setting up", table: "AddProject", bundle: .cherry)) else { return } // one run at a time
         await runSteps(token)
     }
 
@@ -378,11 +386,11 @@ extension AppModel {
         while owns(token), let d = projectDraft, d.locked, let step = d.steps.first(where: { !isFinished($0.state) }) {
             guard step.state == .waiting else { break } // needs his approval, or failed: he decides
             setStep(step.id, .running, draft: d.id)
-            projectSays("Setting up: \(stepTitle(step.kind))", token)
+            projectSays(String(localized: "Setting up: \(stepTitle(step.kind))", table: "AddProject", bundle: .cherry), token)
             let state: SetupStepState
             if sample {
                 try? await Task.sleep(for: .seconds(0.6))
-                state = .done("Sample: nothing was written.")
+                state = .done(String(localized: "Sample: nothing was written.", table: "AddProject", bundle: .cherry))
             } else {
                 do { state = .done(try await run(step.kind, draft: d.id, token: token)) } catch { state = .failed("\(error)") }
             }
@@ -397,27 +405,27 @@ extension AppModel {
 
     private func stepTitle(_ k: SetupStepKind) -> String {
         switch k {
-        case .settings: "project settings"
-        case .vault: "the vault"
-        case .createRemote(let r): "creating \(r)"
-        case .push(let r): "pushing to \(r)"
-        case .t3Project(let f): "the T3 project for \(URL(fileURLWithPath: f).lastPathComponent)"
-        case .dispatcher: "the dispatcher"
-        case .onboardingCards: "onboarding cards"
-        case .starterNote: "the starter note"
+        case .settings: String(localized: "project settings", table: "AddProject", bundle: .cherry)
+        case .vault: String(localized: "the vault", table: "AddProject", bundle: .cherry)
+        case .createRemote(let r): String(localized: "creating \(r)", table: "AddProject", bundle: .cherry)
+        case .push(let r): String(localized: "pushing to \(r)", table: "AddProject", bundle: .cherry)
+        case .t3Project(let f): String(localized: "the T3 project for \(URL(fileURLWithPath: f).lastPathComponent)", table: "AddProject", bundle: .cherry)
+        case .dispatcher: String(localized: "the dispatcher", table: "AddProject", bundle: .cherry)
+        case .onboardingCards: String(localized: "onboarding cards", table: "AddProject", bundle: .cherry)
+        case .starterNote: String(localized: "the starter note", table: "AddProject", bundle: .cherry)
         }
     }
 
     /// His yes to a step that asks (create a GitHub repo, the first push).
     func approveSetupStep(_ id: String) async {
-        guard let d = projectDraft, d.steps.first(where: { $0.id == id })?.state == .needsApproval, let token = claimProject("Setting up") else { return }
+        guard let d = projectDraft, d.steps.first(where: { $0.id == id })?.state == .needsApproval, let token = claimProject(String(localized: "Setting up", table: "AddProject", bundle: .cherry)) else { return }
         setStep(id, .waiting, draft: d.id)
         await runSteps(token)
     }
 
     /// Runs one failed step again.
     func retrySetupStep(_ id: String) async {
-        guard let d = projectDraft, case .failed? = d.steps.first(where: { $0.id == id })?.state, let token = claimProject("Setting up") else { return }
+        guard let d = projectDraft, case .failed? = d.steps.first(where: { $0.id == id })?.state, let token = claimProject(String(localized: "Setting up", table: "AddProject", bundle: .cherry)) else { return }
         setStep(id, .waiting, draft: d.id)
         await runSteps(token)
     }
@@ -450,7 +458,7 @@ extension AppModel {
     // MARK: The steps
 
     private func sheetRepo(_ github: String) throws -> SheetRepo {
-        guard let r = projectDraft?.sheet?.repos.first(where: { $0.github == github }) else { throw Problem(description: "\(github) is no longer on the sheet") }
+        guard let r = projectDraft?.sheet?.repos.first(where: { $0.github == github }) else { throw Problem(description: String(localized: "\(github) is no longer on the sheet", table: "AddProject", bundle: .cherry)) }
         return r
     }
 
@@ -460,7 +468,7 @@ extension AppModel {
     }
 
     private func run(_ kind: SetupStepKind, draft: String, token: UUID) async throws -> String {
-        guard let d = projectDraft, d.id == draft, let sheet = d.sheet else { throw Problem(description: "The sheet is gone") }
+        guard let d = projectDraft, d.id == draft, let sheet = d.sheet else { throw Problem(description: String(localized: "The sheet is gone", table: "AddProject", bundle: .cherry)) }
         let name = sheet.name, runner = setupRunner
         switch kind {
         case .settings:
@@ -473,23 +481,24 @@ extension AppModel {
             if step9.business == nil { step9.business = sheet.existing.business ?? addedBusinessName(sheet.business) }
             s.step9 = step9
             setProjectSettings(name, s)
-            return "Saved \(name)'s stages, environments and vault owner."
+            return String(localized: "Saved \(name)'s stages, environments and vault owner.", table: "AddProject", bundle: .cherry)
 
         case .vault:
-            guard let sync = vaultSync else { throw Problem(description: "The vaults are not ready yet. Retry in a moment.") }
+            guard let sync = vaultSync else { throw Problem(description: String(localized: "The vaults are not ready yet. Retry in a moment.", table: "AddProject", bundle: .cherry)) }
             await sync.ensure([name])
             let status = await sync.status().first { $0.project == name }
             if let problem = status?.problem { throw Problem(description: problem) }
             let folder = status?.folder.path ?? vaultFolder(name).path
-            if let repo = status?.repo { return "The vault is at \(folder), pushed to \(repo)." }
+            if let repo = status?.repo { return String(localized: "The vault is at \(folder), pushed to \(repo).", table: "AddProject", bundle: .cherry) }
             offerRepoAgain(name)
-            return "The vault is at \(folder). Cherry Flow offers its private repo now."
+            return String(localized: "The vault is at \(folder). Cherry Flow offers its private repo now.", table: "AddProject", bundle: .cherry)
 
         case .createRemote(let repo):
-            projectSays("Creating \(repo)", token)
+            projectSays(String(localized: "Creating \(repo)", table: "AddProject", bundle: .cherry), token)
             let ours = d.createdRepos.contains(repo)
             let line = try await Task.detached { try createPrivateRepo(repo, runner: runner, createdByUs: ours) }.value
-            if line.hasPrefix("Created") { changeProjectDraft { $0.createdRepos.insert(repo) } }
+            // The line is in his language: compared with the one createPrivateRepo gives for a repo it just created.
+            if line == coreText("Created %@ on GitHub, private.", table: "AddProject", repo) { changeProjectDraft { $0.createdRepos.insert(repo) } }
             return line
 
         case .push(let repo):
@@ -500,7 +509,7 @@ extension AppModel {
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
         case .t3Project(let folder):
-            guard let t3ctl = t3ctlPath else { throw Problem(description: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.") }
+            guard let t3ctl = t3ctlPath else { throw Problem(description: String(localized: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.", table: "AddProject", bundle: .cherry)) }
             let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
             let added = d.t3Added.contains(folder)
             let found: (id: String, done: String)
@@ -522,7 +531,7 @@ extension AppModel {
         case .dispatcher:
             let detected = d.detected
             let missing = sheet.repos.filter { ($0.t3Project ?? sheet.existing.t3Projects[$0.folder] ?? sheet.existing.t3Projects[t3Folder(for: $0.folder, detected: detected)]) == nil }.map(\.github)
-            if !missing.isEmpty { throw Problem(description: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.") }
+            if !missing.isEmpty { throw Problem(description: String(localized: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.", table: "AddProject", bundle: .cherry)) }
             let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
@@ -537,9 +546,10 @@ extension AppModel {
             let refused = setStep9(name, s) // also rewrites the overrides file
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
             readServedRepos()
-            let applied = overridesApplied ? "" : " The dispatcher takes them once its step 9 and 10 kits are applied."
             let list = added.repos.keys.sorted().joined(separator: ", ")
-            return "The dispatcher gets the \(added.business) business (WIP \(added.wip))\(list.isEmpty ? "" : " and \(list)").\(applied)"
+            let gets = list.isEmpty ? String(localized: "The dispatcher gets the \(added.business) business (WIP \(added.wip)).", table: "AddProject", bundle: .cherry)
+                : String(localized: "The dispatcher gets the \(added.business) business (WIP \(added.wip)) and \(list).", table: "AddProject", bundle: .cherry)
+            return overridesApplied ? gets : String(localized: "\(gets) The dispatcher takes them once its step 9 and 10 kits are applied.", table: "AddProject", bundle: .cherry)
 
         case .onboardingCards:
             // Repos whose GitHub steps are done or not needed: their cards can point at GitHub.
@@ -547,30 +557,30 @@ extension AppModel {
                 switch s.kind { case .createRemote(let r), .push(let r): isFinished(s.state) ? nil : r; default: nil }
             })
             let cards = onboardingCards(sheet, detected: d.detected, ready: Set(sheet.repos.map(\.github)).subtracting(pending))
-            if cards.isEmpty { return "No onboarding cards were needed." }
-            guard onCherry else { throw Problem(description: "Cards can be created only on Cherry Flow's own board.") }
+            if cards.isEmpty { return String(localized: "No onboarding cards were needed.", table: "AddProject", bundle: .cherry) }
+            guard onCherry else { throw Problem(description: String(localized: "Cards can be created only on Cherry Flow's own board.", table: "AddProject", bundle: .cherry)) }
             // A fresh read of the board first, so a Retry creates only the cards not on it yet.
             let asked = Date()
             hurryTrello()
             var waited = 0.0
             while (trello.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
             guard (trello.lastGood ?? .distantPast) >= asked, let lists = trello.value else {
-                throw Problem(description: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.")
+                throw Problem(description: String(localized: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.", table: "AddProject", bundle: .cherry))
             }
             let names = Set(lists.flatMap(\.cards).map(\.name))
             var made = 0
             for c in cards where !names.contains(c.title) {
-                guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: "\"\(c.title)\" could not be created. Retry creates the cards still missing.") }
+                guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: String(localized: "\"\(c.title)\" could not be created. Retry creates the cards still missing.", table: "AddProject", bundle: .cherry)) }
                 made += 1
             }
-            return made == cards.count ? "Created \(made) onboarding card\(made == 1 ? "" : "s") in To Do." : "Created \(made) onboarding cards in To Do; the others were already there."
+            return made == cards.count ? addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: $0) } : addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: $0) }
 
         case .starterNote:
-            guard let sync = vaultSync else { throw Problem(description: "The vaults are not ready yet. Retry in a moment.") }
+            guard let sync = vaultSync else { throw Problem(description: String(localized: "The vaults are not ready yet. Retry in a moment.", table: "AddProject", bundle: .cherry)) }
             let text = projectOverviewNote(sheet, detected: d.detected, now: Date())
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Problem(description: "There is no overview to write yet.") }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Problem(description: String(localized: "There is no overview to write yet.", table: "AddProject", bundle: .cherry)) }
             await sync.add(starterNoteEvent(project: name, text: text, at: Date()))
-            return "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept)."
+            return String(localized: "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept).", table: "AddProject", bundle: .cherry)
         }
     }
 

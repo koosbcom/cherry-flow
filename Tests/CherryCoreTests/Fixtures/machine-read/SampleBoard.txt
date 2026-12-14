@@ -1,0 +1,121 @@
+# CF-229: the invented board --sample opens (SampleBoard.swift). Each line: <string> # <reason>.
+# Card titles, comments, decisions and helper answers stand in for the user's own cards and agents' words, which are shown as written.
+Remember the last delivery address # invented sample board data, shown as a card or agent would have written it
+Download a year of invoices as one file # invented sample board data, shown as a card or agent would have written it
+Queue edits made without signal # invented sample board data, shown as a card or agent would have written it
+Typos still find the right product # invented sample board data, shown as a card or agent would have written it
+Show which tax rule was applied # invented sample board data, shown as a card or agent would have written it
+Quiet hours follow the phone time zone # invented sample board data, shown as a card or agent would have written it
+Cart works with a screen reader # invented sample board data, shown as a card or agent would have written it
+Builder asks: should tax be rounded per line or per invoice?\nDecider escalated: both are in use. Recommendation: Round per line. # invented sample board data, shown as a card or agent would have written it
+Stopped after 3 blocks. Builder is blocked (agent-error): error # invented sample board data, shown as a card or agent would have written it
+Verifier run failed: the model did not answer. Reply anything to re-run verification. # invented sample board data, shown as a card or agent would have written it
+No green required CI on https://github.com/acme/mobile/pull/7 after 60 min (state: none). # invented sample board data, shown as a card or agent would have written it
+Verifier failed it 3 times, after a decider round. Latest findings:\n1. `src/sync/queue.swift:88` **AC3.** Two edits made at the same second lose one of them. -> Keep both, in the order they were made.\n2. `src/sync/queue.swift:120` **AC3.** An edit made while the queue is being sent is sent twice. -> Mark it before sending.\n3. `src/sync/clock.swift:14` **AC5.** The order depends on the clock of the phone. -> Use the order of the queue. # invented sample board data, shown as a card or agent would have written it
+Dispatcher | Verifier: FAIL (send-back \()/2). Findings sent to builder:\n1. `src/sync/queue.swift:40` **AC3.** Edits are sent in the wrong order. # invented sample board data, shown as a card or agent would have written it
+Dispatcher | Sergio ask: \() # invented sample board data, shown as a card or agent would have written it
+Topic: \()\nRepo: acme/\() # invented sample board data, shown as a card or agent would have written it
+Dispatcher | Sergio ask: approve to ship. Verifier PASS on 4d5e6f7; all checks: pass. Level B. # invented sample board data, shown as a card or agent would have written it
+Buy a gift card # invented sample board data, shown as a card or agent would have written it
+Pay with a gift card # invented sample board data, shown as a card or agent would have written it
+Gift cards in production # invented sample board data, shown as a card or agent would have written it
+Refund part of an order # invented sample board data, shown as a card or agent would have written it
+Refunds in production # invented sample board data, shown as a card or agent would have written it
+Dark mode in production # invented sample board data, shown as a card or agent would have written it
+Save a product for later # invented sample board data, shown as a card or agent would have written it
+Wish list in production # invented sample board data, shown as a card or agent would have written it
+Pay every month # invented sample board data, shown as a card or agent would have written it
+Subscriptions in production # invented sample board data, shown as a card or agent would have written it
+Buy a gift card and pay an order with it # invented sample board data, shown as a card or agent would have written it
+Give back part of an order without a new invoice # invented sample board data, shown as a card or agent would have written it
+Use the app at night without a bright screen # invented sample board data, shown as a card or agent would have written it
+Save products and find them again on another device # invented sample board data, shown as a card or agent would have written it
+Get a product every month and stop it with one tap # invented sample board data, shown as a card or agent would have written it
+Pay without typing your address again # invented sample board data, shown as a card or agent would have written it
+Pick up the cart on any device # invented sample board data, shown as a card or agent would have written it
+Signed-in shoppers find their cart where they left it # invented sample board data, shown as a card or agent would have written it
+Keep the cart after closing the browser # invented sample board data, shown as a card or agent would have written it
+Same device only # invented sample board data, shown as a card or agent would have written it
+Share a cart with a link # invented sample board data, shown as a card or agent would have written it
+Someone else can open it # invented sample board data, shown as a card or agent would have written it
+What does a saved cart promise? # invented sample board data, shown as a card or agent would have written it
+Every card is checked against this one sentence. # invented sample board data, shown as a card or agent would have written it
+Read the cart code: carts live only in the browser today. # invented sample board data, shown as a card or agent would have written it
+I add a product on my phone, open the shop on my laptop, I see it in the cart # invented sample board data, shown as a card or agent would have written it
+I sign out and back in, I see the same cart # invented sample board data, shown as a card or agent would have written it
+A cart untouched for 30 days is empty when I come back # invented sample board data, shown as a card or agent would have written it
+Which of these must work before you accept it? # invented sample board data, shown as a card or agent would have written it
+Each one becomes an end-to-end test. # invented sample board data, shown as a card or agent would have written it
+Shoppers get it # invented sample board data, shown as a card or agent would have written it
+Only you try it first # invented sample board data, shown as a card or agent would have written it
+Where should it run when it is done? # invented sample board data, shown as a card or agent would have written it
+The rollout card goes there. # invented sample board data, shown as a card or agent would have written it
+Carts of guests who never sign in # invented sample board data, shown as a card or agent would have written it
+Merging two carts # invented sample board data, shown as a card or agent would have written it
+What is out of scope? # invented sample board data, shown as a card or agent would have written it
+So no card grows into it. # invented sample board data, shown as a card or agent would have written it
+Keep the cart on the server keyed by the account, and merge the guest cart in at sign-in. # invented sample board data, shown as a card or agent would have written it
+Expire carts on a schedule rather than on read, or old carts reappear for a moment. # invented sample board data, shown as a card or agent would have written it
+Shopify engineering blog, 2026-06 # invented sample board data, shown as a card or agent would have written it
+Whether prices in a saved cart update to today's: unconfirmed, ask the shop owner. # invented sample board data, shown as a card or agent would have written it
+Topic: \()\nRepo: \()\nType: feature\nDepends on: \()\n\n## Goal\n\().\n\n # invented sample board data, shown as a card or agent would have written it
+A unit test saves and reads a cart by account # invented sample board data, shown as a card or agent would have written it
+The migration adds the carts table # invented sample board data, shown as a card or agent would have written it
+Keep the cart on the server # invented sample board data, shown as a card or agent would have written it
+A test signs in on a second session and finds the cart # invented sample board data, shown as a card or agent would have written it
+Load the saved cart at sign-in # invented sample board data, shown as a card or agent would have written it
+A test with a clock 31 days ahead finds the cart empty # invented sample board data, shown as a card or agent would have written it
+Empty carts untouched for 30 days # invented sample board data, shown as a card or agent would have written it
+Every scenario of the deliverable is an end-to-end test that passes in CI # invented sample board data, shown as a card or agent would have written it
+End-to-end tests for saved carts # invented sample board data, shown as a card or agent would have written it
+The deploy log shows the release # invented sample board data, shown as a card or agent would have written it
+The carts table exists in production # invented sample board data, shown as a card or agent would have written it
+Saved carts in production # invented sample board data, shown as a card or agent would have written it
+Each line is rounded, so totals match the invoices sent last year. # invented sample board data, shown as a card or agent would have written it
+It goes back to the checks. With no required check it asks you again. # invented sample board data, shown as a card or agent would have written it
+The builder starts from where it stopped. Nothing it did is lost. # invented sample board data, shown as a card or agent would have written it
+A new builder thread starts. Look in T3 first for an old one. # invented sample board data, shown as a card or agent would have written it
+You read the pull request and merge it. The card moves to Done. # invented sample board data, shown as a card or agent would have written it
+Opens the pull request, so you can read the change first. # invented sample board data, shown as a card or agent would have written it
+Opens the card with every comment the agents wrote. # invented sample board data, shown as a card or agent would have written it
+The dispatcher passes this on and the task goes on. # invented sample board data, shown as a card or agent would have written it
+Tax is worked out for each line # invented sample board data, shown as a card or agent would have written it
+Pick how to round it # invented sample board data, shown as a card or agent would have written it
+The builder finishes the invoice view # invented sample board data, shown as a card or agent would have written it
+No change for customers # invented sample board data, shown as a card or agent would have written it
+Totals can be off by one cent # invented sample board data, shown as a card or agent would have written it
+Round per line # invented sample board data, shown as a card or agent would have written it
+Totals match last year's invoices. # invented sample board data, shown as a card or agent would have written it
+You see the code # invented sample board data, shown as a card or agent would have written it
+The task waits longer # invented sample board data, shown as a card or agent would have written it
+Look at the pull request # invented sample board data, shown as a card or agent would have written it
+You read the change first and decide after. # invented sample board data, shown as a card or agent would have written it
+Invoices show the tax for each order. # invented sample board data, shown as a card or agent would have written it
+The builder found two ways to round the tax and both are in use. It stopped so the totals do not change by mistake. # invented sample board data, shown as a card or agent would have written it
+Round the tax per line or once per invoice? # invented sample board data, shown as a card or agent would have written it
+The pull request is open # invented sample board data, shown as a card or agent would have written it
+Waiting for a required check # invented sample board data, shown as a card or agent would have written it
+The review starts # invented sample board data, shown as a card or agent would have written it
+The repo has no required check, so the checks never turn green. So the dispatcher waits for something that never comes. # invented sample board data, shown as a card or agent would have written it
+Wait again, or change the repo first? # invented sample board data, shown as a card or agent would have written it
+The review passed # invented sample board data, shown as a card or agent would have written it
+All checks are green # invented sample board data, shown as a card or agent would have written it
+Tried by hand # invented sample board data, shown as a card or agent would have written it
+Nothing is blocked. It waits for you to merge. # invented sample board data, shown as a card or agent would have written it
+The agent worked on it # invented sample board data, shown as a card or agent would have written it
+Your answer lets it go on # invented sample board data, shown as a card or agent would have written it
+The agent stopped and needs a word from you to go on. # invented sample board data, shown as a card or agent would have written it
+This is the sample board, so no helper was started. # invented sample board data, shown as a card or agent would have written it
+On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these. # invented sample board data, shown as a card or agent would have written it
+The code, which a sample board does not have # invented sample board data, shown as a card or agent would have written it
+This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here. # invented sample board data, shown as a card or agent would have written it
+I save a product for later, I see it in my wish list # invented sample board data, shown as a card or agent would have written it
+I open the shop in another browser, I see the same wish list # invented sample board data, shown as a card or agent would have written it
+Two browsers, or a browser and a private window # invented sample board data, shown as a card or agent would have written it
+The heart stays filled after a reload. # invented sample board data, shown as a card or agent would have written it
+The price is today's, not the one from when you saved it. # invented sample board data, shown as a card or agent would have written it
+I subscribe to a product, I get it again a month later # invented sample board data, shown as a card or agent would have written it
+I stop a subscription with one tap, nothing more is charged # invented sample board data, shown as a card or agent would have written it
+I buy a gift card of 10, I get a code by e-mail # invented sample board data, shown as a card or agent would have written it
+I pay an order with the code, the total goes down by 10 # invented sample board data, shown as a card or agent would have written it
+Builder | CARD NOTE: Link: http://localhost:3000/wish-list Needs: A test account that is signed in on two browsers Steps: 1. Run `npm run dev` in the storefront folder. 2. Sign in as shopper@example.com in both browsers. Pinned: acme/storefront@4d5e6f7a1b2c Try: S1: Open any product and press Save for later. Expect: S1: The heart fills in and the product is in Wish list. Proof: S1: npm test -- wish-list → 6 passed, 0 failed Evidence: S1: saved a product and found it in the list Try: S2: Open Wish list in the other browser. Expect: S2: The same product is there, with today's price. Proof: S2: GET /api/wish-list → 200 [{"sku":"TEA-01"}] Evidence: S2: the list came back from the server RESULT: STAGE READY # invented sample board data, shown as a card or agent would have written it

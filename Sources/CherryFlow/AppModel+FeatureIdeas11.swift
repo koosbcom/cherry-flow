@@ -17,20 +17,20 @@ extension AppModel {
             try changeFeatureIdeas(file) { inbox in
                 guard inbox.ideas.contains(where: { !$0.imported }) else { return }
                 guard let drafted = featureDraftIDs(in: AppModel.support) else {
-                    throw FeatureIdeaError(message: "a saved feature drafts file could not be read, so they wait until it can.")
+                    throw FeatureIdeaError(message: String(localized: "a saved feature drafts file could not be read, so they wait until it can.", table: "AppMessages", bundle: .cherry))
                 }
                 var drafts = featureDrafts
-                let made = importIdeas(&inbox, into: &drafts, now: Date(), drafted: drafted)
+                let made = importIdeas(&inbox, into: &drafts, now: Date(), drafted: drafted, language: .app)
                 guard !made.isEmpty else { return } // marking ideas drafted elsewhere still writes the inbox
                 try commitFeatureDrafts(drafts) // throws before the inbox is written, so the ideas stay new
                 titles = made
             }
         } catch {
             let why = (error as? FeatureIdeaError)?.message ?? error.localizedDescription
-            report(AnswerTrouble(title: "New feature", message: "Feature ideas from your iPad were not turned into drafts: \(why)", card: ""))
+            report(AnswerTrouble(title: String(localized: "New feature", table: "AppMessages", bundle: .cherry), message: String(localized: "Feature ideas from your iPad were not turned into drafts: \(why)", table: "AppMessages", bundle: .cherry), card: ""))
             return
         }
         guard !titles.isEmpty else { return }
-        say(titles.map { "New feature idea from your iPad: \($0)" }.joined(separator: "\n"))
+        say(titles.map { String(localized: "New feature idea from your iPad: \($0)", table: "AppMessages", bundle: .cherry) }.joined(separator: "\n"))
     }
 }

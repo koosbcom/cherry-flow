@@ -12,9 +12,9 @@ struct DeliverablesView: View {
         let current = all.first { $0.id == model.pickedDeliverable } ?? open.first ?? all.first
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Deliverables").font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("Deliverables", tableName: "Deliverables", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("New deliverable…") { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") }
+                Button { form = Deliverable(project: model.project ?? model.snapshot.projects.first ?? "", feature: "", name: "") } label: { Text("New deliverable…", tableName: "Deliverables", bundle: .cherry) }
                     .buttonStyle(.glass).controlSize(.large).disabled(!model.canEditDeliverables)
             }
             if let current {
@@ -27,7 +27,7 @@ struct DeliverablesView: View {
                                 DisclosureGroup(isExpanded: $showShipped) {
                                     ForEach(shipped) { row($0, on: $0.id == current.id) }
                                 } label: {
-                                    Text("Shipped (\(shipped.count))").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+                                    Text("Shipped (\(shipped.count))", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
                                 }
                                 .padding(.horizontal, 13).padding(.top, open.isEmpty ? 0 : 10)
                             }
@@ -38,8 +38,8 @@ struct DeliverablesView: View {
                 }
             } else {
                 VStack(spacing: 10) {
-                    Text("No deliverables yet").font(.system(size: 28, weight: .semibold))
-                    Text("A deliverable is a finished feature you can open and use. Describe it now, and Cherry Flow shows it to you when all its tasks are done.")
+                    Text("No deliverables yet", tableName: "Deliverables", bundle: .cherry).font(.system(size: 28, weight: .semibold))
+                    Text("A deliverable is a finished feature you can open and use. Describe it now, and Cherry Flow shows it to you when all its tasks are done.", tableName: "Deliverables", bundle: .cherry)
                         .foregroundStyle(Color.soft).multilineTextAlignment(.center).frame(maxWidth: 460)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,9 +74,9 @@ private struct StatusLine: View {
         let p = deliverable.progress, status = deliverable.status
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(testing ?? deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Text(testing ?? deliverable.shownStageLine ?? status.shown).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
                 Spacer(minLength: 6)
-                Text(p.all == 0 ? "no cards" : "\(p.done) of \(p.all) done\(p.needYou > 0 ? ", \(p.needYou) need you" : "")").foregroundStyle(Color.soft)
+                (p.all == 0 ? Text("no cards", tableName: "Deliverables", bundle: .cherry) : p.needYou > 0 ? Text("\(p.done) of \(p.all) done, \(p.needYou) need you", tableName: "Deliverables", bundle: .cherry) : Text("\(p.done) of \(p.all) done", tableName: "Deliverables", bundle: .cherry)).foregroundStyle(Color.soft)
             }
             .font(.system(size: 12))
             Capsule().fill(Color.white.opacity(0.14)).frame(height: 4)
@@ -89,7 +89,7 @@ private struct StatusLine: View {
     private var testing: String? {
         let plan = self.plan ?? model.testPlan(deliverable)
         guard plan.phase == .testing, !plan.items.isEmpty else { return nil }
-        return "Test \(testPlace(plan)): \(checkedCount(deliverable.testRun, plan)) of \(plan.items.count)"
+        return String(localized: "Test \(testPlace(plan)): \(checkedCount(deliverable.testRun, plan)) of \(plan.items.count)", table: "Deliverables", bundle: .cherry)
     }
 }
 
@@ -113,8 +113,8 @@ private struct DeliverableDetail: View {
                         Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
                         TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
                         Spacer()
-                        Button("Edit", action: edit).buttonStyle(.glass).disabled(!model.canEditDeliverables)
-                        Button("Delete") { removing = true }.buttonStyle(.glass)
+                        Button(action: edit) { Text("Edit", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).disabled(!model.canEditDeliverables)
+                        Button { removing = true } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
                     }
                     Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
@@ -123,7 +123,7 @@ private struct DeliverableDetail: View {
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
-                    ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(d.hints(locale: .current, settings: model.projectBook.projects[d.project]), id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
                     // Step 12c: once there are scenarios, the panel or its preview says how to try it; the free text goes.
                     if !panel && plan.items.isEmpty {
@@ -132,10 +132,17 @@ private struct DeliverableDetail: View {
                     }
                     if d.status == .accepted {
                         HStack(spacing: 12) {
-                            Text("Shipped\(d.acceptedAt.map { " on " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "")\(d.stages.isEmpty ? "" : ": " + acceptedText(d))").foregroundStyle(Color.soft)
-                            Button("Reopen") { model.reopen(d.id) }.buttonStyle(.glass)
+                            let date = d.acceptedAt.map { $0.formatted(date: .abbreviated, time: .omitted) }
+                            let summary = d.stages.isEmpty ? nil : acceptedText(d, settings: model.projectBook.projects[d.project])
+                            Group {
+                                if let date, let summary { Text("Shipped on \(date): \(summary)", tableName: "Deliverables", bundle: .cherry) }
+                                else if let date { Text("Shipped on \(date)", tableName: "Deliverables", bundle: .cherry) }
+                                else if let summary { Text("Shipped: \(summary)", tableName: "Deliverables", bundle: .cherry) }
+                                else { Text("Shipped", tableName: "Deliverables", bundle: .cherry) }
+                            }.foregroundStyle(Color.soft)
+                            Button { model.reopen(d.id) } label: { Text("Reopen", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
                         }
-                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen) }
+                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen, settings: model.projectBook.projects[d.project]) }
                     }
                     cards
                 }
@@ -146,21 +153,21 @@ private struct DeliverableDetail: View {
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
         .pane(24)
-        .confirmationDialog("Delete \(d.name)?", isPresented: $removing) {
-            Button("Delete", role: .destructive) { model.removeDeliverable(d.id) }
-        } message: { Text("Its text and your answers are gone. The cards stay as they are.") }
+        .confirmationDialog(Text("Delete \(d.name)?", tableName: "Deliverables", bundle: .cherry), isPresented: $removing) {
+            Button(role: .destructive) { model.removeDeliverable(d.id) } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }
+        } message: { Text("Its text and your answers are gone. The cards stay as they are.", tableName: "Deliverables", bundle: .cherry) }
     }
 
     private var cards: some View {
         let order: [CardStage] = [.needsYou, .moving, .resting, .done, .dropped]
         let sorted = d.cards.sorted { a, b in (order.firstIndex(of: a.value.stage) ?? 0, a.value.title) < (order.firstIndex(of: b.value.stage) ?? 0, b.value.title) }
         return VStack(alignment: .leading, spacing: 4) {
-            Text("Cards").font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
+            Text("Cards", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
             ForEach(sorted, id: \.key) { id, c in
                 Button { if model.task(id) != nil { model.openTask = id } else { model.open(URL(string: "https://trello.com/c/\(c.shortLink)")!) } } label: {
                     HStack(spacing: 10) {
                         Text(c.title).lineLimit(1).foregroundStyle(c.stage == .dropped ? Color.soft : Color.white)
-                        if id == d.rollout { Text("Rollout").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.white.opacity(0.16), in: .capsule) }
+                        if id == d.rollout { Text("Rollout", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.white.opacity(0.16), in: .capsule) }
                         Spacer(minLength: 8)
                         Text(name(c)).font(.system(size: 13)).foregroundStyle(c.stage == .needsYou ? Color.amber : Color.soft)
                     }
@@ -173,11 +180,11 @@ private struct DeliverableDetail: View {
 
     private func name(_ c: SeenCard) -> String {
         switch c.stage {
-        case .done: "Done"
-        case .dropped: "Does not count"
-        case .needsYou: "Needs you"
-        case .moving: c.started ? "Being worked on" : "Can start"
-        case .resting: c.started ? "Not moving" : "Not started"
+        case .done: String(localized: "Done", table: "Deliverables", bundle: .cherry)
+        case .dropped: String(localized: "Does not count", table: "Deliverables", bundle: .cherry)
+        case .needsYou: String(localized: "Needs you", table: "Deliverables", bundle: .cherry)
+        case .moving: c.started ? String(localized: "Being worked on", table: "Deliverables", bundle: .cherry) : String(localized: "Can start", table: "Deliverables", bundle: .cherry)
+        case .resting: c.started ? String(localized: "Not moving", table: "Deliverables", bundle: .cherry) : String(localized: "Not started", table: "Deliverables", bundle: .cherry)
         }
     }
 }
@@ -191,18 +198,18 @@ private struct HowToTry: View {
         let d = deliverable, suggested = !d.suggested.isDisjoint(with: ["link", "steps"])
         if d.url != nil || !d.steps.isEmpty || d.status == .ready {
             VStack(alignment: .leading, spacing: 10) {
-                Text("How to try it").font(.system(size: 14, weight: .semibold))
+                Text("How to try it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
                 if !d.steps.isEmpty { Text(d.steps).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                 if let url = d.url { Text(url.absoluteString).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).lineLimit(2) }
                 if suggested {
                     HStack(spacing: 10) {
-                        Text("Suggested by a helper. Check the address before you open it.").font(.system(size: 13)).foregroundStyle(Color.amber)
-                        Button("It is right") { model.confirmSuggestions(d.id) }.buttonStyle(.glass)
+                        Text("Suggested by a helper. Check the address before you open it.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber)
+                        Button { model.confirmSuggestions(d.id) } label: { Text("It is right", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
                     }
                 }
                 if d.status == .ready {
-                    if model.starting.contains(d.id) || d.job?.kind == .finish { Waiting(text: "A helper is looking for the link and the steps") }
-                    else if d.url == nil || d.steps.isEmpty { Button("Ask a helper for what is missing") { model.askToFinish(d.id) }.buttonStyle(.glass) }
+                    if model.starting.contains(d.id) || d.job?.kind == .finish { Waiting(text: String(localized: "A helper is looking for the link and the steps", table: "Deliverables", bundle: .cherry)) }
+                    else if d.url == nil || d.steps.isEmpty { Button { model.askToFinish(d.id) } label: { Text("Ask a helper for what is missing", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass) }
                 }
                 if d.complaint == nil, let problem = model.jobProblems[d.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             }
@@ -222,20 +229,20 @@ private struct ComplaintView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What you found").font(.system(size: 14, weight: .semibold))
+            Text("What you found", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             Text(complaint.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             if let fix = complaint.fix {
-                Text("Fix card").font(.system(size: 14, weight: .semibold)).padding(.top, 4)
+                Text("Fix card", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.top, 4)
                 ScrollView { Text(fix).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 220)
                 HStack(spacing: 10) {
-                    Button("Copy the card") { model.copy(fix) }.buttonStyle(.glass).controlSize(.large)
-                    Text(deliverable.stages.isEmpty || !model.onCherry ? "Create it on Trello with the feature \(deliverable.feature). It joins by itself." : "Cherry Flow put it in To Do. When it is done, the stages start again from the first one.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Button { model.copy(fix) } label: { Text("Copy the card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).controlSize(.large)
+                    (deliverable.stages.isEmpty || !model.onCherry ? Text("Create it on Trello with the feature \(deliverable.feature). It joins by itself.", tableName: "Deliverables", bundle: .cherry) : Text("Cherry Flow put it in To Do. When it is done, the stages start again from the first one.", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
             } else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .fix {
-                Waiting(text: "A helper is looking for the cause and writes the fix card")
+                Waiting(text: String(localized: "A helper is looking for the cause and writes the fix card", table: "Deliverables", bundle: .cherry))
             } else {
                 if let problem = model.jobProblems[deliverable.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                Button("Ask a helper to write the fix card") { model.askForFix(deliverable.id) }.buttonStyle(.glass)
+                Button { model.askForFix(deliverable.id) } label: { Text("Ask a helper to write the fix card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
             }
         }
         .padding(16)
@@ -257,23 +264,23 @@ private struct Verdict: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 if let url = model.openURL(deliverable) {
-                    Button { model.open(url) } label: { Text("Open it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5) }
+                    Button { model.open(url) } label: { Text("Open it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry)
                 }
-                Button(deliverable.awaiting.map { "Approve \($0.kind.rawValue)" } ?? "It's good") { model.accept(deliverable.id) }.buttonStyle(.glass)
-                Button("Something's wrong") { writing = true }.buttonStyle(.glass)
+                Button { model.accept(deliverable.id) } label: { deliverable.awaiting.map { Text("Approve \($0.kind.rawValue)", tableName: "Deliverables", bundle: .cherry) } ?? Text("It's good", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
+                Button { writing = true } label: { Text("Something's wrong", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
             }
             .controlSize(.large)
             if writing {
                 HStack(spacing: 8) {
-                    TextField("What did you see, and what did you expect?", text: $text, axis: .vertical)
+                    TextField(text: $text, axis: .vertical) { Text("What did you see, and what did you expect?", tableName: "Deliverables", bundle: .cherry) }
                         .textFieldStyle(.plain).lineLimit(1...5)
                         .padding(.horizontal, 16).padding(.vertical, 11)
                         .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 18))
                         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.34)) }
-                    Button("Write the fix card") { model.complain(deliverable.id, problem) }.buttonStyle(.glass).controlSize(.large).disabled(problem.isEmpty)
+                    Button { model.complain(deliverable.id, problem) } label: { Text("Write the fix card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).controlSize(.large).disabled(problem.isEmpty)
                 }
-                Text("Nothing is posted on Trello. A helper writes the card, and you paste it there.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                Text("Nothing is posted on Trello. A helper writes the card, and you paste it there.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
             }
         }
     }
@@ -288,22 +295,24 @@ struct ReadyToTry: View {
         let plan = model.testPlan(deliverable)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Text("Ready to try").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+                Text("Ready to try", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
                 Text(deliverable.project).font(.system(size: 13, weight: .semibold))
                 TopicTag(project: deliverable.project, topic: deliverable.feature)
                 Spacer()
-                Button("See everything") { model.pickedDeliverable = deliverable.id; model.screen = .deliverables }.buttonStyle(.glass)
+                Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: { Text("See everything", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
             }
             Text(deliverable.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if !deliverable.promise.isEmpty { Text(deliverable.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
             // Step 12: while he tests, results are given one by one on the deliverable, never approved from here.
             if plan.phase == .testing {
                 HStack(spacing: 14) {
-                    Text(plan.items.isEmpty ? "Scenarios to test \(testPlace(plan)) are on their way"
-                         : plan.items.count == 1 ? "1 thing to test \(testPlace(plan))" : "\(plan.items.count) things to test \(testPlace(plan))")
+                    let place = testPlace(plan)
+                    (plan.items.isEmpty ? Text("Scenarios to test \(place) are on their way", tableName: "Deliverables", bundle: .cherry)
+                     : plan.items.count == 1 ? Text("1 thing to test \(place)", tableName: "Deliverables", bundle: .cherry)
+                     : Text("\(plan.items.count) things to test \(place)", tableName: "Deliverables", bundle: .cherry))
                         .font(.system(size: 16, weight: .medium))
                     Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: {
-                        Text("Test it").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                        Text("Test it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
                     }
                     .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
                 }
@@ -335,52 +344,64 @@ private struct DeliverableForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
-                Section(isNew ? "New deliverable" : "Edit deliverable") {
-                    Picker("Project", selection: $d.project) {
-                        if !model.snapshot.projects.contains(d.project) { Text(d.project.isEmpty ? "Choose" : d.project).tag(d.project) }
+                Section(isNew ? String(localized: "New deliverable", table: "Deliverables", bundle: .cherry) : String(localized: "Edit deliverable", table: "Deliverables", bundle: .cherry)) {
+                    Picker(selection: $d.project) {
+                        if !model.snapshot.projects.contains(d.project) { (d.project.isEmpty ? Text("Choose", tableName: "Deliverables", bundle: .cherry) : Text(verbatim: d.project)).tag(d.project) }
                         ForEach(model.snapshot.projects, id: \.self) { Text($0).tag($0) }
+                    } label: { Text("Project", tableName: "Deliverables", bundle: .cherry) }
+                    HStack {
+                        TextField(text: $d.feature, prompt: Text(verbatim: "PI-33")) { Text("Feature", tableName: "Deliverables", bundle: .cherry) }
+                        Menu { ForEach(model.boardCards.features(project: d.project), id: \.self) { f in Button(f) { d.feature = f } } } label: { Text("Choose", tableName: "Deliverables", bundle: .cherry) }.fixedSize()
                     }
                     HStack {
-                        TextField("Feature", text: $d.feature, prompt: Text("PI-33"))
-                        Menu("Choose") { ForEach(model.boardCards.features(project: d.project), id: \.self) { f in Button(f) { d.feature = f } } }.fixedSize()
-                    }
-                    HStack {
-                        Text(trimmed(d.feature).isEmpty ? "All cards with this feature belong to it." : cards.count == 1 ? "1 card has this feature." : "\(cards.count) cards have this feature.").font(.callout).foregroundStyle(.secondary)
+                        (trimmed(d.feature).isEmpty ? Text("All cards with this feature belong to it.", tableName: "Deliverables", bundle: .cherry) : Text("\(cards.count) cards have this feature.", tableName: "Deliverables", bundle: .cherry)).font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         if suggesting { ProgressView().controlSize(.small) }
-                        Button(suggesting ? "Reading the cards" : "Suggest the text") { suggest() }.disabled(suggesting || cards.isEmpty)
+                        Button { suggest() } label: { suggesting ? Text("Reading the cards", tableName: "Deliverables", bundle: .cherry) : Text("Suggest the text", tableName: "Deliverables", bundle: .cherry) }.disabled(suggesting || cards.isEmpty)
                     }
                 }
-                Section("What you get") {
-                    TextField("Name", text: field(\.name, "name"), prompt: Text("Pay with a gift card"))
-                    TextField("What you will be able to do", text: field(\.promise, "promise"), axis: .vertical).lineLimit(1...3)
+                Section(String(localized: "What you get", table: "Deliverables", bundle: .cherry)) {
+                    TextField(text: field(\.name, "name"), prompt: Text("Pay with a gift card", tableName: "Deliverables", bundle: .cherry)) { Text("Name", tableName: "Deliverables", bundle: .cherry) }
+                    TextField(text: field(\.promise, "promise"), axis: .vertical) { Text("What you will be able to do", tableName: "Deliverables", bundle: .cherry) }.lineLimit(1...3)
                 }
-                Section("How to try it, if you know it already") {
-                    TextField("Link", text: field(\.link, "link"), prompt: Text("https://"))
-                    TextField("Steps", text: field(\.steps, "steps"), axis: .vertical).lineLimit(2...8)
-                    Text("What is missing is completed by a helper when all cards are done.").font(.callout).foregroundStyle(.secondary)
+                Section(String(localized: "How to try it, if you know it already", table: "Deliverables", bundle: .cherry)) {
+                    TextField(text: field(\.link, "link"), prompt: Text(verbatim: "https://")) { Text("Link", tableName: "Deliverables", bundle: .cherry) }
+                    TextField(text: field(\.steps, "steps"), axis: .vertical) { Text("Steps", tableName: "Deliverables", bundle: .cherry) }.lineLimit(2...8)
+                    Text("What is missing is completed by a helper when all cards are done.", tableName: "Deliverables", bundle: .cherry).font(.callout).foregroundStyle(.secondary)
                 }
-                Section("Production rollout") {
-                    Picker("Rollout card", selection: Binding(get: { d.rollout }, set: { d.rollout = $0; d.suggested.remove("rollout") })) {
-                        Text("Not chosen yet").tag(String?.none)
+                Section(String(localized: "Production rollout", table: "Deliverables", bundle: .cherry)) {
+                    Picker(selection: Binding(get: { d.rollout }, set: { d.rollout = $0; d.suggested.remove("rollout") })) {
+                        Text("Not chosen yet", tableName: "Deliverables", bundle: .cherry).tag(String?.none)
                         ForEach(cards) { Text($0.seen.title).lineLimit(1).tag(String?.some($0.id)) }
-                        if let r = d.rollout, !cards.contains(where: { $0.id == r }) { Text(d.cards[r]?.title ?? "A card without this feature").tag(String?.some(r)) }
-                    }
-                    Text("The card that brings the feature to production. Without it, the deliverable can never be ready.").font(.callout).foregroundStyle(.secondary)
+                        if let r = d.rollout, !cards.contains(where: { $0.id == r }) { Text(d.cards[r]?.title ?? String(localized: "A card without this feature", table: "Deliverables", bundle: .cherry)).tag(String?.some(r)) }
+                    } label: { Text("Rollout card", tableName: "Deliverables", bundle: .cherry) }
+                    Text("The card that brings the feature to production. Without it, the deliverable can never be ready.", tableName: "Deliverables", bundle: .cherry).font(.callout).foregroundStyle(.secondary)
                 }
-                if !d.suggested.isEmpty { Text("Suggested by a helper: \(d.suggested.sorted().joined(separator: ", ")). Read it before you save.").foregroundStyle(Color.amber) }
+                if !d.suggested.isEmpty { Text("Suggested by a helper: \(d.suggested.sorted().map(fieldName).joined(separator: ", ")). Read it before you save.", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.amber) }
                 if let problem { Text(problem).foregroundStyle(Color.amber) }
             }
             .formStyle(.grouped)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(trimmed(d.name).isEmpty || trimmed(d.feature).isEmpty || d.project.isEmpty || suggesting)
+                Button { dismiss() } label: { Text("Cancel", tableName: "Common", bundle: .cherry) }.keyboardShortcut(.cancelAction)
+                Button { save() } label: { Text("Save", tableName: "Common", bundle: .cherry) }.keyboardShortcut(.defaultAction).disabled(trimmed(d.name).isEmpty || trimmed(d.feature).isEmpty || d.project.isEmpty || suggesting)
             }
             .controlSize(.large)
             .padding(16)
         }
         .frame(width: 620, height: 680)
+    }
+
+    /// A field's name in "Suggested by a helper: …". The stored names stay English.
+    private func fieldName(_ name: String) -> String {
+        switch name {
+        case "name": String(localized: "name", table: "Deliverables", bundle: .cherry)
+        case "promise": String(localized: "promise", table: "Deliverables", bundle: .cherry)
+        case "link": String(localized: "link", table: "Deliverables", bundle: .cherry)
+        case "steps": String(localized: "steps", table: "Deliverables", bundle: .cherry)
+        case "rollout": String(localized: "rollout", table: "Deliverables", bundle: .cherry)
+        default: name
+        }
     }
 
     /// What the user types is no longer a suggestion.
@@ -403,10 +424,10 @@ private struct DeliverableForm: View {
 
     private func save() {
         d.name = trimmed(d.name); d.feature = trimmed(d.feature); d.promise = trimmed(d.promise); d.link = trimmed(d.link); d.steps = trimmed(d.steps)
-        if !d.link.isEmpty, d.url == nil { problem = "The link has to be a full address that starts with https://"; return }
+        if !d.link.isEmpty, d.url == nil { problem = String(localized: "The link has to be a full address that starts with https://", table: "Deliverables", bundle: .cherry); return }
         // He read the name, the promise and the rollout here. The link and the steps are confirmed when he tries it.
         d.suggested.formIntersection(["link", "steps"])
-        if model.save(d) { dismiss() } else { problem = model.canEditDeliverables ? "\(d.feature) already has a deliverable." : "The board can't be read right now. Try again in a minute." }
+        if model.save(d) { dismiss() } else { problem = model.canEditDeliverables ? String(localized: "\(d.feature) already has a deliverable.", table: "Deliverables", bundle: .cherry) : String(localized: "The board can't be read right now. Try again in a minute.", table: "Deliverables", bundle: .cherry) }
     }
 }
 
@@ -420,23 +441,23 @@ struct FeatureMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Text("Feature").font(.system(size: 14, weight: .semibold))
-                Menu(task.topic ?? "None") {
+                Text("Feature", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                Menu {
                     ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
                     Divider()
-                    Button("Another one") { other = ""; asking = true }
-                    Button("None") { model.setFeature("", of: task.id) }
-                    if model.hasOwnFeature(task.id) { Button("Use the one from Trello") { model.setFeature(nil, of: task.id) } }
-                }
+                    Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
+                    Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
+                    if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
+                } label: { task.topic.map { Text(verbatim: $0) } ?? Text("None", tableName: "Deliverables", bundle: .cherry) }
                 .fixedSize()
                 .disabled(!model.canEditDeliverables)
             }
-            if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.").font(.system(size: 13)).foregroundStyle(Color.soft) }
+            if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
         }
-        .alert("Feature of this card", isPresented: $asking) {
-            TextField("PI-33", text: $other)
-            Button("Save") { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } }
-            Button("Cancel", role: .cancel) {}
+        .alert(Text("Feature of this card", tableName: "Deliverables", bundle: .cherry), isPresented: $asking) {
+            TextField(text: $other) { Text(verbatim: "PI-33") }
+            Button { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } } label: { Text("Save", tableName: "Common", bundle: .cherry) }
+            Button(role: .cancel) {} label: { Text("Cancel", tableName: "Common", bundle: .cherry) }
         }
     }
 }
@@ -450,7 +471,7 @@ private struct StageRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Stages").font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
+            Text("Stages", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
             ForEach(Array(deliverable.stages.enumerated()), id: \.offset) { _, s in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(title(s)).frame(width: 150, alignment: .leading)
@@ -469,20 +490,25 @@ private struct StageRows: View {
     }
 
     private func title(_ s: Stage) -> String {
-        let name = s.kind == .local ? "Local" : "\(s.kind == .dev ? "Dev" : "Prod") (\(s.environment ?? s.kind.rawValue))"
-        return s.round > 1 ? "\(name), round \(s.round)" : name
+        let env = s.kind == .prod && s.usesDefaultEnvironment(settings: model.projectBook.projects[deliverable.project]) && s.environment == "production" ? String(localized: "production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue
+        let name = s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .dev ? String(localized: "Dev (\(env))", table: "Deliverables", bundle: .cherry) : String(localized: "Prod (\(env))", table: "Deliverables", bundle: .cherry)
+        return s.round > 1 ? String(localized: "\(name), round \(s.round)", table: "Deliverables", bundle: .cherry) : name
     }
     private func state(_ s: Stage) -> String {
         switch s.decided {
-        case .approved: "Approved" + (s.at.map { " " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "")
-        case .rejected: "Rejected"
-        case .void: "Void"
-        case .skipped: "Skipped"
+        case .approved: s.at.map { String(localized: "Approved \($0.formatted(date: .abbreviated, time: .shortened))", table: "Deliverables", bundle: .cherry) } ?? String(localized: "Approved", table: "Deliverables", bundle: .cherry)
+        case .rejected: String(localized: "Rejected", table: "Deliverables", bundle: .cherry)
+        case .void: String(localized: "Void", table: "Deliverables", bundle: .cherry)
+        case .skipped: String(localized: "Skipped", table: "Deliverables", bundle: .cherry)
         case nil:
-            if deliverable.approvedOnCard(s) { "Approved on its card" }
-            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind { stuck.trouble == .question ? "Has a question for you" : stuck.trouble == .pinsDiffer ? "Would ship other code" : "Stopped" }
-            else if deliverable.awaiting?.kind == s.kind { "Waiting for you" }
-            else { s.card == nil ? "Not planned" : "Not ready yet" }
+            if deliverable.approvedOnCard(s) { String(localized: "Approved on its card", table: "Deliverables", bundle: .cherry) }
+            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind {
+                stuck.trouble == .question ? String(localized: "Has a question for you", table: "Deliverables", bundle: .cherry)
+                : stuck.trouble == .pinsDiffer ? String(localized: "Would ship other code", table: "Deliverables", bundle: .cherry)
+                : String(localized: "Stopped", table: "Deliverables", bundle: .cherry)
+            }
+            else if deliverable.awaiting?.kind == s.kind { String(localized: "Waiting for you", table: "Deliverables", bundle: .cherry) }
+            else { s.card == nil ? String(localized: "Not planned", table: "Deliverables", bundle: .cherry) : String(localized: "Not ready yet", table: "Deliverables", bundle: .cherry) }
         }
     }
     private func color(_ s: Stage) -> Color {
@@ -502,16 +528,17 @@ private struct StageRows: View {
 /// After it shipped: how to open it, from the note of the last stage first; earlier stages folded underneath.
 private struct HowToOpen: View {
     let notes: [OpenNote]
+    let settings: ProjectSettings?
     @State private var earlier = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("How to open it").font(.system(size: 14, weight: .semibold))
-            if let first = notes.first { StageOpen(open: first) }
+            Text("How to open it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            if let first = notes.first { StageOpen(open: first, settings: settings) }
             if notes.count > 1 {
                 DisclosureGroup(isExpanded: $earlier) {
-                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n) } }.padding(.top, 8)
-                } label: { Text("Earlier stages").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft) }
+                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n, settings: settings) } }.padding(.top, 8)
+                } label: { Text("Earlier stages", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft) }
             }
         }
         .padding(16)
@@ -523,13 +550,14 @@ private struct HowToOpen: View {
 /// One stage's link, needs, steps (commands with Copy) and pins.
 private struct StageOpen: View {
     let open: OpenNote
+    let settings: ProjectSettings?
 
     var body: some View {
         let s = open.stage, n = open.note
         VStack(alignment: .leading, spacing: 8) {
-            Text(s.kind == .local ? "Local" : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .prod && s.usesDefaultEnvironment(settings: settings) ? String(localized: "Production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
             if let link = n.link { Text(link).font(.system(size: 14)).textSelection(.enabled).lineLimit(2) }
-            ForEach(n.needs, id: \.self) { Text("Needs: \($0)").font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(n.needs, id: \.self) { Text("Needs: \($0)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if !n.steps.isEmpty { StepList(steps: n.steps) }
             Text(open.pinsLine).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled)
         }
@@ -546,36 +574,36 @@ private struct PinsChoice: View {
     var body: some View {
         let p = model.pinsDiffer(deliverable)
         VStack(alignment: .leading, spacing: 12) {
-            Text("Prod would ship code you didn't approve").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
+            Text("Prod would ship code you didn't approve", tableName: "Deliverables", bundle: .cherry).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
             if let p {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
-                    GridRow { Text("Approved").foregroundStyle(Color.soft); Text(p.approved.isEmpty ? "none" : shortPins(p.approved)).textSelection(.enabled) }
-                    GridRow { Text("Would ship").foregroundStyle(Color.soft); Text(p.would.isEmpty ? "not reported" : shortPins(p.would)).textSelection(.enabled) }
+                    GridRow { Text("Approved", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft); Text(p.approved.isEmpty ? String(localized: "none", table: "Deliverables", bundle: .cherry) : shortPins(p.approved)).textSelection(.enabled) }
+                    GridRow { Text("Would ship", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft); Text(p.would.isEmpty ? String(localized: "not reported", table: "Deliverables", bundle: .cherry) : shortPins(p.would)).textSelection(.enabled) }
                 }
                 .font(.system(size: 14))
                 ForEach(Array(compareLinks(p).enumerated()), id: \.offset) { _, link in
-                    Button("See the commits between them in \(link.repo)") { model.open(link.url) }.buttonStyle(.link)
+                    Button { model.open(link.url) } label: { Text("See the commits between them in \(link.repo)", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.link)
                 }
-                Text(p.blocked ? "Nothing was deployed." : "The stage note already pins these commits: check what is running before you choose.")
+                (p.blocked ? Text("Nothing was deployed.", tableName: "Deliverables", bundle: .cherry) : Text("The stage note already pins these commits: check what is running before you choose.", tableName: "Deliverables", bundle: .cherry))
                     .font(.system(size: 13)).foregroundStyle(Color.soft)
             } else {
-                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading the card").font(.system(size: 13)).foregroundStyle(Color.soft) }
+                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading the card", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
             }
             HStack(spacing: 10) {
-                Button("Test it again from local") { model.testAgain(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
-                if !anyway { Button("Ship it anyway…") { anyway = true }.buttonStyle(.bordered).disabled(p?.would.isEmpty ?? true) }
+                Button { model.testAgain(deliverable.id) } label: { Text("Test it again from local", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                if !anyway { Button { anyway = true } label: { Text("Ship it anyway…", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered).disabled(p?.would.isEmpty ?? true) }
             }
             .controlSize(.large)
             if anyway {
                 HStack(alignment: .top, spacing: 8) {
-                    TextField("Why is it fine to ship these commits?", text: $reason, axis: .vertical)
+                    TextField(String(localized: "Why is it fine to ship these commits?", table: "Deliverables", bundle: .cherry), text: $reason, axis: .vertical)
                         .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...3)
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
                         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
-                    Button("Ship it anyway") { model.shipAnyway(deliverable.id, reason: reason) }
+                    Button { model.shipAnyway(deliverable.id, reason: reason) } label: { Text("Ship it anyway", tableName: "Deliverables", bundle: .cherry) }
                         .buttonStyle(.borderedProminent).tint(Color.cherry).disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("Cancel") { anyway = false }.buttonStyle(.bordered)
+                    Button { anyway = false } label: { Text("Cancel", tableName: "Common", bundle: .cherry) }.buttonStyle(.bordered)
                 }
             }
         }
@@ -593,11 +621,11 @@ struct StageHandoff: View {
     var body: some View {
         let pins = deliverable.stuck?.trouble == .pinsDiffer
         VStack(alignment: .leading, spacing: 10) {
-            Text(pins ? "Prod would ship code you didn't approve. Choose on the deliverable: test it again from local, or ship it anyway with a reason."
-                      : "This stage is tested and approved on its deliverable, where the steps are. The approval there records which commits you approved.")
+            (pins ? Text("Prod would ship code you didn't approve. Choose on the deliverable: test it again from local, or ship it anyway with a reason.", tableName: "Deliverables", bundle: .cherry)
+                  : Text("This stage is tested and approved on its deliverable, where the steps are. The approval there records which commits you approved.", tableName: "Deliverables", bundle: .cherry))
                 .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             Button { model.openDeliverable(deliverable.id) } label: {
-                Text(pins ? "Choose on \(deliverable.name)" : "Test and approve").font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                (pins ? Text("Choose on \(deliverable.name)", tableName: "Deliverables", bundle: .cherry) : Text("Test and approve", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
         }

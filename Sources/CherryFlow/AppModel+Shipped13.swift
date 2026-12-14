@@ -33,7 +33,7 @@ extension AppModel {
     func shipAnyway(_ id: String, reason: String) {
         let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !why.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card else { return }
-        guard let p = pinsDiffer(d), !p.would.isEmpty else { say("The card does not say which commits prod would ship, so there is nothing to ship. Test it again from local instead."); return }
+        guard let p = pinsDiffer(d), !p.would.isEmpty else { say(String(localized: "The card does not say which commits prod would ship, so there is nothing to ship. Test it again from local instead.", table: "AppMessages", bundle: .cherry)); return }
         Task {
             guard await postComment(card, shipAnywayAnswer(reason: why, pins: p.would)) else { return }
             edit { $0.shipAnyway(id, reason: why, pins: p.would, now: Date()) }
@@ -43,7 +43,7 @@ extension AppModel {
                                     changes: [.log(line: decisionLine(at: Date(), card: after.feature, what: "\(s.stage.kind.rawValue) shipped anyway",
                                                                       text: "\(why). \(shortPins(p.would)) instead of \(shortPins(p.approved))", id: eid), id: eid)], at: Date()))
             }
-            say("Sent: the stage ships \(shortPins(p.would)), then asks you to test it.")
+            say(String(localized: "Sent: the stage ships \(shortPins(p.would)), then asks you to test it.", table: "AppMessages", bundle: .cherry))
         }
     }
 

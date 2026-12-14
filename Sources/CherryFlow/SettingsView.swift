@@ -23,12 +23,12 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            Tab("General", systemImage: "gearshape", value: SettingsTab.general) { GeneralTab() }
-            Tab("Models", systemImage: "cpu", value: SettingsTab.models) { ModelsTab() }
-            Tab("Projects", systemImage: "folder", value: SettingsTab.projects) { ProjectsTab() }
-            Tab("Dispatcher", systemImage: "arrow.triangle.branch", value: SettingsTab.dispatcher) { DispatcherTab() }
-            Tab("iPad", systemImage: "ipad", value: SettingsTab.ipad) { IPadTab() }
-            Tab("Advanced", systemImage: "wrench.and.screwdriver", value: SettingsTab.advanced) { AdvancedTab() }
+            Tab(String(localized: "General", table: "Settings", bundle: .cherry), systemImage: "gearshape", value: SettingsTab.general) { GeneralTab() }
+            Tab(String(localized: "Models", table: "Settings", bundle: .cherry), systemImage: "cpu", value: SettingsTab.models) { ModelsTab() }
+            Tab(String(localized: "Projects", table: "Settings", bundle: .cherry), systemImage: "folder", value: SettingsTab.projects) { ProjectsTab() }
+            Tab(String(localized: "Dispatcher", table: "Settings", bundle: .cherry), systemImage: "arrow.triangle.branch", value: SettingsTab.dispatcher) { DispatcherTab() }
+            Tab(String(localized: "iPad", table: "Settings", bundle: .cherry), systemImage: "ipad", value: SettingsTab.ipad) { IPadTab() }
+            Tab(String(localized: "Advanced", table: "Settings", bundle: .cherry), systemImage: "wrench.and.screwdriver", value: SettingsTab.advanced) { AdvancedTab() }
         }
     }
 }
@@ -93,7 +93,15 @@ private func percent(_ share: Binding<Double>) -> Binding<Int> {
     Binding(get: { Int((share.wrappedValue * 100).rounded()) }, set: { share.wrappedValue = Double($0) / 100 })
 }
 
-private func hoursText(_ h: Double) -> String { h == h.rounded() ? "\(Int(h)) h" : String(format: "%.1f h", h) }
+/// Hours as before ("%.1f h" unless whole, so 1.05 reads "1.1 h"), with the user's decimal separator ("1,1 h" in pt-BR).
+private func hoursText(_ h: Double) -> String {
+    (h == h.rounded() ? "\(Int(h))" : localSeparator(String(format: "%.1f", h))) + " h"
+}
+
+/// A number written by `String(format:)` (rounding and `%g`'s scientific notation kept), with the user's decimal separator.
+private func localSeparator(_ posix: String) -> String {
+    posix.replacingOccurrences(of: ".", with: Locale.current.decimalSeparator ?? ".")
+}
 
 // MARK: - Shared pieces
 
@@ -124,7 +132,7 @@ private struct SettingsProblems: View {
             }
         }
         if !model.settingsProblems.isEmpty {
-            Section("Not saved") {
+            Section(String(localized: "Not saved", table: "Settings", bundle: .cherry)) {
                 ForEach(model.settingsProblems, id: \.self) { p in
                     Label(p, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
                 }
@@ -137,15 +145,16 @@ private struct SettingsProblems: View {
 private struct OverridesBanner: View {
     var body: some View {
         Section {
-            Label("Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.", systemImage: "exclamationmark.triangle.fill")
+            Label(String(localized: "Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.", table: "Settings", bundle: .cherry), systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
 private struct Caption: View {
-    let text: String
-    var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+    let text: Text
+    init(_ text: Text) { self.text = text }
+    var body: some View { text.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 
 /// A text field that saves when he presses Return or leaves it, not on every key (each save rewrites the overrides file).
@@ -185,23 +194,23 @@ private struct OptionalCount: View {
     let value: Int?
     let range: ClosedRange<Int>
     let start: Int
-    var unset = "From config.json"
-    var clear = "Use config.json"
+    var unset = String(localized: "From config.json", table: "Settings", bundle: .cherry)
+    var clear = String(localized: "Use config.json", table: "Settings", bundle: .cherry)
     let change: (Int?) -> Void
 
     var body: some View {
         if let value {
             HStack {
                 Stepper(value: Binding(get: { value }, set: { change($0) }), in: range) {
-                    LabeledContent(title) { Text("\(value)").monospacedDigit() }
+                    LabeledContent(title) { Text(value, format: .number).monospacedDigit() }
                 }
-                Button(clear) { change(nil) }.accessibilityLabel("\(title): \(clear)")
+                Button(clear) { change(nil) }.accessibilityLabel(Text(verbatim: "\(title): \(clear)"))
             }
         } else {
             LabeledContent(title) {
                 HStack {
                     Text(unset).foregroundStyle(.secondary)
-                    Button("Set") { change(start) }.accessibilityLabel("Set \(title)")
+                    Button(String(localized: "Set", table: "Settings", bundle: .cherry)) { change(start) }.accessibilityLabel(String(localized: "Set \(title)", table: "Settings", bundle: .cherry))
                 }
             }
         }
@@ -216,8 +225,8 @@ private struct TriState: View {
     var body: some View {
         Picker(title, selection: $value) {
             Text(unset).tag(Bool?.none)
-            Text("On").tag(Bool?.some(true))
-            Text("Off").tag(Bool?.some(false))
+            Text("On", tableName: "Settings", bundle: .cherry).tag(Bool?.some(true))
+            Text("Off", tableName: "Settings", bundle: .cherry).tag(Bool?.some(false))
         }
         .pickerStyle(.segmented)
     }
@@ -230,7 +239,7 @@ private struct TriState: View {
     panel.canCreateDirectories = true
     panel.allowsMultipleSelection = false
     panel.message = message
-    panel.prompt = "Choose"
+    panel.prompt = String(localized: "Choose", table: "Settings", bundle: .cherry)
     panel.directoryURL = from
     return panel.runModal() == .OK ? panel.url : nil
 }
@@ -241,7 +250,7 @@ private struct TriState: View {
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
     panel.message = message
-    panel.prompt = "Choose"
+    panel.prompt = String(localized: "Choose", table: "Settings", bundle: .cherry)
     panel.directoryURL = URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true)
     return panel.runModal() == .OK ? panel.url : nil
 }
@@ -264,14 +273,14 @@ private struct DispatcherFolderSection: View {
     @Environment(AppModel.self) private var model
     @State private var choosing = false
     var body: some View {
-        Section("Dispatcher folder") {
+        Section(String(localized: "Dispatcher folder", table: "Settings", bundle: .cherry)) {
             Text(model.folder).textSelection(.enabled)
-            Button("Choose folder") { choosing = true }
+            Button(String(localized: "Choose folder", table: "Settings", bundle: .cherry)) { choosing = true }
                 .disabled(model.sample)
                 .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in
                     if case .success(let url) = result { model.folder = url.path; model.writeOverrides() }
                 }
-            Caption(text: "Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.")
+            Caption(Text("Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -282,28 +291,28 @@ private struct NotificationsSection: View {
     @State private var loginNote: String?
 
     var body: some View {
-        Section("Notifications") {
-            Text(model.notificationProblem ?? "Allowed").foregroundStyle(model.notificationProblem == nil ? Color.primary : Color.amber)
+        Section(String(localized: "Notifications", table: "Settings", bundle: .cherry)) {
+            Text(model.notificationProblem ?? String(localized: "Allowed", table: "Settings", bundle: .cherry)).foregroundStyle(model.notificationProblem == nil ? Color.primary : Color.amber)
                 .task { await model.checkNotifications(); readLogin() }
             HStack {
-                Button("Send a test") { model.testNotification() }
-                Button("Open System Settings") { model.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
+                Button(String(localized: "Send a test", table: "Settings", bundle: .cherry)) { model.testNotification() }
+                Button(String(localized: "Open System Settings", table: "Settings", bundle: .cherry)) { model.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) }
             }
-            Caption(text: "New decisions, stuck agents, a dispatcher that stopped and a full disk. They only arrive while Cherry Flow runs.")
-            Toggle("Open at login, in the menu bar only", isOn: Binding(get: { atLogin }, set: setLogin)).disabled(model.sample)
+            Caption(Text("New decisions, stuck agents, a dispatcher that stopped and a full disk. They only arrive while Cherry Flow runs.", tableName: "Settings", bundle: .cherry))
+            Toggle(String(localized: "Open at login, in the menu bar only", table: "Settings", bundle: .cherry), isOn: Binding(get: { atLogin }, set: setLogin)).disabled(model.sample)
             if let loginNote { Text(loginNote).font(.callout).foregroundStyle(Color.amber) }
         }
     }
 
     private func setLogin(_ on: Bool) {
         do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }; readLogin() }
-        catch { readLogin(); loginNote = "macOS did not accept it: \(error.localizedDescription)" }
+        catch { readLogin(); loginNote = String(localized: "macOS did not accept it: \(error.localizedDescription)", table: "Settings", bundle: .cherry) }
     }
 
     private func readLogin() {
         let status = SMAppService.mainApp.status
         atLogin = status == .enabled
-        loginNote = status == .requiresApproval ? "Allow Cherry Flow in System Settings, General, Login Items." : nil
+        loginNote = status == .requiresApproval ? String(localized: "Allow Cherry Flow in System Settings, General, Login Items.", table: "Settings", bundle: .cherry) : nil
     }
 }
 
@@ -311,20 +320,20 @@ private struct NudgesSection: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let n = model.appSettings.nudges
-        Section("Nudges") {
-            Toggle("Remind me of decisions and approvals that wait", isOn: model.setting(\.nudges.on))
+        Section(String(localized: "Nudges", table: "Settings", bundle: .cherry)) {
+            Toggle(String(localized: "Remind me of decisions and approvals that wait", table: "Settings", bundle: .cherry), isOn: model.setting(\.nudges.on))
             Group {
                 Stepper(value: model.setting(\.nudges.firstAfterHours), in: 1...72, step: 1) {
-                    LabeledContent("First after") { Text(hoursText(n.firstAfterHours)).monospacedDigit() }
+                    LabeledContent(String(localized: "First after", table: "Settings", bundle: .cherry)) { Text(hoursText(n.firstAfterHours)).monospacedDigit() }
                 }
                 Stepper(value: model.setting(\.nudges.repeatHours), in: 1...72, step: 1) {
-                    LabeledContent("Then every") { Text(hoursText(n.repeatHours)).monospacedDigit() }
+                    LabeledContent(String(localized: "Then every", table: "Settings", bundle: .cherry)) { Text(hoursText(n.repeatHours)).monospacedDigit() }
                 }
-                DatePicker("Quiet from", selection: timeOfDay(model.setting(\.nudges.quietStart)), displayedComponents: .hourAndMinute)
-                DatePicker("Quiet until", selection: timeOfDay(model.setting(\.nudges.quietEnd)), displayedComponents: .hourAndMinute)
+                DatePicker(String(localized: "Quiet from", table: "Settings", bundle: .cherry), selection: timeOfDay(model.setting(\.nudges.quietStart)), displayedComponents: .hourAndMinute)
+                DatePicker(String(localized: "Quiet until", table: "Settings", bundle: .cherry), selection: timeOfDay(model.setting(\.nudges.quietEnd)), displayedComponents: .hourAndMinute)
             }
             .disabled(!n.on)
-            Caption(text: "Mac notifications only, while Cherry Flow runs.")
+            Caption(Text("Mac notifications only, while Cherry Flow runs.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -364,23 +373,36 @@ private enum Providers {
         return "\(name(p.provider)) \(p.model)" + (p.effort.map { ", \(effortName($0))" } ?? "")
     }
 
-    static func effortName(_ e: Effort) -> String { e == .xhigh ? "extra high" : e.rawValue }
+    static func effortName(_ e: Effort) -> String {
+        switch e {
+        case .low: String(localized: "low", table: "Settings", bundle: .cherry)
+        case .medium: String(localized: "medium", table: "Settings", bundle: .cherry)
+        case .high: String(localized: "high", table: "Settings", bundle: .cherry)
+        case .xhigh: String(localized: "extra high", table: "Settings", bundle: .cherry)
+        }
+    }
+}
+
+/// "Default: Claude sonnet, high", the line a role shows while it uses the global pick.
+private func defaultLine(_ p: ModelPick?) -> String {
+    let summary = Providers.summary(p)
+    return String(localized: "Default: \(summary)", table: "Settings", bundle: .cherry)
 }
 
 extension ModelRole {
     fileprivate var settingsTitle: String {
         switch self {
-        case .interviewer: "Interviewer"
-        case .researcher: "Researcher"
-        case .planner: "Planner"
-        case .refuter: "Refuter"
-        case .question: "Questions"
-        case .brief: "Decision briefs"
-        case .digest: "Vault digests"
-        case .newTask: "New task"
-        case .builder: "Builder"
-        case .verifier: "Verifier"
-        case .decider: "Decider"
+        case .interviewer: String(localized: "Interviewer", table: "Settings", bundle: .cherry)
+        case .researcher: String(localized: "Researcher", table: "Settings", bundle: .cherry)
+        case .planner: String(localized: "Planner", table: "Settings", bundle: .cherry)
+        case .refuter: String(localized: "Refuter", table: "Settings", bundle: .cherry)
+        case .question: String(localized: "Questions", table: "Settings", bundle: .cherry)
+        case .brief: String(localized: "Decision briefs", table: "Settings", bundle: .cherry)
+        case .digest: String(localized: "Vault digests", table: "Settings", bundle: .cherry)
+        case .newTask: String(localized: "New task", table: "Settings", bundle: .cherry)
+        case .builder: String(localized: "Builder", table: "Settings", bundle: .cherry)
+        case .verifier: String(localized: "Verifier", table: "Settings", bundle: .cherry)
+        case .decider: String(localized: "Decider", table: "Settings", bundle: .cherry)
         }
     }
 }
@@ -394,19 +416,19 @@ private struct PickControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Picker("\(label) provider", selection: Binding(get: { pick.provider }, set: setProvider)) {
+            Picker(String(localized: "\(label) provider", table: "Settings", bundle: .cherry), selection: Binding(get: { pick.provider }, set: setProvider)) {
                 ForEach(Providers.all, id: \.self) { Text(Providers.name($0)).tag($0) }
             }
             .labelsHidden().frame(width: 118)
-            CommitField(title: "\(label) model", value: pick.model, prompt: "model") { m in
+            CommitField(title: String(localized: "\(label) model", table: "Settings", bundle: .cherry), value: pick.model, prompt: String(localized: "model", table: "Settings", bundle: .cherry)) { m in
                 guard !m.isEmpty else { return false } // an empty model is never saved
                 var n = pick; n.model = m
                 return change(n)
             }
             .labelsHidden().frame(width: 140)
             suggestions
-            Picker("\(label) effort", selection: Binding(get: { pick.effort }, set: { e in var n = pick; n.effort = e; _ = change(n) })) {
-                Text("No effort").tag(Effort?.none)
+            Picker(String(localized: "\(label) effort", table: "Settings", bundle: .cherry), selection: Binding(get: { pick.effort }, set: { e in var n = pick; n.effort = e; _ = change(n) })) {
+                Text("No effort", tableName: "Settings", bundle: .cherry).tag(Effort?.none)
                 ForEach(efforts(for: pick.provider), id: \.self) { e in Text(Providers.effortName(e).capitalized).tag(Effort?.some(e)) }
             }
             .labelsHidden().frame(width: 108)
@@ -419,7 +441,7 @@ private struct PickControls: View {
                 Button(s) { var n = pick; n.model = s; _ = change(n) }
             }
             Divider()
-            Button("Refresh list") { Task { await model.readModelIDs() } }
+            Button(String(localized: "Refresh list", table: "Settings", bundle: .cherry)) { Task { await model.readModelIDs() } }
         } label: {
             Image(systemName: "chevron.down")
         }
@@ -427,7 +449,7 @@ private struct PickControls: View {
         .buttonStyle(.borderless)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel("\(label) model suggestions")
+        .accessibilityLabel(String(localized: "\(label) model suggestions", table: "Settings", bundle: .cherry))
     }
 
     private func setProvider(_ p: String) {
@@ -465,12 +487,12 @@ private struct PickRow: View {
         if let pick {
             HStack(spacing: 6) {
                 PickControls(label: label, pick: pick) { change($0) }
-                if let clear { Button(clear) { _ = change(nil) }.accessibilityLabel("\(label): \(clear)") }
+                if let clear { Button(clear) { _ = change(nil) }.accessibilityLabel(Text(verbatim: "\(label): \(clear)")) }
             }
         } else {
             HStack {
                 Text(unset).foregroundStyle(.secondary)
-                Button(setTitle) { _ = change(template) }.accessibilityLabel("\(setTitle) \(label)")
+                Button(setTitle) { _ = change(template) }.accessibilityLabel(Text(verbatim: "\(setTitle) \(label)"))
             }
         }
     }
@@ -483,26 +505,26 @@ private struct FallbackList: View {
 
     var body: some View {
         let list = model.appSettings.models.fallback[role.rawValue] ?? []
-        DisclosureGroup(list.isEmpty ? "No fallback" : list.count == 1 ? "1 fallback" : "\(list.count) fallbacks") {
+        DisclosureGroup(list.isEmpty ? String(localized: "No fallback", table: "Settings", bundle: .cherry) : String(localized: "\(list.count) fallbacks", table: "Settings", bundle: .cherry)) {
             ForEach(Array(list.enumerated()), id: \.offset) { i, p in
                 row(i, p, list)
             }
-            Button("Add fallback") { _ = save(list + [ModelPick(provider: "codex", model: Providers.start("codex", known: model.modelIDs))]) }
+            Button(String(localized: "Add fallback", table: "Settings", bundle: .cherry)) { _ = save(list + [ModelPick(provider: "codex", model: Providers.start("codex", known: model.modelIDs))]) }
                 .disabled(list.count >= 3)
-                .accessibilityLabel("Add a fallback for \(role.settingsTitle)")
+                .accessibilityLabel(String(localized: "Add a fallback for \(role.settingsTitle)", table: "Settings", bundle: .cherry))
         }
     }
 
     private func row(_ i: Int, _ p: ModelPick, _ list: [ModelPick]) -> some View {
         HStack(spacing: 4) {
             Text("\(i + 1).").monospacedDigit().foregroundStyle(.secondary)
-            PickControls(label: "\(role.settingsTitle) fallback \(i + 1)", pick: p) { n in var l = list; l[i] = n; return save(l) }
+            PickControls(label: String(localized: "\(role.settingsTitle) fallback \(i + 1)", table: "Settings", bundle: .cherry), pick: p) { n in var l = list; l[i] = n; return save(l) }
             Button { var l = list; l.swapAt(i, i - 1); _ = save(l) } label: { Image(systemName: "arrow.up") }
-                .buttonStyle(.borderless).disabled(i == 0).accessibilityLabel("Move fallback \(i + 1) up")
+                .buttonStyle(.borderless).disabled(i == 0).accessibilityLabel(String(localized: "Move fallback \(i + 1) up", table: "Settings", bundle: .cherry))
             Button { var l = list; l.swapAt(i, i + 1); _ = save(l) } label: { Image(systemName: "arrow.down") }
-                .buttonStyle(.borderless).disabled(i == list.count - 1).accessibilityLabel("Move fallback \(i + 1) down")
+                .buttonStyle(.borderless).disabled(i == list.count - 1).accessibilityLabel(String(localized: "Move fallback \(i + 1) down", table: "Settings", bundle: .cherry))
             Button { var l = list; l.remove(at: i); _ = save(l) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.borderless).accessibilityLabel("Remove fallback \(i + 1)")
+                .buttonStyle(.borderless).accessibilityLabel(String(localized: "Remove fallback \(i + 1)", table: "Settings", bundle: .cherry))
         }
     }
 
@@ -520,9 +542,10 @@ private struct GlobalRole: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             PickRow(label: role.settingsTitle, pick: model.appSettings.models[role],
-                    unset: role.isDispatcher ? "From config.json" : "Built-in", setTitle: "Set",
+                    unset: role.isDispatcher ? String(localized: "From config.json", table: "Settings", bundle: .cherry) : String(localized: "Built-in", table: "Settings", bundle: .cherry),
+                    setTitle: String(localized: "Set", table: "Settings", bundle: .cherry),
                     template: ModelPick(provider: "claudeAgent", model: "sonnet"),
-                    clear: role.isDispatcher ? "Use config.json" : nil) { p in
+                    clear: role.isDispatcher ? String(localized: "Use config.json", table: "Settings", bundle: .cherry) : nil) { p in
                 var n = model.appSettings
                 n.models[role] = p
                 return model.setAppSettings(n).isEmpty
@@ -545,21 +568,21 @@ private struct ModelsTab: View {
                 ForEach(ModelRole.allCases.filter { !$0.isDispatcher }, id: \.self) { GlobalRole(role: $0) }
             } header: {
                 HStack {
-                    Text("In Cherry Flow")
+                    Text("In Cherry Flow", tableName: "Settings", bundle: .cherry)
                     Spacer()
-                    Button(refreshing ? "Reading models" : "Refresh list") {
+                    Button(refreshing ? String(localized: "Reading models", table: "Settings", bundle: .cherry) : String(localized: "Refresh list", table: "Settings", bundle: .cherry)) {
                         refreshing = true
                         Task { await model.readModelIDs(); refreshing = false }
                     }
                     .disabled(refreshing)
-                    .accessibilityLabel("Refresh the list of models from t3ctl")
+                    .accessibilityLabel(String(localized: "Refresh the list of models from t3ctl", table: "Settings", bundle: .cherry))
                 }
             }
-            Section("Dispatcher") {
+            Section(String(localized: "Dispatcher", table: "Settings", bundle: .cherry)) {
                 ForEach(ModelRole.allCases.filter(\.isDispatcher), id: \.self) { GlobalRole(role: $0) }
             }
             QuotaSection()
-            Section { Caption(text: "Applies to new cards. Aliases (opus, sonnet, haiku, fable) become model ids when a card starts.") }
+            Section { Caption(Text("Applies to new cards. Aliases (opus, sonnet, haiku, fable) become model ids when a card starts.", tableName: "Settings", bundle: .cherry)) }
         }
         .settingsForm(width: 780, height: 680)
         .task {
@@ -574,18 +597,18 @@ private struct QuotaSection: View {
     var body: some View {
         let q = model.appSettings.quota
         let down = Int((q.down * 100).rounded()), up = Int((q.up * 100).rounded())
-        Section("When quota runs low") {
+        Section(String(localized: "When quota runs low", table: "Settings", bundle: .cherry)) {
             // Switching back needs at least 5 points more than switching away, so it never ping-pongs.
             Stepper(value: percent(model.setting(\.quota.down)), in: 5...max(5, up - 5), step: 5) {
-                LabeledContent("Switch away below") { Text("\(down) %").monospacedDigit() }
+                LabeledContent(String(localized: "Switch away below", table: "Settings", bundle: .cherry)) { Text(verbatim: "\(down) %").monospacedDigit() }
             }
             Stepper(value: percent(model.setting(\.quota.up)), in: min(95, down + 5)...95, step: 5) {
-                LabeledContent("Come back above") { Text("\(up) %").monospacedDigit() }
+                LabeledContent(String(localized: "Come back above", table: "Settings", bundle: .cherry)) { Text(verbatim: "\(up) %").monospacedDigit() }
             }
             Stepper(value: model.setting(\.quota.coolDownMinutes), in: 1...240) {
-                LabeledContent("Wait at least") { Text("\(q.coolDownMinutes) min").monospacedDigit() }
+                LabeledContent(String(localized: "Wait at least", table: "Settings", bundle: .cherry)) { Text(verbatim: "\(q.coolDownMinutes) min").monospacedDigit() }
             }
-            Caption(text: "Cherry Flow's own helpers move to the fallback when a provider runs out, and back after the wait. The percentages are used only when quota data is available; the dispatcher keeps its own switch when a provider runs out.")
+            Caption(Text("Cherry Flow's own helpers move to the fallback when a provider runs out, and back after the wait. The percentages are used only when quota data is available; the dispatcher keeps its own switch when a provider runs out.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -604,13 +627,13 @@ private struct ProjectsTab: View {
                 List(projects, id: \.self, selection: Binding<String?>(get: { shown }, set: { picked = $0 ?? "" })) { p in
                     Text(p)
                 }
-                .accessibilityLabel("Projects")
+                .accessibilityLabel(String(localized: "Projects", table: "Settings", bundle: .cherry))
                 // Step 10: Add project… opens in the main window.
                 HStack {
                     Button { openAddProject(model) } label: { Image(systemName: "plus").frame(width: 22, height: 22) }
                         .buttonStyle(.borderless)
-                        .help("Add project… (⇧⌘N)")
-                        .accessibilityLabel("Add project")
+                        .help(String(localized: "Add project… (⇧⌘N)", table: "Settings", bundle: .cherry))
+                        .accessibilityLabel(String(localized: "Add project", table: "Settings", bundle: .cherry))
                     Spacer()
                 }
                 .padding(6)
@@ -620,7 +643,7 @@ private struct ProjectsTab: View {
             if let shown {
                 ProjectForm(project: shown).id(shown)
             } else {
-                Text("No project yet: projects appear with their first card.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("No project yet: projects appear with their first card.", tableName: "Settings", bundle: .cherry).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(width: 900, height: 680)
@@ -659,10 +682,10 @@ private struct ProjectForm: View {
 }
 
 private func vaultLine(_ v: VaultProjectStatus) -> String {
-    if v.conflict { return "Conflict with GitHub: resolve it in the folder" }
+    if v.conflict { return String(localized: "Conflict with GitHub: resolve it in the folder", table: "Settings", bundle: .cherry) }
     if let p = v.problem { return p }
-    let repo = v.repo.map { "private ✓ \($0)" } ?? "local only"
-    return v.pending > 0 ? "\(repo) · \(v.pending) waiting" : repo
+    let repo = v.repo.map { String(localized: "private ✓ \($0)", table: "Settings", bundle: .cherry) } ?? String(localized: "local only", table: "Settings", bundle: .cherry)
+    return v.pending > 0 ? String(localized: "\(repo) · \(v.pending) waiting", table: "Settings", bundle: .cherry) : repo
 }
 
 private struct VaultSection: View {
@@ -673,29 +696,29 @@ private struct VaultSection: View {
     var body: some View {
         let folder = model.vaultFolder(project)
         let status = model.projectVaultStatus(project)
-        Section("Vault") {
-            LabeledContent("Folder") { Text(folder.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+        Section(String(localized: "Vault", table: "Settings", bundle: .cherry)) {
+            LabeledContent(String(localized: "Folder", table: "Settings", bundle: .cherry)) { Text(folder.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
             if let status {
                 Text(vaultLine(status)).font(.callout).foregroundStyle(status.conflict || status.problem != nil ? Color.amber : .secondary)
             } else {
-                Caption(text: "No vault yet: one is made at the project's first event.")
+                Caption(Text("No vault yet: one is made at the project's first event.", tableName: "Settings", bundle: .cherry))
             }
             if let line = model.vaultMoves[project] { Text(line).font(.callout).foregroundStyle(.secondary) }
             HStack {
                 if status != nil {
-                    Button("Open in Obsidian") { model.open(URL(string: "obsidian://open?path=" + (folder.path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))!) }
+                    Button(String(localized: "Open in Obsidian", table: "Settings", bundle: .cherry)) { model.open(URL(string: "obsidian://open?path=" + (folder.path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))!) }
                 }
                 if let status, status.repo == nil {
-                    Button("Create private repo…") { model.offerRepoAgain(project) }.disabled(model.sample)
+                    Button(String(localized: "Create private repo…", table: "Settings", bundle: .cherry)) { model.offerRepoAgain(project) }.disabled(model.sample)
                 }
-                Button("Change…") { moving = chooseFolder("Choose the folder for the \(project) vault", from: folder.deletingLastPathComponent()).map { PickedFolder(url: $0) } }
+                Button(String(localized: "Change…", table: "Settings", bundle: .cherry)) { moving = chooseFolder(String(localized: "Choose the folder for the \(project) vault", table: "Settings", bundle: .cherry), from: folder.deletingLastPathComponent()).map { PickedFolder(url: $0) } }
                     .disabled(model.sample)
             }
             .sheet(item: $moving) { picked in
                 VaultMoveSheet(project: project, url: picked.url) { moving = nil }
             }
-            Toggle("Pause pushes to GitHub", isOn: pausedBinding)
-            Caption(text: "Paused, the vault still commits on this Mac; it pushes again when you turn this off.")
+            Toggle(String(localized: "Pause pushes to GitHub", table: "Settings", bundle: .cherry), isOn: pausedBinding)
+            Caption(Text("Paused, the vault still commits on this Mac; it pushes again when you turn this off.", tableName: "Settings", bundle: .cherry))
         }
     }
 
@@ -740,10 +763,10 @@ private struct VaultMoveSheet: View {
             .formStyle(.grouped)
             HStack {
                 Spacer()
-                Button(succeeded ? "Done" : "Cancel", action: done)
+                Button(succeeded ? String(localized: "Done", table: "Settings", bundle: .cherry) : String(localized: "Cancel", table: "Common", bundle: .cherry), action: done)
                     .keyboardShortcut(.cancelAction)
                     .disabled(running)
-                Button("Go", action: go)
+                Button(String(localized: "Go", table: "Settings", bundle: .cherry), action: go)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!checked || running || succeeded || problems.contains(where: \.refuses) || !blockers.isEmpty)
             }
@@ -756,30 +779,30 @@ private struct VaultMoveSheet: View {
 
     private var choice: some View {
         Section {
-            LabeledContent("New folder") { Text(url.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
-            Picker("What to do", selection: $mode) {
-                Text("Move the vault there").tag(VaultRelocation.move)
-                Text("Adopt that folder").tag(VaultRelocation.adopt)
+            LabeledContent(String(localized: "New folder", table: "Settings", bundle: .cherry)) { Text(url.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+            Picker(String(localized: "What to do", table: "Settings", bundle: .cherry), selection: $mode) {
+                Text("Move the vault there", tableName: "Settings", bundle: .cherry).tag(VaultRelocation.move)
+                Text("Adopt that folder", tableName: "Settings", bundle: .cherry).tag(VaultRelocation.adopt)
             }
             .pickerStyle(.radioGroup)
             .disabled(running || succeeded)
-            Caption(text: mode == .move
-                    ? "Pauses pushes, copies the vault, checks the copy, then removes the old folder."
-                    : "Uses the folder as it is: empty, or this project's vault. The old folder is left alone.")
+            Caption(mode == .move
+                    ? Text("Pauses pushes, copies the vault, checks the copy, then removes the old folder.", tableName: "Settings", bundle: .cherry)
+                    : Text("Uses the folder as it is: empty, or this project's vault. The old folder is left alone.", tableName: "Settings", bundle: .cherry))
         }
     }
 
     private var stops: some View {
-        Section("Before it can start") {
+        Section(String(localized: "Before it can start", table: "Settings", bundle: .cherry)) {
             ForEach(problems.map(\.explanation), id: \.self) { Text($0).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             ForEach(blockers, id: \.self) { Text($0).foregroundStyle(Color.amber) }
-            Button("Check again", action: recheck)
+            Button(String(localized: "Check again", table: "Settings", bundle: .cherry), action: recheck)
         }
     }
 
     private var progress: some View {
         Section {
-            if running { HStack { Working(); Text(model.vaultMoves[project] ?? "Starting") } }
+            if running { HStack { Working(); Text(model.vaultMoves[project] ?? String(localized: "Starting", table: "Settings", bundle: .cherry)) } }
             if let result { Text(result).foregroundStyle(succeeded ? Color.primary : Color.amber).fixedSize(horizontal: false, vertical: true) }
         }
     }
@@ -801,7 +824,8 @@ private struct VaultMoveSheet: View {
         Task {
             let problem = await model.relocateVault(project: project, to: url, mode: mode)
             succeeded = problem == nil
-            result = problem ?? (mode == .move ? "Moved. In Obsidian, use Open folder as vault on the new folder." : "Adopted. In Obsidian, use Open folder as vault on the new folder.")
+            result = problem ?? (mode == .move ? String(localized: "Moved. In Obsidian, use Open folder as vault on the new folder.", table: "Settings", bundle: .cherry)
+                                                : String(localized: "Adopted. In Obsidian, use Open folder as vault on the new folder.", table: "Settings", bundle: .cherry))
             running = false
             if !succeeded { recheck() }
         }
@@ -814,22 +838,31 @@ private struct GraphifySection: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let check = model.toolCheck["graphify"]
-        Section("Graphify") {
-            Toggle("Map the code with graphify for this project's cards", isOn: Binding(
+        Section(String(localized: "Graphify", table: "Settings", bundle: .cherry)) {
+            Toggle(String(localized: "Map the code with graphify for this project's cards", table: "Settings", bundle: .cherry), isOn: Binding(
                 get: { model.step9(project).graphify ?? true },
                 set: { on in var n = model.step9(project); n.graphify = on ? nil : false; model.setStep9(project, n) }))
             if let check, model.toolLooksFine(check) {
-                Caption(text: (check == "works" ? "graphify found." : "graphify \(check) found.") + " Applies to new cards.")
+                Caption(check == "works" ? Text("graphify found. Applies to new cards.", tableName: "Settings", bundle: .cherry) : Text("graphify \(check) found. Applies to new cards.", tableName: "Settings", bundle: .cherry))
             } else if let check {
-                Text("Needs graphify installed: \(check). Cards build without it meanwhile.").font(.callout).foregroundStyle(Color.amber)
-                Caption(text: "Applies to new cards.")
+                Text("Needs graphify installed: \(check). Cards build without it meanwhile.", tableName: "Settings", bundle: .cherry).font(.callout).foregroundStyle(Color.amber)
+                Caption(Text("Applies to new cards.", tableName: "Settings", bundle: .cherry))
             } else {
-                Caption(text: "Needs graphify installed: check it in Advanced. Applies to new cards.")
+                Caption(Text("Needs graphify installed: check it in Advanced. Applies to new cards.", tableName: "Settings", bundle: .cherry))
             }
             if !configured {
-                Text("No effect until: bash specs/step-9/apply.sh graphify-on").font(.callout).foregroundStyle(Color.amber).textSelection(.enabled)
+                Text("No effect until: bash specs/step-9/apply.sh graphify-on", tableName: "Settings", bundle: .cherry).font(.callout).foregroundStyle(Color.amber).textSelection(.enabled)
             }
         }
+    }
+}
+
+/// A stage's name on its switch. The stored value stays `local`, `dev` or `prod`.
+private func stageTitle(_ k: StageKind) -> String {
+    switch k {
+    case .local: String(localized: "local", table: "Settings", bundle: .cherry)
+    case .dev: String(localized: "dev", table: "Settings", bundle: .cherry)
+    case .prod: String(localized: "prod", table: "Settings", bundle: .cherry)
     }
 }
 
@@ -840,21 +873,21 @@ private struct StageDefaults: View {
 
     var body: some View {
         let s = model.projectSettings(project)
-        Section("Stages") {
+        Section(String(localized: "Stages", table: "Settings", bundle: .cherry)) {
             HStack(spacing: 14) {
                 ForEach(StageKind.allCases, id: \.self) { k in
-                    Toggle(k.rawValue, isOn: Binding(get: { s.stages.contains(k) }, set: { on in
+                    Toggle(stageTitle(k), isOn: Binding(get: { s.stages.contains(k) }, set: { on in
                         var n = model.projectSettings(project)
                         if on { n.stages.insert(k) } else { n.stages.remove(k) }
                         model.setProjectSettings(project, n)
                     }))
                 }
             }
-            field("Dev name", s.devName, prompt: "staging") { n, v in n.devName = v }
-            field("Dev URL", s.devURL) { n, v in n.devURL = v }
-            field("Prod URL", s.prodURL) { n, v in n.prodURL = v }
-            field("Vault owner", s.vaultOwner, prompt: "GitHub owner") { n, v in n.vaultOwner = v }
-            Caption(text: "New features start with these stages; you can change them in the interview. Each stage waits for your approval.")
+            field(String(localized: "Dev name", table: "Settings", bundle: .cherry), s.devName, prompt: "staging") { n, v in n.devName = v }
+            field(String(localized: "Dev URL", table: "Settings", bundle: .cherry), s.devURL) { n, v in n.devURL = v }
+            field(String(localized: "Prod URL", table: "Settings", bundle: .cherry), s.prodURL) { n, v in n.prodURL = v }
+            field(String(localized: "Vault owner", table: "Settings", bundle: .cherry), s.vaultOwner, prompt: String(localized: "GitHub owner", table: "Settings", bundle: .cherry)) { n, v in n.vaultOwner = v }
+            Caption(Text("New features start with these stages; you can change them in the interview. Each stage waits for your approval.", tableName: "Settings", bundle: .cherry))
         }
     }
 
@@ -868,17 +901,17 @@ private struct StageDefaults: View {
     }
 }
 
-private let notBusiness = "Not a dispatcher business: these don't reach the dispatcher."
+private var notBusiness: String { String(localized: "Not a dispatcher business: these don't reach the dispatcher.", table: "Settings", bundle: .cherry) }
 
 private struct ProjectDispatcherSection: View {
     let project: String
     let business: Bool
     @Environment(AppModel.self) private var model
     var body: some View {
-        Section("Dispatcher") {
-            OptionalCount(title: "Cards at once (WIP)", value: model.step9(project).wip, range: 1...20, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
+        Section(String(localized: "Dispatcher", table: "Settings", bundle: .cherry)) {
+            OptionalCount(title: String(localized: "Cards at once (WIP)", table: "Settings", bundle: .cherry), value: model.step9(project).wip, range: 1...20, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
                 .disabled(!business)
-            Caption(text: business ? "Applies to new cards." : notBusiness)
+            Caption(business ? Text("Applies to new cards.", tableName: "Settings", bundle: .cherry) : Text(verbatim: notBusiness))
         }
     }
 }
@@ -890,18 +923,19 @@ private struct StopBuildingSection: View {
     @State private var asking = false
 
     var body: some View {
-        Section("Building") {
-            Button("Stop building…", role: .destructive) { asking = true }
+        Section(String(localized: "Building", table: "Settings", bundle: .cherry)) {
+            Button(String(localized: "Stop building…", table: "Settings", bundle: .cherry), role: .destructive) { asking = true }
                 .disabled(model.sample)
-                .help(model.sample ? "Sample board: nothing is registered for real" : "Takes its business and repos out of the dispatcher")
-                .accessibilityLabel("Stop building \(project)")
-            Caption(text: "Agents stop taking new \(project) cards: its business and repos leave the dispatcher. Cards, vault and repos stay.")
+                .help(model.sample ? String(localized: "Sample board: nothing is registered for real", table: "Settings", bundle: .cherry)
+                                    : String(localized: "Takes its business and repos out of the dispatcher", table: "Settings", bundle: .cherry))
+                .accessibilityLabel(String(localized: "Stop building \(project)", table: "Settings", bundle: .cherry))
+            Caption(Text("Agents stop taking new \(project) cards: its business and repos leave the dispatcher. Cards, vault and repos stay.", tableName: "Settings", bundle: .cherry))
         }
-        .confirmationDialog("Stop building \(project)?", isPresented: $asking) {
-            Button("Stop building", role: .destructive) { model.stopBuilding(project) }
-            Button("Keep building", role: .cancel) {}
+        .confirmationDialog(String(localized: "Stop building \(project)?", table: "Settings", bundle: .cherry), isPresented: $asking) {
+            Button(String(localized: "Stop building", table: "Settings", bundle: .cherry), role: .destructive) { model.stopBuilding(project) }
+            Button(String(localized: "Keep building", table: "Settings", bundle: .cherry), role: .cancel) {}
         } message: {
-            Text("Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.")
+            Text("Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.", tableName: "Settings", bundle: .cherry)
         }
     }
 }
@@ -913,16 +947,16 @@ private struct ProjectModelsSection: View {
 
     var body: some View {
         let overrides = model.step9(project).models ?? [:]
-        Section("Models for this project") {
+        Section(String(localized: "Models for this project", table: "Settings", bundle: .cherry)) {
             ForEach(ModelRole.allCases, id: \.self) { role in
                 PickRow(label: role.settingsTitle, pick: overrides[role.rawValue],
-                        unset: "Default: \(Providers.summary(model.appSettings.models[role]))", setTitle: "Override",
+                        unset: defaultLine(model.appSettings.models[role]), setTitle: String(localized: "Override", table: "Settings", bundle: .cherry),
                         template: model.appSettings.models[role] ?? ModelPick(provider: "claudeAgent", model: "sonnet"),
-                        clear: "Use default", stacked: true) { p in save(role, p) }
+                        clear: String(localized: "Use default", table: "Settings", bundle: .cherry), stacked: true) { p in save(role, p) }
                 .disabled(role.isDispatcher && !business)
             }
-            if !business { Caption(text: "Builder, verifier, decider: \(notBusiness)") }
-            Caption(text: "Applies to new cards. A verifier is never put on its author's provider.")
+            if !business { Caption(Text("Builder, verifier, decider: \(notBusiness)", tableName: "Settings", bundle: .cherry)) }
+            Caption(Text("Applies to new cards. A verifier is never put on its author's provider.", tableName: "Settings", bundle: .cherry))
         }
     }
 
@@ -940,14 +974,14 @@ private struct UrgencySection: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let factor = model.step9(project).nudgeFactor ?? 1
-        Section("Nudges") {
-            Picker("Urgency", selection: Binding(get: { factor }, set: { f in
+        Section(String(localized: "Nudges", table: "Settings", bundle: .cherry)) {
+            Picker(String(localized: "Urgency", table: "Settings", bundle: .cherry), selection: Binding(get: { factor }, set: { f in
                 var n = model.step9(project); n.nudgeFactor = f == 1 ? nil : f; model.setStep9(project, n)
             })) {
-                Text("Twice as urgent").tag(0.5)
-                Text("Normal").tag(1.0)
-                Text("Half as urgent").tag(2.0)
-                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(String(format: "%g", factor))").tag(factor) }
+                Text("Twice as urgent", tableName: "Settings", bundle: .cherry).tag(0.5)
+                Text("Normal", tableName: "Settings", bundle: .cherry).tag(1.0)
+                Text("Half as urgent", tableName: "Settings", bundle: .cherry).tag(2.0)
+                if ![0.5, 1.0, 2.0].contains(factor) { Text("Custom ×\(localSeparator(String(format: "%g", factor)))", tableName: "Settings", bundle: .cherry).tag(factor) }
             }
         }
     }
@@ -964,15 +998,15 @@ private struct DispatcherTab: View {
         Form {
             if !applied { OverridesBanner() }
             SettingsProblems()
-            Section("Reviews") {
-                TriState(title: "The reviewer fixes what it finds", value: model.setting(\.reviewerFixes), unset: "Default (On)")
-                Caption(text: "On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.")
-            }
+            Section {
+                TriState(title: String(localized: "The reviewer fixes what it finds", table: "Settings", bundle: .cherry), value: model.setting(\.reviewerFixes), unset: String(localized: "Default (On)", table: "Settings", bundle: .cherry))
+                Caption(Text("On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.", tableName: "Settings", bundle: .cherry))
+            } header: { Text("Reviews", tableName: "Settings", bundle: .cherry) }
             if repos.isEmpty {
-                Section { Caption(text: "No repos yet: they come from the dispatcher's config.json.") }
+                Section { Caption(Text("No repos yet: they come from the dispatcher's config.json.", tableName: "Settings", bundle: .cherry)) }
             }
             ForEach(repos, id: \.self) { RepoSection(repo: $0) }
-            Section { Caption(text: "Applies to new cards.") }
+            Section { Caption(Text("Applies to new cards.", tableName: "Settings", bundle: .cherry)) }
         }
         .settingsForm(width: 720, height: 640)
         .onAppear {
@@ -989,15 +1023,15 @@ private struct RepoSection: View {
     var body: some View {
         let r = model.appSettings.repos[repo] ?? RepoSettings()
         Section(repo) {
-            TriState(title: "Require checks", value: model.repoSetting(repo, \.requireCi))
-            TriState(title: "Converge", value: model.repoSetting(repo, \.converge))
-            OptionalCount(title: "Max re-verifies", value: r.maxReverifies, range: 0...10, start: 2) { model.repoSetting(repo, \.maxReverifies).wrappedValue = $0 }
-            OptionalCount(title: "Max rulings", value: r.maxRulings, range: 0...10, start: 2) { model.repoSetting(repo, \.maxRulings).wrappedValue = $0 }
+            TriState(title: String(localized: "Require checks", table: "Settings", bundle: .cherry), value: model.repoSetting(repo, \.requireCi))
+            TriState(title: String(localized: "Converge", table: "Settings", bundle: .cherry), value: model.repoSetting(repo, \.converge))
+            OptionalCount(title: String(localized: "Max re-verifies", table: "Settings", bundle: .cherry), value: r.maxReverifies, range: 0...10, start: 2) { model.repoSetting(repo, \.maxReverifies).wrappedValue = $0 }
+            OptionalCount(title: String(localized: "Max rulings", table: "Settings", bundle: .cherry), value: r.maxRulings, range: 0...10, start: 2) { model.repoSetting(repo, \.maxRulings).wrappedValue = $0 }
             ForEach(ModelRole.allCases.filter(\.isDispatcher), id: \.self) { role in
                 PickRow(label: role.settingsTitle, pick: r.models[role.rawValue],
-                        unset: "Default: \(Providers.summary(model.appSettings.models[role]))", setTitle: "Override",
+                        unset: defaultLine(model.appSettings.models[role]), setTitle: String(localized: "Override", table: "Settings", bundle: .cherry),
                         template: model.appSettings.models[role] ?? ModelPick(provider: "claudeAgent", model: "opus"),
-                        clear: "Use default", stacked: true) { p in
+                        clear: String(localized: "Use default", table: "Settings", bundle: .cherry), stacked: true) { p in
                     var m = (model.appSettings.repos[repo] ?? RepoSettings()).models
                     m[role.rawValue] = p
                     return model.saveRepo(repo, \.models, m)
@@ -1038,33 +1072,33 @@ private struct IPadTab: View {
     }
 
     private var tailscaleSection: some View {
-        Section("Tailscale") {
+        Section(String(localized: "Tailscale", table: "Settings", bundle: .cherry)) {
             switch setup.cli {
-            case .found(let path): LabeledContent("Command-line tool") { Text(path).font(.callout.monospaced()).textSelection(.enabled) }
+            case .found(let path): LabeledContent(String(localized: "Command-line tool", table: "Settings", bundle: .cherry)) { Text(path).font(.callout.monospaced()).textSelection(.enabled) }
             case .both:
-                Text("Both the App Store and the standalone Tailscale are installed. Running both can break Tailscale's network extension: uninstall one.")
+                Text("Both the App Store and the standalone Tailscale are installed. Running both can break Tailscale's network extension: uninstall one.", tableName: "Settings", bundle: .cherry)
                     .foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-            case .none: Text("Tailscale is not installed. Install it from the App Store or tailscale.com, then log in.").foregroundStyle(Color.amber)
+            case .none: Text("Tailscale is not installed. Install it from the App Store or tailscale.com, then log in.", tableName: "Settings", bundle: .cherry).foregroundStyle(Color.amber)
             }
             if setup.cli.path != nil {
                 if let problem = setup.statusProblem {
                     Text(problem).foregroundStyle(Color.amber)
                 } else if let s = setup.status {
-                    LabeledContent("Running") { Text(s.running ? "Yes" : "No").foregroundStyle(s.running ? Color.primary : Color.amber) }
-                    LabeledContent("MagicDNS") { Text(s.magicDNS ? "On" : "Off").foregroundStyle(s.magicDNS ? Color.primary : Color.amber) }
+                    LabeledContent(String(localized: "Running", table: "Settings", bundle: .cherry)) { Text(s.running ? String(localized: "Yes", table: "Settings", bundle: .cherry) : String(localized: "No", table: "Settings", bundle: .cherry)).foregroundStyle(s.running ? Color.primary : Color.amber) }
+                    LabeledContent(String(localized: "MagicDNS", table: "Settings", bundle: .cherry)) { Text(s.magicDNS ? String(localized: "On", table: "Settings", bundle: .cherry) : String(localized: "Off", table: "Settings", bundle: .cherry)).foregroundStyle(s.magicDNS ? Color.primary : Color.amber) }
                     if !s.dnsName.isEmpty {
-                        LabeledContent("This Mac's tailnet name") { Text(s.dnsName).textSelection(.enabled) }
-                        Caption(text: "Turning on HTTPS publishes this name and your tailnet's DNS name to a public certificate log. Rename the Mac in Tailscale first if the name says more than you want public.")
-                        Link("Open the admin console's DNS page", destination: TailscaleSetup.adminDNSPage)
+                        LabeledContent(String(localized: "This Mac's tailnet name", table: "Settings", bundle: .cherry)) { Text(s.dnsName).textSelection(.enabled) }
+                        Caption(Text("Turning on HTTPS publishes this name and your tailnet's DNS name to a public certificate log. Rename the Mac in Tailscale first if the name says more than you want public.", tableName: "Settings", bundle: .cherry))
+                        Link(String(localized: "Open the admin console's DNS page", table: "Settings", bundle: .cherry), destination: TailscaleSetup.adminDNSPage)
                     }
                     if let url = s.serveURL {
-                        LabeledContent("HTTPS address") { Text(url.absoluteString).textSelection(.enabled) }
+                        LabeledContent(String(localized: "HTTPS address", table: "Settings", bundle: .cherry)) { Text(url.absoluteString).textSelection(.enabled) }
                     } else {
-                        Caption(text: "No HTTPS address yet: turn on MagicDNS and HTTPS certificates on the admin console's DNS page.")
+                        Caption(Text("No HTTPS address yet: turn on MagicDNS and HTTPS certificates on the admin console's DNS page.", tableName: "Settings", bundle: .cherry))
                     }
                 }
             }
-            Button("Check again") {
+            Button(String(localized: "Check again", table: "Settings", bundle: .cherry)) {
                 Task {
                     await setup.refresh()
                     await setup.checkPort(port)
@@ -1075,37 +1109,37 @@ private struct IPadTab: View {
     }
 
     private var serveSection: some View {
-        Section("Share with iPad") {
-            LabeledContent("CherryAgent port") {
-                TextField("Port", value: $port, format: .number.grouping(.never)).labelsHidden().frame(width: 90)
+        Section(String(localized: "Share with iPad", table: "Settings", bundle: .cherry)) {
+            LabeledContent(String(localized: "CherryAgent port", table: "Settings", bundle: .cherry)) {
+                TextField(String(localized: "Port", table: "Settings", bundle: .cherry), value: $port, format: .number.grouping(.never)).labelsHidden().frame(width: 90)
                     .onSubmit { Task { await setup.checkPort(port) } }
                     .foregroundStyle(TailscaleSetup.port(String(port)) == nil ? Color.amber : Color.primary)
             }
-            LabeledContent("127.0.0.1:\(String(port))") {
+            LabeledContent {
                 HStack {
                     Text(portLine).foregroundStyle(portState == .silent || TailscaleSetup.port(String(port)) == nil ? Color.amber : .secondary)
-                    Button("Check again") { Task { await setup.checkPort(port) } }
+                    Button(String(localized: "Check again", table: "Settings", bundle: .cherry)) { Task { await setup.checkPort(port) } }
                         .disabled(portState == .checking || TailscaleSetup.port(String(port)) == nil)
                 }
-            }
+            } label: { Text(verbatim: "127.0.0.1:\(String(port))") }
             if portState == .silent {
-                Caption(text: "Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:")
+                Caption(Text("Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:", tableName: "Settings", bundle: .cherry))
                 Text(TailscaleSetup.remotePortLine(port: port)).font(.body.monospaced()).textSelection(.enabled)
             }
             // The name that HTTPS makes public is shown right before the button that turns it on.
             if let s = setup.status, !s.dnsName.isEmpty {
-                Caption(text: "Sharing serves this Mac as \(s.dnsName) over HTTPS. HTTPS for your tailnet publishes this name to a public certificate log.")
+                Caption(Text("Sharing serves this Mac as \(s.dnsName) over HTTPS. HTTPS for your tailnet publishes this name to a public certificate log.", tableName: "Settings", bundle: .cherry))
             }
             HStack {
-                Button("Share with iPad") { Task { await setup.share(port: port) } }
+                Button(String(localized: "Share with iPad", table: "Settings", bundle: .cherry)) { Task { await setup.share(port: port) } }
                     .disabled(setup.busy || model.sample || !canShare)
-                Button("Stop sharing") { Task { await setup.stopSharing() } }
+                Button(String(localized: "Stop sharing", table: "Settings", bundle: .cherry)) { Task { await setup.stopSharing() } }
                     .disabled(setup.busy || model.sample || setup.cli.path == nil)
             }
             if !canShare && setup.cli.path != nil {
-                Caption(text: "Share with iPad needs Tailscale running, this Mac's tailnet name shown above, HTTPS on for your tailnet, and a port from 1 to 65535.")
+                Caption(Text("Share with iPad needs Tailscale running, this Mac's tailnet name shown above, HTTPS on for your tailnet, and a port from 1 to 65535.", tableName: "Settings", bundle: .cherry))
             }
-            Caption(text: "Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:\(String(port)). Only devices on your tailnet can reach it.")
+            Caption(Text("Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:\(String(port)). Only devices on your tailnet can reach it.", tableName: "Settings", bundle: .cherry))
         }
     }
 
@@ -1118,49 +1152,49 @@ private struct IPadTab: View {
     }
 
     private var portLine: String {
-        if TailscaleSetup.port(String(port)) == nil { return "Not a port" }
+        if TailscaleSetup.port(String(port)) == nil { return String(localized: "Not a port", table: "Settings", bundle: .cherry) }
         switch portState {
-        case .unknown: return "Not checked"
-        case .checking: return "Checking"
-        case .answers: return "Something answers on this port"
-        case .silent: return "Nothing answers"
+        case .unknown: return String(localized: "Not checked", table: "Settings", bundle: .cherry)
+        case .checking: return String(localized: "Checking", table: "Settings", bundle: .cherry)
+        case .answers: return String(localized: "Something answers on this port", table: "Settings", bundle: .cherry)
+        case .silent: return String(localized: "Nothing answers", table: "Settings", bundle: .cherry)
         }
     }
 
     private var devicesSection: some View {
-        Section("iPads") {
+        Section(String(localized: "iPads", table: "Settings", bundle: .cherry)) {
             if let problem = setup.devicesProblem {
                 Text(problem).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-                Button("Try again") { Task { await setup.loadDevices(store: model.store) } }.disabled(setup.busy)
+                Button(String(localized: "Try again", table: "Settings", bundle: .cherry)) { Task { await setup.loadDevices(store: model.store) } }.disabled(setup.busy)
             }
             ForEach(setup.devices) { d in
                 LabeledContent(d.name) {
                     HStack {
-                        Text(d.lastSeen.map { "Seen \(shortDate($0))" } ?? "Not seen yet").font(.callout).foregroundStyle(.secondary)
-                        Button("Remove") { Task { await setup.removeDevice(d.name, store: model.store) } }
-                            .disabled(setup.busy).accessibilityLabel("Remove \(d.name)")
+                        Text(d.lastSeen.map { String(localized: "Seen \(shortDate($0))", table: "Settings", bundle: .cherry) } ?? String(localized: "Not seen yet", table: "Settings", bundle: .cherry)).font(.callout).foregroundStyle(.secondary)
+                        Button(String(localized: "Remove", table: "Settings", bundle: .cherry)) { Task { await setup.removeDevice(d.name, store: model.store) } }
+                            .disabled(setup.busy).accessibilityLabel(String(localized: "Remove \(d.name)", table: "Settings", bundle: .cherry))
                     }
                 }
             }
             if let pairing = setup.pairing {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Pairing string for \(pairing.name). It is shown only now.").font(.callout.bold())
+                    Text("Pairing string for \(pairing.name). It is shown only now.", tableName: "Settings", bundle: .cherry).font(.callout.bold())
                     Text(pairing.text).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
                     HStack {
-                        Button("Copy") { setup.copyPairing() }
-                        Button("Done") { setup.dismissPairing() }
+                        Button(String(localized: "Copy", table: "Settings", bundle: .cherry)) { setup.copyPairing() }
+                        Button(String(localized: "Done", table: "Settings", bundle: .cherry)) { setup.dismissPairing() }
                     }
                 }
             } else {
                 HStack {
-                    TextField("iPad name", text: $newName)
-                    Button("Add an iPad") {
+                    TextField(String(localized: "iPad name", table: "Settings", bundle: .cherry), text: $newName)
+                    Button(String(localized: "Add an iPad", table: "Settings", bundle: .cherry)) {
                         let name = newName.trimmingCharacters(in: .whitespaces)
                         Task { await setup.addDevice(name: name, store: model.store); if setup.pairing != nil { newName = "" } }
                     }
                     .disabled(setup.busy || model.sample || newName.trimmingCharacters(in: .whitespaces).isEmpty || !onCherryStore || setup.status?.serveURL == nil)
                 }
-                Caption(text: "Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.")
+                Caption(Text("Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.", tableName: "Settings", bundle: .cherry))
             }
         }
     }
@@ -1193,11 +1227,11 @@ private struct T3Section: View {
     @Environment(AppModel.self) private var model
     @State private var connecting = false
     var body: some View {
-        Section("T3 Code") {
-            Text(model.t3.problem ?? "Connected, read-only").foregroundStyle(model.t3.problem == nil ? Color.primary : Color.amber)
-            Button(connecting ? "Connecting" : "Connect T3") { connecting = true; Task { await model.connectT3(); connecting = false } }
+        Section(String(localized: "T3 Code", table: "Settings", bundle: .cherry)) {
+            Text(model.t3.problem ?? String(localized: "Connected, read-only", table: "Settings", bundle: .cherry)).foregroundStyle(model.t3.problem == nil ? Color.primary : Color.amber)
+            Button(connecting ? String(localized: "Connecting", table: "Settings", bundle: .cherry) : String(localized: "Connect T3", table: "Settings", bundle: .cherry)) { connecting = true; Task { await model.connectT3(); connecting = false } }
                 .disabled(connecting || model.sample)
-            Caption(text: "Creates a read-only access token in T3, valid for 90 days, and keeps it in your Keychain.")
+            Caption(Text("Creates a read-only access token in T3, valid for 90 days, and keeps it in your Keychain.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -1209,17 +1243,18 @@ private struct VaultSyncSection: View {
 
     var body: some View {
         let s = model.appSettings.vaultSync
-        Section("Vault sync") {
+        Section(String(localized: "Vault sync", table: "Settings", bundle: .cherry)) {
             Stepper(value: model.setting(\.vaultSync.pushMinutes), in: 1...60) {
-                LabeledContent("Push every") { Text("\(s.pushMinutes) min").monospacedDigit() }
+                LabeledContent(String(localized: "Push every", table: "Settings", bundle: .cherry)) { Text(verbatim: "\(s.pushMinutes) min").monospacedDigit() }
             }
-            Toggle("Write Haiku digests of each day", isOn: model.setting(\.vaultSync.digests))
+            Toggle(String(localized: "Write Haiku digests of each day", table: "Settings", bundle: .cherry), isOn: model.setting(\.vaultSync.digests))
             ForEach(model.vaultStatus, id: \.project) { v in
                 LabeledContent(v.project) {
                     HStack {
-                        Text(s.paused.contains(v.project) ? "Paused" : vaultLine(v)).font(.callout)
+                        Text(s.paused.contains(v.project) ? String(localized: "Paused", table: "Settings", bundle: .cherry) : vaultLine(v)).font(.callout)
                             .foregroundStyle(v.conflict || v.problem != nil ? Color.amber : .secondary).lineLimit(1)
-                        Button("Settings…") { picked = v.project; tab = .projects }.accessibilityLabel("Open the \(v.project) project settings")
+                        Button(String(localized: "Settings…", table: "Settings", bundle: .cherry)) { picked = v.project; tab = .projects }
+                            .accessibilityLabel(String(localized: "Open the \(v.project) project settings", table: "Settings", bundle: .cherry))
                     }
                 }
             }
@@ -1233,18 +1268,18 @@ private struct PathsSection: View {
 
     var body: some View {
         let u = model.appSettings.upkeep
-        Section("Paths") {
-            path("t3ctl", u.t3ctlPath, unset: "From config.json", \.upkeep.t3ctlPath)
-            path("graphify", u.graphifyPath, unset: "Found on PATH", \.upkeep.graphifyPath)
+        Section(String(localized: "Paths", table: "Settings", bundle: .cherry)) {
+            path("t3ctl", u.t3ctlPath, unset: String(localized: "From config.json", table: "Settings", bundle: .cherry), \.upkeep.t3ctlPath)
+            path("graphify", u.graphifyPath, unset: String(localized: "Found on PATH", table: "Settings", bundle: .cherry), \.upkeep.graphifyPath)
             HStack {
-                Button(checking ? "Checking" : "Check") { checking = true; Task { await model.checkTools(); checking = false } }
+                Button(checking ? String(localized: "Checking", table: "Settings", bundle: .cherry) : String(localized: "Check", table: "Settings", bundle: .cherry)) { checking = true; Task { await model.checkTools(); checking = false } }
                     .disabled(checking || model.sample)
                 if checking { Working() }
             }
             ForEach(model.toolCheck.keys.sorted(), id: \.self) { name in
                 let value = model.toolCheck[name] ?? ""
                 LabeledContent(name) {
-                    Text(value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Text(value == "works" ? String(localized: "works", table: "Settings", bundle: .cherry) : value).foregroundStyle(model.toolLooksFine(value) ? Color.secondary : Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1253,8 +1288,8 @@ private struct PathsSection: View {
     private func path(_ name: String, _ value: String?, unset: String, _ key: WritableKeyPath<AppSettings, String?>) -> some View {
         HStack {
             CommitField(title: name, value: value ?? "", prompt: unset) { t in model.saveSetting(key, t.isEmpty ? nil : t) }
-            Button("Choose…") { if let url = chooseTool("Choose \(name)") { _ = model.saveSetting(key, url.path) } }
-                .accessibilityLabel("Choose the \(name) program")
+            Button(String(localized: "Choose…", table: "Settings", bundle: .cherry)) { if let url = chooseTool(String(localized: "Choose \(name)", table: "Settings", bundle: .cherry)) { _ = model.saveSetting(key, url.path) } }
+                .accessibilityLabel(String(localized: "Choose the \(name) program", table: "Settings", bundle: .cherry))
         }
     }
 }
@@ -1265,22 +1300,22 @@ private struct UpkeepSection: View {
     @State private var keptBefore: Int?
     var body: some View {
         let u = model.appSettings.upkeep
-        Section("Upkeep") {
+        Section(String(localized: "Upkeep", table: "Settings", bundle: .cherry)) {
             Stepper(value: model.setting(\.upkeep.backupsKept), in: 1...60) {
-                LabeledContent("Backups kept") { Text("\(u.backupsKept)").monospacedDigit() }
+                LabeledContent(String(localized: "Backups kept", table: "Settings", bundle: .cherry)) { Text(u.backupsKept, format: .number).monospacedDigit() }
             }
             .onAppear { if keptBefore == nil { keptBefore = u.backupsKept } }
             if let keptBefore, u.backupsKept < keptBefore {
-                Text("Older backups beyond \(u.backupsKept) are deleted at the next daily backup.").font(.callout).foregroundStyle(Color.amber)
+                Text("Older backups beyond \(u.backupsKept) are deleted at the next daily backup.", tableName: "Settings", bundle: .cherry).font(.callout).foregroundStyle(Color.amber)
             }
             Stepper(value: model.setting(\.upkeep.featureFilesDays), in: 1...365) {
-                LabeledContent("Remove feature drafts' files after") { Text("\(u.featureFilesDays) days").monospacedDigit() }
+                LabeledContent(String(localized: "Remove feature drafts' files after", table: "Settings", bundle: .cherry)) { Text("\(u.featureFilesDays) days", tableName: "Settings", bundle: .cherry).monospacedDigit() }
             }
-            Picker("Interviewer questions", selection: model.setting(\.upkeep.interviewBudget)) {
-                Text("Automatic").tag(Int?.none)
+            Picker(String(localized: "Interviewer questions", table: "Settings", bundle: .cherry), selection: model.setting(\.upkeep.interviewBudget)) {
+                Text("Automatic", tableName: "Settings", bundle: .cherry).tag(Int?.none)
                 ForEach(3...15, id: \.self) { n in Text("\(n)").tag(Int?.some(n)) }
             }
-            Caption(text: "Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.")
+            Caption(Text("Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -1289,10 +1324,10 @@ private struct UpkeepSection: View {
 private struct BuildSection: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Section("This build") {
-            Text(model.builtCommit.map { "Built from \(String($0.prefix(7)))" } ?? "Built without scripts/build-app.sh: the commit is not known").textSelection(.enabled)
-            if model.buildIsStale { Text("main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.").foregroundStyle(Color.amber) }
-            Caption(text: "scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.")
-        }
+        Section {
+            (model.builtCommit.map { Text("Built from \(String($0.prefix(7)))", tableName: "Settings", bundle: .cherry) } ?? Text("Built without scripts/build-app.sh: the commit is not known", tableName: "Settings", bundle: .cherry)).textSelection(.enabled)
+            if model.buildIsStale { Text("main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.", tableName: "Settings", bundle: .cherry).foregroundStyle(Color.amber) }
+            Caption(Text("scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.", tableName: "Settings", bundle: .cherry))
+        } header: { Text("This build", tableName: "Settings", bundle: .cherry) }
     }
 }

@@ -61,7 +61,7 @@ extension AppModel {
     func testNote(_ d: Deliverable) -> StageNote? { d.awaiting?.card.map { parseStageNote(stageNote($0)) } }
 
     /// The plan for this deliverable now, from its stage note and cached wording.
-    func testPlan(_ d: Deliverable) -> TestPlan { CherryCore.testPlan(d, note: testNote(d)) }
+    func testPlan(_ d: Deliverable) -> TestPlan { CherryCore.testPlan(d, note: testNote(d), settings: projectBook.projects[d.project]) }
     /// His results against that plan, after a pins check (decision 6).
     func testRun(_ d: Deliverable) -> TestRun? {
         let plan = testPlan(d)
@@ -98,16 +98,16 @@ extension AppModel {
     /// A dragged or chosen image file, copied to test-shots.
     func addScreenshot(_ id: String, scenario: String, file: URL) {
         let ext = file.pathExtension.lowercased()
-        guard screenshotTypes.contains(ext) else { say("Only images can be added: png, jpg, gif, heic or tiff."); return }
+        guard screenshotTypes.contains(ext) else { say(String(localized: "Only images can be added: png, jpg, gif, heic or tiff.", table: "AppMessages", bundle: .cherry)); return }
         // A link or anything but a plain file is refused: only what he sees in the Finder is copied.
         let values = try? file.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
-        guard let values, values.isSymbolicLink != true, values.isRegularFile == true, let size = values.fileSize else { say("\(file.lastPathComponent) is not a plain image file."); return }
-        guard size < 20_000_000 else { say("\(file.lastPathComponent) is over 20 MB."); return }
+        guard let values, values.isSymbolicLink != true, values.isRegularFile == true, let size = values.fileSize else { say(String(localized: "\(file.lastPathComponent) is not a plain image file.", table: "AppMessages", bundle: .cherry)); return }
+        guard size < 20_000_000 else { say(String(localized: "\(file.lastPathComponent) is over 20 MB.", table: "AppMessages", bundle: .cherry)); return }
         saveScreenshot(id, scenario: scenario, ext: ext) { try FileManager.default.copyItem(at: file, to: $0) }
     }
     /// A pasted image (PNG data), saved to test-shots.
     func addScreenshot(_ id: String, scenario: String, png: Data) {
-        guard png.count < 20_000_000 else { say("The pasted image is over 20 MB."); return }
+        guard png.count < 20_000_000 else { say(String(localized: "The pasted image is over 20 MB.", table: "AppMessages", bundle: .cherry)); return }
         saveScreenshot(id, scenario: scenario, ext: "png") { try png.write(to: $0, options: .atomic) }
     }
 
@@ -123,7 +123,7 @@ extension AppModel {
             try write(target)
             let had = testRun(d)?.checks.first { $0.scenario == scenario }?.screenshots ?? []
             edit { $0.setScreenshots(id, scenario: scenario, paths: had + [target.path], plan: plan) }
-        } catch { say("The screenshot was not saved: \(error.localizedDescription)") }
+        } catch { say(String(localized: "The screenshot was not saved: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry)) }
     }
 
     func removeScreenshot(_ id: String, scenario: String, path: String) {
@@ -155,22 +155,24 @@ extension AppModel {
     func approveTested(_ id: String, without reason: String? = nil) {
         guard let d = deliverable(id) else { return }
         let plan = testPlan(d)
-        guard plan.phase == .testing else { say("Nothing waits for your results yet."); return }
-        guard !noteUnread(d) else { say("The stage note is not read yet. Try again in a moment."); return }
+        guard plan.phase == .testing else { say(String(localized: "Nothing waits for your results yet.", table: "AppMessages", bundle: .cherry)); return }
+        guard !noteUnread(d) else { say(String(localized: "The stage note is not read yet. Try again in a moment.", table: "AppMessages", bundle: .cherry)); return }
         guard !stalePins(d, plan: plan) else { return }
         switch testOutcome(d) {
         case .allWork: break
         case .someCouldntTry(let ids):
             let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !why.isEmpty else { say("Say why \(ids.joined(separator: ", ")) couldn't be tried, or try \(ids.count == 1 ? "it" : "them") first."); return }
+            guard !why.isEmpty else { say(ids.count == 1 ? String(localized: "Say why \(ids.joined(separator: ", ")) couldn't be tried, or try it first.", table: "AppMessages", bundle: .cherry) : String(localized: "Say why \(ids.joined(separator: ", ")) couldn't be tried, or try them first.", table: "AppMessages", bundle: .cherry)); return }
             var kept = false
             edit { kept = $0.approveWithout(id, reason: why, plan: plan) }
-            guard kept else { say("The reason was not saved, so nothing was approved."); return }
-        case .untested(let ids): say("Not tried yet: \(ids.joined(separator: ", "))."); return
-        case .someDontWork(let ids): say("\(ids.joined(separator: ", ")) \(ids.count == 1 ? "doesn't" : "don't") work: send it back, or change the result."); return
+            guard kept else { say(String(localized: "The reason was not saved, so nothing was approved.", table: "AppMessages", bundle: .cherry)); return }
+        case .untested(let ids): say(String(localized: "Not tried yet: \(ids.joined(separator: ", ")).", table: "AppMessages", bundle: .cherry)); return
+        case .someDontWork(let ids): say(ids.count == 1 ? String(localized: "\(ids.joined(separator: ", ")) doesn't work: send it back, or change the result.", table: "AppMessages", bundle: .cherry) : String(localized: "\(ids.joined(separator: ", ")) don't work: send it back, or change the result.", table: "AppMessages", bundle: .cherry)); return
         }
         guard let after = deliverable(id) else { return }
-        let line = resultsLine(testRun(after) ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins), plan: plan)
+        let line = inFeatureLanguage(after.outputLanguage, translations: Localization.coreTextHook(for: after.outputLanguage)) {
+            resultsLine(testRun(after) ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins), plan: plan)
+        }
         if after.awaiting != nil { approveStage(id, results: line, pins: plan.pins, link: plan.link) } else { accept(id) }
     }
 
@@ -179,13 +181,15 @@ extension AppModel {
         guard let d = deliverable(id) else { return }
         let plan = testPlan(d)
         guard plan.phase == .testing else { return }
-        guard !noteUnread(d) else { say("The stage note is not read yet. Try again in a moment."); return }
+        guard !noteUnread(d) else { say(String(localized: "The stage note is not read yet. Try again in a moment.", table: "AppMessages", bundle: .cherry)); return }
         guard !stalePins(d, plan: plan) else { return }
-        guard case .someDontWork(let ids) = testOutcome(d), let run = testRun(d) else { say("Nothing is marked Doesn't work."); return }
+        guard case .someDontWork(let ids) = testOutcome(d), let run = testRun(d) else { say(String(localized: "Nothing is marked Doesn't work.", table: "AppMessages", bundle: .cherry)); return }
         let unsaid = ids.filter { id in run.checks.first { $0.scenario == id }?.saw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true }
-        guard unsaid.isEmpty else { say("Say what you saw for \(unsaid.joined(separator: ", ")) first."); return }
-        let report = failureReport(d, run: run, plan: plan)
-        if d.awaiting != nil { rejectStage(id, report, results: resultsLine(run, plan: plan), pins: plan.pins) }
+        guard unsaid.isEmpty else { say(String(localized: "Say what you saw for \(unsaid.joined(separator: ", ")) first.", table: "AppMessages", bundle: .cherry)); return }
+        let (report, line) = inFeatureLanguage(d.outputLanguage, translations: Localization.coreTextHook(for: d.outputLanguage)) {
+            (failureReport(d, run: run, plan: plan), resultsLine(run, plan: plan))
+        }
+        if d.awaiting != nil { rejectStage(id, report, results: line, pins: plan.pins) }
         else if complain(id, report) { edit { $0.endTestRun(id) } } // the complaint keeps what failed; the next ready plan starts fresh
     }
 
@@ -193,7 +197,7 @@ extension AppModel {
     private func stalePins(_ d: Deliverable, plan: TestPlan) -> Bool {
         guard !plan.pins.isEmpty, let run = testRun(d), run.pins != plan.pins else { return false }
         edit { $0.syncTestRun(d.id, plan: plan) }
-        say("New commits arrived; your results were reset")
+        say(String(localized: "New commits arrived; your results were reset", table: "AppMessages", bundle: .cherry))
         return true
     }
 
@@ -201,19 +205,19 @@ extension AppModel {
 
     /// Open it…: the plan's link, a web address or a local path.
     func openTestLink(_ d: Deliverable) {
-        guard let link = testPlan(d).link?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty else { say("The stage gave no address to open."); return }
+        guard let link = testPlan(d).link?.trimmingCharacters(in: .whitespacesAndNewlines), !link.isEmpty else { say(String(localized: "The stage gave no address to open.", table: "AppMessages", bundle: .cherry)); return }
         if let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            if sample { say("Sample board: this would open \(url.host ?? "a page")") } else { NSWorkspace.shared.open(url) }
+            if sample { say(String(localized: "Sample board: this would open \(url.host ?? String(localized: "a page", table: "AppMessages", bundle: .cherry))", table: "AppMessages", bundle: .cherry)) } else { NSWorkspace.shared.open(url) }
             return
         }
         let path = link.hasPrefix("file:") ? URL(string: link)?.path : link.hasPrefix("/") || link.hasPrefix("~") ? (link as NSString).expandingTildeInPath : nil
         if let path, FileManager.default.fileExists(atPath: path) {
-            if sample { say("Sample board: this would open \(path)") } else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+            if sample { say(String(localized: "Sample board: this would open \(path)", table: "AppMessages", bundle: .cherry)) } else { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
             return
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(link, forType: .string)
-        say("Copied the address: open it where it runs")
+        say(String(localized: "Copied the address: open it where it runs", table: "AppMessages", bundle: .cherry))
     }
 
     private func webLink(_ d: Deliverable) -> (link: String, url: URL)? {
@@ -234,7 +238,7 @@ extension AppModel {
         if testPanel.links[link] == .checking { return }
         if let at = linkCheckedAt[link], Date().timeIntervalSince(at) < 60 { return }
         linkCheckedAt[link] = Date()
-        if sample { testPanel.links[link] = url.host == "localhost" ? .answers : .noAnswer("No answer in 3 seconds. (Sample board: nothing was checked.)"); return }
+        if sample { testPanel.links[link] = url.host == "localhost" ? .answers : .noAnswer(String(localized: "No answer in 3 seconds. (Sample board: nothing was checked.)", table: "AppMessages", bundle: .cherry)); return }
         testPanel.links[link] = .checking
         Task {
             let state = await AppModel.head(url)
@@ -253,10 +257,10 @@ extension AppModel {
         request.httpMethod = "HEAD"
         do {
             let (_, response) = try await linkSession.data(for: request)
-            return response is HTTPURLResponse ? .answers : .noAnswer("It gave no HTTP answer.")
+            return response is HTTPURLResponse ? .answers : .noAnswer(String(localized: "It gave no HTTP answer.", table: "AppMessages", bundle: .cherry))
         } catch {
             switch (error as? URLError)?.code {
-            case .timedOut?: return .noAnswer("No answer in 3 seconds.")
+            case .timedOut?: return .noAnswer(String(localized: "No answer in 3 seconds.", table: "AppMessages", bundle: .cherry))
             case .appTransportSecurityRequiresSecureConnection?: return .notCheckedHTTP
             default: return .noAnswer(error.localizedDescription)
             }
@@ -296,7 +300,7 @@ extension AppModel {
                     read = parseTestWording(try await nextAnswer(in: started, after: turns), scenarios: ids, key: key)
                 }
                 if let wording = read.wording { edit { $0.setWording(id, wording) } }
-                else { failWording(id, key: key, read.problems.first ?? "it gave none") }
+                else { failWording(id, key: key, shownTestWordingProblem(read.problems.first)) }
             } catch { failWording(id, key: key, "\(error)") }
             if let thread { settleHelper(thread) }
         }
@@ -304,7 +308,7 @@ extension AppModel {
 
     private func failWording(_ id: String, key: String, _ problem: String) {
         wordingFailedFor[id] = key
-        testPanel.problems[id] = "The helper's wording could not be used: \(problem). The plan below is complete without it."
+        testPanel.problems[id] = String(localized: "The helper's wording could not be used: \(problem). The plan below is complete without it.", table: "AppMessages", bundle: .cherry)
     }
 
     /// "Write the wording again" after a failure. Also asks again for suggested scenarios that failed.
@@ -333,9 +337,9 @@ extension AppModel {
                 let started = try await startHaiku(scenariosPrompt(d, cards: cards), cards: cards, title: "\(d.feature) scenarios")
                 thread = started
                 let found = parseSuggestedScenarios(try await answer(in: started))
-                if found.isEmpty { testPanel.problems[id] = "The helper suggested no scenarios you could use. Try it with the deliverable's steps." }
+                if found.isEmpty { testPanel.problems[id] = String(localized: "The helper suggested no scenarios you could use. Try it with the deliverable's steps.", table: "AppMessages", bundle: .cherry) }
                 else { edit { $0.suggestScenarios(id, found) } }
-            } catch { testPanel.problems[id] = "The helper could not suggest scenarios: \(error). Try it with the deliverable's steps." }
+            } catch { testPanel.problems[id] = String(localized: "The helper could not suggest scenarios: \(error). Try it with the deliverable's steps.", table: "AppMessages", bundle: .cherry) }
             if let thread { settleHelper(thread) }
         }
     }
@@ -350,20 +354,20 @@ extension AppModel {
 
     /// A Haiku thread at low effort, the way step 6 starts briefs; a T3 that refuses the effort gets the same request without it.
     private func startHaiku(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
-        guard let helper else { throw Problem(description: "The dispatcher's settings could not be read") }
-        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: "None of its cards names a repo the dispatcher knows") }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "The node command was not found") }
+        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
+        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "None of its cards names a repo the dispatcher knows", table: "AppMessages", bundle: .cherry)) }
+        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
         let project = cards.first.map { parseTitle($0.title).project }
         let said: String
         do { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } } }
         catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
-        guard let thread = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
+        guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
         return thread
     }
 
     /// The one fix request, in the same thread.
     private func sendToHelper(_ text: String, thread: String) async throws {
-        guard let helper, let node = Node.find(dispatcher: folder) else { throw Problem(description: "The dispatcher's settings could not be read") }
+        guard let helper, let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
         _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }
     }
 
@@ -373,10 +377,10 @@ extension AppModel {
         while Date().timeIntervalSince(begun) < 600 {
             try? await Task.sleep(for: .seconds(4))
             if let talk = await readTalk(thread), !talk.working, talk.turns.count > turns {
-                guard let answer = talk.turns.last?.answer else { throw Problem(description: talk.problem ?? "the helper gave no answer to the fix request") }
+                guard let answer = talk.turns.last?.answer else { throw Problem(description: talk.problem ?? String(localized: "the helper gave no answer to the fix request", table: "AppMessages", bundle: .cherry)) }
                 return answer
             }
         }
-        throw Problem(description: "the helper did not answer the fix request in ten minutes")
+        throw Problem(description: String(localized: "the helper did not answer the fix request in ten minutes", table: "AppMessages", bundle: .cherry))
     }
 }

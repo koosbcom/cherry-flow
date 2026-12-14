@@ -10,10 +10,35 @@ import UniformTypeIdentifiers
 /// Where the plan is tried, in words: "locally", "on staging", "in production".
 func testPlace(_ plan: TestPlan) -> String {
     switch plan.stage {
-    case .local: return "locally"
-    case .dev: return "on \(plan.stageName.isEmpty ? "dev" : plan.stageName)"
-    case .prod: return "in \(plan.stageName.isEmpty ? "production" : plan.stageName)"
-    case nil: return plan.stageName.isEmpty || plan.stageName == "production" ? "in production" : "on \(plan.stageName)"
+    case .local: return String(localized: "locally", table: "Deliverables", bundle: .cherry)
+    case .dev: return String(localized: "on \(plan.stageName.isEmpty ? "dev" : plan.stageName)", table: "Deliverables", bundle: .cherry)
+    case .prod: return plan.stageName.isEmpty || (plan.defaultStageName && plan.stageName == "production")
+        ? String(localized: "in production", table: "Deliverables", bundle: .cherry)
+        : String(localized: "in \(plan.stageName)", table: "Deliverables", bundle: .cherry)
+    case nil: return plan.stageName.isEmpty || (plan.defaultStageName && plan.stageName == "production")
+        ? String(localized: "in production", table: "Deliverables", bundle: .cherry)
+        : String(localized: "on \(plan.stageName)", table: "Deliverables", bundle: .cherry)
+    }
+}
+
+/// Display name of a stage, localizing Cherry Flow's generated defaults ("local", "production")
+/// while preserving configured environment names (including one explicitly named "production").
+func shownStageName(_ stage: StageKind, _ name: String, isDefault: Bool, capitalized: Bool = false) -> String {
+    switch stage {
+    case .local:
+        return capitalized
+            ? String(localized: "Local", table: "Deliverables", bundle: .cherry)
+            : String(localized: "local", table: "Deliverables", bundle: .cherry)
+    case .prod:
+        if name.isEmpty || (isDefault && name == "production") {
+            return capitalized
+                ? String(localized: "Production", table: "Deliverables", bundle: .cherry)
+                : String(localized: "production", table: "Deliverables", bundle: .cherry)
+        }
+        return capitalized ? name.prefix(1).uppercased() + String(name.dropFirst()) : name
+    case .dev:
+        let env = name.isEmpty ? "dev" : name
+        return capitalized ? env.prefix(1).uppercased() + String(env.dropFirst()) : env
     }
 }
 
@@ -52,7 +77,7 @@ struct TestPanel: View {
         case .testing:
             TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
         case .preview(let place):
-            if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: place, items: plan.items) }
+            if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
         }
     }
 }
@@ -77,39 +102,39 @@ private struct TestingPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             PanelHeader(plan: plan, checked: checkedCount(run, plan))
             if let why = run?.resetBecause, !why.isEmpty {
-                Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                Text(shownResetBecause(why)).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
             if model.testPanel.suggesting.contains(id) {
-                Helping(text: "A helper is suggesting what to test")
+                Helping(text: String(localized: "A helper is suggesting what to test", table: "Deliverables", bundle: .cherry))
             } else if plan.items.isEmpty && model.testPanel.problems[id] == nil {
                 // No scenarios yet and no helper at work: never approved blind, so he can start one.
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("This deliverable has no scenarios yet. A helper suggests them.").font(.system(size: 13)).foregroundStyle(Color.soft)
-                    Button("Suggest them now") { model.retryWording(id) }.buttonStyle(.bordered)
+                    Text("This deliverable has no scenarios yet. A helper suggests them.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Button { model.retryWording(id) } label: { Text("Suggest them now", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered)
                 }
             }
             BeforeYouStart(deliverable: deliverable, plan: plan)
             if !plan.steps.isEmpty { StepList(steps: plan.steps) }
             if suggested {
                 HStack(spacing: 10) {
-                    Text("Suggested by a helper — edit them, then Keep").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
+                    Text("Suggested by a helper — edit them, then Keep", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
                     Spacer(minLength: 6)
-                    Button("Keep these") { keep() }
+                    Button { keep() } label: { Text("Keep these", tableName: "Deliverables", bundle: .cherry) }
                         .buttonStyle(.borderedProminent).tint(Color.cherry)
                         .disabled(plan.items.allSatisfy { trimmed(edits[$0.id] ?? $0.text).isEmpty })
                 }
                 .padding(12)
                 .background(Color.amber.opacity(0.12), in: .rect(cornerRadius: 12))
             }
-            if model.testPanel.wording.contains(id) { Helping(text: "A helper is adding what to look for") }
+            if model.testPanel.wording.contains(id) { Helping(text: String(localized: "A helper is adding what to look for", table: "Deliverables", bundle: .cherry)) }
             if let problem = model.testPanel.problems[id] {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-                    Button("Try again") { model.retryWording(id) }.buttonStyle(.bordered)
+                    Button { model.retryWording(id) } label: { Text("Try again", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered)
                 }
             }
             if plan.items.contains(where: { $0.lookFor != nil }) {
-                Text("The “Look for” lines are worded by a helper.").font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("The “Look for” lines are worded by a helper.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             ForEach(plan.items) { item in
                 ScenarioRow(deliverable: deliverable, item: item, check: run?.checks.first(where: { $0.scenario == item.id }),
@@ -152,18 +177,17 @@ private struct PanelHeader: View {
                     .background(Color.cherry.opacity(0.4), in: .capsule)
                 Spacer(minLength: 6)
                 if !plan.items.isEmpty {
-                    Text("\(checked) of \(plan.items.count) checked").font(.system(size: 13)).foregroundStyle(Color.soft).monospacedDigit()
+                    Text("\(checked) of \(plan.items.count) checked", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).monospacedDigit()
                 }
             }
-            Text("Test it \(testPlace(plan))").font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            Text("Test it \(testPlace(plan))", tableName: "Deliverables", bundle: .cherry).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
         }
     }
 
     private var badge: String {
-        guard let stage = plan.stage else { return "Production rollout" }
-        let env = plan.stageName.isEmpty ? stage.rawValue : plan.stageName
-        let name: String = stage == .local ? "Local" : env.prefix(1).uppercased() + String(env.dropFirst())
-        return plan.round > 1 ? "\(name), round \(plan.round)" : name
+        guard let stage = plan.stage else { return String(localized: "Production rollout", table: "Deliverables", bundle: .cherry) }
+        let name = shownStageName(stage, plan.stageName, isDefault: plan.defaultStageName, capitalized: true)
+        return plan.round > 1 ? String(localized: "\(name), round \(plan.round)", table: "Deliverables", bundle: .cherry) : name
     }
 }
 
@@ -177,7 +201,7 @@ private struct BeforeYouStart: View {
     var body: some View {
         if !plan.needs.isEmpty || plan.link != nil || !startCommands(plan).isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Before you start").font(.system(size: 14, weight: .semibold))
+                Text("Before you start", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
                 ForEach(plan.needs, id: \.self) { need in
                     Toggle(isOn: Binding(get: { ticked.contains(need) }, set: { tick(need, $0) })) {
                         Text(need).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
@@ -187,13 +211,13 @@ private struct BeforeYouStart: View {
                 if let start = startCommands(plan).first {
                     // Step 12b: the first command starts the test. Opening the link instead could skip its flags (such as --sample).
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Start the test: paste this in Terminal").font(.system(size: 13, weight: .medium)).padding(.top, 4)
+                        Text("Start the test: paste this in Terminal", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .medium)).padding(.top, 4)
                         CommandBox(command: start)
                     }
                 }
                 if let link = plan.link, startCommands(plan).isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Button("Open it…") { model.openTestLink(deliverable) }.buttonStyle(.bordered)
+                        Button { model.openTestLink(deliverable) } label: { Text("Open it…", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered)
                         Text(link).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).lineLimit(2)
                         Spacer(minLength: 6)
                         LinkStateView(state: model.linkState(deliverable))
@@ -219,15 +243,15 @@ private struct LinkStateView: View {
         case .answers:
             HStack(spacing: 6) {
                 Circle().fill(goodGreen).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text("Answers")
+                Text("Answers", tableName: "Deliverables", bundle: .cherry)
             }
             .font(.system(size: 13))
         case .noAnswer(let why):
-            Text("No answer: \(why)").font(.system(size: 13)).foregroundStyle(Color.amber).lineLimit(2)
+            Text("No answer: \(why)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).lineLimit(2)
         case .checking:
-            Text("Checking…").font(.system(size: 13)).foregroundStyle(Color.soft)
+            Text("Checking…", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
         case .notCheckedHTTP:
-            Text("Not checked (http)").font(.system(size: 13)).foregroundStyle(Color.soft)
+            Text("Not checked (http)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
         case .notChecked, .notWeb:
             EmptyView()
         }
@@ -239,7 +263,7 @@ struct StepList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Steps").font(.system(size: 14, weight: .semibold))
+            Text("Steps", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
                 let parts = stepParts(step)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -266,10 +290,10 @@ struct CommandBox: View {
         HStack(alignment: .top, spacing: 10) {
             Text(command).font(.system(size: 12.5, design: .monospaced)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button { copy() } label: { Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").frame(minWidth: 64) }
+            Button { copy() } label: { Label(copied ? String(localized: "Copied", table: "Deliverables", bundle: .cherry) : String(localized: "Copy", table: "Deliverables", bundle: .cherry), systemImage: copied ? "checkmark" : "doc.on.doc").frame(minWidth: 64) }
                 .buttonStyle(.bordered).controlSize(.small)
-                .help("Copy this command, then paste it in Terminal")
-                .accessibilityLabel(copied ? "Copied" : "Copy the command")
+                .help(String(localized: "Copy this command, then paste it in Terminal", table: "Deliverables", bundle: .cherry))
+                .accessibilityLabel(copied ? String(localized: "Copied", table: "Deliverables", bundle: .cherry) : String(localized: "Copy the command", table: "Deliverables", bundle: .cherry))
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 8))
@@ -326,7 +350,7 @@ private struct ScenarioRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 IDChip(id: item.id)
                 if let sentence {
-                    TextField("The scenario", text: sentence, axis: .vertical)
+                    TextField(String(localized: "The scenario", table: "Deliverables", bundle: .cherry), text: sentence, axis: .vertical)
                         .textFieldStyle(.plain).font(.system(size: 15, weight: .semibold)).lineLimit(1...4)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 8))
@@ -335,21 +359,21 @@ private struct ScenarioRow: View {
                     Text(item.text).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
-            line("Do:", item.tryText)
-            line("You should see:", item.expect)
-            line("Look for:", item.lookFor)
+            line(String(localized: "Do:", table: "Deliverables", bundle: .cherry), item.tryText)
+            line(String(localized: "You should see:", table: "Deliverables", bundle: .cherry), item.expect)
+            line(String(localized: "Look for:", table: "Deliverables", bundle: .cherry), item.lookFor)
             HStack(spacing: 8) {
-                choice(.works, "Works", "checkmark.circle", Color.live)
-                choice(.doesntWork, "Doesn't work", "xmark.circle", Color.amber)
-                choice(.couldntTry, "Couldn't try", "questionmark.circle", Color.soft)
+                choice(.works, String(localized: "Works", table: "Deliverables", bundle: .cherry), "checkmark.circle", Color.live)
+                choice(.doesntWork, String(localized: "Doesn't work", table: "Deliverables", bundle: .cherry), "xmark.circle", Color.amber)
+                choice(.couldntTry, String(localized: "Couldn't try", table: "Deliverables", bundle: .cherry), "questionmark.circle", Color.soft)
             }
             .disabled(item.suggested)
             .padding(.top, 2)
             if result == .doesntWork {
-                note(title: "What did you see?", prompt: "What happened instead", required: true)
+                note(title: String(localized: "What did you see?", table: "Deliverables", bundle: .cherry), prompt: String(localized: "What happened instead", table: "Deliverables", bundle: .cherry), required: true)
                 Shots(deliverable: deliverable, scenario: item.id, paths: check?.screenshots ?? [])
             } else if result == .couldntTry {
-                note(title: "Why? (optional)", prompt: "The iPad is not here, the account is missing…", required: false)
+                note(title: String(localized: "Why? (optional)", table: "Deliverables", bundle: .cherry), prompt: String(localized: "The iPad is not here, the account is missing…", table: "Deliverables", bundle: .cherry), required: false)
             }
             AgentSays(item: item)
         }
@@ -385,7 +409,7 @@ private struct ScenarioRow: View {
         }
         .buttonStyle(ResultStyle(color: color, on: on))
         .accessibilityAddTraits(on ? .isSelected : [])
-        .help(on ? "Click again to set it back to Not tested" : title)
+        .help(on ? String(localized: "Click again to set it back to Not tested", table: "Deliverables", bundle: .cherry) : title)
     }
 
     private func note(title: String, prompt: String, required: Bool) -> some View {
@@ -400,7 +424,7 @@ private struct ScenarioRow: View {
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(required && trimmed(draft).isEmpty ? Color.amber : Color.white.opacity(0.25)) }
                 .accessibilityLabel(title)
             if required && trimmed(draft).isEmpty {
-                Text("Needed before you can send it back.").font(.system(size: 12)).foregroundStyle(Color.amber)
+                Text("Needed before you can send it back.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.amber)
             }
         }
     }
@@ -421,10 +445,10 @@ private struct ScenarioRow: View {
 
     private func word(_ r: ScenarioResult) -> String {
         switch r {
-        case .notTested: "Not tested"
-        case .works: "Works"
-        case .doesntWork: "Doesn't work"
-        case .couldntTry: "Couldn't try"
+        case .notTested: String(localized: "Not tested", table: "Deliverables", bundle: .cherry)
+        case .works: String(localized: "Works", table: "Deliverables", bundle: .cherry)
+        case .doesntWork: String(localized: "Doesn't work", table: "Deliverables", bundle: .cherry)
+        case .couldntTry: String(localized: "Couldn't try", table: "Deliverables", bundle: .cherry)
         }
     }
 }
@@ -475,8 +499,8 @@ private struct Shots: View {
                                     Image(systemName: "xmark.circle.fill").font(.system(size: 16)).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.black.opacity(0.7))
                                 }
                                 .buttonStyle(PlainButton(radius: 9))
-                                .accessibilityLabel("Remove this screenshot")
-                                .help("Remove")
+                                .accessibilityLabel(String(localized: "Remove this screenshot", table: "Deliverables", bundle: .cherry))
+                                .help(String(localized: "Remove", table: "Deliverables", bundle: .cherry))
                                 .padding(4)
                             }
                         }
@@ -485,9 +509,9 @@ private struct Shots: View {
                 .scrollIndicators(.automatic)
             }
             HStack(spacing: 8) {
-                Text("Drop screenshots here, or").font(.system(size: 13)).foregroundStyle(Color.soft)
-                Button("Paste") { paste() }.buttonStyle(.bordered)
-                Button("Choose…") { add(chooseImages()) }.buttonStyle(.bordered)
+                Text("Drop screenshots here, or", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+                Button { paste() } label: { Text("Paste", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered)
+                Button { add(chooseImages()) } label: { Text("Choose…", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered)
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -504,7 +528,7 @@ private struct Shots: View {
         guard !urls.isEmpty else { return }
         let images = urls.filter(isImage)
         for url in images { model.addScreenshot(deliverable.id, scenario: scenario, file: url) }
-        problem = images.count < urls.count ? "Only pictures can be added." : nil
+        problem = images.count < urls.count ? String(localized: "Only pictures can be added.", table: "Deliverables", bundle: .cherry) : nil
     }
 
     /// A PNG, a TIFF turned into a PNG, or copied image files.
@@ -519,7 +543,7 @@ private struct Shots: View {
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             add(urls); return
         }
-        problem = "There is no picture to paste. Copy a screenshot first."
+        problem = String(localized: "There is no picture to paste. Copy a screenshot first.", table: "Deliverables", bundle: .cherry)
     }
 }
 
@@ -531,8 +555,8 @@ private func isImage(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExt
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = true
     panel.allowedContentTypes = [.image]
-    panel.message = "Choose screenshots of what you saw"
-    panel.prompt = "Add"
+    panel.message = String(localized: "Choose screenshots of what you saw", table: "Deliverables", bundle: .cherry)
+    panel.prompt = String(localized: "Add", table: "Deliverables", bundle: .cherry)
     return panel.runModal() == .OK ? panel.urls : []
 }
 
@@ -561,7 +585,7 @@ private struct Thumb: View {
             image = await Task.detached(priority: .utility) { thumbnail(url, maxPixels: side) }.value
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Screenshot \((path as NSString).lastPathComponent)")
+        .accessibilityLabel(String(localized: "Screenshot \((path as NSString).lastPathComponent)", table: "Deliverables", bundle: .cherry))
     }
 }
 
@@ -581,17 +605,17 @@ private struct AgentSays: View {
 
     var body: some View {
         if item.evidence != nil || !item.proof.isEmpty {
-            DisclosureGroup("What the agent says it did", isExpanded: $open) {
+            DisclosureGroup(isExpanded: $open) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let evidence = item.evidence {
                         Text(evidence).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     ForEach(Array(item.proof.enumerated()), id: \.offset) { _, p in proof(p) }
-                    Text("This is the agent's claim. Check it yourself above.").font(.system(size: 12)).foregroundStyle(Color.soft)
+                    Text("This is the agent's claim. Check it yourself above.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
                 }
                 .padding(.top, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            } label: { Text("What the agent says it did", tableName: "Deliverables", bundle: .cherry) }
             .font(.system(size: 13))
         }
     }
@@ -611,7 +635,7 @@ private struct AgentSays: View {
             if let url = model.imageURL(path) {
                 Button { model.open(url) } label: { Thumb(url: url, path: path, height: 120) }
                     .buttonStyle(PlainButton(radius: 8))
-                    .help("Open the screenshot")
+                    .help(String(localized: "Open the screenshot", table: "Deliverables", bundle: .cherry))
             } else {
                 Text(path).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.soft).textSelection(.enabled)
             }
@@ -625,18 +649,18 @@ private struct TechnicalDetails: View {
     @State private var open = false
 
     var body: some View {
-        DisclosureGroup("Technical details", isExpanded: $open) {
+        DisclosureGroup(isExpanded: $open) {
             VStack(alignment: .leading, spacing: 6) {
                 if plan.pins.isEmpty {
-                    Text("The stage note names no pins.").foregroundStyle(Color.soft)
+                    Text("The stage note names no pins.", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft)
                 } else {
                     ForEach(plan.pins, id: \.self) { Text($0).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }
                 }
-                Text("Round \(plan.round)").foregroundStyle(Color.soft)
+                Text("Round \(plan.round)", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft)
             }
             .padding(.top, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        } label: { Text("Technical details", tableName: "Deliverables", bundle: .cherry) }
         .font(.system(size: 13))
     }
 }
@@ -662,41 +686,43 @@ private struct DecisionBar: View {
             case .untested(let ids):
                 HStack(spacing: 10) {
                     if let next = ids.first {
-                        Button("Continue: \(next)") { scrollTo(next) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                        Button { scrollTo(next) } label: { Text("Continue: \(next)", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.borderedProminent).tint(Color.cherry)
                     }
-                    Button(approveTitle) {}.buttonStyle(.bordered).disabled(true).help("Give every scenario a result first.")
+                    Button(approveTitle) {}.buttonStyle(.bordered).disabled(true).help(String(localized: "Give every scenario a result first.", table: "Deliverables", bundle: .cherry))
                 }
-                Text(ids.count == 1 ? "1 scenario has no result yet." : "\(ids.count) scenarios have no result yet.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                (ids.count == 1 ? Text("1 scenario has no result yet.", tableName: "Deliverables", bundle: .cherry) : Text("\(ids.count) scenarios have no result yet.", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 13)).foregroundStyle(Color.soft)
             case .allWork:
                 Button(approveTitle) { model.approveTested(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
             case .someCouldntTry(let ids):
                 HStack(spacing: 10) {
                     if !without {
-                        Button("Approve without \(names(ids))…") { without = true }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                        Button { without = true } label: { Text("Approve without \(names(ids))…", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.borderedProminent).tint(Color.cherry)
                     }
-                    Text("Or keep it for later: your results are saved.").font(.system(size: 13)).foregroundStyle(Color.soft)
+                    Text("Or keep it for later: your results are saved.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
                 if without {
                     HStack(alignment: .top, spacing: 8) {
-                        TextField("Why is it fine without \(names(ids))?", text: $reason, axis: .vertical)
+                        TextField(String(localized: "Why is it fine without \(names(ids))?", table: "Deliverables", bundle: .cherry), text: $reason, axis: .vertical)
                             .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...3)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
                             .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
-                        Button("Approve without \(names(ids))") { model.approveTested(deliverable.id, without: trimmed(reason)) }
+                        Button { model.approveTested(deliverable.id, without: trimmed(reason)) } label: { Text("Approve without \(names(ids))", tableName: "Deliverables", bundle: .cherry) }
                             .buttonStyle(.borderedProminent).tint(Color.cherry).disabled(trimmed(reason).isEmpty)
-                        Button("Cancel") { without = false }.buttonStyle(.bordered)
+                        Button { without = false } label: { Text("Cancel", tableName: "Common", bundle: .cherry) }.buttonStyle(.bordered)
                     }
                     .transition(.opacity)
                 }
             case .someDontWork(let ids):
-                Button(ids.count == 1 ? "Send back (1 doesn't work)" : "Send back (\(ids.count) don't work)") { model.sendBack(deliverable.id) }
+                Button { model.sendBack(deliverable.id) } label: {
+                    ids.count == 1 ? Text("Send back (1 doesn't work)", tableName: "Deliverables", bundle: .cherry) : Text("Send back (\(ids.count) don't work)", tableName: "Deliverables", bundle: .cherry)
+                }
                     .buttonStyle(.borderedProminent).tint(Color.cherry).disabled(missingNotes)
                 if missingNotes {
-                    Text("Write what you saw for every scenario that doesn't work.").font(.system(size: 13)).foregroundStyle(Color.amber)
+                    Text("Write what you saw for every scenario that doesn't work.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber)
                 }
-                Text(deliverable.stages.isEmpty ? "Cherry Flow writes one fix card from your notes."
-                     : "Cherry Flow writes one fix card from your notes. The stages start again when it is done.")
+                (deliverable.stages.isEmpty ? Text("Cherry Flow writes one fix card from your notes.", tableName: "Deliverables", bundle: .cherry)
+                     : Text("Cherry Flow writes one fix card from your notes. The stages start again when it is done.", tableName: "Deliverables", bundle: .cherry))
                     .font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -707,9 +733,10 @@ private struct DecisionBar: View {
 
     /// "Approve staging (cherry-flow@abc1234)", or "It's good" without stages.
     private var approveTitle: String {
-        guard plan.stage != nil else { return "It's good" }
+        guard let stage = plan.stage else { return String(localized: "It's good", table: "Deliverables", bundle: .cherry) }
+        let name = shownStageName(stage, plan.stageName, isDefault: plan.defaultStageName)
         let pins = shortPins(plan.pins)
-        return pins.isEmpty ? "Approve \(plan.stageName)" : "Approve \(plan.stageName) (\(pins))"
+        return pins.isEmpty ? String(localized: "Approve \(name)", table: "Deliverables", bundle: .cherry) : String(localized: "Approve \(name) (\(pins))", table: "Deliverables", bundle: .cherry)
     }
 
     /// A scenario that doesn't work still has no "What did you see?".
@@ -730,8 +757,8 @@ private struct TestPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("What you'll test").font(.system(size: 14, weight: .semibold))
-            Text("When it's ready, you'll try these \(place).").font(.system(size: 13)).foregroundStyle(Color.soft)
+            Text("What you'll test", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            Text("When it's ready, you'll try these \(place).", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
             ForEach(items) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     IDChip(id: item.id)

@@ -151,9 +151,9 @@ public enum TailscaleSetup {
         if output.lowercased().contains("login.tailscale.com") || (output.contains("HTTPS") && output.lowercased().contains("enable")) {
             return .needsHTTPS(text)
         }
-        if timedOut { return .failed(text.isEmpty ? "tailscale serve waited for something and was stopped." : text) }
+        if timedOut { return .failed(text.isEmpty ? coreText("tailscale serve waited for something and was stopped.", table: "Settings") : text) }
         if exit == 0 && configured { return .shared }
-        return .failed(text.isEmpty ? "tailscale serve did not set up the proxy." : text)
+        return .failed(text.isEmpty ? coreText("tailscale serve did not set up the proxy.", table: "Settings") : text)
     }
 
     /// A TCP port typed in a field, 1–65535.

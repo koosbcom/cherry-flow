@@ -10,7 +10,8 @@ public func decisionFacts(_ d: Decision, deliverables: [Deliverable], repo: Stri
     let deliverable = card.flatMap { c in c.topic.flatMap { t in deliverables.first { sameName($0.project, c.project) && sameName($0.feature, t) }?.name } }
     return DecisionFacts(project: card?.project ?? "Other", feature: card?.topic, deliverable: deliverable, task: card?.title ?? "",
                          waitingSince: d.askedAt, frees: d.frees, pr: card?.pr, repo: repo ?? card?.repo,
-                         reviewHistory: card?.loop.flatMap { l in l.looping ? ([l.summary] + [l.reading].compactMap { $0 }).joined(separator: " ") : nil })
+                         // The review history goes into the helper's prompt, so it stays English.
+                         reviewHistory: card?.loop.flatMap { l in l.looping ? inEnglish { ([l.summary] + [l.reading].compactMap { $0 }).joined(separator: " ") } : nil })
 }
 
 func briefPromptBody(_ c: HelperContext, facts: DecisionFacts, options: [String]) -> String {

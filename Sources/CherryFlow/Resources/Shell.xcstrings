@@ -1,0 +1,2370 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ ago": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "há %@"
+          }
+        }
+      }
+    },
+    "%@ decisions are waiting for you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ decisões estão esperando por você"
+          }
+        }
+      }
+    },
+    "%@: %@ reviews per task, from %lld tasks": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %@ revisões por tarefa, total de tarefas: %lld"
+          }
+        }
+      }
+    },
+    "%lld asks to you": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld ask to you"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld asks to you"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld pergunta para você"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld perguntas para você"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld cards": {
+      "comment": "Can be 0. Both languages spell zero out (“0 cards”, “0 cartões”), so a region that counts 0 as “one” still reads right.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld card"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartão"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld cards are being worked on now. Their agents stop when the cards are discarded.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld card is being worked on now. Its agent stops when the card is discarded."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cards are being worked on now. Their agents stop when the cards are discarded."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartão está em andamento agora. O agente dele para quando o cartão for descartado."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões estão em andamento agora. Os agentes deles param quando os cartões forem descartados."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld decisions need you": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decision needs you"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decisions need you"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decisão precisa de você"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld decisões precisam de você"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld deliverables not yet accepted are deleted. Accepted ones stay.": {
+      "comment": "Shown only for 1 or more.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Its deliverable is deleted. Accepted ones stay."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld deliverables not yet accepted are deleted. Accepted ones stay."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A entrega dele é apagada. As aceitas ficam."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld entregas ainda não aceitas são apagadas. As aceitas ficam."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld findings: %lld of them settled, %lld open": {
+      "comment": "The total (first) picks the form. English keeps “findings” for any total, as before.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$lld of %1$lld findings settled, %3$lld open"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$lld of %1$lld findings settled, %3$lld open"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$lld de %1$lld achado resolvido, %3$lld em aberto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%2$lld de %1$lld achados resolvidos, %3$lld em aberto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld on the same commit": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld no mesmo commit"
+          }
+        }
+      }
+    },
+    "%lld open cards go to Discarded. You can move any of them back from there.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld open card goes to Discarded. You can move any of them back from there."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld open cards go to Discarded. You can move any of them back from there."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartão aberto vai para Descartadas. Você pode trazê-lo de volta de lá."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld cartões abertos vão para Descartadas. Você pode trazer qualquer um deles de volta de lá."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld reviews": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld reviews"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld revisão"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld revisões"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld reviews, new findings each time": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld revisões, achados novos a cada vez"
+          }
+        }
+      }
+    },
+    "%lld running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld em andamento"
+          }
+        }
+      }
+    },
+    "%lld tasks are stuck": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld task is stuck"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tasks are stuck"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tarefa está travada"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld tarefas estão travadas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lldd": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldd"
+          }
+        }
+      }
+    },
+    "%lldh": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldh"
+          }
+        }
+      }
+    },
+    "%lldh %@m": {
+      "comment": "Hours and two-digit minutes, e.g. 1h 05m.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldh%@"
+          }
+        }
+      }
+    },
+    "%lldm": {
+      "comment": "Minutes, compact: task age on cards and durations.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldm"
+          }
+        }
+      }
+    },
+    "Above 3 usually means the reviewer keeps finding new things.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acima de 3 costuma indicar que o revisor continua encontrando coisas novas."
+          }
+        }
+      }
+    },
+    "Add Project…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar projeto…"
+          }
+        }
+      }
+    },
+    "Add a project from its folders (⇧⌘N)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar um projeto a partir das pastas dele (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Add comment": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar comentário"
+          }
+        }
+      }
+    },
+    "Add project": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar projeto"
+          }
+        }
+      }
+    },
+    "Added": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionada"
+          }
+        }
+      }
+    },
+    "Agents %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentes %@"
+          }
+        }
+      }
+    },
+    "All projects": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todos os projetos"
+          }
+        }
+      }
+    },
+    "Answering them frees %lld more tasks.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Answering them frees %lld more task."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Answering them frees %lld more tasks."
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Respondê-las libera mais %lld tarefa."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Respondê-las libera mais %lld tarefas."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Answers are posted on Trello as you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As respostas são publicadas no Trello em seu nome"
+          }
+        }
+      }
+    },
+    "Answers the decision as you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responde à decisão em seu nome"
+          }
+        }
+      }
+    },
+    "Applied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicada"
+          }
+        }
+      }
+    },
+    "Apply": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicar"
+          }
+        }
+      }
+    },
+    "Applying": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicando"
+          }
+        }
+      }
+    },
+    "Applying…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicando…"
+          }
+        }
+      }
+    },
+    "Ask a follow-up…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faça outra pergunta…"
+          }
+        }
+      }
+    },
+    "Ask about this screen…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pergunte sobre esta tela…"
+          }
+        }
+      }
+    },
+    "Ask about what is on screen": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pergunte sobre o que está na tela"
+          }
+        }
+      }
+    },
+    "Backlog": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backlog"
+          }
+        }
+      }
+    },
+    "Before and after for %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes e depois de %@"
+          }
+        }
+      }
+    },
+    "Being worked on now": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em andamento agora"
+          }
+        }
+      }
+    },
+    "Blocked %@ times": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloqueado %@ vezes"
+          }
+        }
+      }
+    },
+    "Board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board"
+          }
+        }
+      }
+    },
+    "Builder working": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Builder trabalhando"
+          }
+        }
+      }
+    },
+    "Building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em construção"
+          }
+        }
+      }
+    },
+    "Built": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Construído"
+          }
+        }
+      }
+    },
+    "Card missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card não encontrado"
+          }
+        }
+      }
+    },
+    "Card text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Texto do card"
+          }
+        }
+      }
+    },
+    "Changed since. Here is the new before and after.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mudou desde então. Aqui está o novo antes e depois."
+          }
+        }
+      }
+    },
+    "Changed since. This proposal can no longer be applied.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mudou desde então. Esta proposta não pode mais ser aplicada."
+          }
+        }
+      }
+    },
+    "Chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat"
+          }
+        }
+      }
+    },
+    "Chat with an agent about what is on screen (⇧⌘K)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converse com um agente sobre o que está na tela (⇧⌘K)"
+          }
+        }
+      }
+    },
+    "Cherry Flow creates a private repo and pushes the vault every 5 minutes. It never pushes to a repo that is not private.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow cria um repositório privado e envia o vault a cada 5 minutos. Ele nunca envia para um repositório que não seja privado."
+          }
+        }
+      }
+    },
+    "Clear this conversation and start over": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limpa esta conversa e começa de novo"
+          }
+        }
+      }
+    },
+    "Close chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar chat"
+          }
+        }
+      }
+    },
+    "Close chat (⇧⌘K)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar chat (⇧⌘K)"
+          }
+        }
+      }
+    },
+    "Closed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechado"
+          }
+        }
+      }
+    },
+    "Comment (as you)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentário (em seu nome)"
+          }
+        }
+      }
+    },
+    "Comment, e.g. override: keep the old API": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentário, por ex.: override: manter a API antiga"
+          }
+        }
+      }
+    },
+    "Comments as you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comenta em seu nome"
+          }
+        }
+      }
+    },
+    "Continue %@…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar %@…"
+          }
+        }
+      }
+    },
+    "Copied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar"
+          }
+        }
+      }
+    },
+    "Create private repo": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criar repositório privado"
+          }
+        }
+      }
+    },
+    "Creates a card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria um card"
+          }
+        }
+      }
+    },
+    "Creates a card in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria um card em %@"
+          }
+        }
+      }
+    },
+    "Decision answer (as you)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resposta à decisão (em seu nome)"
+          }
+        }
+      }
+    },
+    "Decisions": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decisões"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar"
+          }
+        }
+      }
+    },
+    "Delete Feature…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar funcionalidade…"
+          }
+        }
+      }
+    },
+    "Delete Project…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar projeto…"
+          }
+        }
+      }
+    },
+    "Delete the feature %@?": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar a funcionalidade %@?"
+          }
+        }
+      }
+    },
+    "Delete the project %@?": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar o projeto %@?"
+          }
+        }
+      }
+    },
+    "Deliverables": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entregas"
+          }
+        }
+      }
+    },
+    "Depends on a card that was not found": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depende de um cartão que não foi encontrado"
+          }
+        }
+      }
+    },
+    "Describe it, answer a few questions, get every card and an estimate": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descreva, responda a algumas perguntas e receba todos os cartões e uma estimativa"
+          }
+        }
+      }
+    },
+    "Discarded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descartadas"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluído"
+          }
+        }
+      }
+    },
+    "Done cards stay, so history and estimates keep them.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os cartões concluídos ficam, para que o histórico e as estimativas continuem com eles."
+          }
+        }
+      }
+    },
+    "Done, 7 days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluídas, 7 dias"
+          }
+        }
+      }
+    },
+    "Dropped": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descartado"
+          }
+        }
+      }
+    },
+    "Dropped tasks. You can still open them.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tarefas descartadas. Você ainda pode abri-las."
+          }
+        }
+      }
+    },
+    "Edits the card text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edita o texto do card"
+          }
+        }
+      }
+    },
+    "Edits the title": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edita o título"
+          }
+        }
+      }
+    },
+    "Eight": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oito"
+          }
+        }
+      }
+    },
+    "Every card of %@ is renamed, Done ones too: %@. A name another feature of %@ uses already joins the two.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todos os cartões de %@ são renomeados, inclusive os concluídos: %@. Um nome que outra funcionalidade de %@ já usa junta as duas."
+          }
+        }
+      }
+    },
+    "Five": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cinco"
+          }
+        }
+      }
+    },
+    "Four": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quatro"
+          }
+        }
+      }
+    },
+    "From %lld finished tasks": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "From %lld finished task"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "From %lld finished tasks"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De %lld tarefa concluída"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "De %lld tarefas concluídas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Frozen": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Congelado"
+          }
+        }
+      }
+    },
+    "Getting ready": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em preparação"
+          }
+        }
+      }
+    },
+    "Go": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ir"
+          }
+        }
+      }
+    },
+    "Ideas and work that waits on someone else. Nothing here starts by itself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ideias e trabalho que dependem de outra pessoa. Nada aqui começa sozinho."
+          }
+        }
+      }
+    },
+    "Keep the %@ vault on GitHub?": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manter o vault de %@ no GitHub?"
+          }
+        }
+      }
+    },
+    "Last 14 days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Últimos 14 dias"
+          }
+        }
+      }
+    },
+    "Last 30 days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Últimos 30 dias"
+          }
+        }
+      }
+    },
+    "Last agent activity %@ ago": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Última atividade de agente há %@"
+          }
+        }
+      }
+    },
+    "List": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista"
+          }
+        }
+      }
+    },
+    "Median time to complete": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tempo mediano até concluir"
+          }
+        }
+      }
+    },
+    "Merged": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Merge feito"
+          }
+        }
+      }
+    },
+    "Missing: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falta: %@"
+          }
+        }
+      }
+    },
+    "Move to %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover para %@"
+          }
+        }
+      }
+    },
+    "Moves the card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move o card"
+          }
+        }
+      }
+    },
+    "Name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome"
+          }
+        }
+      }
+    },
+    "Needs you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa de você"
+          }
+        }
+      }
+    },
+    "Needs your answer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa da sua resposta"
+          }
+        }
+      }
+    },
+    "New Feature…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova funcionalidade…"
+          }
+        }
+      }
+    },
+    "New card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novo card"
+          }
+        }
+      }
+    },
+    "New card in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novo card em %@"
+          }
+        }
+      }
+    },
+    "New chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova conversa"
+          }
+        }
+      }
+    },
+    "Newer code is merged": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Há código mais recente na main"
+          }
+        }
+      }
+    },
+    "Nine": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nove"
+          }
+        }
+      }
+    },
+    "No activity for %@ min": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem atividade há %@ min"
+          }
+        }
+      }
+    },
+    "No finished tasks in the last 30 days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma tarefa concluída nos últimos 30 dias"
+          }
+        }
+      }
+    },
+    "No open card is left to discard.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não resta nenhum cartão aberto para descartar."
+          }
+        }
+      }
+    },
+    "No question was recorded. Open the card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma pergunta foi registrada. Abra o cartão."
+          }
+        }
+      }
+    },
+    "No tasks are stuck": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma tarefa está travada"
+          }
+        }
+      }
+    },
+    "Not applied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não aplicada"
+          }
+        }
+      }
+    },
+    "Not now": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agora não"
+          }
+        }
+      }
+    },
+    "Not picked up": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não assumido"
+          }
+        }
+      }
+    },
+    "Not started": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não iniciado"
+          }
+        }
+      }
+    },
+    "Not tracked": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem acompanhamento"
+          }
+        }
+      }
+    },
+    "Nothing here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada aqui."
+          }
+        }
+      }
+    },
+    "Nothing is running. Ready tasks start on their own.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada em andamento. As tarefas prontas começam sozinhas."
+          }
+        }
+      }
+    },
+    "Nothing needs you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada precisa de você"
+          }
+        }
+      }
+    },
+    "Nothing needs you right now": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada precisa de você agora"
+          }
+        }
+      }
+    },
+    "One decision is waiting for you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma decisão está esperando por você"
+          }
+        }
+      }
+    },
+    "Open": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aberto"
+          }
+        }
+      }
+    },
+    "Open Cherry Flow": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir o Cherry Flow"
+          }
+        }
+      }
+    },
+    "Open Settings": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Configurações"
+          }
+        }
+      }
+    },
+    "Open the board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir o board"
+          }
+        }
+      }
+    },
+    "Open the card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir o cartão"
+          }
+        }
+      }
+    },
+    "Open the pull request": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir o pull request"
+          }
+        }
+      }
+    },
+    "Overview": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Overview"
+          }
+        }
+      }
+    },
+    "Owner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dono"
+          }
+        }
+      }
+    },
+    "Plan a new feature…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planejar uma nova funcionalidade…"
+          }
+        }
+      }
+    },
+    "Problem: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Problema: %@"
+          }
+        }
+      }
+    },
+    "Progress": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Progresso"
+          }
+        }
+      }
+    },
+    "Projects": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projetos"
+          }
+        }
+      }
+    },
+    "Questions settled": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dúvidas resolvidas"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sair"
+          }
+        }
+      }
+    },
+    "Quit Cherry Flow, then run this in the cherry-flow folder: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Feche o Cherry Flow e rode isto na pasta cherry-flow: %@"
+          }
+        }
+      }
+    },
+    "Reading your board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lendo seu board"
+          }
+        }
+      }
+    },
+    "Ready": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prontas"
+          }
+        }
+      }
+    },
+    "Ready to merge": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto para merge"
+          }
+        }
+      }
+    },
+    "Ready to start": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto para começar"
+          }
+        }
+      }
+    },
+    "Recommended": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recomendado"
+          }
+        }
+      }
+    },
+    "Refused": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recusada"
+          }
+        }
+      }
+    },
+    "Removed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removida"
+          }
+        }
+      }
+    },
+    "Rename": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear"
+          }
+        }
+      }
+    },
+    "Rename Feature…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear funcionalidade…"
+          }
+        }
+      }
+    },
+    "Rename Project…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear projeto…"
+          }
+        }
+      }
+    },
+    "Rename the feature %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear a funcionalidade %@"
+          }
+        }
+      }
+    },
+    "Rename the project %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renomear o projeto %@"
+          }
+        }
+      }
+    },
+    "Reviewed by a second model": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisado por um segundo modelo"
+          }
+        }
+      }
+    },
+    "Reviews per task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisões por tarefa"
+          }
+        }
+      }
+    },
+    "Running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em andamento"
+          }
+        }
+      }
+    },
+    "Second model reviewing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Segundo modelo revisando"
+          }
+        }
+      }
+    },
+    "See all on the board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver todas no board"
+          }
+        }
+      }
+    },
+    "See all options": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver todas as opções"
+          }
+        }
+      }
+    },
+    "See this decision": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ver esta decisão"
+          }
+        }
+      }
+    },
+    "Send": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviar"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurações…"
+          }
+        }
+      }
+    },
+    "Settling a question": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolvendo uma dúvida"
+          }
+        }
+      }
+    },
+    "Seven": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sete"
+          }
+        }
+      }
+    },
+    "Six": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seis"
+          }
+        }
+      }
+    },
+    "Start deciding": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começar a decidir"
+          }
+        }
+      }
+    },
+    "Starting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começando"
+          }
+        }
+      }
+    },
+    "Starts next": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começa em seguida"
+          }
+        }
+      }
+    },
+    "Stopped": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parado"
+          }
+        }
+      }
+    },
+    "Stuck": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Travadas"
+          }
+        }
+      }
+    },
+    "The agent is thinking": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente está pensando"
+          }
+        }
+      }
+    },
+    "The agent reads this project’s cards, comments, vault and code. Nothing changes until you press Apply.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente lê os cards, comentários, vault e código deste projeto. Nada muda até você clicar em Aplicar."
+          }
+        }
+      }
+    },
+    "The agents have what they need. New decisions will show up here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os agentes têm o que precisam. Novas decisões vão aparecer aqui."
+          }
+        }
+      }
+    },
+    "The board could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler o board"
+          }
+        }
+      }
+    },
+    "The board has not been read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O board ainda não foi lido"
+          }
+        }
+      }
+    },
+    "The card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cartão"
+          }
+        }
+      }
+    },
+    "The latest question could not be read. Open the card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a última pergunta. Abra o cartão."
+          }
+        }
+      }
+    },
+    "The ones that unblock the most work come first.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As que destravam mais trabalho vêm primeiro."
+          }
+        }
+      }
+    },
+    "The reviewer keeps raising new findings instead of the same ones staying broken. Moving the rest to follow-ups is usually right.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O revisor continua levantando achados novos, em vez de os mesmos continuarem quebrados. Passar o resto para follow-ups costuma ser o certo."
+          }
+        }
+      }
+    },
+    "The same findings keep coming back, so the builder is not fixing them. Say what to change, or split the task.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os mesmos achados continuam voltando, então o builder não os está corrigindo. Diga o que mudar ou divida a tarefa."
+          }
+        }
+      }
+    },
+    "The title of every card in %@ is rewritten, Done ones too: %@. A name another project uses already joins the two.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O título de todos os cartões de %@ é reescrito, inclusive os concluídos: %@. Um nome que outro projeto já usa junta os dois."
+          }
+        }
+      }
+    },
+    "Thinking…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pensando…"
+          }
+        }
+      }
+    },
+    "Three": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Três"
+          }
+        }
+      }
+    },
+    "Title": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Título"
+          }
+        }
+      }
+    },
+    "Title missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem título"
+          }
+        }
+      }
+    },
+    "To Do": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A fazer"
+          }
+        }
+      }
+    },
+    "Two": {
+      "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duas"
+          }
+        }
+      }
+    },
+    "Unchanged": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem mudança"
+          }
+        }
+      }
+    },
+    "Verifying": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em verificação"
+          }
+        }
+      }
+    },
+    "Waiting for CI": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando o CI"
+          }
+        }
+      }
+    },
+    "Waiting for another PR": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando outro PR"
+          }
+        }
+      }
+    },
+    "Waiting for you %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando por você %@"
+          }
+        }
+      }
+    },
+    "Without the question there is nothing to answer here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem a pergunta, não há o que responder aqui."
+          }
+        }
+      }
+    },
+    "Working": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trabalhando"
+          }
+        }
+      }
+    },
+    "Your answer is on its way to the agents.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sua resposta está a caminho dos agentes."
+          }
+        }
+      }
+    },
+    "need you": {
+      "comment": "Under the number of decisions in the Overview circle; shown for any number.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "para decidir"
+          }
+        }
+      }
+    },
+    "no finding came back": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nenhum achado voltou"
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "running": {
+      "comment": "Under the number of running tasks in the Overview circle; shown for any number.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "em andamento"
+          }
+        }
+      }
+    },
+    "some findings came back": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "alguns achados voltaram"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

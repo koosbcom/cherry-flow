@@ -9,12 +9,12 @@ struct NewFeatureButton: View {
     var body: some View {
         let drafts = model.featureDrafts.active.sorted { $0.touchedAt > $1.touchedAt }
         if drafts.isEmpty {
-            Button("New Feature…", systemImage: "sparkles") { model.openFeatureFlow() }
+            Button(String(localized: "New Feature…", table: "Feature", bundle: .cherry), systemImage: "sparkles") { model.openFeatureFlow() }
                 .labelStyle(.titleAndIcon)
-                .help("Describe a feature, answer a few questions, get every card and an estimate (⌘N)")
+                .help(String(localized: "Describe a feature, answer a few questions, get every card and an estimate (⌘N)", table: "Feature", bundle: .cherry))
         } else {
             Menu {
-                Section(drafts.count == 1 ? "1 draft" : "\(drafts.count) drafts") {
+                Section(String(localized: "\(drafts.count) drafts", table: "Feature", bundle: .cherry)) {
                     ForEach(drafts) { d in
                         Button { model.openFeatureFlow(d.id) } label: {
                             Text(featureTitle(d))
@@ -23,11 +23,11 @@ struct NewFeatureButton: View {
                     }
                 }
             } label: {
-                Label("New Feature…", systemImage: "sparkles").labelStyle(.titleAndIcon)
+                Label(String(localized: "New Feature…", table: "Feature", bundle: .cherry), systemImage: "sparkles").labelStyle(.titleAndIcon)
             } primaryAction: {
                 model.openFeatureFlow()
             }
-            .help("Plan a new feature (⌘N). Its menu has the \(drafts.count == 1 ? "draft" : "\(drafts.count) drafts") in progress.")
+            .help(String(localized: "Plan a new feature (⌘N). Its menu has the \(drafts.count) drafts in progress.", table: "Feature", bundle: .cherry))
         }
     }
 }
@@ -47,10 +47,10 @@ func deliverableLine(_ d: DeliverableDraft, _ field: DeliverableField) -> String
     case .promise: d.promise
     case .scenarios: d.scenarios.map { "\($0.id)  \($0.text)" }.joined(separator: "\n")
     case .runsIn:
-        if let stages = d.stages { stagesText(stages) } else {
+        if let stages = d.stages { shownStagesText(stages) } else {
         switch d.runsIn {
-        case .production: "Production"
-        case .test(let env): "Test: \(env)"
+        case .production: String(localized: "Production", table: "Feature", bundle: .cherry)
+        case .test(let env): String(localized: "Test: \(env)", table: "Feature", bundle: .cherry)
         case nil: ""
         }
         }
@@ -62,13 +62,13 @@ func deliverableLine(_ d: DeliverableDraft, _ field: DeliverableField) -> String
 
 func fieldName(_ field: DeliverableField) -> String {
     switch field {
-    case .name: "Name"
-    case .promise: "Promise"
-    case .scenarios: "Scenarios"
-    case .runsIn: "Stages"
-    case .outOfScope: "Out of scope"
-    case .steps: "Steps to try it"
-    case .link: "Link"
+    case .name: String(localized: "Name", table: "Feature", bundle: .cherry)
+    case .promise: String(localized: "Promise", table: "Feature", bundle: .cherry)
+    case .scenarios: String(localized: "Scenarios", table: "Feature", bundle: .cherry)
+    case .runsIn: String(localized: "Stages", table: "Feature", bundle: .cherry)
+    case .outOfScope: String(localized: "Out of scope", table: "Feature", bundle: .cherry)
+    case .steps: String(localized: "Steps to try it", table: "Feature", bundle: .cherry)
+    case .link: String(localized: "Link", table: "Feature", bundle: .cherry)
     }
 }
 
@@ -98,9 +98,9 @@ struct AttachButton: View {
     let attach: ([URL]) -> Void
     @State private var importing = false
     var body: some View {
-        Button("Attach…", systemImage: "paperclip") { importing = true }
+        Button(String(localized: "Attach…", table: "Feature", bundle: .cherry), systemImage: "paperclip") { importing = true }
             .buttonStyle(.glass)
-            .help("Attach documents for the helpers to read: PDF, images, text, Word and more, up to 25 MB each")
+            .help(String(localized: "Attach documents for the helpers to read: PDF, images, text, Word and more, up to 25 MB each", table: "Feature", bundle: .cherry))
             .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { withAccess(urls, attach) }
             }
@@ -130,7 +130,7 @@ struct FileChip: View {
             Image(systemName: unread ? "exclamationmark.triangle.fill" : "doc").font(.system(size: 12)).foregroundStyle(unread ? Color.amber : Color.secondary).accessibilityHidden(true)
             Text(file.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220, alignment: .leading).help(file.name)
             Text(fileSize(file.bytes)).font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-            ChipRemove(label: "Remove \(file.name). No helper is given it from now on.", action: remove)
+            ChipRemove(label: String(localized: "Remove \(file.name). No helper is given it from now on.", table: "Feature", bundle: .cherry), action: remove)
         }
         .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
         .background(Color.white.opacity(0.08), in: .capsule)
@@ -147,7 +147,7 @@ struct LinkChip: View {
             Image(systemName: "link").font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(link.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
                 .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 260, alignment: .leading).help(link)
-            ChipRemove(label: "Remove the link \(link) from the description", action: remove)
+            ChipRemove(label: String(localized: "Remove the link \(link) from the description", table: "Feature", bundle: .cherry), action: remove)
         }
         .padding(.leading, 10).padding(.trailing, 2).padding(.vertical, 2)
         .background(Color.white.opacity(0.08), in: .capsule)
@@ -167,30 +167,30 @@ struct FeatureFilesBox: View {
         let waiting = model.filesWaitingForPlanner(draft)
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Files").font(.system(size: 15, weight: .semibold))
+                Text("Files", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if draft.phase != .created { AttachButton { model.attachToFeature(draft.id, urls: $0) }.controlSize(.small) }
             }
             if draft.files.isEmpty {
-                Text("Drop documents on the window, or attach them. The helper working at that moment reads them.").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Drop documents on the window, or attach them. The helper working at that moment reads them.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             FlowLayout(spacing: 6) {
                 ForEach(draft.files) { f in FileChip(file: f, unread: unread.contains(f.id)) { model.detachFeatureFile(draft.id, file: f.id) } }
             }
             if !unreadNames.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("The helper couldn't open: \(unreadNames.joined(separator: ", "))").font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    Text("The helper couldn't open: \(unreadNames.joined(separator: ", "))", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button("Try again") { model.resendUnreadFiles(draft.id) }.buttonStyle(.glass).controlSize(.small)
-                        .help("Sends \(unreadNames.count == 1 ? "it" : "them") again with the next turn")
+                    Button(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.resendUnreadFiles(draft.id) }.buttonStyle(.glass).controlSize(.small)
+                        .help(unreadNames.count == 1 ? String(localized: "Sends it again with the next turn", table: "Feature", bundle: .cherry) : String(localized: "Sends them again with the next turn", table: "Feature", bundle: .cherry))
                 }
             }
             if !waiting.isEmpty, draft.phase == .review {
                 // He attached something without asking for anything: one click sends it with a default request.
-                Button(waiting.count == 1 ? "Ask the planner to use it" : "Ask the planner to use them") { model.askPlannerToUseFiles(draft.id) }
+                Button(waiting.count == 1 ? String(localized: "Ask the planner to use it", table: "Feature", bundle: .cherry) : String(localized: "Ask the planner to use them", table: "Feature", bundle: .cherry)) { model.askPlannerToUseFiles(draft.id) }
                     .buttonStyle(.glass)
                     .disabled(model.featureWork[draft.id] != nil)
-                    .help("Sends \(waiting.map(\.name).joined(separator: ", ")) to the planner, asking it to use the documents where they matter")
+                    .help(String(localized: "Sends \(waiting.map(\.name).joined(separator: ", ")) to the planner, asking it to use the documents where they matter", table: "Feature", bundle: .cherry))
             }
             if let problem = model.featureFileProblems[draft.id] {
                 Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
@@ -280,9 +280,9 @@ struct FeatureFlowView: View {
             }
         }
         .overlay { if dropping { dropOverlay(d) } }
-        .confirmationDialog("Discard changes?", isPresented: $ui.askDiscard) {
-            Button("Discard", role: .destructive) { ui.unsaved = false; ui.editing = nil }
-        } message: { Text("The text you changed in \(ui.editing ?? "this card") is lost.") }
+        .confirmationDialog(String(localized: "Discard changes?", table: "Feature", bundle: .cherry), isPresented: $ui.askDiscard) {
+            Button(String(localized: "Discard", table: "Feature", bundle: .cherry), role: .destructive) { ui.unsaved = false; ui.editing = nil }
+        } message: { Text(ui.editing.map { String(localized: "The text you changed in \($0) is lost.", table: "Feature", bundle: .cherry) } ?? String(localized: "The text you changed in this card is lost.", table: "Feature", bundle: .cherry)) }
         .animation(Motion.a(Motion.morph, still), value: d?.locked)
         .animation(Motion.a(Motion.move, still), value: model.featureShown)
         .animation(Motion.a(Motion.snap, still), value: dropping)
@@ -323,8 +323,10 @@ struct FeatureFlowView: View {
                 .buttonStyle(IconButton(size: 32))
                 .keyboardShortcut(.cancelAction)
                 .disabled(creating)
-                .help(creating ? "Creating the cards… The window closes by itself once they are in To Do." : d == nil ? "Close (Esc). What you typed is kept." : "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.")
-                .accessibilityLabel(d == nil ? "Close and keep what you typed" : "Close and keep the draft")
+                .help(creating ? String(localized: "Creating the cards… The window closes by itself once they are in To Do.", table: "Feature", bundle: .cherry)
+                       : d == nil ? String(localized: "Close (Esc). What you typed is kept.", table: "Feature", bundle: .cherry)
+                       : String(localized: "Close (Esc). Your draft is saved; open it again from New Feature… or Overview.", table: "Feature", bundle: .cherry))
+                .accessibilityLabel(d == nil ? String(localized: "Close and keep what you typed", table: "Feature", bundle: .cherry) : String(localized: "Close and keep the draft", table: "Feature", bundle: .cherry))
                 .padding(4)
                 .surfaceCapsule()
                 if let d {
@@ -353,8 +355,8 @@ struct FeatureFlowView: View {
             .padding(.horizontal, 8)
         }
         .buttonStyle(IconButton(size: 32))
-        .help(count == 0 ? "Files for the helpers" : count == 1 ? "1 file for the helpers" : "\(count) files for the helpers")
-        .accessibilityLabel(count == 1 ? "1 file" : "\(count) files")
+        .help(String(localized: "\(count) files for the helpers", table: "Feature", bundle: .cherry))
+        .accessibilityLabel(String(localized: "\(count) files", table: "Feature", bundle: .cherry))
         .popover(isPresented: $showFiles, arrowEdge: .bottom) {
             if let d { FeatureFilesBox(draft: d) } else { StartFiles().padding(18).frame(width: 380, alignment: .leading) }
         }
@@ -377,7 +379,7 @@ struct FeatureFlowView: View {
     }
 
     private func eyebrowTitle(_ d: FeatureDraft?) -> String {
-        guard let feature = d?.deliverable.feature, !feature.isEmpty else { return "New feature" }
+        guard let feature = d?.deliverable.feature, !feature.isEmpty else { return String(localized: "New feature", table: "Feature", bundle: .cherry) }
         return feature
     }
 
@@ -393,12 +395,12 @@ struct FeatureFlowView: View {
         if let problem = model.featureProblems[d.id] {
             HStack(spacing: 10) {
                 Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if model.featureWork[d.id] == nil { PaneButton("Try again") { model.retryFeature(d.id) } }
+                if model.featureWork[d.id] == nil { PaneButton(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.retryFeature(d.id) } }
             }
         } else if model.featureStalled(d), d.phase != .deliverable { // e.g. after a restart; the interview shows its own
             HStack(spacing: 10) {
-                Text("No helper is working on this draft right now.").font(.system(size: 13)).foregroundStyle(.secondary)
-                PaneButton("Try again") { model.retryFeature(d.id) }
+                Text("No helper is working on this draft right now.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
+                PaneButton(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.retryFeature(d.id) }
             }
         }
     }
@@ -406,7 +408,7 @@ struct FeatureFlowView: View {
     private func dropOverlay(_ d: FeatureDraft?) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 28).strokeBorder(Color.live, lineWidth: 2)
-            Text((d?.locked ?? false) ? "Drop to give to the planner" : "Drop to give to the interviewer")
+            Text((d?.locked ?? false) ? String(localized: "Drop to give to the planner", table: "Feature", bundle: .cherry) : String(localized: "Drop to give to the interviewer", table: "Feature", bundle: .cherry))
                 .font(.system(size: 17, weight: .semibold))
                 .padding(.horizontal, 22).padding(.vertical, 12)
                 .background(Color.panel, in: .capsule) // solid: with the glass already on screen, a seventh shape would be one too many
@@ -427,9 +429,9 @@ private struct SavedMark: View {
     var body: some View {
         Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
             .opacity(shown ? 1 : 0)
-            .accessibilityLabel("Draft saved")
+            .accessibilityLabel(String(localized: "Draft saved", table: "Feature", bundle: .cherry))
             .accessibilityHidden(!shown)
-            .help("Draft saved")
+            .help(String(localized: "Draft saved", table: "Feature", bundle: .cherry))
             .onChange(of: touched) { _, _ in
                 withAnimation(Motion.a(Motion.snap, still)) { shown = true }
                 hide?.cancel()
@@ -450,7 +452,11 @@ private struct PhaseTrack: View {
     let ns: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorSchemeContrast) private var contrast
-    private let phases: [(FeaturePhase, String)] = [(.deliverable, "Deliverable"), (.research, "Research"), (.cards, "Cards"), (.check, "Check"), (.review, "Review")]
+    private let phases: [(FeaturePhase, String)] = [
+        (.deliverable, String(localized: "Deliverable", table: "Feature", bundle: .cherry)), (.research, String(localized: "Research", table: "Feature", bundle: .cherry)),
+        (.cards, String(localized: "Cards", table: "Feature", bundle: .cherry)), (.check, String(localized: "Check", table: "Feature", bundle: .cherry)),
+        (.review, String(localized: "Review", table: "Feature", bundle: .cherry)),
+    ]
 
     var body: some View {
         let current = phases.firstIndex { $0.0 == draft.phase } ?? phases.count
@@ -462,7 +468,7 @@ private struct PhaseTrack: View {
         }
         .animation(Motion.a(Motion.morph, still), value: draft.phase)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Phase")
+        .accessibilityLabel(String(localized: "Phase", table: "Feature", bundle: .cherry))
     }
 
     private func step(_ title: String, index i: Int, current: Int) -> some View {
@@ -498,7 +504,7 @@ func problemList(_ problems: [PlanProblem]) -> String {
 /// "Question 3 of about 7 → Scenarios": how far the interview is and which line of the deliverable this question fills (decision 26).
 func questionProgress(_ draft: FeatureDraft, _ question: FeatureQuestion) -> String {
     let n = max(1, draft.answers.count + 1)
-    let count = draft.size.map { "Question \(n) of about \($0.questionBudget)" } ?? "Question \(n)"
+    let count = draft.size.map { String(localized: "Question \(n) of about \($0.questionBudget)", table: "Feature", bundle: .cherry) } ?? String(localized: "Question \(n)", table: "Feature", bundle: .cherry)
     return question.field.map { "\(count) → \(fieldName($0))" } ?? count
 }
 
@@ -550,9 +556,9 @@ private struct ActionBar: View {
         let form = model.featureStartForm
         AttachButton { withAccess($0, model.addToStartForm) }.controlSize(.large)
         Spacer(minLength: 12)
-        if !form.ready { missing(form.project.isEmpty ? "Pick a project first" : "Describe the feature first") }
-        primary("Start the interview", enabled: form.ready) { model.startFeatureFromForm() }
-            .help("Start the interview (⌘↩)")
+        if !form.ready { missing(form.project.isEmpty ? String(localized: "Pick a project first", table: "Feature", bundle: .cherry) : String(localized: "Describe the feature first", table: "Feature", bundle: .cherry)) }
+        primary(String(localized: "Start the interview", table: "Feature", bundle: .cherry), enabled: form.ready) { model.startFeatureFromForm() }
+            .help(String(localized: "Start the interview (⌘↩)", table: "Feature", bundle: .cherry))
     }
 
     // MARK: A draft
@@ -563,27 +569,30 @@ private struct ActionBar: View {
             if !working, d.open == nil, model.lockProposals[d.id] != nil {
                 Spacer(minLength: 12)
                 let named = !ui.lockName.trimmingCharacters(in: .whitespaces).isEmpty
-                if !named { missing("Name the feature first") }
-                primary("Lock and plan", enabled: named) { lockAndPlan(d, enough: false) }
-                    .help("Lock the deliverable and plan the cards (⌘↩)")
+                if !named { missing(String(localized: "Name the feature first", table: "Feature", bundle: .cherry)) }
+                primary(String(localized: "Lock and plan", table: "Feature", bundle: .cherry), enabled: named) { lockAndPlan(d, enough: false) }
+                    .help(String(localized: "Lock the deliverable and plan the cards (⌘↩)", table: "Feature", bundle: .cherry))
             } else {
-                Button("That's enough") { lockAndPlan(d, enough: true) }
+                Button(String(localized: "That's enough", table: "Feature", bundle: .cherry)) { lockAndPlan(d, enough: true) }
                     .buttonStyle(.glass).controlSize(.large)
                     .keyboardShortcut("l", modifiers: .command)
                     .disabled(working || d.deliverable.feature.isEmpty || !d.interviewStarted)
-                    .help(working ? "The interviewer is writing; you can stop once it has asked." : !d.interviewStarted ? "The interviewer has not started yet." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
+                    .help(working ? String(localized: "The interviewer is writing; you can stop once it has asked.", table: "Feature", bundle: .cherry)
+                           : !d.interviewStarted ? String(localized: "The interviewer has not started yet.", table: "Feature", bundle: .cherry)
+                           : d.deliverable.feature.isEmpty ? String(localized: "The interviewer has not named the feature yet.", table: "Feature", bundle: .cherry)
+                           : String(localized: "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.", table: "Feature", bundle: .cherry))
                 Spacer(minLength: 12)
-                if !working, d.open != nil { missing("Pick an answer above, or press its number") }
+                if !working, d.open != nil { missing(String(localized: "Pick an answer above, or press its number", table: "Feature", bundle: .cherry)) }
             }
         } else if let plan = d.plan, d.phase == .review || d.phase == .created, !model.featureEstimating(d.id) {
             if ui.create != nil || (d.phase == .created && !ui.creating) { created(d) } else { review(d, plan, working: working) }
         } else {
             if model.canCancelFeatureWork(d.id) {
-                Button("Stop planning") { model.cancelFeatureWork(d.id) }
+                Button(String(localized: "Stop planning", table: "Feature", bundle: .cherry)) { model.cancelFeatureWork(d.id) }
                     .buttonStyle(.glass).controlSize(.large)
-                    .help("Stops waiting. The draft is kept; Try again starts this step again.")
+                    .help(String(localized: "Stops waiting. The draft is kept; Try again starts this step again.", table: "Feature", bundle: .cherry))
             }
-            missing("You can close this window; Cherry Flow tells you when the plan is ready.")
+            missing(String(localized: "You can close this window; Cherry Flow tells you when the plan is ready.", table: "Feature", bundle: .cherry))
             Spacer(minLength: 0)
         }
     }
@@ -606,21 +615,24 @@ private struct ActionBar: View {
         let waiting = model.filesWaitingForPlanner(d)
         let typed = !ui.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         @Bindable var ui = ui
-        let prompt = waiting.isEmpty ? "Ask the planner…" : "Ask the planner… (\(waiting.map(\.name).joined(separator: ", ")) go\(waiting.count == 1 ? "es" : "") with it)"
+        let names = waiting.map(\.name).joined(separator: ", ")
+        let prompt = waiting.isEmpty ? String(localized: "Ask the planner…", table: "Feature", bundle: .cherry)
+            : waiting.count == 1 ? String(localized: "Ask the planner… (\(names) goes with it)", table: "Feature", bundle: .cherry)
+            : String(localized: "Ask the planner… (\(names) go with it)", table: "Feature", bundle: .cherry)
         // One glass capsule for the secondary group: the … menu (plain on the glass) and the field (a solid inset).
         HStack(spacing: 6) {
             Menu {
-                Button("Back to the deliverable…") { reopening = true }.disabled(working)
+                Button(String(localized: "Back to the deliverable…", table: "Feature", bundle: .cherry)) { reopening = true }.disabled(working)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)).frame(width: 28, height: 28).contentShape(.circle)
             }
             .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
             .fixedSize()
-            .help("More")
-            .accessibilityLabel("More")
-            .confirmationDialog("Reopen the deliverable? This plan and its estimate are dropped.", isPresented: $reopening) {
-                Button("Reopen the deliverable", role: .destructive) { withAnimation(Motion.a(Motion.morph, still)) { model.backToDeliverable(d.id) } }
-            } message: { Text("Locking it again plans the cards afresh.") }
+            .help(String(localized: "More", table: "Feature", bundle: .cherry))
+            .accessibilityLabel(String(localized: "More", table: "Feature", bundle: .cherry))
+            .confirmationDialog(String(localized: "Reopen the deliverable? This plan and its estimate are dropped.", table: "Feature", bundle: .cherry), isPresented: $reopening) {
+                Button(String(localized: "Reopen the deliverable", table: "Feature", bundle: .cherry), role: .destructive) { withAnimation(Motion.a(Motion.morph, still)) { model.backToDeliverable(d.id) } }
+            } message: { Text("Locking it again plans the cards afresh.", tableName: "Feature", bundle: .cherry) }
             TextField(prompt, text: $ui.request)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -631,8 +643,8 @@ private struct ActionBar: View {
                 .onSubmit {
                     if typed { model.askForPlanChange(d.id, ui.request); ui.request = "" } else if !waiting.isEmpty { model.askPlannerToUseFiles(d.id) }
                 }
-                .help("The planner revises, the check runs again and the estimate updates. Return sends.")
-                .accessibilityLabel("Ask the planner for changes")
+                .help(String(localized: "The planner revises, the check runs again and the estimate updates. Return sends.", table: "Feature", bundle: .cherry))
+                .accessibilityLabel(String(localized: "Ask the planner for changes", table: "Feature", bundle: .cherry))
         }
         .padding(.leading, 6).padding(.trailing, 4).padding(.vertical, 4)
         .frame(maxWidth: 500)
@@ -640,19 +652,19 @@ private struct ActionBar: View {
         Spacer(minLength: 8)
         if !blocking.isEmpty {
             Button { ui.editing = blocking.first?.card } label: {
-                Text(blocking.count == 1 ? "Fix 1 first" : "Fix \(blocking.count) first").font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
+                Text("Fix \(blocking.count) first", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
             }
                 .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
                 .help(problemList(blocking))
         } else if ui.unsaved {
-            missing("Save or close the card first")
+            missing(String(localized: "Save or close the card first", table: "Feature", bundle: .cherry))
         } else if working {
-            missing("The planner is working")
+            missing(String(localized: "The planner is working", table: "Feature", bundle: .cherry))
         }
         let ready = blocking.isEmpty && !ui.unsaved && !working && d.phase == .review
         Button { if plan.objections.isEmpty { create(d) } else { confirming = true } } label: {
             HStack(spacing: 8) {
-                Text(ui.creating ? "Creating…" : "Create feature").font(.system(size: 15, weight: .semibold))
+                Text(ui.creating ? String(localized: "Creating…", table: "Feature", bundle: .cherry) : String(localized: "Create feature", table: "Feature", bundle: .cherry)).font(.system(size: 15, weight: .semibold))
                 if !ui.creating { Text("⌘↩").font(.system(size: 13, weight: .medium)).opacity(0.75).accessibilityHidden(true) }
             }
                 .foregroundStyle(.white)
@@ -664,12 +676,14 @@ private struct ActionBar: View {
         .buttonStyle(PlainButton(radius: 18))
         .keyboardShortcut(.return, modifiers: .command)
         .disabled(!ready)
-        .help("All cards are created together in To Do, or none is (⌘↩).")
-        .accessibilityHint(!blocking.isEmpty ? "Fix the problems first" : ui.unsaved ? "Save or close the card you are editing first" : "Creates every card in To Do, then the deliverable")
-        .confirmationDialog("The check still objects. Create anyway?", isPresented: $confirming) {
-            Button("Create anyway") { create(d) }
+        .help(String(localized: "All cards are created together in To Do, or none is (⌘↩).", table: "Feature", bundle: .cherry))
+        .accessibilityHint(!blocking.isEmpty ? String(localized: "Fix the problems first", table: "Feature", bundle: .cherry)
+                            : ui.unsaved ? String(localized: "Save or close the card you are editing first", table: "Feature", bundle: .cherry)
+                            : String(localized: "Creates every card in To Do, then the deliverable", table: "Feature", bundle: .cherry))
+        .confirmationDialog(String(localized: "The check still objects. Create anyway?", table: "Feature", bundle: .cherry), isPresented: $confirming) {
+            Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) { create(d) }
         } message: {
-            Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".")
+            Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".", tableName: "Feature", bundle: .cherry)
         }
     }
 
@@ -677,13 +691,13 @@ private struct ActionBar: View {
     @ViewBuilder private func created(_ d: FeatureDraft) -> some View {
         let n = ui.create?.landed ?? (ui.creating ? 0 : d.created.count)
         Spacer(minLength: 0)
-        Label { Text("\(n) in To Do").contentTransition(.numericText(value: Double(n))) } icon: { Image(systemName: "tray.full") }
+        Label { Text("\(n) in To Do", tableName: "Feature", bundle: .cherry).contentTransition(.numericText(value: Double(n))) } icon: { Image(systemName: "tray.full") }
             .font(.system(size: 15, weight: .semibold)).monospacedDigit()
             .padding(.horizontal, 18).frame(height: 36)
             .surfaceCapsule(id: "action", in: ns)
             .phaseAnimator([1.0, 1.06, 1.0], trigger: n) { v, s in v.scaleEffect(still ? 1 : s) } animation: { _ in Motion.snap }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { ui.pillFrame = $0 }
-            .accessibilityLabel("\(n) cards in To Do")
+            .accessibilityLabel(String(localized: "\(n) cards in To Do", table: "Feature", bundle: .cherry))
         Spacer(minLength: 0)
     }
 
@@ -728,7 +742,7 @@ private struct StartFiles: View {
                     ForEach(form.links, id: \.self) { l in LinkChip(link: l) { model.featureStartForm.text = removingLink(l, from: model.featureStartForm.text) } }
                 }
             } else {
-                Text("No files yet. Drop documents, screenshots or links on the window, or attach them.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("No files yet. Drop documents, screenshots or links on the window, or attach them.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             if let problem = model.featureFileProblems[form.id] {
                 Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
@@ -749,9 +763,9 @@ private struct FeatureStart: View {
         let form = model.featureStartForm
         HStack(alignment: .top, spacing: 20) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card.")
+                Text("Describe the feature. An interviewer asks you about the deliverable, one question at a time, then a planner writes every card.", tableName: "Feature", bundle: .cherry)
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Picker("Project", selection: $model.featureStartForm.project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
+                Picker(String(localized: "Project", table: "Feature", bundle: .cherry), selection: $model.featureStartForm.project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
                     .pickerStyle(.menu)
                     .fixedSize()
                 TextEditor(text: $model.featureStartForm.text)
@@ -760,7 +774,7 @@ private struct FeatureStart: View {
                     .focused($writing)
                     .background(alignment: .topLeading) {
                         if form.text.isEmpty {
-                            Text("What should it do, for whom, how will you know it works?")
+                            Text("What should it do, for whom, how will you know it works?", tableName: "Feature", bundle: .cherry)
                                 .font(.system(size: 15)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 17).padding(.vertical, 12)
                                 .allowsHitTesting(false)
@@ -768,9 +782,9 @@ private struct FeatureStart: View {
                     }
                     .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 14))
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(writing ? 0.5 : 0.25), lineWidth: 1) }
-                    .accessibilityLabel("What the feature should do")
+                    .accessibilityLabel(String(localized: "What the feature should do", table: "Feature", bundle: .cherry))
                 StartFiles()
-                Text("Links in the text go to the interviewer. ⌘↩ starts.").font(.system(size: 13)).foregroundStyle(.secondary)
+                Text("Links in the text go to the interviewer. ⌘↩ starts.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             .padding(24)
             .frame(maxWidth: 720, alignment: .leading)
@@ -782,23 +796,23 @@ private struct FeatureStart: View {
             if model.featureStartForm.project.isEmpty { model.featureStartForm.project = model.project ?? model.projectsWithAdded.first ?? "" }
             writing = true
         }
-        .confirmationDialog("Throw away this draft?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
-            Button("Throw away", role: .destructive) { model.removeFeatureDraft(d.id) }
-        } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.") }
+        .confirmationDialog(String(localized: "Throw away this draft?", table: "Feature", bundle: .cherry), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
+            Button(String(localized: "Throw away", table: "Feature", bundle: .cherry), role: .destructive) { model.removeFeatureDraft(d.id) }
+        } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.", tableName: "Feature", bundle: .cherry) }
     }
 
     private var drafts: some View {
         let active = model.featureDrafts.active.sorted { $0.touchedAt > $1.touchedAt }, archived = model.featureDrafts.archived
         return ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Drafts").font(.system(size: 15, weight: .semibold)).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
+                Text("Drafts", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .semibold)).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
                 ForEach(active) { row($0, archived: false) }
                 if !archived.isEmpty {
-                    Text("Archived after 14 days untouched").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).padding(.top, 12)
+                    Text("Archived after 14 days untouched", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).padding(.top, 12)
                     ForEach(archived) { row($0, archived: true) }
                 }
                 if let rate = model.recommendationShare {
-                    Text("You took the recommendation \(Int((rate * 100).rounded()))% of the time").font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 12)
+                    Text("You took the recommendation \(Int((rate * 100).rounded()))% of the time", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 12)
                 }
             }
             .padding(14)
@@ -811,13 +825,13 @@ private struct FeatureStart: View {
         Button { model.openFeatureFlow(d.id) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(featureTitle(d)).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
-                Text((archived ? "Restore · " : "") + draftStatus(d, now: model.now)).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text((archived ? String(localized: "Restore · ", table: "Feature", bundle: .cherry) : "") + draftStatus(d, now: model.now)).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 13).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(SoftButton(radius: 12, base: 0.06))
-        .contextMenu { Button("Throw away…") { removing = d } }
+        .contextMenu { Button(String(localized: "Throw away…", table: "Feature", bundle: .cherry)) { removing = d } }
     }
 }
 
@@ -894,18 +908,20 @@ private struct InterviewStage: View {
                 if working {
                     HStack(spacing: 10) {
                         Working()
-                        Text("Reading the code…").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                        Text("Reading the code…", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                     }
-                    Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
+                    Text(draft.answers.isEmpty ? String(localized: "The interviewer reads your description and the code, then asks its first question.", table: "Feature", bundle: .cherry)
+                         : String(localized: "The interviewer is writing the next question.", table: "Feature", bundle: .cherry))
                         .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     if !draft.interviewStarted && model.knownProject(draft.project) == nil {
                         IdeaProjectPicker(draft: draft) // CF-211: an iPad idea sent without a project
                     } else {
-                        Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
+                        Text(model.featureStalled(draft) ? String(localized: "The interviewer is not working on this draft right now.", table: "Feature", bundle: .cherry)
+                             : String(localized: "The interviewer is thinking about the next question.", table: "Feature", bundle: .cherry))
                             .font(.system(size: 15)).foregroundStyle(.secondary)
                         if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                            PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                            PaneButton(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
                         }
                     }
                 }
@@ -953,7 +969,7 @@ private struct InterviewStage: View {
 
     private func glow(_ field: DeliverableField) {
         glows[field, default: 0] += 1
-        AccessibilityNotification.Announcement("\(fieldName(field)) filled").post()
+        AccessibilityNotification.Announcement(String(localized: "\(fieldName(field)) filled", table: "Feature", bundle: .cherry)).post()
     }
 }
 
@@ -1010,14 +1026,14 @@ private struct QuestionContent: View {
                 Text(question.text).font(.system(size: 26, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
                 Text(question.why).font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if question.multiSelect { Text("Choose all that apply").font(.system(size: 13, weight: .medium)) }
+                if question.multiSelect { Text("Choose all that apply", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .medium)) }
             }
             .padding(.bottom, 4)
             ForEach(Array(options.enumerated()), id: \.offset) { i, o in option(o, index: i) }
             ownAnswer
             if question.multiSelect {
                 Button { sendPicked() } label: {
-                    Text(picked.count == 1 ? "Take the one chosen" : "Take the \(picked.count) chosen").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).frame(height: 34)
+                    Text("Take the \(picked.count) chosen", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 18).frame(height: 34)
                 }
                 .buttonStyle(SolidCherry()) // a solid fill, not glass: it sits on the question's sheet of glass
                 .overlay {
@@ -1069,7 +1085,7 @@ private struct QuestionContent: View {
             .buttonStyle(OptionStyle(selected: on, outlined: recommended))
             .focused($focused, equals: i)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityHint(recommended ? "Recommended. Return takes it." : "")
+            .accessibilityHint(recommended ? String(localized: "Recommended. Return takes it.", table: "Feature", bundle: .cherry) : "")
             .modifier(Picked(decided: decided != nil, chosen: on, still: still))
             .keyboardShortcut(takesReturn ? KeyboardShortcut.defaultAction : nil) // ↩ takes the recommendation
     }
@@ -1091,7 +1107,7 @@ private struct QuestionContent: View {
             Spacer(minLength: 8)
             if recommended {
                 HStack(spacing: 6) {
-                    Text("Recommended").font(.system(size: 13)).foregroundStyle(.secondary)
+                    Text("Recommended", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
                     if !question.multiSelect { Image(systemName: "return").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true) }
                 }
                 .padding(.top, 2)
@@ -1121,7 +1137,7 @@ private struct QuestionContent: View {
         guard decided == nil, !picked.isEmpty else { return }
         let chosen = options.map(\.label).filter { picked.contains($0) }
         decided = chosen.first
-        send(chosen, nil, chosen.count == 1 ? chosen[0] : "\(chosen.count) chosen")
+        send(chosen, nil, chosen.count == 1 ? chosen[0] : String(localized: "\(chosen.count) chosen", table: "Feature", bundle: .cherry))
     }
 
     /// "5  Something else…": a row like the others whose text field takes his own words; Return sends them.
@@ -1134,13 +1150,13 @@ private struct QuestionContent: View {
         }
         return HStack(alignment: .firstTextBaseline, spacing: 12) {
             keycap("5")
-            TextField("Something else…", text: $typed, axis: .vertical)
+            TextField(String(localized: "Something else…", table: "Feature", bundle: .cherry), text: $typed, axis: .vertical)
                 .lineLimit(1...4)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15, weight: .semibold))
                 .focused($typing)
                 .onSubmit(go)
-                .accessibilityLabel("Something else: your own answer. Return sends it.")
+                .accessibilityLabel(String(localized: "Something else: your own answer. Return sends it.", table: "Feature", bundle: .cherry))
                 .overlay(alignment: .leading) {
                     if let f = flying, decided == own, f.text == text { Color.clear.frame(width: 120, height: 26).matchedGeometryEffect(id: "from", in: flight, isSource: true) }
                 }
@@ -1179,6 +1195,7 @@ private struct DeliverablePanel: View {
     let glows: [DeliverableField: Int]
     let working: Bool
     let reopen: (DeliverableField) -> Void
+    @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
@@ -1186,11 +1203,12 @@ private struct DeliverablePanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.open").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("The deliverable").font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text("The deliverable", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
-                Text(working ? "Lines can be reopened once the interviewer has written." : "Click a filled line to change it. The interviewer asks again only what it affects.")
+                Text(working ? String(localized: "Lines can be reopened once the interviewer has written.", table: "Feature", bundle: .cherry)
+                     : String(localized: "Click a filled line to change it. The interviewer asks again only what it affects.", table: "Feature", bundle: .cherry))
                     .font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 18).padding(.horizontal, 10)
@@ -1204,13 +1222,13 @@ private struct DeliverablePanel: View {
     }
 
     private func line(_ field: DeliverableField) -> some View {
-        let value = deliverableLine(draft.deliverable, field)
+        let value = deliverableLine(draft.shownDeliverable(settings: model.projectBook.projects[draft.project]), field)
         let filled = !value.isEmpty
         return Button { reopen(field) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(fieldName(field)).font(.system(size: 13, weight: .medium)).foregroundStyle(filled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                    if draft.deliverable.defaulted.contains(field) { Text("default").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber) }
+                    if draft.deliverable.defaulted.contains(field) { Text("default", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber) }
                 }
                 if filled {
                     Text(value).font(.system(size: 14)).foregroundStyle(.primary)
@@ -1239,8 +1257,8 @@ private struct DeliverablePanel: View {
         .buttonStyle(SoftButton(radius: 10))
         .disabled(!filled || working || draft.locked)
         .animation(Motion.a(Motion.move, still), value: value)
-        .accessibilityLabel(filled ? "\(fieldName(field)): \(value)" : "\(fieldName(field)): not settled yet")
-        .accessibilityHint(filled ? "Reopens this line" : "")
+        .accessibilityLabel(filled ? "\(fieldName(field)): \(value)" : String(localized: "\(fieldName(field)): not settled yet", table: "Feature", bundle: .cherry))
+        .accessibilityHint(filled ? String(localized: "Reopens this line", table: "Feature", bundle: .cherry) : "")
     }
 }
 
@@ -1256,31 +1274,31 @@ private struct LockContent: View {
         @Bindable var ui = ui
         let proposal = model.lockProposals[draft.id] ?? draft.deliverable
         VStack(alignment: .leading, spacing: 16) {
-            Text("Lock the deliverable?").font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-            Text("The interviewer has nothing material left to ask. Once locked, research starts and a planner writes the cards from it.")
+            Text("Lock the deliverable?", tableName: "Feature", bundle: .cherry).font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+            Text("The interviewer has nothing material left to ask. Once locked, research starts and a planner writes the cards from it.", tableName: "Feature", bundle: .cherry)
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !proposal.promise.isEmpty { Text(proposal.promise).font(.system(size: 17, weight: .medium)).fixedSize(horizontal: false, vertical: true) }
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(proposal.scenarios, id: \.id) { s in
-                    Text("\(s.id)  \(s.text)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: "\(s.id)  \(s.text)").font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Feature name, on every card's Topic: line").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                TextField("Feature name", text: $ui.lockName)
+                Text("Feature name, on every card's Topic: line", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                TextField(String(localized: "Feature name", table: "Feature", bundle: .cherry), text: $ui.lockName)
                     .textFieldStyle(.plain).font(.system(size: 15))
                     .padding(.horizontal, 14).frame(height: 38)
                     .background(Color.black.opacity(0.45), in: .rect(cornerRadius: 10))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.3)) }
                     .frame(maxWidth: 360)
             }
-            TextField("One more thing… (Return asks)", text: $more)
+            TextField(String(localized: "One more thing… (Return asks)", table: "Feature", bundle: .cherry), text: $more)
                 .textFieldStyle(.plain).font(.system(size: 15))
                 .padding(.horizontal, 16).frame(height: 40)
                 .background(Color.black.opacity(0.45), in: .capsule)
                 .overlay { Capsule().strokeBorder(Color.white.opacity(0.3)) }
                 .onSubmit { guard !more.trimmingCharacters(in: .whitespaces).isEmpty else { return }; model.oneMoreThing(draft.id, more); more = "" }
-                .accessibilityLabel("One more thing for the interviewer")
+                .accessibilityLabel(String(localized: "One more thing for the interviewer", table: "Feature", bundle: .cherry))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .opacity(ui.lockDimmed ? 0.45 : 1)
@@ -1297,13 +1315,13 @@ private struct IdeaProjectPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(draft.project.isEmpty ? "This idea came from your iPad without a project. Pick the project, then the interviewer starts."
-                 : "This draft names \(draft.project), which is not a project on this board. Pick the project, then the interviewer starts.")
+            Text(draft.project.isEmpty ? String(localized: "This idea came from your iPad without a project. Pick the project, then the interviewer starts.", table: "Feature", bundle: .cherry)
+                 : String(localized: "This draft names \(draft.project), which is not a project on this board. Pick the project, then the interviewer starts.", table: "Feature", bundle: .cherry))
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Picker("Project", selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
+            Picker(String(localized: "Project", table: "Feature", bundle: .cherry), selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
                 .pickerStyle(.menu)
                 .fixedSize()
-            PaneButton("Start the interview", disabled: project.isEmpty) { model.pickFeatureProject(draft.id, project: project) }
+            PaneButton(String(localized: "Start the interview", table: "Feature", bundle: .cherry), disabled: project.isEmpty) { model.pickFeatureProject(draft.id, project: project) }
         }
         .onAppear { if project.isEmpty { project = model.project ?? model.projectsWithAdded.first ?? "" } }
     }

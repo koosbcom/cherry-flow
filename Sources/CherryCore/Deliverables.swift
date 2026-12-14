@@ -75,6 +75,18 @@ private func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .
 
 public enum DeliverableStatus: String, CaseIterable, Sendable {
     case planned = "Planned", inProgress = "In progress", waitingForYou = "Waiting for you", rollingOut = "Rolling out", ready = "Ready to try", accepted = "Accepted"
+
+    /// The status as the Deliverables screen shows it, in the app's language. `rawValue` stays English for the vault.
+    public var shown: String {
+        switch self {
+        case .planned: coreText("Planned", table: "Deliverables")
+        case .inProgress: coreText("In progress", table: "Deliverables")
+        case .waitingForYou: coreText("Waiting for you", table: "Deliverables")
+        case .rollingOut: coreText("Rolling out", table: "Deliverables")
+        case .ready: coreText("Ready to try", table: "Deliverables")
+        case .accepted: coreText("Accepted", table: "Deliverables")
+        }
+    }
 }
 
 public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
@@ -116,6 +128,10 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var stages: [Stage] = []
     /// Stages of earlier rounds, voided when a fix restarted them.
     public var history: [Stage] = []
+    /// The language its helpers write in, copied from the feature's draft at lock. Nil for older data and hand-made deliverables: English.
+    public var language: OutputLanguage?
+    /// The language to pass to its prompts.
+    public var outputLanguage: OutputLanguage { language ?? .en }
     /// Step 12: his results for the stage (or rollout) he is testing now.
     public var testRun: TestRun?
     /// Step 12: Haiku's wording for the plan, used while its key matches.
@@ -133,20 +149,38 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// From a locked draft. Lines filled with a default after "That's enough" stay marked suggested.
-    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date) {
+    public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date, language: OutputLanguage? = nil) {
         self.init(project: project, feature: draft.feature, name: draft.name, promise: draft.promise, steps: draft.steps, link: draft.link, rollout: rollout)
+        self.language = language
         scenarios = draft.scenarios; runsIn = draft.runsIn; outOfScope = draft.outOfScope; self.estimate = estimate; plannedAt = at
         suggested = Set(draft.defaulted.compactMap { f in [DeliverableField.steps: "steps", .link: "link"][f] })
     }
 
     /// Step 8: from a locked draft with stages, and the stage cards created for it.
     public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date,
-                stageCards: [StageKind: String], settings: ProjectSettings?) {
-        self.init(draft: draft, project: project, rollout: rollout ?? (draft.stages?.last(where: \.on)).flatMap { stageCards[$0.kind] }, estimate: estimate, at: at)
+                stageCards: [StageKind: String], settings: ProjectSettings?, language: OutputLanguage? = nil) {
+        self.init(draft: draft, project: project, rollout: rollout ?? (draft.stages?.last(where: \.on)).flatMap { stageCards[$0.kind] }, estimate: estimate, at: at,
+                  language: language)
         let defaults = defaultStageChoices(settings)
         stages = (draft.stages ?? []).map { c in
-            let env = c.kind == .local ? nil : c.environment ?? defaults.first { $0.kind == c.kind }?.environment
-            return c.on ? Stage(kind: c.kind, environment: env, card: stageCards[c.kind]) : Stage(kind: c.kind, environment: env, decided: .skipped, reason: c.reason)
+            let fallback = defaults.first { $0.kind == c.kind }
+            let env = c.kind == .local ? nil : c.environment ?? fallback?.environment
+            let isDefault: Bool?
+            if c.kind == .local {
+                isDefault = nil
+            } else if let chosen = c.environment {
+                if let explicit = c.defaultEnvironment {
+                    isDefault = explicit
+                } else {
+                    let named = c.kind == .dev ? settings?.devName : c.kind == .prod ? settings?.prodName : nil
+                    isDefault = named == nil && chosen == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil)
+                }
+            } else {
+                isDefault = fallback?.defaultEnvironment == true
+            }
+            return c.on
+                ? Stage(kind: c.kind, environment: env, defaultEnvironment: isDefault, card: stageCards[c.kind])
+                : Stage(kind: c.kind, environment: env, defaultEnvironment: isDefault, decided: .skipped, reason: c.reason)
         }
     }
 
@@ -154,6 +188,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case id, project, feature, name, promise, steps, link, rollout, suggested, cards, complaint, acceptedAt, job, finishTried, announced, settled
         case scenarios, runsIn, outOfScope, estimate, plannedAt
         case stages, history
+        case language
         case testRun, wording
     }
     /// Files written before step 4 have none of its fields.
@@ -174,6 +209,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         plannedAt = try c.decodeIfPresent(Date.self, forKey: .plannedAt)
         stages = try c.decodeIfPresent([Stage].self, forKey: .stages) ?? []
         history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
+        language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
         testRun = try c.decodeIfPresent(TestRun.self, forKey: .testRun)
         wording = try c.decodeIfPresent(TestWording.self, forKey: .wording)
     }
@@ -206,10 +242,12 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// "estimated 6–9 h, now 7 h", or only the estimate before anything started.
-    public func estimateLine(now: Date, events: [PhaseEvent]) -> String? {
+    /// Shown on the Deliverables screen: in the app's language, hours written the way `locale` writes them.
+    public func estimateLine(now: Date, events: [PhaseEvent], locale: Locale = .current) -> String? {
         guard let estimate else { return nil }
-        let line = "estimated \(hours(estimate.total.p50))–\(hours(estimate.total.p85)) h"
-        return elapsed(now: now, events: events).map { "\(line), now \(hours($0.total)) h" } ?? line
+        let low = hours(estimate.total.p50, locale), high = hours(estimate.total.p85, locale)
+        guard let took = elapsed(now: now, events: events) else { return coreText("estimated %@–%@ h", table: "Deliverables", low, high) }
+        return coreText("estimated %@–%@ h, now %@ h", table: "Deliverables", low, high, hours(took.total, locale))
     }
 
     /// For an accepted deliverable with an estimate: the rollout card's repo, the estimated p50 and the time it took.
@@ -280,6 +318,16 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// `stageLine` as the Deliverables screen shows it, in the app's language. `stageLine` stays English for the vault and nudges.
+    public var shownStageLine: String? {
+        guard let s = awaiting else { return nil }
+        switch s.kind {
+        case .local: return coreText("Ready to try locally", table: "Deliverables")
+        case .dev: return s.environment.map { coreText("Ready on %@", table: "Deliverables", $0) } ?? coreText("Ready on dev", table: "Deliverables")
+        case .prod: return s.environment.map { coreText("Ready in %@", table: "Deliverables", $0) } ?? coreText("Ready in production", table: "Deliverables")
+        }
+    }
+
     /// He rejected a stage and the fix cards that joined since are all done: the stages start again (R173).
     public var needsRestart: Bool {
         guard let c = complaint, stages.contains(where: { $0.decided == .rejected }) else { return false }
@@ -308,27 +356,49 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         return (all.filter { $0.stage == .done }.count, all.count, all.filter { $0.stage == .needsYou }.count)
     }
 
-    /// What he should know beside the status.
-    public var hints: [String] {
+    /// What he should know beside the status, in the app's language (shown on the Deliverables screen only).
+    public var hints: [String] { hints(locale: .current) }
+
+    /// The language the app's strings were loaded in, which picks plural forms. Numbers follow `Locale.current` instead.
+    public static var appLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
+
+    /// `hints`, with counts written the way `locale` writes numbers and plural forms chosen by `language`'s rules.
+    public func hints(locale: Locale, language: String = Deliverable.appLanguage, settings: ProjectSettings? = nil) -> [String] {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
-        func cards(_ n: Int) -> String { n == 1 ? "1 new card" : "\(n) new cards" }
-        if stages.isEmpty, case .test(let env) = runsIn { found.append("Runs in \(env)") }
+        if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
         if let (s, trouble) = stuck {
-            let name = s.kind == .local ? "local" : s.environment ?? s.kind.rawValue
+            let name: String = switch s.kind {
+            case .local: coreText("local", table: "Deliverables")
+            case .dev: s.environment ?? s.kind.rawValue
+            case .prod:
+                if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment(settings: settings) && env == "production") { env }
+                else { coreText("production", table: "Deliverables") }
+            }
             switch trouble {
-            case .question: found.append("The \(name) stage has a question for you. Open its card to answer it.")
-            case .stopped: found.append("The \(name) stage stopped. Open its card to see why; move it to Ready to start it again.")
-            case .pinsDiffer: found.append("The \(name) stage would ship code you didn't approve. Choose below.")
+            case .question: found.append(coreText("The %@ stage has a question for you. Open its card to answer it.", table: "Deliverables", name))
+            case .stopped: found.append(coreText("The %@ stage stopped. Open its card to see why; move it to Ready to start it again.", table: "Deliverables", name))
+            case .pinsDiffer: found.append(coreText("The %@ stage would ship code you didn't approve. Choose below.", table: "Deliverables", name))
             }
         }
-        for s in stages where s.decided == .skipped { found.append("\(s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()) skipped: \(s.reason ?? "not chosen")") }
-        if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
-        if awaitsFix { found.append("Waiting for a fix card with the feature \(feature)") }
-        else if grown > 0, status != .ready { found.append("\(cards(grown)) since it was ready") }
-        if self.cards.isEmpty { found.append("No card has the feature \(feature) yet") }
-        else if stages.isEmpty, rollout == nil { found.append("Choose the \(place) rollout card, or it can never be ready") }
-        else if stages.isEmpty, rollout.flatMap({ counted[$0] }) == nil { found.append("The rollout card was dropped or has another feature. Choose another one") }
+        for s in stages where s.decided == .skipped {
+            let kind = s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()
+            found.append(s.reason.map { coreText("%@ skipped: %@", table: "Deliverables", kind, $0) } ?? coreText("%@ skipped: not chosen", table: "Deliverables", kind))
+        }
+        if acceptedAt != nil {
+            guard grown > 0 else { return found }
+            return found + [countText("%lld new cards since you accepted it", one: "%lld new card since you accepted it", grown, language: language, numbers: locale)]
+        }
+        if awaitsFix { found.append(coreText("Waiting for a fix card with the feature %@", table: "Deliverables", feature)) }
+        else if grown > 0, status != .ready {
+            found.append(countText("%lld new cards since it was ready", one: "%lld new card since it was ready", grown, language: language, numbers: locale))
+        }
+        if self.cards.isEmpty { found.append(coreText("No card has the feature %@ yet", table: "Deliverables", feature)) }
+        else if stages.isEmpty, rollout == nil {
+            if case .test(let env) = runsIn { found.append(coreText("Choose the %@ rollout card, or it can never be ready", table: "Deliverables", env)) }
+            else { found.append(coreText("Choose the production rollout card, or it can never be ready", table: "Deliverables")) }
+        }
+        else if stages.isEmpty, rollout.flatMap({ counted[$0] }) == nil { found.append(coreText("The rollout card was dropped or has another feature. Choose another one", table: "Deliverables")) }
         return found
     }
 
@@ -376,10 +446,29 @@ public struct CalibrationSample: Equatable, Sendable {
     public init(repo: String, estimated: TimeInterval, actual: TimeInterval) { self.repo = repo; self.estimated = estimated; self.actual = actual }
 }
 
-/// Whole hours, or one decimal below 10 h when it is not whole.
-private func hours(_ seconds: TimeInterval) -> String {
-    let h = seconds / 3600, tenth = (h * 10).rounded() / 10
-    return h >= 10 || tenth == tenth.rounded() ? String(Int(h.rounded())) : String(tenth)
+/// Whole hours, or one decimal below 10 h when it is not whole, written the way `locale` writes numbers (6,5 in pt-BR).
+private func hours(_ seconds: TimeInterval, _ locale: Locale) -> String {
+    let h = seconds / 3600
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.locale = locale
+    f.roundingMode = .halfUp
+    f.minimumFractionDigits = 0
+    f.maximumFractionDigits = h >= 10 ? 0 : 1
+    return f.string(from: NSNumber(value: h)) ?? String(h)
+}
+
+/// One plural key (`%lld`, one/other in the catalog). The plural form follows `language`, the language the strings were
+/// loaded in, so a Russian number locale never picks Russian plural rules for English text. The count is then written
+/// the way `numbers` writes it (1 234 in ru_RU). The app's hook returns the catalog's plural format; with no hook,
+/// English picks `one` for 1 here.
+private func countText(_ key: String, one: String, _ n: Int, language: String, numbers: Locale) -> String {
+    let format = CoreText.current?(key, "Deliverables") ?? (n == 1 ? one : key)
+    let rules = Locale(identifier: language)
+    let text = String(format: format, locale: rules, arguments: [n])
+    let asLanguage = shownNumber(n, rules), asUser = shownNumber(n, numbers)
+    guard asLanguage != asUser, let range = text.range(of: asLanguage) else { return text }
+    return text.replacingCharacters(in: range, with: asUser)
 }
 
 func webAddress(_ text: String) -> URL? {
@@ -517,7 +606,7 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         change(id) { d in
             d.history += d.stages.filter { $0.decided == .approved || $0.decided == .rejected }.map { var s = $0; s.decided = .void; return s }
             d.stages = d.stages.map { s in
-                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, card: cards[s.kind], round: s.round + 1)
+                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, defaultEnvironment: s.defaultEnvironment, card: cards[s.kind], round: s.round + 1)
             }
             if let last = d.stages.last(where: { $0.decided != .skipped })?.card { d.rollout = last }
             d.complaint = nil; d.announced = false; d.acceptedAt = nil

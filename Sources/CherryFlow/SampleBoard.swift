@@ -103,7 +103,7 @@ extension SampleBoard {
                     AcceptanceScenario(id: "S2", text: "I open the shop in another browser, I see the same wish list")]
         book.change("Wish list") { d in
             d.scenarios = wish
-            d.stages = [Stage(kind: .local, card: "sample-Wish list-0"), Stage(kind: .prod, environment: "production", card: d.rollout)]
+            d.stages = [Stage(kind: .local, card: "sample-Wish list-0"), Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: d.rollout)]
         }
         _ = book.look(board, dispatcher: dispatcher)
         if let d = book.deliverables.first(where: { $0.id == "Wish list" }) {
@@ -120,85 +120,6 @@ extension SampleBoard {
     }
 }
 
-/// Canned helper replies, so the New feature flow can be tried on the sample board without T3 (R76.f).
-/// The first plan leaves one scenario out of the end-to-end card, so the check has something to change.
-enum SampleFeature {
-    static let feature = "Saved carts"
-
-    private static let questions: [FeatureQuestion] = [
-        FeatureQuestion(id: "q1", text: "What does a saved cart promise?", why: "Every card is checked against this one sentence.", checked: "Read the cart code: carts live only in the browser today.", field: .promise,
-                        recommended: .init(label: "Pick up the cart on any device", detail: "Signed-in shoppers find their cart where they left it"),
-                        alternatives: [.init(label: "Keep the cart after closing the browser", detail: "Same device only"), .init(label: "Share a cart with a link", detail: "Someone else can open it")]),
-        FeatureQuestion(id: "q2", text: "Which of these must work before you accept it?", why: "Each one becomes an end-to-end test.", field: .scenarios,
-                        recommended: .init(label: "I add a product on my phone, open the shop on my laptop, I see it in the cart"),
-                        alternatives: [.init(label: "I sign out and back in, I see the same cart"), .init(label: "A cart untouched for 30 days is empty when I come back")], multiSelect: true),
-        FeatureQuestion(id: "q3", text: "Where should it run when it is done?", why: "The rollout card goes there.", checked: "config.json lists a staging environment for acme/storefront.", field: .runsIn,
-                        recommended: .init(label: "Production", detail: "Shoppers get it"), alternatives: [.init(label: "Staging", detail: "Only you try it first")]),
-        FeatureQuestion(id: "q4", text: "What is out of scope?", why: "So no card grows into it.", field: .outOfScope,
-                        recommended: .init(label: "Carts of guests who never sign in"), alternatives: [.init(label: "Merging two carts"), .init(label: "Nothing")], multiSelect: true),
-    ]
-
-    static func reply(_ role: FeatureRole, draft: FeatureDraft, expecting: Set<String>, reopened: DeliverableField?, repo: String) -> FeatureReply {
-        switch role {
-        case .interviewer:
-            if expecting.contains("started") { return .started(feature: feature, size: .small) }
-            if let field = reopened, var q = questions.first(where: { $0.field == field }) { q.id += "-again\(draft.revision)"; return .question(q) }
-            let answered = Set(draft.answers.map { $0.question.components(separatedBy: "-").first ?? $0.question })
-            if let q = questions.first(where: { !answered.contains($0.id) }) { return .question(q) }
-            return .proposeLock(deliverable(draft))
-        case .researcher:
-            return .research([ResearchNote(text: "Keep the cart on the server keyed by the account, and merge the guest cart in at sign-in.", source: "web.dev, 2026-10"),
-                              ResearchNote(text: "Expire carts on a schedule rather than on read, or old carts reappear for a moment.", source: "Shopify engineering blog, 2026-06"),
-                              ResearchNote(text: "Whether prices in a saved cart update to today's: unconfirmed, ask the shop owner.")])
-        case .planner:
-            return .plan(plan(draft, repo: repo, fixed: !(draft.plan?.cards.isEmpty ?? true)))
-        case .refuter:
-            let all = Set((draft.deliverable.scenarios.isEmpty ? deliverable(draft).scenarios : draft.deliverable.scenarios).map(\.id))
-            let e2e = draft.plan?.cards.first(where: \.isEndToEnd)
-            let missing = all.subtracting(e2e?.scenarios ?? []).sorted()
-            return .verdict(missing.isEmpty ? RefuterVerdict(passed: true, findings: [])
-                            : RefuterVerdict(passed: false, findings: missing.map { .init(card: e2e?.ref, problem: "\($0) is not turned into an end-to-end test") }))
-        }
-    }
-
-    /// The files a sample helper "could not open": Pages, Numbers and Keynote files, which its tools can't read either.
-    static func couldNotRead(_ files: [FeatureFile]) -> [String] {
-        files.filter { ["pages", "numbers", "key"].contains(($0.name as NSString).pathExtension.lowercased()) }.map(\.path)
-    }
-
-    private static func deliverable(_ draft: FeatureDraft) -> DeliverableDraft {
-        DeliverableDraft(feature: draft.deliverable.feature.isEmpty ? feature : draft.deliverable.feature, name: "Saved carts", promise: "Pick up the cart on any device",
-                         scenarios: [AcceptanceScenario(id: "S1", text: "I add a product on my phone, open the shop on my laptop, I see it in the cart"),
-                                     AcceptanceScenario(id: "S2", text: "I sign out and back in, I see the same cart"),
-                                     AcceptanceScenario(id: "S3", text: "A cart untouched for 30 days is empty when I come back")],
-                         runsIn: .production, outOfScope: ["Carts of guests who never sign in"])
-    }
-
-    private static func plan(_ draft: FeatureDraft, repo: String, fixed: Bool) -> FeaturePlan {
-        let p = draft.project, topic = draft.deliverable.feature.isEmpty ? feature : draft.deliverable.feature
-        // Attached documents are named and summarised, never given by path: the builders can't open the copies.
-        let readable = draft.files.filter { f in !couldNotRead([f]).contains(f.path) }
-        let context = readable.isEmpty ? "" : "## Context\n" + readable.map { "- From \($0.name) (attached): the parts about saved carts, in short." }.joined(separator: "\n") + "\n\n"
-        func card(_ n: Int, _ title: String, deps: [Int], scenarios: [String], e2e: Bool = false, rollout: Bool = false, size: FeatureSize = .medium, acs: [String]) -> CardDraft {
-            let depends = deps.isEmpty ? "none" : deps.map { "D\($0) {{D\($0)}}" }.joined(separator: ", ")
-            let desc = "Topic: \(topic)\nRepo: \(repo)\nType: feature\nDepends on: \(depends)\n\n## Goal\n\(title).\n\n" + context
-                + "## Acceptance criteria\n" + acs.map { "- \($0)" }.joined(separator: "\n")
-            return CardDraft(ref: "D\(n)", title: "[\(p)] \(title)", repo: repo, desc: desc, dependsOn: deps.map { "D\($0)" }, scenarios: scenarios, isEndToEnd: e2e, isRollout: rollout, size: size, lookAlikes: ["SMPL0140", "SMPL0147"])
-        }
-        // The draft's own scenario ids. Every one is served by a card before the end-to-end card; the first plan leaves the last one off
-        // the end-to-end card, so the check finds it and the fixed plan shows what the check changed.
-        let ids = (draft.deliverable.scenarios.isEmpty ? deliverable(draft).scenarios : draft.deliverable.scenarios).map(\.id)
-        let early = ids.count > 1 ? Array(ids.dropLast()) : ids, late = ids.last.map { [$0] } ?? []
-        let cards = [
-            card(1, "Keep the cart on the server", deps: [], scenarios: early, acs: ["A unit test saves and reads a cart by account", "The migration adds the carts table"]),
-            card(2, "Load the saved cart at sign-in", deps: [1], scenarios: early, size: .small, acs: ["A test signs in on a second session and finds the cart"]),
-            card(3, "Empty carts untouched for 30 days", deps: [1], scenarios: late, size: .small, acs: ["A test with a clock 31 days ahead finds the cart empty"]),
-            card(4, "End-to-end tests for saved carts", deps: [1, 2, 3], scenarios: fixed ? ids : Array(ids.dropLast()), e2e: true, acs: ["Every scenario of the deliverable is an end-to-end test that passes in CI"]),
-            card(5, "Saved carts in production", deps: [4], scenarios: [], rollout: true, size: .small, acs: ["The deploy log shows the release", "The carts table exists in production"]),
-        ]
-        return FeaturePlan(cards: cards, research: [], checkChanges: [])
-    }
-}
 
 /// Canned briefs and helper answers, so `--sample` shows the Decisions screen without T3. Invented and plain.
 enum SampleTalk {
@@ -251,11 +172,11 @@ enum SampleChat {
     /// One answer, and one edit of the card's text when a card is given (`snapshot` from `cardSnapshot`).
     static func turn(question: String, context: ChatScreenContext, snapshot: CardSnapshot?) -> ChatTurn {
         let subject = snapshot.map { "\"\($0.title)\"" } ?? "this project"
-        let answer = "This is the sample board, so no agent was asked. On your own board the agent reads \(subject), its comments, the vault and the code, then answers here."
+        let answer = String(localized: "This is the sample board, so no agent was asked. On your own board the agent reads \(subject), its comments, the vault and the code, then answers here.", table: "AppMessages", bundle: .cherry)
         guard let snapshot else { return ChatTurn(question: question, context: context, answer: answer) }
         let proposal = ChatProposal(id: "sample-edit-\(UUID().uuidString.prefix(8).lowercased())", kind: .editText, card: snapshot.card, before: snapshot.desc,
                                     after: snapshot.desc + "\n\n## Goal\nSay in one line what the user can do when this card is done.",
-                                    why: "The card has no goal yet, so the builder can't tell when it is done.")
+                                    why: String(localized: "The card has no goal yet, so the builder can't tell when it is done.", table: "AppMessages", bundle: .cherry))
         return ChatTurn(question: question, context: context, answer: answer,
                         proposals: [ChatProposalItem(checked: CheckedProposal(proposal: proposal, snapshot: snapshot))])
     }

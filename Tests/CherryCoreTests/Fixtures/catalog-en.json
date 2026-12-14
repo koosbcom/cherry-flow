@@ -1,0 +1,1171 @@
+{
+ "AddProject": {
+  "\"%@\" could not be created. Retry creates the cards still missing.": {
+   "-": "\"%@\" could not be created. Retry creates the cards still missing."
+  },
+  "\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.": {
+   "-": "\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry."
+  },
+  "\"Project Overview\" note in the vault": {
+   "-": "\"Project Overview\" note in the vault"
+  },
+  "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept).": {
+   "-": "\"Project Overview.md\" goes to the vault with its next write (an existing one is kept)."
+  },
+  "%1$@ has %2$@ checked out, and its privacy check reads the checked-out files, not %3$@. Check out %3$@, then Retry.": {
+   "-": "%1$@ has %2$@ checked out, and its privacy check reads the checked-out files, not %3$@. Check out %3$@, then Retry."
+  },
+  "%1$@ is what the dispatcher's %2$@ cards are called now. Choose another name.": {
+   "-": "%1$@ is what the dispatcher's %2$@ cards are called now. Choose another name."
+  },
+  "%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry.": {
+   "-": "%1$@'s origin is %2$@, not %3$@, so nothing was pushed. Point origin at %3$@ or take it off the sheet, then Retry."
+  },
+  "%@ (shown, not used)": {
+   "-": "%@ (shown, not used)"
+  },
+  "%@ The dispatcher takes them once its step 9 and 10 kits are applied.": {
+   "-": "%@ The dispatcher takes them once its step 9 and 10 kits are applied."
+  },
+  "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers.": {
+   "-": "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers."
+  },
+  "%@ already exists on GitHub and belongs to %@, so Cherry Flow will not push to it. Pick another name.": {
+   "-": "%@ already exists on GitHub and belongs to %@, so Cherry Flow will not push to it. Pick another name."
+  },
+  "%@ already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself.": {
+   "-": "%@ already exists on GitHub and has commits that Cherry Flow did not make, so it will not push to it. Pick another name, or push it yourself."
+  },
+  "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.": {
+   "-": "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again."
+  },
+  "%@ has no T3 project yet": {
+   "-": "%@ has no T3 project yet"
+  },
+  "%@ has no base branch": {
+   "-": "%@ has no base branch"
+  },
+  "%@ has no commits on %@ yet: commit first.": {
+   "-": "%@ has no commits on %@ yet: commit first."
+  },
+  "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back.": {
+   "-": "%@ has no required check on %@ yet: until one exists, CI can't hold a PR back."
+  },
+  "%@ has no usable model on %@": {
+   "-": "%@ has no usable model on %@"
+  },
+  "%@ has no usable model on any provider": {
+   "-": "%@ has no usable model on any provider"
+  },
+  "%@ has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry.": {
+   "-": "%@ has uncommitted changes, and its privacy check reads the files as they are now, not what would be pushed. Commit or stash them, then Retry."
+  },
+  "%@ has uncommitted changes; only commits are pushed.": {
+   "-": "%@ has uncommitted changes; only commits are pushed."
+  },
+  "%@ holds %@, which the dispatcher reads as a placeholder to fill: write it another way": {
+   "-": "%@ holds %@, which the dispatcher reads as a placeholder to fill: write it another way"
+  },
+  "%@ is already a project: what it has is kept, only what is missing is added.": {
+   "-": "%@ is already a project: what it has is kept, only what is missing is added."
+  },
+  "%@ is already on GitHub, private and empty.": {
+   "-": "%@ is already on GitHub, private and empty."
+  },
+  "%@ is already used by %@.": {
+   "-": "%@ is already used by %@."
+  },
+  "%@ is another of the dispatcher's businesses. Choose another name.": {
+   "-": "%@ is another of the dispatcher's businesses. Choose another name."
+  },
+  "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it.": {
+   "-": "%@ is new on GitHub: its first push sends the whole history, so private words must not be in it."
+  },
+  "%@ is no longer on the sheet": {
+   "-": "%@ is no longer on the sheet"
+  },
+  "%@ is not a git repo.": {
+   "-": "%@ is not a git repo."
+  },
+  "%@ is not an owner/name repo": {
+   "-": "%@ is not an owner/name repo"
+  },
+  "%@ is on GitHub, private (created by Cherry Flow).": {
+   "-": "%@ is on GitHub, private (created by Cherry Flow)."
+  },
+  "%@ · WIP %lld · %@": {
+   "-": "%@ · WIP %lld · %@"
+  },
+  "%@'s T3 project %@ is one config.json's repos use": {
+   "-": "%@'s T3 project %@ is one config.json's repos use"
+  },
+  "%@'s builder and verifier are both on %@; an author never reviews their own code": {
+   "-": "%@'s builder and verifier are both on %@; an author never reviews their own code"
+  },
+  "%@'s folder %@ is not an absolute path": {
+   "-": "%@'s folder %@ is not an absolute path"
+  },
+  "%@'s folder %@ is one config.json's repos use": {
+   "-": "%@'s folder %@ is one config.json's repos use"
+  },
+  "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge.": {
+   "-": "%@: GitHub's plan can't require checks on this private repo, so a red CI does not block a merge."
+  },
+  "%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced.": {
+   "-": "%@: GitHub's plan doesn't allow required checks on this private repo; CI runs but isn't enforced."
+  },
+  "%@: origin points elsewhere: %@.": {
+   "-": "%@: origin points elsewhere: %@."
+  },
+  "%lld cards on the board": {
+   "plural.one": "%lld card on the board",
+   "plural.other": "%lld cards on the board"
+  },
+  "%lld problems to fix before locking": {
+   "plural.one": "%lld problem to fix before locking",
+   "plural.other": "%lld problems to fix before locking"
+  },
+  "%lld repos": {
+   "plural.one": "%lld repo",
+   "plural.other": "%lld repos"
+  },
+  "%lld things to fix": {
+   "plural.one": "%lld thing to fix",
+   "plural.other": "%lld things to fix"
+  },
+  "%lld waiting cards of this project become buildable.": {
+   "plural.one": "%lld waiting card of this project becomes buildable.",
+   "plural.other": "%lld waiting cards of this project become buildable."
+  },
+  "A name takes at most %lld characters.": {
+   "-": "A name takes at most %lld characters."
+  },
+  "A name takes one line.": {
+   "-": "A name takes one line."
+  },
+  "A new repo's verifier would run on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models.": {
+   "-": "A new repo's verifier would run on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them in Settings ▸ Models."
+  },
+  "A project name can't hold [ or ].": {
+   "-": "A project name can't hold [ or ]."
+  },
+  "A shop": {
+   "-": "A shop"
+  },
+  "A step above waits for your approval": {
+   "-": "A step above waits for your approval"
+  },
+  "AGENTS.md or CLAUDE.md present": {
+   "-": "AGENTS.md or CLAUDE.md present"
+  },
+  "Add Project…": {
+   "-": "Add Project…"
+  },
+  "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)": {
+   "-": "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)"
+  },
+  "Add project": {
+   "-": "Add project"
+  },
+  "Add project… for %@ is not finished. Resume its checklist, or cancel it, before starting another.": {
+   "-": "Add project… for %@ is not finished. Resume its checklist, or cancel it, before starting another."
+  },
+  "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another.": {
+   "-": "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another."
+  },
+  "Add the folder in T3 (Add project in its sidebar), then Retry": {
+   "-": "Add the folder in T3 (Add project in its sidebar), then Retry"
+  },
+  "Add the onboarding cards to To Do": {
+   "-": "Add the onboarding cards to To Do"
+  },
+  "Added %@ to T3 as project %@.": {
+   "-": "Added %@ to T3 as project %@."
+  },
+  "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history).": {
+   "-": "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history)."
+  },
+  "Agent rules": {
+   "-": "Agent rules"
+  },
+  "Already there": {
+   "-": "Already there"
+  },
+  "An internal tool": {
+   "-": "An internal tool"
+  },
+  "Another project already uses the business \"%@\".": {
+   "-": "Another project already uses the business \"%@\"."
+  },
+  "Approve": {
+   "-": "Approve"
+  },
+  "Approve: create %@ (private)": {
+   "-": "Approve: create %@ (private)"
+  },
+  "Approve: push to %@": {
+   "-": "Approve: push to %@"
+  },
+  "Asks once more before creating it, and again before the first push": {
+   "-": "Asks once more before creating it, and again before the first push"
+  },
+  "Base branch": {
+   "-": "Base branch"
+  },
+  "Before locking": {
+   "-": "Before locking"
+  },
+  "Cancel…": {
+   "-": "Cancel…"
+  },
+  "Cards at once (WIP): %lld": {
+   "-": "Cards at once (WIP): %lld"
+  },
+  "Cards at once, WIP": {
+   "-": "Cards at once, WIP"
+  },
+  "Cards can be created only on Cherry Flow's own board.": {
+   "-": "Cards can be created only on Cherry Flow's own board."
+  },
+  "Check: %@": {
+   "-": "Check: %@"
+  },
+  "Cherry Flow is still busy (%@). Lock when it is done.": {
+   "-": "Cherry Flow is still busy (%@). Lock when it is done."
+  },
+  "Cherry Flow reads the folders, then drafts the sheet.": {
+   "-": "Cherry Flow reads the folders, then drafts the sheet."
+  },
+  "Choose": {
+   "-": "Choose"
+  },
+  "Choose a folder first": {
+   "-": "Choose a folder first"
+  },
+  "Choose folders": {
+   "-": "Choose folders"
+  },
+  "Choose folders…": {
+   "-": "Choose folders…"
+  },
+  "Choose the project's folder, or one folder per repo": {
+   "-": "Choose the project's folder, or one folder per repo"
+  },
+  "Close": {
+   "-": "Close"
+  },
+  "Close (Esc)": {
+   "-": "Close (Esc)"
+  },
+  "Close (Esc). The draft is kept; Add project… opens it again.": {
+   "-": "Close (Esc). The draft is kept; Add project… opens it again."
+  },
+  "Close and keep the draft": {
+   "-": "Close and keep the draft"
+  },
+  "Closes Add project…. New Feature… can plan for %@ now.": {
+   "-": "Closes Add project…. New Feature… can plan for %@ now."
+  },
+  "Closes Add project…. New Feature… can plan for the project now.": {
+   "-": "Closes Add project…. New Feature… can plan for the project now."
+  },
+  "Continue adding %@ (⇧⌘N)": {
+   "-": "Continue adding %@ (⇧⌘N)"
+  },
+  "Continue adding %@…": {
+   "-": "Continue adding %@…"
+  },
+  "Could not add origin to %@: %@": {
+   "-": "Could not add origin to %@: %@"
+  },
+  "Create it on GitHub, private": {
+   "-": "Create it on GitHub, private"
+  },
+  "Create the PRIVATE GitHub repo %@": {
+   "-": "Create the PRIVATE GitHub repo %@"
+  },
+  "Create the T3 project for %@": {
+   "-": "Create the T3 project for %@"
+  },
+  "Created %@ on GitHub, private.": {
+   "-": "Created %@ on GitHub, private."
+  },
+  "Created %lld onboarding cards in To Do.": {
+   "plural.one": "Created %lld onboarding card in To Do.",
+   "plural.other": "Created %lld onboarding cards in To Do."
+  },
+  "Created %lld onboarding cards in To Do; the others were already there.": {
+   "plural.one": "Created %lld onboarding cards in To Do; the others were already there.",
+   "plural.other": "Created %lld onboarding cards in To Do; the others were already there.",
+   "plural.zero": "Created %lld onboarding cards in To Do; the others were already there."
+  },
+  "Creating %@": {
+   "-": "Creating %@"
+  },
+  "Dev URL": {
+   "-": "Dev URL"
+  },
+  "Dev name": {
+   "-": "Dev name"
+  },
+  "Dispatcher business": {
+   "-": "Dispatcher business"
+  },
+  "Dispatcher business %@": {
+   "-": "Dispatcher business %@"
+  },
+  "Dispatcher business %@, WIP %lld": {
+   "-": "Dispatcher business %@, WIP %lld"
+  },
+  "Done": {
+   "-": "Done"
+  },
+  "Draft": {
+   "-": "Draft"
+  },
+  "Drafted: check it": {
+   "-": "Drafted: check it"
+  },
+  "Drops this Add project… draft. Steps already finished stay done.": {
+   "-": "Drops this Add project… draft. Steps already finished stay done."
+  },
+  "Earlier commits of %@ hold words from .private-words (%@), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry.": {
+   "-": "Earlier commits of %@ hold words from .private-words (%@), so nothing was pushed. The first push sends the whole history: rewrite those commits or start a fresh branch, then Retry."
+  },
+  "Failed": {
+   "-": "Failed"
+  },
+  "Fix these before locking": {
+   "-": "Fix these before locking"
+  },
+  "Folders": {
+   "-": "Folders"
+  },
+  "GitHub could not say whether %@ is private, so nothing was pushed. Retry when GitHub answers.": {
+   "-": "GitHub could not say whether %@ is private, so nothing was pushed. Retry when GitHub answers."
+  },
+  "GitHub created %@ but could not say whether it is private, so nothing will be pushed yet. Retry in a moment.": {
+   "-": "GitHub created %@ but could not say whether it is private, so nothing will be pushed yet. Retry in a moment."
+  },
+  "GitHub did not create %@: %@": {
+   "-": "GitHub did not create %@: %@"
+  },
+  "GitHub repo": {
+   "-": "GitHub repo"
+  },
+  "GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _.": {
+   "-": "GitHub repo \"%@\" isn't a name GitHub accepts: owner/name, with letters, digits, - . or _."
+  },
+  "GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry.": {
+   "-": "GitHub says %@ is %@, not private, so nothing will be pushed to it. Make it private on GitHub, then Retry."
+  },
+  "Give it a business.": {
+   "-": "Give it a business."
+  },
+  "Give it a name.": {
+   "-": "Give it a name."
+  },
+  "Holds": {
+   "-": "Holds"
+  },
+  "If you cancel, finished steps stay done.": {
+   "-": "If you cancel, finished steps stay done."
+  },
+  "It already has cards or repos on the board: registering it can make waiting cards buildable.": {
+   "-": "It already has cards or repos on the board: registering it can make waiting cards buildable."
+  },
+  "Keep going": {
+   "-": "Keep going"
+  },
+  "Lock the sheet": {
+   "-": "Lock the sheet"
+  },
+  "Locked": {
+   "-": "Locked"
+  },
+  "Locking": {
+   "-": "Locking"
+  },
+  "Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩).": {
+   "-": "Locks the sheet and plans the setup. Nothing runs before you press Run (⌘↩)."
+  },
+  "Name": {
+   "-": "Name"
+  },
+  "Name the project first": {
+   "-": "Name the project first"
+  },
+  "Needs your approval": {
+   "-": "Needs your approval"
+  },
+  "No builder model is set: choose one in Settings ▸ Models before adding a project.": {
+   "-": "No builder model is set: choose one in Settings ▸ Models before adding a project."
+  },
+  "No folder yet.": {
+   "-": "No folder yet."
+  },
+  "No onboarding cards were needed.": {
+   "-": "No onboarding cards were needed."
+  },
+  "No required check on GitHub: a card in To Do asks for one.": {
+   "-": "No required check on GitHub: a card in To Do asks for one."
+  },
+  "No verifier model is set: choose one in Settings ▸ Models before adding a project.": {
+   "-": "No verifier model is set: choose one in Settings ▸ Models before adding a project."
+  },
+  "Notes": {
+   "-": "Notes"
+  },
+  "Nothing to set up: everything is already there.": {
+   "-": "Nothing to set up: everything is already there."
+  },
+  "Nothing yet: %@ is new.": {
+   "-": "Nothing yet: %@ is new."
+  },
+  "Onboarding cards in To Do": {
+   "-": "Onboarding cards in To Do"
+  },
+  "One folder, a folder holding several repos, or one folder per repo": {
+   "-": "One folder, a folder holding several repos, or one folder per repo"
+  },
+  "Other holds the cards with no project, so it has no name to change.": {
+   "-": "Other holds the cards with no project, so it has no name to change."
+  },
+  "Other is where cards with no project go, so no project can be called that.": {
+   "-": "Other is where cards with no project go, so no project can be called that."
+  },
+  "Other remote": {
+   "-": "Other remote"
+  },
+  "Owner on GitHub": {
+   "-": "Owner on GitHub"
+  },
+  "Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@.": {
+   "-": "Owner on GitHub is empty: fill it in, and the new repo becomes <owner>/%@."
+  },
+  "PRIVATE GitHub repo %@, then a push of %@": {
+   "-": "PRIVATE GitHub repo %@, then a push of %@"
+  },
+  "Pick a folder with at least one git repo.": {
+   "-": "Pick a folder with at least one git repo."
+  },
+  "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.": {
+   "-": "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up."
+  },
+  "Privacy check": {
+   "-": "Privacy check"
+  },
+  "Private vault repo (offered once)": {
+   "-": "Private vault repo (offered once)"
+  },
+  "Prod URL": {
+   "-": "Prod URL"
+  },
+  "Prod name": {
+   "-": "Prod name"
+  },
+  "Project name": {
+   "-": "Project name"
+  },
+  "Purpose": {
+   "-": "Purpose"
+  },
+  "Push %@ to the PRIVATE repo %@": {
+   "-": "Push %@ to the PRIVATE repo %@"
+  },
+  "Pushed %@ to %@ (private).": {
+   "-": "Pushed %@ to %@ (private)."
+  },
+  "Pushing %@ to %@ failed: %@": {
+   "-": "Pushing %@ to %@ failed: %@"
+  },
+  "Question %lld": {
+   "-": "Question %lld"
+  },
+  "Reading the folders": {
+   "-": "Reading the folders"
+  },
+  "Reads the folders and drafts the sheet for you to check (⌘↩)": {
+   "-": "Reads the folders and drafts the sheet for you to check (⌘↩)"
+  },
+  "Recommended": {
+   "-": "Recommended"
+  },
+  "Register the business and its repos with the dispatcher": {
+   "-": "Register the business and its repos with the dispatcher"
+  },
+  "Remove %@": {
+   "-": "Remove %@"
+  },
+  "Repo %@": {
+   "-": "Repo %@"
+  },
+  "Repo %@ for the dispatcher (level C, no auto-merge)": {
+   "-": "Repo %@ for the dispatcher (level C, no auto-merge)"
+  },
+  "Repo %@, already served": {
+   "-": "Repo %@, already served"
+  },
+  "Require CI before merging": {
+   "-": "Require CI before merging"
+  },
+  "Required checks": {
+   "-": "Required checks"
+  },
+  "Retry": {
+   "-": "Retry"
+  },
+  "Retry: %@": {
+   "-": "Retry: %@"
+  },
+  "Risk": {
+   "-": "Risk"
+  },
+  "Rules for the builder": {
+   "-": "Rules for the builder"
+  },
+  "Rules for the verifier": {
+   "-": "Rules for the verifier"
+  },
+  "Run": {
+   "-": "Run"
+  },
+  "Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩).": {
+   "-": "Runs every waiting step it may run without asking; stops at one that needs your approval (⌘↩)."
+  },
+  "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private.": {
+   "-": "Runs gh repo create --private. Cherry Flow stops if GitHub does not say the repo is private."
+  },
+  "Sample board: nothing is set up for real.": {
+   "-": "Sample board: nothing is set up for real."
+  },
+  "Sample: nothing real.": {
+   "-": "Sample: nothing real."
+  },
+  "Sample: nothing was written.": {
+   "-": "Sample: nothing was written."
+  },
+  "Save the project's settings: stages, environments, vault owner": {
+   "-": "Save the project's settings: stages, environments, vault owner"
+  },
+  "Saved %@'s stages, environments and vault owner.": {
+   "-": "Saved %@'s stages, environments and vault owner."
+  },
+  "Set up": {
+   "-": "Set up"
+  },
+  "Setting up": {
+   "-": "Setting up"
+  },
+  "Setting up: %@": {
+   "-": "Setting up: %@"
+  },
+  "Setup": {
+   "-": "Setup"
+  },
+  "Sheet": {
+   "-": "Sheet"
+  },
+  "Show what stops the lock": {
+   "-": "Show what stops the lock"
+  },
+  "Skipped": {
+   "-": "Skipped"
+  },
+  "Skipped: %@": {
+   "-": "Skipped: %@"
+  },
+  "Something else…": {
+   "-": "Something else…"
+  },
+  "Stack: %@": {
+   "-": "Stack: %@"
+  },
+  "Stage %@": {
+   "-": "Stage %@"
+  },
+  "Stages": {
+   "-": "Stages"
+  },
+  "Start": {
+   "-": "Start"
+  },
+  "Step": {
+   "-": "Step"
+  },
+  "Steps already finished stay done: nothing is undone. The answers and the sheet are dropped.": {
+   "-": "Steps already finished stay done: nothing is undone. The answers and the sheet are dropped."
+  },
+  "Stop adding": {
+   "-": "Stop adding"
+  },
+  "Stop adding %@?": {
+   "-": "Stop adding %@?"
+  },
+  "Stop adding this project?": {
+   "-": "Stop adding this project?"
+  },
+  "T3 added %@, but t3ctl does not list it yet. Retry in a moment.": {
+   "-": "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
+  },
+  "T3 already has this folder as project %@.": {
+   "-": "T3 already has this folder as project %@."
+  },
+  "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry": {
+   "-": "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
+  },
+  "T3 did not name the new thread": {
+   "-": "T3 did not name the new thread"
+  },
+  "T3 has no project for %@ yet: finish its T3 step first.": {
+   "-": "T3 has no project for %@ yet: finish its T3 step first."
+  },
+  "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")": {
+   "-": "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")"
+  },
+  "T3 project": {
+   "-": "T3 project"
+  },
+  "T3 project %@ for %@": {
+   "-": "T3 project %@ for %@"
+  },
+  "T3 project for %@": {
+   "-": "T3 project for %@"
+  },
+  "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry": {
+   "-": "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry"
+  },
+  "T3's project list could not be read (%@). Is T3 running? Retry when it is.": {
+   "-": "T3's project list could not be read (%@). Is T3 running? Retry when it is."
+  },
+  "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.": {
+   "-": "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment."
+  },
+  "The business must be the project name: the dispatcher finds cards by [%@].": {
+   "-": "The business must be the project name: the dispatcher finds cards by [%@]."
+  },
+  "The dispatcher already takes %@ cards for every repo.": {
+   "-": "The dispatcher already takes %@ cards for every repo."
+  },
+  "The dispatcher gets the %@ business (WIP %lld) and %@.": {
+   "-": "The dispatcher gets the %@ business (WIP %lld) and %@."
+  },
+  "The dispatcher gets the %@ business (WIP %lld).": {
+   "-": "The dispatcher gets the %@ business (WIP %lld)."
+  },
+  "The dispatcher has no T3 project to run the interviewer in": {
+   "-": "The dispatcher has no T3 project to run the interviewer in"
+  },
+  "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead.": {
+   "-": "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead."
+  },
+  "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute.": {
+   "-": "The dispatcher's config.json could not be read, so nobody can tell whether a rename would hide cards from it. Try again in a minute."
+  },
+  "The dispatcher's settings could not be read": {
+   "-": "The dispatcher's settings could not be read"
+  },
+  "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.": {
+   "-": "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
+  },
+  "The folders have not been read yet.": {
+   "-": "The folders have not been read yet."
+  },
+  "The history of %@ could not be read, so nothing was pushed: %@": {
+   "-": "The history of %@ could not be read, so nothing was pushed: %@"
+  },
+  "The interviewer answered twice in a way Cherry Flow could not read (%@)": {
+   "-": "The interviewer answered twice in a way Cherry Flow could not read (%@)"
+  },
+  "The interviewer answered twice in a way Cherry Flow could not read.": {
+   "-": "The interviewer answered twice in a way Cherry Flow could not read."
+  },
+  "The interviewer has no thread": {
+   "-": "The interviewer has no thread"
+  },
+  "The interviewer is reading the folders": {
+   "-": "The interviewer is reading the folders"
+  },
+  "The interviewer is thinking": {
+   "-": "The interviewer is thinking"
+  },
+  "The interviewer stopped: %@": {
+   "-": "The interviewer stopped: %@"
+  },
+  "The node command was not found": {
+   "-": "The node command was not found"
+  },
+  "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@": {
+   "-": "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@"
+  },
+  "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.": {
+   "-": "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run."
+  },
+  "The rules for agents hold what looks like a secret (%@). Take it out: rules go to the dispatcher and the vault.": {
+   "-": "The rules for agents hold what looks like a secret (%@). Take it out: rules go to the dispatcher and the vault."
+  },
+  "The sample interviewer asks one question.": {
+   "-": "The sample interviewer asks one question."
+  },
+  "The sheet": {
+   "-": "The sheet"
+  },
+  "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.": {
+   "-": "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed."
+  },
+  "The sheet comes once the folders are read": {
+   "-": "The sheet comes once the folders are read"
+  },
+  "The sheet is gone": {
+   "-": "The sheet is gone"
+  },
+  "The vault (%@) and its private repo %@ are already there.": {
+   "-": "The vault (%@) and its private repo %@ are already there."
+  },
+  "The vault is at %@, pushed to %@.": {
+   "-": "The vault is at %@, pushed to %@."
+  },
+  "The vault is at %@. Cherry Flow offers its private repo now.": {
+   "-": "The vault is at %@. Cherry Flow offers its private repo now."
+  },
+  "The vaults are not ready yet. Retry in a moment.": {
+   "-": "The vaults are not ready yet. Retry in a moment."
+  },
+  "There is no overview to write yet.": {
+   "-": "There is no overview to write yet."
+  },
+  "This sheet is already locked.": {
+   "-": "This sheet is already locked."
+  },
+  "Try again": {
+   "-": "Try again"
+  },
+  "Two repos are both %@.": {
+   "-": "Two repos are both %@."
+  },
+  "Vault folder %@": {
+   "-": "Vault folder %@"
+  },
+  "Vault folder for %@": {
+   "-": "Vault folder for %@"
+  },
+  "Vault folder for the project": {
+   "-": "Vault folder for the project"
+  },
+  "Vault folder, and the offer of its private repo": {
+   "-": "Vault folder, and the offer of its private repo"
+  },
+  "Vault repo %@": {
+   "-": "Vault repo %@"
+  },
+  "WIP must be 1 to 5.": {
+   "-": "WIP must be 1 to 5."
+  },
+  "WIP must be at least 1.": {
+   "-": "WIP must be at least 1."
+  },
+  "Wait for the running step": {
+   "-": "Wait for the running step"
+  },
+  "Waiting": {
+   "-": "Waiting"
+  },
+  "Waiting for your yes.": {
+   "-": "Waiting for your yes."
+  },
+  "What agents must do or never do here": {
+   "-": "What agents must do or never do here"
+  },
+  "What can go wrong, in your words": {
+   "-": "What can go wrong, in your words"
+  },
+  "What is this project for, in one sentence?": {
+   "-": "What is this project for, in one sentence?"
+  },
+  "What the folders say": {
+   "-": "What the folders say"
+  },
+  "What the project is for, in a short paragraph": {
+   "-": "What the project is for, in a short paragraph"
+  },
+  "What the verifier checks besides the cards": {
+   "-": "What the verifier checks besides the cards"
+  },
+  "Will be added": {
+   "-": "Will be added"
+  },
+  "Working tree": {
+   "-": "Working tree"
+  },
+  "Write \"Project Overview\" in the vault": {
+   "-": "Write \"Project Overview\" in the vault"
+  },
+  "You can lock now; open lines keep their defaults": {
+   "-": "You can lock now; open lines keep their defaults"
+  },
+  "Your answer…": {
+   "-": "Your answer…"
+  },
+  "Your own answer. Return sends it.": {
+   "-": "Your own answer. Return sends it."
+  },
+  "a GitHub token": {
+   "-": "a GitHub token"
+  },
+  "a private key": {
+   "-": "a private key"
+  },
+  "an API key": {
+   "-": "an API key"
+  },
+  "an AWS access key": {
+   "-": "an AWS access key"
+  },
+  "an answer": {
+   "-": "an answer"
+  },
+  "an approval": {
+   "-": "an approval"
+  },
+  "another added project also has the business %@": {
+   "-": "another added project also has the business %@"
+  },
+  "another added repo is also named %@ but for case": {
+   "-": "another added repo is also named %@ but for case"
+  },
+  "config.json already has %@, and keeps it": {
+   "-": "config.json already has %@, and keeps it"
+  },
+  "config.json already has the business %@ (with or without a final s), and keeps it": {
+   "-": "config.json already has the business %@ (with or without a final s), and keeps it"
+  },
+  "creating %@": {
+   "-": "creating %@"
+  },
+  "found (%@)": {
+   "-": "found (%@)"
+  },
+  "internal": {
+   "-": "internal"
+  },
+  "it changes level C, where only Sergio merges": {
+   "-": "it changes level C, where only Sergio merges"
+  },
+  "it force-pushes": {
+   "-": "it force-pushes"
+  },
+  "it mentions auto-merge, which Add project… keeps off": {
+   "-": "it mentions auto-merge, which Add project… keeps off"
+  },
+  "it merges without review or checks": {
+   "-": "it merges without review or checks"
+  },
+  "it skips git hooks with --no-verify": {
+   "-": "it skips git hooks with --no-verify"
+  },
+  "it skips or turns off tests, checks or CI": {
+   "-": "it skips or turns off tests, checks or CI"
+  },
+  "no AGENTS.md — an onboarding card will write one": {
+   "-": "no AGENTS.md — an onboarding card will write one"
+  },
+  "no CI files": {
+   "-": "no CI files"
+  },
+  "no GitHub remote — a private repo will be offered": {
+   "-": "no GitHub remote — a private repo will be offered"
+  },
+  "no branch": {
+   "-": "no branch"
+  },
+  "no message": {
+   "-": "no message"
+  },
+  "no stages": {
+   "-": "no stages"
+  },
+  "none — a card will ask for one": {
+   "-": "none — a card will ask for one"
+  },
+  "not a git repository": {
+   "-": "not a git repository"
+  },
+  "not known (GitHub did not say)": {
+   "-": "not known (GitHub did not say)"
+  },
+  "onboarding cards": {
+   "-": "onboarding cards"
+  },
+  "owner of the vault repo and new repos": {
+   "-": "owner of the vault repo and new repos"
+  },
+  "owner/name": {
+   "-": "owner/name"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "project settings": {
+   "-": "project settings"
+  },
+  "public": {
+   "-": "public"
+  },
+  "pushing to %@": {
+   "-": "pushing to %@"
+  },
+  "required workflows": {
+   "-": "required workflows"
+  },
+  "scripts/check-private.sh runs before any push": {
+   "-": "scripts/check-private.sh runs before any push"
+  },
+  "the T3 project for %@": {
+   "-": "the T3 project for %@"
+  },
+  "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)": {
+   "-": "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)"
+  },
+  "the business \"%@\" cannot be carried in a card title (no ])": {
+   "-": "the business \"%@\" cannot be carried in a card title (no ])"
+  },
+  "the business %@ was added before, and %@ is the same with or without a final s": {
+   "-": "the business %@ was added before, and %@ is the same with or without a final s"
+  },
+  "the business name is empty or not usable": {
+   "-": "the business name is empty or not usable"
+  },
+  "the dispatcher": {
+   "-": "the dispatcher"
+  },
+  "the starter note": {
+   "-": "the starter note"
+  },
+  "the vault": {
+   "-": "the vault"
+  },
+  "uncommitted changes": {
+   "-": "uncommitted changes"
+  },
+  "will be created": {
+   "-": "will be created"
+  }
+ },
+ "Alerts": {
+  "%lld more tasks wait on it.": {
+   "plural.one": "%lld more task waits on it.",
+   "plural.other": "%lld more tasks wait on it."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "AppMessages": {
+  "%@ deleted: %lld cards moved to Discarded": {
+   "plural.one": "%@ deleted: %lld card moved to Discarded",
+   "plural.other": "%@ deleted: %lld cards moved to Discarded"
+  },
+  "%@, %lld cards": {
+   "plural.one": "%@, %lld card",
+   "plural.other": "%@, %lld cards"
+  },
+  "%lld questions could not be read": {
+   "plural.one": "%lld question could not be read",
+   "plural.other": "%lld questions could not be read"
+  },
+  "Sample board: %@ would be deleted, %lld cards discarded": {
+   "plural.one": "Sample board: %@ would be deleted, %lld card discarded",
+   "plural.other": "Sample board: %@ would be deleted, %lld cards discarded"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Common": {
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Decisions": {
+  "%@ also came up in %lld earlier reviews": {
+   "plural.one": "%@ also came up in %lld earlier review",
+   "plural.other": "%@ also came up in %lld earlier reviews"
+  },
+  "%@ on %lld tasks": {
+   "plural.one": "%@ on %lld task",
+   "plural.other": "%@ on %lld tasks"
+  },
+  "%lld asks to you": {
+   "plural.one": "%lld ask to you",
+   "plural.other": "%lld asks to you"
+  },
+  "%lld reviews": {
+   "plural.one": "%lld review",
+   "plural.other": "%lld reviews"
+  },
+  "%lld tasks wait for checks that do not exist": {
+   "plural.one": "%lld task waits for checks that do not exist",
+   "plural.other": "%lld tasks wait for checks that do not exist"
+  },
+  "Answer to %lld tasks: %@": {
+   "plural.one": "Answer to %lld task: %@",
+   "plural.other": "Answer to %lld tasks: %@"
+  },
+  "Fix the %lld ticked ones": {
+   "plural.one": "Fix the ticked one",
+   "plural.other": "Fix the %lld ticked ones"
+  },
+  "It failed %lld reviews so far. The builder gets one round. If that fails too, it comes straight back to you.": {
+   "plural.one": "It failed %lld review so far. The builder gets one round. If that fails too, it comes straight back to you.",
+   "plural.other": "It failed %lld reviews so far. The builder gets one round. If that fails too, it comes straight back to you."
+  },
+  "It failed %lld reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed.": {
+   "plural.one": "It failed %lld review so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed.",
+   "plural.other": "It failed %lld reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
+  },
+  "The helper's reply could not be shown. Ask again, or look at it in T3.": {
+   "-": "The helper's reply could not be shown. Ask again, or look at it in T3."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Deliverables": {
+  "%lld cards have this feature.": {
+   "plural.one": "%lld card has this feature.",
+   "plural.other": "%lld cards have this feature."
+  },
+  "%lld days": {
+   "plural.one": "%lld day",
+   "plural.other": "%lld days"
+  },
+  "%lld hours": {
+   "plural.one": "%lld hour",
+   "plural.other": "%lld hours"
+  },
+  "%lld minutes": {
+   "plural.one": "%lld minute",
+   "plural.other": "%lld minutes"
+  },
+  "%lld new cards since it was ready": {
+   "plural.one": "%lld new card since it was ready",
+   "plural.other": "%lld new cards since it was ready"
+  },
+  "%lld new cards since you accepted it": {
+   "plural.one": "%lld new card since you accepted it",
+   "plural.other": "%lld new cards since you accepted it"
+  },
+  "Unblocks %lld tasks": {
+   "plural.one": "Unblocks %lld task",
+   "plural.other": "Unblocks %lld tasks"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Feature": {
+  "%lld cards drafted": {
+   "plural.one": "%lld cards drafted",
+   "plural.other": "%lld cards drafted"
+  },
+  "%lld cards in To Do": {
+   "plural.one": "%lld cards in To Do",
+   "plural.other": "%lld cards in To Do"
+  },
+  "%lld drafts": {
+   "plural.one": "%lld draft",
+   "plural.other": "%lld drafts"
+  },
+  "%lld files": {
+   "plural.one": "%lld file",
+   "plural.other": "%lld files"
+  },
+  "%lld files for the helpers": {
+   "plural.one": "%lld file for the helpers",
+   "plural.other": "%lld files for the helpers",
+   "plural.zero": "Files for the helpers"
+  },
+  "%lld problems": {
+   "plural.one": "%lld problems",
+   "plural.other": "%lld problems"
+  },
+  "Plan a new feature (⌘N). Its menu has the %lld drafts in progress.": {
+   "plural.one": "Plan a new feature (⌘N). Its menu has the draft in progress.",
+   "plural.other": "Plan a new feature (⌘N). Its menu has the %lld drafts in progress."
+  },
+  "Research, %lld notes": {
+   "plural.one": "Research, %lld note",
+   "plural.other": "Research, %lld notes"
+  },
+  "Take the %lld chosen": {
+   "plural.one": "Take the one chosen",
+   "plural.other": "Take the %lld chosen"
+  },
+  "from %lld past cards": {
+   "plural.one": "from %lld past card",
+   "plural.other": "from %lld past cards"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Settings": {
+  "%lld fallbacks": {
+   "plural.one": "%lld fallback",
+   "plural.other": "%lld fallbacks"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Shell": {
+  "%lld asks to you": {
+   "plural.one": "%lld ask to you",
+   "plural.other": "%lld asks to you"
+  },
+  "%lld cards": {
+   "plural.one": "%lld card",
+   "plural.other": "%lld cards",
+   "plural.zero": "%lld cards"
+  },
+  "%lld cards are being worked on now. Their agents stop when the cards are discarded.": {
+   "plural.one": "%lld card is being worked on now. Its agent stops when the card is discarded.",
+   "plural.other": "%lld cards are being worked on now. Their agents stop when the cards are discarded."
+  },
+  "%lld decisions need you": {
+   "plural.one": "%lld decision needs you",
+   "plural.other": "%lld decisions need you"
+  },
+  "%lld deliverables not yet accepted are deleted. Accepted ones stay.": {
+   "plural.one": "Its deliverable is deleted. Accepted ones stay.",
+   "plural.other": "%lld deliverables not yet accepted are deleted. Accepted ones stay."
+  },
+  "%lld findings: %lld of them settled, %lld open": {
+   "plural.one": "%2$lld of %1$lld findings settled, %3$lld open",
+   "plural.other": "%2$lld of %1$lld findings settled, %3$lld open"
+  },
+  "%lld open cards go to Discarded. You can move any of them back from there.": {
+   "plural.one": "%lld open card goes to Discarded. You can move any of them back from there.",
+   "plural.other": "%lld open cards go to Discarded. You can move any of them back from there."
+  },
+  "%lld reviews": {
+   "plural.one": "%lld review",
+   "plural.other": "%lld reviews"
+  },
+  "%lld tasks are stuck": {
+   "plural.one": "%lld task is stuck",
+   "plural.other": "%lld tasks are stuck"
+  },
+  "Answering them frees %lld more tasks.": {
+   "plural.one": "Answering them frees %lld more task.",
+   "plural.other": "Answering them frees %lld more tasks."
+  },
+  "From %lld finished tasks": {
+   "plural.one": "From %lld finished task",
+   "plural.other": "From %lld finished tasks"
+  },
+  "probe": {
+   "-": "English"
+  }
+ }
+}

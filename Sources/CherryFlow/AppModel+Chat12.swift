@@ -21,16 +21,16 @@ extension AppModel {
             return
         }
         guard let project = shown.project else {
-            chat.problem = "Pick a project first, so the agent reads only that project."
+            chat.problem = String(localized: "Pick a project first, so the agent reads only that project.", table: "AppMessages", bundle: .cherry)
             return
         }
         // One Claude session reads one project: another project starts a new conversation.
         if let asked = chatProjectAsked, asked != project {
             newChat()
-            say("New chat for \(project). A chat reads one project at a time.")
+            say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
         }
         guard let claude = findClaude() else {
-            chat.problem = "Claude Code was not found. Install it, then ask again."
+            chat.problem = String(localized: "Claude Code was not found. Install it, then ask again.", table: "AppMessages", bundle: .cherry)
             return
         }
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
@@ -61,7 +61,7 @@ extension AppModel {
         }
         if changed, let store = session.store {
             do { try store.save(session.turns.flatMap(\.proposals)) }
-            catch { session.problem = "Could not save chat proposals: \(error.localizedDescription)" }
+            catch { session.problem = String(localized: "Could not save chat proposals: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry) }
         }
         chat = session
         if chat.id != nil { chatProjectAsked = project }
@@ -136,12 +136,12 @@ extension AppModel {
         let target = chatTask(item.proposal.card)
         if sample {
             guard chat.apply(id, current: chatCardSnapshot(target)) != nil else { return }
-            chat.finished(id, ok: false, message: "Sample board: nothing was changed")
-            say("Sample board: nothing was changed")
+            chat.finished(id, ok: false, message: String(localized: "Sample board: nothing was changed", table: "AppMessages", bundle: .cherry))
+            say(String(localized: "Sample board: nothing was changed", table: "AppMessages", bundle: .cherry))
             return
         }
         if let target, chatBusyCards.contains(target.id) {
-            say("\(target.title) is being changed. Apply again in a moment.")
+            say(String(localized: "\(target.title) is being changed. Apply again in a moment.", table: "AppMessages", bundle: .cherry))
             return
         }
         let epoch = chatEpoch, board = store, from = folder
@@ -155,7 +155,7 @@ extension AppModel {
             var current: CardSnapshot?
             if let target {
                 guard case .read(let now) = await chatFreshCard(target, on: board) else {
-                    say("The board could not be read, so nothing was changed. Try again.")
+                    say(String(localized: "The board could not be read, so nothing was changed. Try again.", table: "AppMessages", bundle: .cherry))
                     return
                 }
                 current = now
@@ -175,7 +175,7 @@ extension AppModel {
         case .outbox(let card, let text):
             // A refusal belongs to this proposal only; the outbox's events settle the one whose answer it holds.
             guard let decision = snapshot.decisions.first(where: { $0.card?.id == card || $0.card?.shortLink == card }), let cardID = decision.card?.id else {
-                chat.finished(id, ok: false, message: "This card has no open decision any more.")
+                chat.finished(id, ok: false, message: String(localized: "This card has no open decision any more.", table: "AppMessages", bundle: .cherry))
                 return
             }
             if let reason = answer(text, typed: false, to: decision) {
@@ -185,12 +185,12 @@ extension AppModel {
             }
         case .request(let request):
             guard case .cherry = board else {
-                chat.finished(id, ok: false, message: "Cards change from the chat only on Cherry Flow's own board.")
+                chat.finished(id, ok: false, message: String(localized: "Cards change from the chat only on Cherry Flow's own board.", table: "AppMessages", bundle: .cherry))
                 return
             }
             let r = await Web.load(request, store: board)
             let ok = r.status == 200
-            say(ok ? "Changed as you asked" : "Not changed. \(agentError(r))")
+            say(ok ? String(localized: "Changed as you asked", table: "AppMessages", bundle: .cherry) : String(localized: "Not changed. \(agentError(r))", table: "AppMessages", bundle: .cherry))
             hurryTrello()
             guard epoch == chatEpoch else { return } // another conversation may use this proposal id now
             chat.finished(id, ok: ok, message: ok ? "" : agentError(r))
@@ -238,7 +238,7 @@ extension AppModel {
     /// Proposals left by the last run of the app can't be applied any more.
     func clearChatAtLaunch() {
         do { try ChatProposalStore(support: AppModel.support).clear() }
-        catch { chat.problem = "Could not clear stored proposals: \(error.localizedDescription)" }
+        catch { chat.problem = String(localized: "Could not clear stored proposals: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry) }
     }
 
     // MARK: Helpers

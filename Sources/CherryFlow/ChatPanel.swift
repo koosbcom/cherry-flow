@@ -9,14 +9,14 @@ struct ChatToolbarButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button("Chat", systemImage: "bubble.left.and.text.bubble.right") {
+        Button(String(localized: "Chat", table: "Shell", bundle: .cherry), systemImage: "bubble.left.and.text.bubble.right") {
             model.chatOpen.toggle()
         }
         .labelStyle(.titleAndIcon)
         .keyboardShortcut("k", modifiers: [.command, .shift])
         .disabled(model.featureOpen || model.addingProject)
-        .help("Chat with an agent about what is on screen (⇧⌘K)")
-        .accessibilityValue(model.chatOpen ? "Open" : "Closed")
+        .help(String(localized: "Chat with an agent about what is on screen (⇧⌘K)", table: "Shell", bundle: .cherry))
+        .accessibilityValue(model.chatOpen ? String(localized: "Open", table: "Shell", bundle: .cherry) : String(localized: "Closed", table: "Shell", bundle: .cherry))
     }
 }
 
@@ -79,7 +79,7 @@ struct ChatPanel: View {
     private var header: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Chat")
+                Text(String(localized: "Chat", table: "Shell", bundle: .cherry))
                     .font(.system(size: 16, weight: .semibold))
                 Text(contextLine)
                     .font(.system(size: 12))
@@ -91,7 +91,7 @@ struct ChatPanel: View {
             Button {
                 model.newChat()
             } label: {
-                Text("New chat")
+                Text(String(localized: "New chat", table: "Shell", bundle: .cherry))
                     .font(.system(size: 12.5, weight: .medium))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
@@ -99,7 +99,7 @@ struct ChatPanel: View {
             .buttonStyle(SoftButton(radius: 8, base: 0.08))
             .disabled(!canStartNewChat)
             .opacity(canStartNewChat ? 1 : 0.45)
-            .help("Clear this conversation and start over")
+            .help(String(localized: "Clear this conversation and start over", table: "Shell", bundle: .cherry))
 
             Button {
                 model.chatOpen = false
@@ -109,8 +109,8 @@ struct ChatPanel: View {
                     .foregroundStyle(Color.soft)
             }
             .buttonStyle(IconButton(size: 28))
-            .accessibilityLabel("Close chat")
-            .help("Close chat (⇧⌘K)")
+            .accessibilityLabel(String(localized: "Close chat", table: "Shell", bundle: .cherry))
+            .help(String(localized: "Close chat (⇧⌘K)", table: "Shell", bundle: .cherry))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -130,14 +130,14 @@ struct ChatPanel: View {
                     if model.chat.working {
                         HStack(spacing: 10) {
                             Working()
-                            Text("Thinking\u{2026}")
+                            Text(String(localized: "Thinking\u{2026}", table: "Shell", bundle: .cherry))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color.soft)
                         }
                         .padding(.horizontal, 4)
                         .id("chat-working")
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("The agent is thinking")
+                        .accessibilityLabel(String(localized: "The agent is thinking", table: "Shell", bundle: .cherry))
                     }
                     Color.clear.frame(height: 1).id("chat-bottom")
                 }
@@ -167,9 +167,9 @@ struct ChatPanel: View {
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(Color.soft)
                 .accessibilityHidden(true)
-            Text("Ask about what is on screen")
+            Text(String(localized: "Ask about what is on screen", table: "Shell", bundle: .cherry))
                 .font(.system(size: 15, weight: .semibold))
-            Text("The agent reads this project\u{2019}s cards, comments, vault and code. Nothing changes until you press Apply.")
+            Text(String(localized: "The agent reads this project\u{2019}s cards, comments, vault and code. Nothing changes until you press Apply.", table: "Shell", bundle: .cherry))
                 .font(.system(size: 13))
                 .foregroundStyle(Color.soft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -202,13 +202,13 @@ struct ChatPanel: View {
         .background(Color.amber.opacity(0.12))
         .overlay(alignment: .top) { divider }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Problem: \(text)")
+        .accessibilityLabel(String(localized: "Problem: \(text)", table: "Shell", bundle: .cherry))
     }
 
     private var composer: some View {
         HStack(spacing: 8) {
             TextField(
-                model.chat.turns.isEmpty ? "Ask about this screen\u{2026}" : "Ask a follow-up\u{2026}",
+                model.chat.turns.isEmpty ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry) : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry),
                 text: draftBinding
             )
             .textFieldStyle(.plain)
@@ -223,7 +223,7 @@ struct ChatPanel: View {
             .onSubmit(send)
 
             Button(action: send) {
-                Text("Send")
+                Text(String(localized: "Send", table: "Shell", bundle: .cherry))
                     .font(.system(size: 13, weight: .semibold))
                     .padding(.horizontal, 14)
                     .frame(height: 36)
@@ -310,7 +310,7 @@ private struct ChatProposalBox: View {
     private var cardTitle: String {
         if proposal.kind == .create {
             let trimmed = proposal.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return trimmed.isEmpty ? "Title missing" : trimmed
+            return trimmed.isEmpty ? String(localized: "Title missing", table: "Shell", bundle: .cherry) : trimmed
         }
         if let title = displayed.snapshot?.title, !title.isEmpty {
             return title
@@ -318,7 +318,7 @@ private struct ChatProposalBox: View {
         if let id = cardID, let task = model.task(id) {
             return task.title
         }
-        return proposal.title ?? cardID ?? "Card missing"
+        return proposal.title ?? cardID ?? String(localized: "Card missing", table: "Shell", bundle: .cherry)
     }
 
     private var isApplying: Bool {
@@ -327,17 +327,17 @@ private struct ChatProposalBox: View {
 
     private var kindLabel: String {
         switch proposal.kind {
-        case .editTitle: "Edits the title"
-        case .editText: "Edits the card text"
-        case .comment: "Comments as you"
-        case .move: "Moves the card"
+        case .editTitle: String(localized: "Edits the title", table: "Shell", bundle: .cherry)
+        case .editText: String(localized: "Edits the card text", table: "Shell", bundle: .cherry)
+        case .comment: String(localized: "Comments as you", table: "Shell", bundle: .cherry)
+        case .move: String(localized: "Moves the card", table: "Shell", bundle: .cherry)
         case .create:
             if let list = proposal.list {
-                "Creates a card in \(list.rawValue)"
+                String(localized: "Creates a card in \(list.rawValue)", table: "Shell", bundle: .cherry)
             } else {
-                "Creates a card"
+                String(localized: "Creates a card", table: "Shell", bundle: .cherry)
             }
-        case .answerDecision: "Answers the decision as you"
+        case .answerDecision: String(localized: "Answers the decision as you", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -396,7 +396,7 @@ private struct ChatProposalBox: View {
                         .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
                         .textSelection(.enabled)
                 } else if proposal.kind == .create {
-                    Text("New card")
+                    Text(String(localized: "New card", table: "Shell", bundle: .cherry))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(Color.soft)
                         .padding(.horizontal, 6)
@@ -422,8 +422,8 @@ private struct ChatProposalBox: View {
                         .foregroundStyle(ChatInk.warn)
                         .accessibilityHidden(true)
                     Text(fresh != nil
-                         ? "Changed since. Here is the new before and after."
-                         : "Changed since. This proposal can no longer be applied.")
+                         ? String(localized: "Changed since. Here is the new before and after.", table: "Shell", bundle: .cherry)
+                         : String(localized: "Changed since. This proposal can no longer be applied.", table: "Shell", bundle: .cherry))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(ChatInk.warn)
                         .fixedSize(horizontal: false, vertical: true)
@@ -440,9 +440,9 @@ private struct ChatProposalBox: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(ChatInk.warn.opacity(0.12), in: .rect(cornerRadius: 10))
         case .refused(let reason):
-            reasonCallout(title: "Refused", reason: reason, symbol: "xmark.octagon.fill", color: ChatInk.bad)
+            reasonCallout(title: String(localized: "Refused", table: "Shell", bundle: .cherry), reason: reason, symbol: "xmark.octagon.fill", color: ChatInk.bad)
         case .failed(let reason):
-            reasonCallout(title: "Not applied", reason: reason, symbol: "exclamationmark.triangle.fill", color: ChatInk.warn)
+            reasonCallout(title: String(localized: "Not applied", table: "Shell", bundle: .cherry), reason: reason, symbol: "exclamationmark.triangle.fill", color: ChatInk.warn)
         case .ready, .applying, .applied:
             EmptyView()
         }
@@ -484,21 +484,21 @@ private struct ChatProposalBox: View {
             if isApplying {
                 HStack(spacing: 6) {
                     Working()
-                    Text("Applying\u{2026}")
+                    Text(String(localized: "Applying\u{2026}", table: "Shell", bundle: .cherry))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.soft)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Applying")
+                .accessibilityLabel(String(localized: "Applying", table: "Shell", bundle: .cherry))
             } else if item.state == .applied {
-                Label("Applied", systemImage: "checkmark.circle.fill")
+                Label(String(localized: "Applied", table: "Shell", bundle: .cherry), systemImage: "checkmark.circle.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ChatInk.good)
             } else {
                 Button {
                     model.applyChat(item.id)
                 } label: {
-                    Text("Apply")
+                    Text(String(localized: "Apply", table: "Shell", bundle: .cherry))
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
@@ -535,17 +535,17 @@ private struct ChatProposalDiff: View {
 
     private var heading: String {
         switch proposal.kind {
-        case .editTitle: "Title"
-        case .editText: "Card text"
-        case .comment: "Comment (as you)"
-        case .move: "List"
+        case .editTitle: String(localized: "Title", table: "Shell", bundle: .cherry)
+        case .editText: String(localized: "Card text", table: "Shell", bundle: .cherry)
+        case .comment: String(localized: "Comment (as you)", table: "Shell", bundle: .cherry)
+        case .move: String(localized: "List", table: "Shell", bundle: .cherry)
         case .create:
             if let list = proposal.list {
-                "New card in \(list.rawValue)"
+                String(localized: "New card in \(list.rawValue)", table: "Shell", bundle: .cherry)
             } else {
-                "New card"
+                String(localized: "New card", table: "Shell", bundle: .cherry)
             }
-        case .answerDecision: "Decision answer (as you)"
+        case .answerDecision: String(localized: "Decision answer (as you)", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -673,14 +673,14 @@ private struct ChatProposalDiff: View {
             }
             .foregroundStyle(Color.soft)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Before and after for \(heading)")
+            .accessibilityLabel(String(localized: "Before and after for \(heading)", table: "Shell", bundle: .cherry))
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     ChatDiffRow(line: line)
                 }
                 if !missingFields.isEmpty {
-                    Text("Missing: \(missingFields.joined(separator: ", "))")
+                    Text(String(localized: "Missing: \(missingFields.joined(separator: ", "))", table: "Shell", bundle: .cherry))
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(Color.soft)
                         .padding(.horizontal, 10)
@@ -722,9 +722,9 @@ private struct ChatDiffRow: View {
 
     private var word: String {
         switch line.kind {
-        case .add: "Added"
-        case .remove: "Removed"
-        case .context: "Unchanged"
+        case .add: String(localized: "Added", table: "Shell", bundle: .cherry)
+        case .remove: String(localized: "Removed", table: "Shell", bundle: .cherry)
+        case .context: String(localized: "Unchanged", table: "Shell", bundle: .cherry)
         }
     }
 

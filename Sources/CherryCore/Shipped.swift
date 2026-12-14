@@ -18,8 +18,12 @@ public struct OpenNote: Equatable, Sendable {
     /// "Runs cherry-flow@abc1234", or why there are no pins.
     public var pinsLine: String {
         let pins = stage.decided == .approved && !stage.pins.isEmpty ? stage.pins : approvedOnCard ? [] : note.pins
-        if pins.isEmpty { return approvedOnCard ? "Pins not recorded: approved on its card" : "Pins not recorded" }
-        return "Runs " + shortPins(pins)
+        if pins.isEmpty {
+            return approvedOnCard
+                ? coreText("Pins not recorded: approved on its card", table: "Deliverables")
+                : coreText("Pins not recorded", table: "Deliverables")
+        }
+        return coreText("Runs %@", table: "Deliverables", shortPins(pins))
     }
 }
 
@@ -71,22 +75,34 @@ extension DeliverableBook {
 /// Nil when this approval may go; prod always names the commits it ran.
 public func prodApprovalProblem(_ kind: StageKind, pins: [String]) -> String? {
     guard kind == .prod, pins.isEmpty else { return nil }
-    return "The prod stage note has no Pinned lines, so there is nothing to approve: the record would not say which code went to production. Move its card to Ready to run the stage again."
+    return coreText("The prod stage note has no Pinned lines, so there is nothing to approve: the record would not say which code went to production. Move its card to Ready to run the stage again.", table: "AppMessages")
 }
 
 /// "production at cherry-flow@abc1234", or that the pins were not recorded.
-public func acceptedText(_ d: Deliverable) -> String {
-    guard let last = d.stages.last(where: { $0.decided != .skipped }) else { return d.place }
-    let place = last.kind == .local ? "local" : last.environment ?? last.kind.rawValue
-    if last.decided == .approved, !last.pins.isEmpty { return "\(place) at \(shortPins(last.pins))" }
-    return "\(place) at pins not recorded\(d.approvedOnCard(last) ? " (approved on its card)" : "")"
+public func acceptedText(_ d: Deliverable, settings: ProjectSettings? = nil) -> String {
+    guard let last = d.stages.last(where: { $0.decided != .skipped }) else {
+        return d.place == "production" ? coreText("production", table: "Deliverables") : d.place
+    }
+    let place: String = switch last.kind {
+    case .local: coreText("local", table: "Deliverables")
+    case .dev: last.environment ?? "dev"
+    case .prod:
+        if let env = last.environment, !env.isEmpty, !(last.usesDefaultEnvironment(settings: settings) && env == "production") { env }
+        else { coreText("production", table: "Deliverables") }
+    }
+    if last.decided == .approved, !last.pins.isEmpty {
+        return coreText("%@ at %@", table: "Deliverables", place, shortPins(last.pins))
+    }
+    return d.approvedOnCard(last)
+        ? coreText("%@ at pins not recorded (approved on its card)", table: "Deliverables", place)
+        : coreText("%@ at pins not recorded", table: "Deliverables", place)
 }
 
 /// R163-style line in the decisions log when a deliverable is accepted.
-public func acceptEvent(_ d: Deliverable, at: Date) -> VaultEvent {
+public func acceptEvent(_ d: Deliverable, at: Date, settings: ProjectSettings? = nil) -> VaultEvent {
     let round = d.stages.first?.round ?? 1, id = "accept/\(d.id)/\(round)"
     return VaultEvent(id: id, project: d.project, message: "\(d.feature): deliverable accepted",
-                      changes: [.log(line: decisionLine(at: at, card: d.feature, what: "deliverable accepted", text: acceptedText(d), id: id), id: id)], at: at)
+                      changes: [.log(line: decisionLine(at: at, card: d.feature, what: "deliverable accepted", text: acceptedText(d, settings: settings), id: id), id: id)], at: at)
 }
 
 // MARK: Pins differ
@@ -137,13 +153,19 @@ public let testAgainAnswer = stageRejectAnswer("pins differ, test it again from 
 // MARK: Notifications and the build
 
 /// "Cherry Flow for iPad: production is ready to test" for a stage, else as before.
-public func deliverableAlert(_ d: Deliverable) -> Alert {
+public func deliverableAlert(_ d: Deliverable, settings: ProjectSettings? = nil) -> Alert {
     if let s = d.awaiting {
-        let place = s.kind == .local ? "the local stage" : s.environment ?? s.kind.rawValue
-        return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name): \(place) is ready to test",
+        let place: String = switch s.kind {
+        case .local: coreText("the local stage", table: "AppMessages")
+        case .dev: s.environment ?? s.kind.rawValue
+        case .prod:
+            if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment(settings: settings) && env == "production") { env }
+            else { coreText("production", table: "Deliverables") }
+        }
+        return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@: %@ is ready to test", table: "AppMessages", d.name, place),
                      body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
     }
-    return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: "\(d.name) is ready to try", body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
+    return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@ is ready to try", table: "AppMessages", d.name), body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
 }
 
 /// The running app was built from `built`; `main` is now at `head`. Unknown on either side is not stale.

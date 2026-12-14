@@ -19,8 +19,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Nil when notifications are allowed.
     func problem() async -> String? {
         switch await center.notificationSettings().authorizationStatus {
-        case .denied: "macOS does not allow Cherry Flow to send notifications"
-        case .notDetermined: "macOS has not asked you yet"
+        case .denied: String(localized: "macOS does not allow Cherry Flow to send notifications", table: "Alerts", bundle: .cherry)
+        case .notDetermined: String(localized: "macOS has not asked you yet", table: "Alerts", bundle: .cherry)
         default: nil
         }
     }
@@ -33,7 +33,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.userInfo = ["kind": alert.kind.rawValue, "card": alert.card ?? ""]
         let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
         Task {
-            do { try await center.add(request) } catch { failed("A notification could not be shown: \(error.localizedDescription)") }
+            do { try await center.add(request) } catch { failed(String(localized: "A notification could not be shown: \(error.localizedDescription)", table: "Alerts", bundle: .cherry)) }
         }
     }
 

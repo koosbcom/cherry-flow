@@ -1,0 +1,3746 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    " in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " em %@"
+          }
+        }
+      }
+    },
+    " in the project %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " no projeto %@"
+          }
+        }
+      }
+    },
+    "%@ already exists.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já existe."
+          }
+        }
+      }
+    },
+    "%@ and %@ both feed the %@ dispatcher business and disagree on %@. Set it in one of them only, or the same in both.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ e %@ alimentam o negócio %@ do dispatcher e discordam em %@. Defina isso em só um deles, ou igual nos dois."
+          }
+        }
+      }
+    },
+    "%@ could not be read, so Cherry Flow kept it as %@ and uses defaults. Your next change starts a new file; copy values back from the kept one if you need them.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler %@, então o Cherry Flow o guardou como %@ e usa os padrões. A sua próxima mudança começa um arquivo novo; copie os valores do arquivo guardado se precisar deles."
+          }
+        }
+      }
+    },
+    "%@ could not be read.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler %@."
+          }
+        }
+      }
+    },
+    "%@ could not be read; Cherry Flow uses defaults until it can.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler %@; o Cherry Flow usa os padrões até conseguir."
+          }
+        }
+      }
+    },
+    "%@ differs in the copy.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está diferente na cópia."
+          }
+        }
+      }
+    },
+    "%@ effort": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esforço de %@"
+          }
+        }
+      }
+    },
+    "%@ fallback %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, reserva %lld"
+          }
+        }
+      }
+    },
+    "%@ for the project %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ para o projeto %@"
+          }
+        }
+      }
+    },
+    "%@ has no decider in the dispatcher's config.json, so it cannot get a decider model here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não tem decisor no config.json do dispatcher, então não pode receber um modelo de decisor aqui."
+          }
+        }
+      }
+    },
+    "%@ has no model \"%@\" (chosen for %@).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não tem o modelo \"%@\" (escolhido para %@)."
+          }
+        }
+      }
+    },
+    "%@ holds files but is not a git repo, so Cherry Flow does not make it a vault by itself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tem arquivos mas não é um repositório git, então o Cherry Flow não a transforma em vault sozinho."
+          }
+        }
+      }
+    },
+    "%@ is %@, not private": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ é %@, não privado"
+          }
+        }
+      }
+    },
+    "%@ is %@, not private: nothing is pushed to it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ é %@, não privado: nada é enviado para ele."
+          }
+        }
+      }
+    },
+    "%@ is no longer empty.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não está mais vazia."
+          }
+        }
+      }
+    },
+    "%@ is not a file, folder or link.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não é arquivo, pasta nem link."
+          }
+        }
+      }
+    },
+    "%@ is not a list of devices.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não é uma lista de dispositivos."
+          }
+        }
+      }
+    },
+    "%@ is the vault of %@, not of %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ é o vault de %@, não de %@."
+          }
+        }
+      }
+    },
+    "%@ model": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modelo de %@"
+          }
+        }
+      }
+    },
+    "%@ model suggestions": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sugestões de modelo para %@"
+          }
+        }
+      }
+    },
+    "%@ provider": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provedor de %@"
+          }
+        }
+      }
+    },
+    "%@ syncs this folder. Git and a sync service changing the same files can corrupt the vault: pick a folder outside it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O %@ sincroniza esta pasta. O Git e um serviço de sincronização mexendo nos mesmos arquivos podem corromper o vault: escolha uma pasta fora dele."
+          }
+        }
+      }
+    },
+    "%@ takes %@, not %@ (chosen for %@).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ aceita %@, não %@ (escolhido para %@)."
+          }
+        }
+      }
+    },
+    "%@ · %lld waiting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ · %lld na fila"
+          }
+        }
+      }
+    },
+    "%lld days": {
+      "localizations": {
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld dia"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld dias"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld dias"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld fallbacks": {
+      "localizations": {
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld reserva"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld reservas"
+                }
+              },
+              "zero": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld reservas"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fallback"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld fallbacks"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A push to GitHub is running. Try again in a minute.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um envio ao GitHub está em andamento. Tente de novo em um minuto."
+          }
+        }
+      }
+    },
+    "A tailscale serve started without --bg still serves https 443. Stop it with Control-C in the Terminal where it runs.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um tailscale serve iniciado sem --bg ainda serve https 443. Pare com Control-C no Terminal onde ele roda."
+          }
+        }
+      }
+    },
+    "Add a fallback for %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar uma reserva para %@"
+          }
+        }
+      }
+    },
+    "Add an iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar um iPad"
+          }
+        }
+      }
+    },
+    "Add fallback": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar reserva"
+          }
+        }
+      }
+    },
+    "Add project": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar projeto"
+          }
+        }
+      }
+    },
+    "Add project… (⇧⌘N)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar projeto… (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicione isto aos ProgramArguments do LaunchAgent do CherryAgent e depois reinicie o CherryAgent:"
+          }
+        }
+      }
+    },
+    "Adopt that folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adotar essa pasta"
+          }
+        }
+      }
+    },
+    "Adopted. In Obsidian, use Open folder as vault on the new folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adotado. No Obsidian, use Open folder as vault na nova pasta."
+          }
+        }
+      }
+    },
+    "Advanced": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avançado"
+          }
+        }
+      }
+    },
+    "Agents stop taking new %@ cards: its business and repos leave the dispatcher. Cards, vault and repos stay.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os agentes deixam de pegar cartões novos de %@: o negócio e os repositórios saem do dispatcher. Cartões, vault e repositórios ficam."
+          }
+        }
+      }
+    },
+    "Allow Cherry Flow in System Settings, General, Login Items.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita o Cherry Flow em Ajustes do Sistema, Geral, Itens de Início."
+          }
+        }
+      }
+    },
+    "Allowed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permitidas"
+          }
+        }
+      }
+    },
+    "An earlier move left %@. Look inside, then delete it or rename it back, and try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma mudança anterior deixou %@. Veja o que há dentro, apague ou renomeie de volta e tente de novo."
+          }
+        }
+      }
+    },
+    "An unfinished move left this vault in %@. Rename it back to %@, or finish the move in Settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma mudança inacabada deixou este vault em %@. Renomeie-o de volta para %@ ou termine a mudança em Configurações."
+          }
+        }
+      }
+    },
+    "Applies to new cards.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vale para cartões novos."
+          }
+        }
+      }
+    },
+    "Applies to new cards. A verifier is never put on its author's provider.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vale para cartões novos. Um verificador nunca fica no provedor de quem escreveu o código."
+          }
+        }
+      }
+    },
+    "Applies to new cards. Aliases (opus, sonnet, haiku, fable) become model ids when a card starts.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vale para cartões novos. Os apelidos (opus, sonnet, haiku, fable) viram ids de modelo quando um cartão começa."
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático"
+          }
+        }
+      }
+    },
+    "Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No automático, são 4, 7 ou 10 perguntas conforme o tamanho da funcionalidade. Vale para cartões novos."
+          }
+        }
+      }
+    },
+    "Backups kept": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Backups mantidos"
+          }
+        }
+      }
+    },
+    "Before it can start": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes de começar"
+          }
+        }
+      }
+    },
+    "Both the App Store and the standalone Tailscale are installed. Running both can break Tailscale's network extension: uninstall one.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale da App Store e o Tailscale avulso estão instalados. Rodar os dois pode quebrar a extensão de rede do Tailscale: desinstale um deles."
+          }
+        }
+      }
+    },
+    "Builder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Builder"
+          }
+        }
+      }
+    },
+    "Builder, verifier, decider: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Builder, verificador, decisor: %@"
+          }
+        }
+      }
+    },
+    "Building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Construção"
+          }
+        }
+      }
+    },
+    "Built from %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compilado a partir de %@"
+          }
+        }
+      }
+    },
+    "Built without scripts/build-app.sh: the commit is not known": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compilado sem scripts/build-app.sh: o commit não é conhecido"
+          }
+        }
+      }
+    },
+    "Built-in": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Embutido"
+          }
+        }
+      }
+    },
+    "Cards at once (WIP)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartões ao mesmo tempo (WIP)"
+          }
+        }
+      }
+    },
+    "Change…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alterar…"
+          }
+        }
+      }
+    },
+    "Check": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificar"
+          }
+        }
+      }
+    },
+    "Check again": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificar de novo"
+          }
+        }
+      }
+    },
+    "Checking": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando"
+          }
+        }
+      }
+    },
+    "Checking the copy (every file, git, remote)…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando a cópia (cada arquivo, git, remote)…"
+          }
+        }
+      }
+    },
+    "Checking the folder…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando a pasta…"
+          }
+        }
+      }
+    },
+    "Checking the moved vault…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando o vault movido…"
+          }
+        }
+      }
+    },
+    "Checking the vault…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando o vault…"
+          }
+        }
+      }
+    },
+    "Cherry Flow cannot write in this folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não consegue gravar nesta pasta."
+          }
+        }
+      }
+    },
+    "Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow só lê dessa pasta e grava o próprio dispatcher-overrides.json em Application Support."
+          }
+        }
+      }
+    },
+    "Cherry Flow's own helpers move to the fallback when a provider runs out, and back after the wait. The percentages are used only when quota data is available; the dispatcher keeps its own switch when a provider runs out.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os assistentes do próprio Cherry Flow passam para a reserva quando a cota de um provedor acaba, e voltam depois da espera. As porcentagens só valem quando há dados de cota; o dispatcher mantém a própria troca quando um provedor esgota."
+          }
+        }
+      }
+    },
+    "CherryAgent port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porta do CherryAgent"
+          }
+        }
+      }
+    },
+    "Choose": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher"
+          }
+        }
+      }
+    },
+    "Choose %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha o %@"
+          }
+        }
+      }
+    },
+    "Choose folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher pasta"
+          }
+        }
+      }
+    },
+    "Choose the %@ program": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher o programa %@"
+          }
+        }
+      }
+    },
+    "Choose the folder for the %@ vault": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha a pasta do vault de %@"
+          }
+        }
+      }
+    },
+    "Choose…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher…"
+          }
+        }
+      }
+    },
+    "Come back above": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voltar acima de"
+          }
+        }
+      }
+    },
+    "Command-line tool": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferramenta de linha de comando"
+          }
+        }
+      }
+    },
+    "Conflict with GitHub: resolve it in the folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflito com o GitHub: resolva na pasta"
+          }
+        }
+      }
+    },
+    "Conflict with GitHub: resolve it in the vault folder; pushes wait until then.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflito com o GitHub: resolva na pasta do vault; os envios esperam até lá."
+          }
+        }
+      }
+    },
+    "Connect T3": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar o T3"
+          }
+        }
+      }
+    },
+    "Connected, read-only": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectado, só leitura"
+          }
+        }
+      }
+    },
+    "Connecting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectando"
+          }
+        }
+      }
+    },
+    "Converge": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convergir"
+          }
+        }
+      }
+    },
+    "Copied. Paste it on the iPad (Universal Clipboard carries it over).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado. Cole no iPad (a Área de Transferência Universal leva ele até lá)."
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar"
+          }
+        }
+      }
+    },
+    "Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copie o código neste Mac e cole no Cherry Flow do iPad; a Área de Transferência Universal leva ele até lá."
+          }
+        }
+      }
+    },
+    "Copying to the other disk…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiando para o outro disco…"
+          }
+        }
+      }
+    },
+    "Could not get the vault from its repo, so nothing changed. Git said: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível buscar o vault no repositório, então nada mudou. O Git disse: %@"
+          }
+        }
+      }
+    },
+    "Could not lock %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível travar %@."
+          }
+        }
+      }
+    },
+    "Could not make %@ private (0600).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível tornar %@ privado (0600)."
+          }
+        }
+      }
+    },
+    "Could not make %@ private (0700).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível tornar %@ privado (0700)."
+          }
+        }
+      }
+    },
+    "Could not make %@: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível criar %@: %@"
+          }
+        }
+      }
+    },
+    "Could not replace %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível substituir %@."
+          }
+        }
+      }
+    },
+    "Could not write %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar %@."
+          }
+        }
+      }
+    },
+    "Create private repo…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criar repositório privado…"
+          }
+        }
+      }
+    },
+    "Creates a read-only access token in T3, valid for 90 days, and keeps it in your Keychain.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria no T3 um token de acesso só de leitura, válido por 90 dias, e o guarda nas suas Chaves."
+          }
+        }
+      }
+    },
+    "Custom ×%@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personalizada ×%@"
+          }
+        }
+      }
+    },
+    "Decider": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decisor"
+          }
+        }
+      }
+    },
+    "Decision briefs": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumos de decisão"
+          }
+        }
+      }
+    },
+    "Default (On)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão (Ligado)"
+          }
+        }
+      }
+    },
+    "Default: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão: %@"
+          }
+        }
+      }
+    },
+    "Dev URL": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL de dev"
+          }
+        }
+      }
+    },
+    "Dev name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome do dev"
+          }
+        }
+      }
+    },
+    "Dispatcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dispatcher"
+          }
+        }
+      }
+    },
+    "Dispatcher folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasta do dispatcher"
+          }
+        }
+      }
+    },
+    "Done": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluído"
+          }
+        }
+      }
+    },
+    "First after": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Primeiro após"
+          }
+        }
+      }
+    },
+    "Folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasta"
+          }
+        }
+      }
+    },
+    "Found on PATH": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Encontrado no PATH"
+          }
+        }
+      }
+    },
+    "From config.json": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do config.json"
+          }
+        }
+      }
+    },
+    "General": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geral"
+          }
+        }
+      }
+    },
+    "Getting the vault from its repo…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscando o vault no repositório…"
+          }
+        }
+      }
+    },
+    "Git is busy in this vault (.git/index.lock exists). Wait for it to finish; if nothing is running, delete that file.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Git está ocupado neste vault (.git/index.lock existe). Espere ele terminar; se nada estiver rodando, apague esse arquivo."
+          }
+        }
+      }
+    },
+    "GitHub could not be reached": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "não foi possível alcançar o GitHub"
+          }
+        }
+      }
+    },
+    "GitHub owner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dono no GitHub"
+          }
+        }
+      }
+    },
+    "Go": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começar"
+          }
+        }
+      }
+    },
+    "Graphify": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Graphify"
+          }
+        }
+      }
+    },
+    "HTTPS address": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endereço HTTPS"
+          }
+        }
+      }
+    },
+    "HTTPS is not on for your tailnet yet. Turn on MagicDNS and HTTPS certificates on the admin console's DNS page, then Check again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O HTTPS ainda não está ligado na sua tailnet. Ligue o MagicDNS e os certificados HTTPS na página de DNS do console de administração e depois clique em Verificar de novo."
+          }
+        }
+      }
+    },
+    "Half as urgent": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metade da urgência"
+          }
+        }
+      }
+    },
+    "If Obsidian had this vault open, reopen it there with “Open folder as vault” and pick %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se o Obsidian estava com este vault aberto, reabra-o lá com “Open folder as vault” e escolha %@."
+          }
+        }
+      }
+    },
+    "In %@ the verifier runs on %@, the builder's provider. An author never reviews their own code: pick another provider for one of them.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em %@, o verificador roda em %@, o provedor do builder. Quem escreve o código nunca o revisa: escolha outro provedor para um dos dois."
+          }
+        }
+      }
+    },
+    "In Cherry Flow": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Cherry Flow"
+          }
+        }
+      }
+    },
+    "Interviewer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entrevistador"
+          }
+        }
+      }
+    },
+    "Interviewer questions": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perguntas do entrevistador"
+          }
+        }
+      }
+    },
+    "Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O negócio e os repositórios saem dos overrides do dispatcher. Os cartões no board, o vault e os repositórios ficam; Adicionar projeto… pode registrá-lo de novo."
+          }
+        }
+      }
+    },
+    "Its remote is %@, not %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O remote dele é %@, não %@."
+          }
+        }
+      }
+    },
+    "Keep building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar construindo"
+          }
+        }
+      }
+    },
+    "Mac notifications only, while Cherry Flow runs.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só notificações do Mac, enquanto o Cherry Flow está aberto."
+          }
+        }
+      }
+    },
+    "MagicDNS": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MagicDNS"
+          }
+        }
+      }
+    },
+    "Map the code with graphify for this project's cards": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mapear o código com o graphify para os cartões deste projeto"
+          }
+        }
+      }
+    },
+    "Max re-verifies": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máx. de reverificações"
+          }
+        }
+      }
+    },
+    "Max rulings": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máx. de decisões"
+          }
+        }
+      }
+    },
+    "Models": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modelos"
+          }
+        }
+      }
+    },
+    "Models for this project": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modelos deste projeto"
+          }
+        }
+      }
+    },
+    "Move fallback %lld down": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descer a reserva %lld"
+          }
+        }
+      }
+    },
+    "Move fallback %lld up": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subir a reserva %lld"
+          }
+        }
+      }
+    },
+    "Move the vault there": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover o vault para lá"
+          }
+        }
+      }
+    },
+    "Moved to %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movido para %@."
+          }
+        }
+      }
+    },
+    "Moved. In Obsidian, use Open folder as vault on the new folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movido. No Obsidian, use Open folder as vault na nova pasta."
+          }
+        }
+      }
+    },
+    "Moving the folder…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Movendo a pasta…"
+          }
+        }
+      }
+    },
+    "Name the device in up to 60 characters, on one line.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dê ao dispositivo um nome de até 60 caracteres, em uma linha."
+          }
+        }
+      }
+    },
+    "Needs graphify installed: %@. Cards build without it meanwhile.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa do graphify instalado: %@. Enquanto isso, os cartões são construídos sem ele."
+          }
+        }
+      }
+    },
+    "Needs graphify installed: check it in Advanced. Applies to new cards.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa do graphify instalado: verifique em Avançado. Vale para cartões novos."
+          }
+        }
+      }
+    },
+    "New decisions, stuck agents, a dispatcher that stopped and a full disk. They only arrive while Cherry Flow runs.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novas decisões, agentes travados, um dispatcher que parou e o disco cheio. Elas só chegam enquanto o Cherry Flow está aberto."
+          }
+        }
+      }
+    },
+    "New features start with these stages; you can change them in the interview. Each stage waits for your approval.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funcionalidades novas começam com estas etapas; você pode mudá-las na entrevista. Cada etapa espera a sua aprovação."
+          }
+        }
+      }
+    },
+    "New folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova pasta"
+          }
+        }
+      }
+    },
+    "New task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova tarefa"
+          }
+        }
+      }
+    },
+    "No": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não"
+          }
+        }
+      }
+    },
+    "No HTTPS address yet: turn on MagicDNS and HTTPS certificates on the admin console's DNS page.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não há endereço HTTPS: ligue o MagicDNS e os certificados HTTPS na página de DNS do console de administração."
+          }
+        }
+      }
+    },
+    "No effect until: bash specs/step-9/apply.sh graphify-on": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem efeito até rodar: bash specs/step-9/apply.sh graphify-on"
+          }
+        }
+      }
+    },
+    "No effort": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem esforço"
+          }
+        }
+      }
+    },
+    "No fallback": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma reserva"
+          }
+        }
+      }
+    },
+    "No project yet: projects appear with their first card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum projeto ainda: os projetos aparecem com o primeiro cartão."
+          }
+        }
+      }
+    },
+    "No repos yet: they come from the dispatcher's config.json.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum repositório ainda: eles vêm do config.json do dispatcher."
+          }
+        }
+      }
+    },
+    "No vault yet: one is made at the project's first event.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum vault ainda: ele é criado no primeiro evento do projeto."
+          }
+        }
+      }
+    },
+    "Normal": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        }
+      }
+    },
+    "Not a dispatcher business: these don't reach the dispatcher.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é um negócio do dispatcher: estes ajustes não chegam ao dispatcher."
+          }
+        }
+      }
+    },
+    "Not a port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é uma porta"
+          }
+        }
+      }
+    },
+    "Not checked": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não verificada"
+          }
+        }
+      }
+    },
+    "Not saved": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não salvo"
+          }
+        }
+      }
+    },
+    "Not seen yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não visto"
+          }
+        }
+      }
+    },
+    "Nothing answers": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada responde"
+          }
+        }
+      }
+    },
+    "Notifications": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notificações"
+          }
+        }
+      }
+    },
+    "Nudges": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lembretes"
+          }
+        }
+      }
+    },
+    "Obsidian is open. Quit it first: moving a vault while Obsidian has it open has wiped vaults.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Obsidian está aberto. Feche-o antes: mover um vault enquanto o Obsidian o tem aberto já apagou vaults."
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desligado"
+          }
+        }
+      }
+    },
+    "Older backups beyond %lld are deleted at the next daily backup.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os backups mais antigos além de %lld são apagados no próximo backup diário."
+          }
+        }
+      }
+    },
+    "On": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligado"
+          }
+        }
+      }
+    },
+    "On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligado por padrão. Ligado: o revisor faz commit da correção para cada achado que consegue resolver, e o construtor confere só essas correções, uma vez em cada sentido; o que ele não consegue corrigir vai para o construtor como hoje. Vale para todos os repositórios. Cartões já em revisão mudam na próxima revisão."
+          }
+        }
+      }
+    },
+    "Open System Settings": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Ajustes do Sistema"
+          }
+        }
+      }
+    },
+    "Open at login, in the menu bar only": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ao iniciar sessão, só na barra de menus"
+          }
+        }
+      }
+    },
+    "Open in Obsidian": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir no Obsidian"
+          }
+        }
+      }
+    },
+    "Open the %@ project settings": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir as configurações do projeto %@"
+          }
+        }
+      }
+    },
+    "Open the admin console's DNS page": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir a página de DNS do console de administração"
+          }
+        }
+      }
+    },
+    "Override": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituir"
+          }
+        }
+      }
+    },
+    "Pairing string for %@. It is shown only now.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Código de pareamento para %@. Ele só aparece agora."
+          }
+        }
+      }
+    },
+    "Paths": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caminhos"
+          }
+        }
+      }
+    },
+    "Pause pushes to GitHub": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausar envios ao GitHub"
+          }
+        }
+      }
+    },
+    "Paused": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em pausa"
+          }
+        }
+      }
+    },
+    "Paused, the vault still commits on this Mac; it pushes again when you turn this off.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em pausa, o vault continua fazendo commits neste Mac; os envios voltam quando você desligar esta opção."
+          }
+        }
+      }
+    },
+    "Pauses pushes, copies the vault, checks the copy, then removes the old folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausa os envios, copia o vault, confere a cópia e só então remove a pasta antiga."
+          }
+        }
+      }
+    },
+    "Pausing this vault's sync…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pausando a sincronização deste vault…"
+          }
+        }
+      }
+    },
+    "Planner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planejador"
+          }
+        }
+      }
+    },
+    "Port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porta"
+          }
+        }
+      }
+    },
+    "Prod URL": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URL de produção"
+          }
+        }
+      }
+    },
+    "Projects": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Projetos"
+          }
+        }
+      }
+    },
+    "Push every": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviar a cada"
+          }
+        }
+      }
+    },
+    "Push failed: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O envio falhou: %@"
+          }
+        }
+      }
+    },
+    "Pushing the old vault first…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviando o vault antigo primeiro…"
+          }
+        }
+      }
+    },
+    "Questions": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Perguntas"
+          }
+        }
+      }
+    },
+    "Quiet from": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silêncio das"
+          }
+        }
+      }
+    },
+    "Quiet until": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silêncio até"
+          }
+        }
+      }
+    },
+    "Reading models": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lendo modelos"
+          }
+        }
+      }
+    },
+    "Refresh list": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizar lista"
+          }
+        }
+      }
+    },
+    "Refresh the list of models from t3ctl": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizar a lista de modelos pelo t3ctl"
+          }
+        }
+      }
+    },
+    "Refuter": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refutador"
+          }
+        }
+      }
+    },
+    "Remind me of decisions and approvals that wait": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lembrar de decisões e aprovações pendentes"
+          }
+        }
+      }
+    },
+    "Remove": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover %@"
+          }
+        }
+      }
+    },
+    "Remove fallback %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover a reserva %lld"
+          }
+        }
+      }
+    },
+    "Remove feature drafts' files after": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover arquivos de rascunhos de funcionalidades após"
+          }
+        }
+      }
+    },
+    "Removed %@. That iPad can no longer reach this Mac.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ removido. Esse iPad não consegue mais acessar este Mac."
+          }
+        }
+      }
+    },
+    "Removing the old folder…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removendo a pasta antiga…"
+          }
+        }
+      }
+    },
+    "Require checks": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exigir checks"
+          }
+        }
+      }
+    },
+    "Researcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pesquisador"
+          }
+        }
+      }
+    },
+    "Reviews": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisões"
+          }
+        }
+      }
+    },
+    "Running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rodando"
+          }
+        }
+      }
+    },
+    "Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:%@. Only devices on your tailnet can reach it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roda o tailscale serve em segundo plano na porta https 443, na frente de http://127.0.0.1:%@. Só dispositivos da sua tailnet conseguem acessá-lo."
+          }
+        }
+      }
+    },
+    "Sample board: nothing is registered for real": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board de exemplo: nada está registrado de verdade"
+          }
+        }
+      }
+    },
+    "Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salvo, mas ainda sem efeito: rode bash specs/step-9/apply.sh apply uma vez."
+          }
+        }
+      }
+    },
+    "Seen %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visto em %@"
+          }
+        }
+      }
+    },
+    "Send a test": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviar um teste"
+          }
+        }
+      }
+    },
+    "Set": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Definir"
+          }
+        }
+      }
+    },
+    "Set %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Definir %@"
+          }
+        }
+      }
+    },
+    "Setting the old folder aside…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separando a pasta antiga…"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurações…"
+          }
+        }
+      }
+    },
+    "Share with iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar com o iPad"
+          }
+        }
+      }
+    },
+    "Share with iPad needs Tailscale running, this Mac's tailnet name shown above, HTTPS on for your tailnet, and a port from 1 to 65535.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar com o iPad precisa do Tailscale rodando, do nome deste Mac na tailnet mostrado acima, do HTTPS ligado na sua tailnet e de uma porta de 1 a 65535."
+          }
+        }
+      }
+    },
+    "Sharing did not turn on. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou. %@"
+          }
+        }
+      }
+    },
+    "Sharing did not turn on: HTTPS is not on for your tailnet. Tailscale said: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou: o HTTPS não está ligado na sua tailnet. O Tailscale disse: %@"
+          }
+        }
+      }
+    },
+    "Sharing did not turn on: tailscale serve could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou: não foi possível iniciar o tailscale serve."
+          }
+        }
+      }
+    },
+    "Sharing may still be on. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento talvez ainda esteja ligado. %@"
+          }
+        }
+      }
+    },
+    "Sharing serves this Mac as %@ over HTTPS. HTTPS for your tailnet publishes this name to a public certificate log.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento serve este Mac como %@ por HTTPS. O HTTPS da sua tailnet publica este nome num registro público de certificados."
+          }
+        }
+      }
+    },
+    "Sharing with iPad at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhando com o iPad em %@."
+          }
+        }
+      }
+    },
+    "Something answers on this port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algo responde nesta porta"
+          }
+        }
+      }
+    },
+    "Something changed in the old folder during the move, so it was kept as %@. Compare it with the new one, then delete it yourself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algo mudou na pasta antiga durante a mudança, então ela foi mantida como %@. Compare com a nova e depois apague você mesmo."
+          }
+        }
+      }
+    },
+    "Stages": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Etapas"
+          }
+        }
+      }
+    },
+    "Starting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Começando"
+          }
+        }
+      }
+    },
+    "Stop building": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de construir"
+          }
+        }
+      }
+    },
+    "Stop building %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de construir %@"
+          }
+        }
+      }
+    },
+    "Stop building %@?": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de construir %@?"
+          }
+        }
+      }
+    },
+    "Stop building…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de construir…"
+          }
+        }
+      }
+    },
+    "Stop sharing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de compartilhar"
+          }
+        }
+      }
+    },
+    "Stopped sharing.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhamento parado."
+          }
+        }
+      }
+    },
+    "Switch away below": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trocar abaixo de"
+          }
+        }
+      }
+    },
+    "T3 Code": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "T3 Code"
+          }
+        }
+      }
+    },
+    "Tailscale": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale"
+          }
+        }
+      }
+    },
+    "Tailscale did not answer. Open the Tailscale app and log in.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não respondeu. Abra o app do Tailscale e entre na sua conta."
+          }
+        }
+      }
+    },
+    "Tailscale is not installed. Install it from the App Store or tailscale.com, then log in.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não está instalado. Instale pela App Store ou por tailscale.com e depois entre na sua conta."
+          }
+        }
+      }
+    },
+    "Tailscale is not running.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não está rodando."
+          }
+        }
+      }
+    },
+    "Tailscale's command-line tool could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível iniciar a ferramenta de linha de comando do Tailscale."
+          }
+        }
+      }
+    },
+    "Tailscale's command-line tool was not found.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ferramenta de linha de comando do Tailscale não foi encontrada."
+          }
+        }
+      }
+    },
+    "Takes its business and repos out of the dispatcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tira o negócio e os repositórios dele do dispatcher"
+          }
+        }
+      }
+    },
+    "The %@ vault folder is no longer at %@: it is now %@ (%@). Its sync is stopped. Move it back, or choose another folder in Settings ▸ Projects.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta do vault de %@ não está mais em %@: agora está %@ (%@). A sincronização dele parou. Mova-a de volta ou escolha outra pasta em Configurações ▸ Projetos."
+          }
+        }
+      }
+    },
+    "The %@ vault folder is no longer at %@: it seems to be %@ now. Its sync is stopped until you choose that folder in Settings ▸ Projects (Adopt).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta do vault de %@ não está mais em %@: parece que agora é %@. A sincronização dele fica parada até você escolher essa pasta em Configurações ▸ Projetos (Adotar)."
+          }
+        }
+      }
+    },
+    "The body is not the JSON this route takes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O corpo não é o JSON que esta rota aceita."
+          }
+        }
+      }
+    },
+    "The cool-down between switches cannot be negative.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A espera entre trocas não pode ser negativa."
+          }
+        }
+      }
+    },
+    "The copy could not be put in place: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível colocar a cópia no lugar: %@"
+          }
+        }
+      }
+    },
+    "The copy failed: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cópia falhou: %@"
+          }
+        }
+      }
+    },
+    "The copy has %@ files and folders, the old folder %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A cópia tem %@ arquivos e pastas; a pasta antiga, %@."
+          }
+        }
+      }
+    },
+    "The fallback order for the %@ lists %lld models; at most 3 are allowed.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ordem de reserva do papel %@ lista %lld modelos; são permitidos no máximo 3."
+          }
+        }
+      }
+    },
+    "The fallback order for the %@%@ uses %@ twice. Quota runs out per provider, so each fallback must be on another provider.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ordem de reserva do papel %@%@ usa %@ duas vezes. A cota acaba por provedor, então cada reserva precisa estar em outro provedor."
+          }
+        }
+      }
+    },
+    "The folder could not be moved: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível mover a pasta: %@"
+          }
+        }
+      }
+    },
+    "The link %@ differs in the copy.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O link %@ está diferente na cópia."
+          }
+        }
+      }
+    },
+    "The move did not finish (%@), and the old folder could not be put back: it is in %@. Rename it back to %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A mudança não terminou (%@) e a pasta antiga não pôde voltar: ela está em %@. Renomeie-a de volta para %@."
+          }
+        }
+      }
+    },
+    "The move did not finish, so the vault stays in %@. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A mudança não terminou, então o vault continua em %@. %@"
+          }
+        }
+      }
+    },
+    "The moved vault failed its check (%@) and could not be moved back: it is in %@. Move it back to %@ in Finder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O vault movido falhou na verificação (%@) e não pôde voltar: ele está em %@. Mova-o de volta para %@ no Finder."
+          }
+        }
+      }
+    },
+    "The new folder could not be saved (%@), and the vault could not be put back: it is in %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar a nova pasta (%@) e o vault não pôde voltar: ele está em %@."
+          }
+        }
+      }
+    },
+    "The new folder could not be saved, so the vault stays in %@. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar a nova pasta, então o vault continua em %@. %@"
+          }
+        }
+      }
+    },
+    "The old folder could not be set aside: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível separar a pasta antiga: %@"
+          }
+        }
+      }
+    },
+    "The old vault in %@ stays as it is; its notes are not in the new folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O vault antigo em %@ fica como está; as notas dele não estão na nova pasta."
+          }
+        }
+      }
+    },
+    "The old vault's latest notes are not on GitHub yet (%@), so adopting now would leave them only in %@. Try again once its push works, or move the vault instead.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As notas mais recentes do vault antigo ainda não estão no GitHub (%@), então adotar agora as deixaria só em %@. Tente de novo quando o envio dele funcionar ou mova o vault em vez de adotar."
+          }
+        }
+      }
+    },
+    "The quota band must lie between 0 %% and 100 %%.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A faixa de cota precisa ficar entre 0 %% e 100 %%."
+          }
+        }
+      }
+    },
+    "The quota band must switch down below a smaller share than the one it comes back above (now %lld %% and %lld %%).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A faixa de cota precisa trocar abaixo de uma parcela menor do que a parcela acima da qual ela volta (agora %lld %% e %lld %%)."
+          }
+        }
+      }
+    },
+    "The request could not be understood.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entender o pedido."
+          }
+        }
+      }
+    },
+    "The reviewer fixes what it finds": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O revisor corrige o que encontra"
+          }
+        }
+      }
+    },
+    "The vault could not be put in %@, so nothing changed: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível colocar o vault em %@, então nada mudou: %@"
+          }
+        }
+      }
+    },
+    "The vault folder %@ is missing. Pick it again in Settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta do vault %@ sumiu. Escolha-a de novo em Configurações."
+          }
+        }
+      }
+    },
+    "The vault is already in this folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O vault já está nesta pasta."
+          }
+        }
+      }
+    },
+    "The vault is now %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O vault agora é %@."
+          }
+        }
+      }
+    },
+    "The vault now lives in %@, but the old folder %@ could not be deleted (%@). Delete it yourself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O vault agora fica em %@, mas não foi possível apagar a pasta antiga %@ (%@). Apague você mesmo."
+          }
+        }
+      }
+    },
+    "The vault sync is not running, so the folder was not changed.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A sincronização dos vaults não está rodando, então a pasta não foi alterada."
+          }
+        }
+      }
+    },
+    "Then every": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depois, a cada"
+          }
+        }
+      }
+    },
+    "There is already a device called %@. Remove it first to give it a new token.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já existe um dispositivo chamado %@. Remova-o antes para dar a ele um novo token."
+          }
+        }
+      }
+    },
+    "There is no device called %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não há nenhum dispositivo chamado %@."
+          }
+        }
+      }
+    },
+    "This Mac's tailnet name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome deste Mac na tailnet"
+          }
+        }
+      }
+    },
+    "This agent keeps no devices.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este agente não guarda dispositivos."
+          }
+        }
+      }
+    },
+    "This build": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta compilação"
+          }
+        }
+      }
+    },
+    "This folder has files and is not this project's vault. Pick an empty folder, or one that is this project's vault.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta tem arquivos e não é o vault deste projeto. Escolha uma pasta vazia ou uma que seja o vault deste projeto."
+          }
+        }
+      }
+    },
+    "This folder has too many folders below it to check (over 20,000) for other repos or vaults. Pick a smaller folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta tem pastas demais abaixo dela (mais de 20.000) para procurar outros repositórios ou vaults. Escolha uma pasta menor."
+          }
+        }
+      }
+    },
+    "This folder holds another repo or Obsidian vault (%@).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta contém outro repositório ou vault do Obsidian (%@)."
+          }
+        }
+      }
+    },
+    "This folder is a git repo of %@, not of this project's vault.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta é um repositório git de %@, não do vault deste projeto."
+          }
+        }
+      }
+    },
+    "This folder is a git repo with no remote, but this project's vault has one.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta é um repositório git sem remote, mas o vault deste projeto tem um."
+          }
+        }
+      }
+    },
+    "This folder is inside %@, another repo, Obsidian vault or vault folder. A vault inside another one confuses both.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta está dentro de %@, que é outro repositório, vault do Obsidian ou pasta de vault. Um vault dentro de outro confunde os dois."
+          }
+        }
+      }
+    },
+    "This folder is inside ~/Library, where macOS and apps keep their own files. Pick a folder you can see in Finder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pasta está dentro de ~/Library, onde o macOS e os apps guardam os próprios arquivos. Escolha uma pasta que você vê no Finder."
+          }
+        }
+      }
+    },
+    "This vault is already being moved.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este vault já está sendo movido."
+          }
+        }
+      }
+    },
+    "This vault is being moved. Try again when the move is done.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este vault está sendo movido. Tente de novo quando a mudança terminar."
+          }
+        }
+      }
+    },
+    "This vault moved away from %@; Cherry Flow does not start a new one there. Pick its folder in Settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este vault saiu de %@; o Cherry Flow não começa um novo lá. Escolha a pasta dele em Configurações."
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Turn on HTTPS for your tailnet first: the iPad needs the https address.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligue antes o HTTPS da sua tailnet: o iPad precisa do endereço https."
+          }
+        }
+      }
+    },
+    "Turning on HTTPS publishes this name and your tailnet's DNS name to a public certificate log. Rename the Mac in Tailscale first if the name says more than you want public.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligar o HTTPS publica este nome e o nome DNS da sua tailnet num registro público de certificados. Renomeie o Mac no Tailscale antes se o nome revela mais do que você quer tornar público."
+          }
+        }
+      }
+    },
+    "Twice as urgent": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duas vezes mais urgente"
+          }
+        }
+      }
+    },
+    "Type a port from 1 to 65535.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Digite uma porta de 1 a 65535."
+          }
+        }
+      }
+    },
+    "Upkeep": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manutenção"
+          }
+        }
+      }
+    },
+    "Urgency": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Urgência"
+          }
+        }
+      }
+    },
+    "Use config.json": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar o config.json"
+          }
+        }
+      }
+    },
+    "Use default": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar o padrão"
+          }
+        }
+      }
+    },
+    "Uses the folder as it is: empty, or this project's vault. The old folder is left alone.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa a pasta como ela está: vazia ou já sendo o vault deste projeto. A pasta antiga fica intacta."
+          }
+        }
+      }
+    },
+    "Vault": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vault"
+          }
+        }
+      }
+    },
+    "Vault digests": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumos do vault"
+          }
+        }
+      }
+    },
+    "Vault owner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dono do vault"
+          }
+        }
+      }
+    },
+    "Vault sync": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sincronização dos vaults"
+          }
+        }
+      }
+    },
+    "Verifier": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificador"
+          }
+        }
+      }
+    },
+    "Wait at least": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperar no mínimo"
+          }
+        }
+      }
+    },
+    "What to do": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que fazer"
+          }
+        }
+      }
+    },
+    "When quota runs low": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando a cota estiver acabando"
+          }
+        }
+      }
+    },
+    "Write Haiku digests of each day": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escrever resumos diários com o Haiku"
+          }
+        }
+      }
+    },
+    "Yes": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sim"
+          }
+        }
+      }
+    },
+    "brief": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resumo de decisão"
+          }
+        }
+      }
+    },
+    "builder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "builder"
+          }
+        }
+      }
+    },
+    "decider": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "decisor"
+          }
+        }
+      }
+    },
+    "dev": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dev"
+          }
+        }
+      }
+    },
+    "digest": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resumo do vault"
+          }
+        }
+      }
+    },
+    "extra high": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "extra alto"
+          }
+        }
+      }
+    },
+    "git fsck found a problem: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O git fsck encontrou um problema: %@"
+          }
+        }
+      }
+    },
+    "gone": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "inexistente"
+          }
+        }
+      }
+    },
+    "graphify": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "graphify"
+          }
+        }
+      }
+    },
+    "graphify %@ found. Applies to new cards.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "graphify %@ encontrado. Vale para cartões novos."
+          }
+        }
+      }
+    },
+    "graphify found. Applies to new cards.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "graphify encontrado. Vale para cartões novos."
+          }
+        }
+      }
+    },
+    "high": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "alto"
+          }
+        }
+      }
+    },
+    "iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad"
+          }
+        }
+      }
+    },
+    "iPad name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome do iPad"
+          }
+        }
+      }
+    },
+    "iPads": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPads"
+          }
+        }
+      }
+    },
+    "iPads pair with CherryAgent. Switch the card store to Cherry Flow first.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os iPads pareiam com o CherryAgent. Mude antes o armazenamento de cards para o Cherry Flow."
+          }
+        }
+      }
+    },
+    "in %@, which must not hold a vault": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "em %@, que não pode guardar um vault"
+          }
+        }
+      }
+    },
+    "in the Trash": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "no Lixo"
+          }
+        }
+      }
+    },
+    "inside ~/Library": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "dentro de ~/Library"
+          }
+        }
+      }
+    },
+    "internal": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "interno"
+          }
+        }
+      }
+    },
+    "interviewer": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "entrevistador"
+          }
+        }
+      }
+    },
+    "it conflicts with GitHub": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "há conflito com o GitHub"
+          }
+        }
+      }
+    },
+    "it has no remote": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "não há remote"
+          }
+        }
+      }
+    },
+    "local": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "local"
+          }
+        }
+      }
+    },
+    "local only": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "só local"
+          }
+        }
+      }
+    },
+    "low": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "baixo"
+          }
+        }
+      }
+    },
+    "macOS did not accept it: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O macOS não aceitou: %@"
+          }
+        }
+      }
+    },
+    "main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A main tem commits mais recentes. Feche o Cherry Flow e rode bash scripts/build-app.sh --open na pasta cherry-flow."
+          }
+        }
+      }
+    },
+    "medium": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "médio"
+          }
+        }
+      }
+    },
+    "model": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "modelo"
+          }
+        }
+      }
+    },
+    "newTask": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nova tarefa"
+          }
+        }
+      }
+    },
+    "no effort setting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nenhum ajuste de esforço"
+          }
+        }
+      }
+    },
+    "none": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "nenhum"
+          }
+        }
+      }
+    },
+    "only the efforts %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "só os esforços %@"
+          }
+        }
+      }
+    },
+    "planner": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "planejador"
+          }
+        }
+      }
+    },
+    "private ✓ %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "privado ✓ %@"
+          }
+        }
+      }
+    },
+    "probe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "prod": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "produção"
+          }
+        }
+      }
+    },
+    "public": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "público"
+          }
+        }
+      }
+    },
+    "question": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "perguntas"
+          }
+        }
+      }
+    },
+    "refuter": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "refutador"
+          }
+        }
+      }
+    },
+    "researcher": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pesquisador"
+          }
+        }
+      }
+    },
+    "scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O scripts/build-app.sh grava o commit no app. O app compara esse commit com a main a cada 5 minutos."
+          }
+        }
+      }
+    },
+    "status %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "status %lld"
+          }
+        }
+      }
+    },
+    "tailscale serve could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "não foi possível iniciar o tailscale serve."
+          }
+        }
+      }
+    },
+    "tailscale serve did not set up the proxy.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o tailscale serve não configurou o proxy."
+          }
+        }
+      }
+    },
+    "tailscale serve waited for something and was stopped.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o tailscale serve ficou esperando algo e foi parado."
+          }
+        }
+      }
+    },
+    "the %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o papel %@"
+          }
+        }
+      }
+    },
+    "the %@ of %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o papel %@ de %@"
+          }
+        }
+      }
+    },
+    "the %@'s fallback": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a reserva do papel %@"
+          }
+        }
+      }
+    },
+    "the WIP": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o WIP"
+          }
+        }
+      }
+    },
+    "the global models": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "os modelos globais"
+          }
+        }
+      }
+    },
+    "the project %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o projeto %@"
+          }
+        }
+      }
+    },
+    "the vault folder": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a pasta do vault"
+          }
+        }
+      }
+    },
+    "verifier": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "verificador"
+          }
+        }
+      }
+    },
+    "works": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "funciona"
+          }
+        }
+      }
+    },
+    "xhigh": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "extra alto"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

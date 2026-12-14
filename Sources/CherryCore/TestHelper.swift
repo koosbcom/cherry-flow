@@ -207,6 +207,38 @@ public func parseTestWording(_ answer: String, scenarios: [String], key: String)
     return problems.isEmpty ? (TestWording(key: key, needs: needs, lookFor: lookFor), []) : (nil, problems)
 }
 
+/// User-facing localized diagnostic for a failed `parseTestWording` problem, preserving scenario IDs.
+/// The English `problems` array stays intact for `testWordingFixRequest`.
+public func shownTestWordingProblem(_ problem: String?) -> String {
+    guard let raw = problem?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+        return coreText("it gave none", table: "AppMessages")
+    }
+    if raw.hasPrefix("the reply could not be read") { return coreText("its reply could not be read", table: "AppMessages") }
+    if raw.hasPrefix("the reply is too long") { return coreText("its reply was too long", table: "AppMessages") }
+    if raw.hasPrefix("the JSON nests deeper") || raw.hasPrefix("the JSON is not valid") { return coreText("its reply was not valid JSON", table: "AppMessages") }
+    if raw.hasPrefix("the reply must be one JSON object") { return coreText("its reply was not in the expected format", table: "AppMessages") }
+    if raw.hasPrefix("there are "), raw.contains(" needs;") { return coreText("it listed too many items you need", table: "AppMessages") }
+    if raw.hasPrefix("\"needs\" must be") { return coreText("its list of what you need was not in the expected format", table: "AppMessages") }
+    if raw.hasPrefix("\"needs\" is missing") { return coreText("its list of what you need was missing", table: "AppMessages") }
+    if raw.hasPrefix("\"lookFor\" must be") { return coreText("its \"Look for\" lines were not in the expected format", table: "AppMessages") }
+    if raw.hasPrefix("\"lookFor\" is missing") { return coreText("its \"Look for\" lines were missing", table: "AppMessages") }
+    if let m = raw.firstMatch(of: /^(\S+) is missing from "lookFor"/) { return coreText("%@ was missing from its \"Look for\" lines", table: "AppMessages", String(m.1)) }
+    if let m = raw.firstMatch(of: /^(\S+) is in "lookFor" more than once/) { return coreText("%@ appeared more than once in its \"Look for\" lines", table: "AppMessages", String(m.1)) }
+    if let m = raw.firstMatch(of: /^"([^"]+)" is not one of the scenarios/) { return coreText("%@ is not one of the scenarios", table: "AppMessages", String(m.1)) }
+    if raw.contains(" has a line break") { return coreText("one of its lines had a line break", table: "AppMessages") }
+    if raw.contains(" has a web address") { return coreText("one of its lines included a web address", table: "AppMessages") }
+    if raw.contains(" has what looks like a commit id") { return coreText("one of its lines included a commit id", table: "AppMessages") }
+    if raw.contains(" claims a result") { return coreText("one of its lines claimed whether the feature works", table: "AppMessages") }
+    if let m = raw.firstMatch(of: /^(\S+)'s line is empty\.$/) { return coreText("%@'s line was empty", table: "AppMessages", String(m.1)) }
+    if let m = raw.firstMatch(of: /^(\S+)'s line must be text\.$/) { return coreText("%@'s line was not text", table: "AppMessages", String(m.1)) }
+    if let m = raw.firstMatch(of: /^(\S+)'s line is \d+ characters/) { return coreText("%@'s line was too long", table: "AppMessages", String(m.1)) }
+    if raw.hasPrefix("need "), raw.hasSuffix(" is empty.") { return coreText("one of the items you need was empty", table: "AppMessages") }
+    if raw.hasPrefix("need "), raw.hasSuffix(" must be text.") { return coreText("one of the items you need was not text", table: "AppMessages") }
+    if raw.hasPrefix("need "), raw.contains(" characters;") { return coreText("one of the items you need was too long", table: "AppMessages") }
+    if raw.contains(" has ") { return coreText("one of its lines used wording the panel does not allow", table: "AppMessages") }
+    return coreText("its reply did not match the rules", table: "AppMessages")
+}
+
 /// The one fix request after a bad reply.
 public func testWordingFixRequest(_ problems: [String]) -> String {
     let list = problems.prefix(8).map { "- " + $0.split(whereSeparator: \.isNewline).joined(separator: " ") }.joined(separator: "\n")

@@ -123,10 +123,10 @@ final class IPadSetup {
                                      launchesApp: { _ in TailscaleSetup.launcherIntoApp(link: link, script: script) })
         guard let path = cli.path else { status = nil; statusProblem = nil; return }
         guard let r = await tailscale(path, ["status", "--json"], limit: 10) else {
-            status = nil; statusProblem = "Tailscale's command-line tool could not be started."; return
+            status = nil; statusProblem = String(localized: "Tailscale's command-line tool could not be started.", table: "Settings", bundle: .cherry); return
         }
         status = TailscaleSetup.parseStatus(r.out)
-        statusProblem = status == nil ? "Tailscale did not answer. Open the Tailscale app and log in." : nil
+        statusProblem = status == nil ? String(localized: "Tailscale did not answer. Open the Tailscale app and log in.", table: "Settings", bundle: .cherry) : nil
     }
 
     func checkPort(_ port: Int) async {
@@ -153,14 +153,14 @@ final class IPadSetup {
         defer { busy = false }
         // Read the status again: HTTPS may have been turned off since the tab loaded.
         await refresh()
-        guard let path = cli.path, let s = status, s.running else { message = "Tailscale is not running."; return }
+        guard let path = cli.path, let s = status, s.running else { message = String(localized: "Tailscale is not running.", table: "Settings", bundle: .cherry); return }
         guard let url = s.serveURL else {
-            message = "HTTPS is not on for your tailnet yet. Turn on MagicDNS and HTTPS certificates on the admin console's DNS page, then Check again."
+            message = String(localized: "HTTPS is not on for your tailnet yet. Turn on MagicDNS and HTTPS certificates on the admin console's DNS page, then Check again.", table: "Settings", bundle: .cherry)
             return
         }
-        guard TailscaleSetup.port(String(port)) != nil else { message = "Type a port from 1 to 65535."; return }
+        guard TailscaleSetup.port(String(port)) != nil else { message = String(localized: "Type a port from 1 to 65535.", table: "Settings", bundle: .cherry); return }
         guard let r = await tailscale(path, TailscaleSetup.serveArguments(port: port)) else {
-            message = "Sharing did not turn on: tailscale serve could not be started."
+            message = String(localized: "Sharing did not turn on: tailscale serve could not be started.", table: "Settings", bundle: .cherry)
             await refresh()
             return
         }
@@ -168,27 +168,28 @@ final class IPadSetup {
         let configured = check.map { $0.status == 0 && TailscaleSetup.serveConfigured($0.out, dnsName: s.dnsName, port: port) } ?? false
         let output = String(decoding: r.out + r.err, as: UTF8.self)
         switch TailscaleSetup.shareOutcome(exit: r.status, timedOut: r.timedOut, output: output, configured: configured) {
-        case .shared: message = "Sharing with iPad at \(url.absoluteString)."
-        case .needsHTTPS(let text): message = "Sharing did not turn on: HTTPS is not on for your tailnet. Tailscale said: \(text)"
-        case .failed(let text): message = "Sharing did not turn on. \(text)"
+        case .shared: message = String(localized: "Sharing with iPad at \(url.absoluteString).", table: "Settings", bundle: .cherry)
+        case .needsHTTPS(let text): message = String(localized: "Sharing did not turn on: HTTPS is not on for your tailnet. Tailscale said: \(text)", table: "Settings", bundle: .cherry)
+        case .failed(let text): message = String(localized: "Sharing did not turn on. \(text)", table: "Settings", bundle: .cherry)
         }
         await refresh()
     }
 
     func stopSharing() async {
         guard !busy else { return }
-        guard let path = cli.path else { message = "Tailscale's command-line tool was not found."; return }
+        guard let path = cli.path else { message = String(localized: "Tailscale's command-line tool was not found.", table: "Settings", bundle: .cherry); return }
         busy = true
         defer { busy = false }
         let r = await tailscale(path, TailscaleSetup.stopArguments)
         let check = await tailscale(path, ["serve", "status", "--json"], limit: 10)
         let stop = check.map { $0.status == 0 ? TailscaleSetup.serveStop($0.out) : .unknown } ?? .unknown
         switch stop {
-        case .stopped: message = "Stopped sharing."
+        case .stopped: message = String(localized: "Stopped sharing.", table: "Settings", bundle: .cherry)
         case .foreground:
-            message = "A tailscale serve started without --bg still serves https 443. Stop it with Control-C in the Terminal where it runs."
+            message = String(localized: "A tailscale serve started without --bg still serves https 443. Stop it with Control-C in the Terminal where it runs.", table: "Settings", bundle: .cherry)
         case .stillOn, .unknown:
-            message = "Sharing may still be on. \(r.flatMap(firstLine) ?? "tailscale serve could not be started.")"
+            let why = r.flatMap(firstLine) ?? String(localized: "tailscale serve could not be started.", table: "Settings", bundle: .cherry)
+            message = String(localized: "Sharing may still be on. \(why)", table: "Settings", bundle: .cherry)
         }
         await refresh()
     }
@@ -196,7 +197,7 @@ final class IPadSetup {
     // MARK: Devices, through CherryAgent's socket
 
     func loadDevices(store: CardStore) async {
-        guard case .cherry(let socket) = store else { devices = []; devicesProblem = "iPads pair with CherryAgent. Switch the card store to Cherry Flow first."; return }
+        guard case .cherry(let socket) = store else { devices = []; devicesProblem = String(localized: "iPads pair with CherryAgent. Switch the card store to Cherry Flow first.", table: "Settings", bundle: .cherry); return }
         let reply = await agent(socket, "GET", "/agent/devices", nil)
         guard let reply, reply.status == 200, let list = try? JSONDecoder().decode([PairedDevice].self, from: reply.data) else {
             devicesProblem = problem(reply); return
@@ -207,7 +208,7 @@ final class IPadSetup {
 
     func addDevice(name: String, store: CardStore) async {
         guard case .cherry(let socket) = store else { return }
-        guard let serve = status, serve.serveURL != nil else { message = "Turn on HTTPS for your tailnet first: the iPad needs the https address."; return }
+        guard let serve = status, serve.serveURL != nil else { message = String(localized: "Turn on HTTPS for your tailnet first: the iPad needs the https address.", table: "Settings", bundle: .cherry); return }
         let epoch = pairingEpoch
         busy = true
         defer { busy = false }
@@ -231,7 +232,7 @@ final class IPadSetup {
         let reply = await agent(socket, "POST", "/agent/devices/remove", body)
         if reply?.status == 200 {
             if pairing?.name == name { dismissPairing() }
-            message = "Removed \(name). That iPad can no longer reach this Mac."
+            message = String(localized: "Removed \(name). That iPad can no longer reach this Mac.", table: "Settings", bundle: .cherry)
         } else {
             message = problem(reply)
         }
@@ -247,7 +248,7 @@ final class IPadSetup {
         guard let text = pairing?.text else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        message = "Copied. Paste it on the iPad (Universal Clipboard carries it over)."
+        message = String(localized: "Copied. Paste it on the iPad (Universal Clipboard carries it over).", table: "Settings", bundle: .cherry)
     }
 
     private func agent(_ socket: String, _ method: String, _ target: String, _ body: Data?) async -> (status: Int, data: Data)? {
@@ -258,8 +259,8 @@ final class IPadSetup {
     }
 
     private func problem(_ reply: (status: Int, data: Data)?) -> String {
-        guard let reply else { return "CherryAgent did not answer. Is it running?" }
-        if let text = (try? JSONSerialization.jsonObject(with: reply.data) as? [String: Any])?["error"] as? String { return text }
-        return "CherryAgent answered with error \(reply.status)."
+        guard let reply else { return String(localized: "CherryAgent did not answer. Is it running?", table: "AppMessages", bundle: .cherry) }
+        if let text = (try? JSONSerialization.jsonObject(with: reply.data) as? [String: Any])?["error"] as? String { return deviceErrorText(text) }
+        return String(localized: "CherryAgent answered with error \(reply.status).", table: "AppMessages", bundle: .cherry)
     }
 }

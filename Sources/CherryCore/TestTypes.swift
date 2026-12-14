@@ -134,6 +134,8 @@ public struct TestPlan: Equatable, Sendable {
     public var stage: StageKind?
     /// "local", the dev environment's name ("staging"), or the prod one ("production").
     public var stageName: String
+    /// True when `stageName` is Cherry Flow's generated default rather than a configured environment name.
+    public var defaultStageName: Bool
     public var round: Int
     /// What Open it… opens: the note's Link, else the deliverable's link. Not always a web address (a local app).
     public var link: String?
@@ -145,9 +147,9 @@ public struct TestPlan: Equatable, Sendable {
     public var pins: [String]
     /// Haiku's wording is in.
     public var worded: Bool
-    public init(phase: Phase, stage: StageKind? = nil, stageName: String = "", round: Int = 1, link: String? = nil, needs: [String] = [], steps: [String] = [],
+    public init(phase: Phase, stage: StageKind? = nil, stageName: String = "", defaultStageName: Bool = false, round: Int = 1, link: String? = nil, needs: [String] = [], steps: [String] = [],
                 items: [Item] = [], pins: [String] = [], worded: Bool = false) {
-        self.phase = phase; self.stage = stage; self.stageName = stageName; self.round = round; self.link = link; self.needs = needs; self.steps = steps
+        self.phase = phase; self.stage = stage; self.stageName = stageName; self.defaultStageName = defaultStageName; self.round = round; self.link = link; self.needs = needs; self.steps = steps
         self.items = items; self.pins = pins; self.worded = worded
     }
 }
