@@ -1,0 +1,301 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Testing
+@testable import CherryCore
+
+@Suite struct ChatAppGlueTests {
+    private let claude = URL(fileURLWithPath: "/usr/local/bin/claude")
+    private let support = URL(fileURLWithPath: "/tmp/cherry-glue-support", isDirectory: true)
+
+    private func task(
+        _ id: String,
+        project: String = "Storefront",
+        title: String = "Fix checkout totals",
+        list: ListKind = .backlog,
+        repo: String? = "acme/shop"
+    ) -> TaskItem {
+        TaskItem(
+            id: id, shortLink: "s-\(id)", url: URL(string: "https://example.com/\(id)")!, project: project, title: title,
+            topic: nil, list: list, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil,
+            repo: repo, pr: nil
+        )
+    }
+
+    private func context(_ screen: ChatAppScreen) -> ChatScreenContext {
+        chatContext(screen: screen, project: "Storefront", openTask: "CF-1", pickedDecision: "CF-2", pickedDeliverable: "D-3")
+    }
+
+    // MARK: chatContext (S1, S4)
+
+    @Test("S1 Board carries the open card and no other id")
+    func boardContext() {
+        #expect(context(.board) == ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-1"))
+    }
+
+    @Test("S1 Backlog carries the open card and no other id")
+    func backlogContext() {
+        #expect(context(.backlog) == ChatScreenContext(screen: "Backlog", project: "Storefront", card: "CF-1"))
+    }
+
+    @Test("S1 Discarded carries the open card and no other id")
+    func discardedContext() {
+        #expect(context(.discarded) == ChatScreenContext(screen: "Discarded", project: "Storefront", card: "CF-1"))
+    }
+
+    @Test("S3 Decisions carries the picked decision and no other id")
+    func decisionsContext() {
+        #expect(context(.decisions) == ChatScreenContext(screen: "Decisions", project: "Storefront", decisionCard: "CF-2"))
+    }
+
+    @Test("S4 Deliverables carries the picked deliverable and no other id")
+    func deliverablesContext() {
+        #expect(context(.deliverables) == ChatScreenContext(screen: "Deliverables", project: "Storefront", deliverable: "D-3"))
+    }
+
+    @Test("S4 Overview carries no id")
+    func overviewContext() {
+        #expect(context(.overview) == ChatScreenContext(screen: "Overview", project: "Storefront"))
+    }
+
+    @Test("The six screens match the app's names")
+    func screenNames() {
+        #expect(ChatAppScreen.allCases.map(\.rawValue) == ["Overview", "Decisions", "Board", "Deliverables", "Backlog", "Discarded"])
+    }
+
+    // MARK: cardSnapshot
+
+    @Test("cardSnapshot copies title, text, list and the open ask time")
+    func snapshotWithOpenAsk() {
+        var d = Decision(kind: .other, question: "Which one?")
+        let ask = TrelloComment(at: noon, text: "Which one?")
+        d.ask = ask
+        d.answer = .yes(AnswerWindow(askAt: noon))
+        let s = cardSnapshot(task: task("CF-7", list: .needsYou), desc: "The text.", decision: d)
+        #expect(s?.card == "CF-7")
+        #expect(s?.shortLink == "s-CF-7")
+        #expect(s?.title == "[Storefront] Fix checkout totals")
+        #expect(s?.desc == "The text.")
+        #expect(s?.list == .needsYou)
+        #expect(s?.openAskAt == noon)
+        #expect(s?.openAsk == ask)
+    }
+
+    @Test("cardSnapshot has no ask time when the decision cannot be answered")
+    func snapshotWithoutOpenAsk() {
+        var d = Decision(kind: .other, question: "Which one?")
+        d.ask = TrelloComment(at: noon, text: "Which one?")
+        d.answer = .no("Already answered.")
+        let s = cardSnapshot(task: task("CF-7"), desc: "", decision: d)
+        #expect(s != nil)
+        #expect(s?.openAskAt == nil)
+        #expect(s?.openAsk == nil)
+        #expect(cardSnapshot(task: task("CF-7"), desc: "", decision: nil)?.openAskAt == nil)
+    }
+
+    @Test("cardSnapshot is nil without a card")
+    func snapshotWithoutCard() {
+        #expect(cardSnapshot(task: nil, desc: "x", decision: nil) == nil)
+    }
+
+    @Test("A snapshot from cardSnapshot matches the one checked from chatMaterial")
+    func snapshotMatchesMaterial() {
+        let t = task("CF-7")
+        let m = chatMaterial(project: "Storefront", tasks: [t], descs: ["CF-7": "Text."], comments: [:], repoFolders: [:],
+                             history: [:], vault: nil, claude: claude, support: support, selected: nil)
+        let c = m.cards[0]
+        let checked = CardSnapshot(card: c.id, title: c.title, desc: c.desc, list: c.list)
+        #expect(staleness(checked, current: cardSnapshot(task: t, desc: "Text.", decision: nil)) == nil)
+    }
+
+    // MARK: chatMaterial (S3)
+
+    @Test("S3 chatMaterial keeps only this project's cards, repos and history")
+    func materialIsOneProject() {
+        let mine = task("CF-1", repo: "acme/shop")
+        let mineNoRepo = task("CF-2", title: "Plan", list: .toDo, repo: nil)
+        let other = task("CF-9", project: "Warehouse", title: "Count stock", repo: "acme/stock")
+        let comment = TrelloComment(at: noon, text: "Looks stuck.")
+        let m = chatMaterial(
+            project: "Storefront",
+            tasks: [mine, other, mineNoRepo],
+            descs: ["CF-1": "Shop text.", "CF-9": "Stock text."],
+            comments: ["CF-1": [comment], "CF-9": [comment]],
+            repoFolders: ["acme/shop": URL(fileURLWithPath: "/src/shop"), "acme/stock": URL(fileURLWithPath: "/src/stock")],
+            history: ["acme/shop": "commit a", "acme/stock": "commit b"],
+            vault: URL(fileURLWithPath: "/vaults/Storefront"),
+            claude: claude,
+            support: support,
+            selected: "CF-9"
+        )
+        #expect(m.project == "Storefront")
+        #expect(m.cards.map(\.id) == ["CF-1", "CF-2"])
+        #expect(m.cards[0] == ChatCard(id: "CF-1", title: "[Storefront] Fix checkout totals", list: .backlog, repo: "acme/shop",
+                                        desc: "Shop text.", comments: [ChatComment(at: noon, text: "Looks stuck.")]))
+        #expect(m.cards[1].desc == "")
+        #expect(m.repoFolders == ["acme/shop": URL(fileURLWithPath: "/src/shop")])
+        #expect(m.history == ["acme/shop": "commit a"])
+        #expect(m.vault == URL(fileURLWithPath: "/vaults/Storefront"))
+        #expect(m.claude == claude)
+        #expect(m.support == support)
+        // Another project's card is never the selected one.
+        #expect(m.selected == nil)
+        // The files the agent reads carry no trace of the other project.
+        let files = chatFiles(m)
+        #expect(files["CF-1.md"] != nil && files["CF-2.md"] != nil)
+        #expect(files["CF-9.md"] == nil)
+        #expect(files.count == 3)
+        #expect(!files.values.contains { $0.contains("Stock text.") || $0.contains("commit b") })
+    }
+
+    @Test("chatMaterial keeps a selected card of this project")
+    func materialKeepsSelected() {
+        let m = chatMaterial(project: "Storefront", tasks: [task("CF-1", list: .done)], descs: [:], comments: [:], repoFolders: [:],
+                             history: [:], vault: nil, claude: claude, support: support, selected: "CF-1")
+        #expect(m.selected == "CF-1")
+        #expect(chatFiles(m)["CF-1.md"] != nil)
+    }
+
+    // MARK: chatDispatch (S2, S5)
+
+    private let lists: [ListKind: String] = [.toDo: "list-todo", .discarded: "list-discarded"]
+
+    @Test("S2 an edit goes out as the chatRequest request")
+    func dispatchEdit() {
+        let write = ChatWrite.edit("CF-1", name: nil, desc: "New text.")
+        #expect(chatDispatch(write, lists: lists) == .request(chatRequest(write, lists: lists)!))
+    }
+
+    @Test("A comment goes out as the chatRequest request")
+    func dispatchComment() {
+        let write = ChatWrite.comment("CF-1", "Hello.")
+        #expect(chatDispatch(write, lists: lists) == .request(chatRequest(write, lists: lists)!))
+    }
+
+    @Test("S5 a move and a create go out as their chatRequest requests")
+    func dispatchMoveAndCreate() {
+        let move = ChatWrite.move("CF-1", .discarded)
+        let create = ChatWrite.create(.toDo, title: "[Storefront] New", desc: "Body.")
+        #expect(chatDispatch(move, lists: lists) == .request(chatRequest(move, lists: lists)!))
+        #expect(chatDispatch(create, lists: lists) == .request(chatRequest(create, lists: lists)!))
+    }
+
+    @Test("S3 an answer goes to the outbox")
+    func dispatchAnswer() {
+        #expect(chatDispatch(.answer("CF-2", "Go with A."), lists: lists) == .outbox(card: "CF-2", text: "Go with A."))
+    }
+
+    @Test("A move or create to a list not on the board is refused")
+    func dispatchUnknownList() {
+        guard case .refused(let why) = chatDispatch(.move("CF-1", .backlog), lists: lists) else {
+            Issue.record("expected a refusal"); return
+        }
+        #expect(why.contains("Backlog"))
+        guard case .refused = chatDispatch(.create(.backlog, title: "x", desc: ""), lists: lists) else {
+            Issue.record("expected a refusal"); return
+        }
+    }
+
+    // MARK: chatAnswerOutcome (S3)
+
+    @Test("S3 only sent makes an answer applied")
+    func outcomes() {
+        #expect(chatAnswerOutcome(.queued) == ChatAnswerOutcome(state: .applying, note: "Sending in 5 seconds. Undo is in the outbox."))
+        #expect(chatAnswerOutcome(.sent).state == .applied)
+        #expect(chatAnswerOutcome(.undone).state == .failed("Undone. Nothing was sent."))
+        #expect(chatAnswerOutcome(.notQueued("No open question.")).state == .failed("No open question."))
+        #expect(chatAnswerOutcome(.notSent("Trello did not answer.")).state == .failed("Trello did not answer."))
+    }
+
+    // MARK: settle (S3)
+
+    private func answerItem(_ id: String, card: String, state: ChatProposalState) -> ChatProposalItem {
+        ChatProposalItem(
+            checked: CheckedProposal(
+                proposal: ChatProposal(id: id, kind: .answerDecision, card: card, after: "Go with A."),
+                snapshot: CardSnapshot(card: card, shortLink: "s-\(card)", title: "[Storefront] Pick", desc: "", list: .needsYou)
+            ),
+            state: state
+        )
+    }
+
+    private func session(_ turns: [[ChatProposalItem]]) -> ChatSession {
+        ChatSession(id: "s", turns: turns.map {
+            ChatTurn(question: "q", context: ChatScreenContext(screen: "Decisions"), proposals: $0)
+        })
+    }
+
+    private func states(_ s: ChatSession) -> [String: ChatProposalState] {
+        Dictionary(uniqueKeysWithValues: s.turns.flatMap(\.proposals).map { ($0.id, $0.state) })
+    }
+
+    @Test("S3 with two answers on one card only the applying one changes")
+    func settleOnlyApplying() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .failed("Undone. Nothing was sent."))],
+                         [answerItem("p2", card: "CF-2", state: .applying)]])
+        #expect(s.settle(card: "CF-2", event: .sent))
+        #expect(states(s) == ["p1": .failed("Undone. Nothing was sent."), "p2": .applied])
+    }
+
+    @Test("settle picks the newest applying answer for the card")
+    func settleNewest() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .applying)],
+                         [answerItem("p2", card: "CF-2", state: .applying)]])
+        #expect(s.settle(card: "CF-2", event: .undone))
+        #expect(states(s) == ["p1": .applying, "p2": .failed("Undone. Nothing was sent.")])
+    }
+
+    @Test("settle finds the card by its short link too")
+    func settleByShortLink() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
+        #expect(s.settle(card: "s-CF-2", event: .notSent("Trello did not answer.")))
+        #expect(states(s) == ["p1": .failed("Trello did not answer.")])
+    }
+
+    @Test("settle on queued keeps the item applying")
+    func settleQueued() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
+        #expect(s.settle(card: "CF-2", event: .queued))
+        #expect(states(s) == ["p1": .applying])
+    }
+
+    @Test("S3 settle on an unknown card returns false and changes nothing")
+    func settleUnknownCard() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
+        let before = s
+        #expect(!s.settle(card: "CF-99", event: .sent))
+        #expect(s == before)
+    }
+
+    @Test("S3 a ready or applied answer is left alone")
+    func settleLeavesReadyAndApplied() {
+        var s = session([[answerItem("p1", card: "CF-2", state: .ready), answerItem("p2", card: "CF-2", state: .applied)]])
+        let before = s
+        #expect(!s.settle(card: "CF-2", event: .notSent("Nope.")))
+        #expect(s == before)
+    }
+
+    @Test("settle ignores an applying item that is not an answer")
+    func settleIgnoresOtherKinds() {
+        let comment = ChatProposalItem(
+            checked: CheckedProposal(proposal: ChatProposal(id: "p1", kind: .comment, card: "CF-2", after: "Hi."), snapshot: nil),
+            state: .applying
+        )
+        var s = session([[comment]])
+        #expect(!s.settle(card: "CF-2", event: .sent))
+        #expect(states(s) == ["p1": .applying])
+    }
+
+    @Test("settle saves the change to proposals.json")
+    func settleSaves() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("glue-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var s = ChatSession(id: "s", turns: [ChatTurn(question: "q", context: ChatScreenContext(screen: "Decisions"),
+                                                       proposals: [answerItem("p1", card: "CF-2", state: .applying)])],
+                            support: folder)
+        #expect(s.settle(card: "CF-2", event: .sent))
+        let saved = try #require(s.store).load()
+        #expect(saved.map(\.state) == [.applied])
+    }
+}
