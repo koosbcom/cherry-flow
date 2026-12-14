@@ -103,7 +103,7 @@ extension SampleBoard {
                     AcceptanceScenario(id: "S2", text: "I open the shop in another browser, I see the same wish list")]
         book.change("Wish list") { d in
             d.scenarios = wish
-            d.stages = [Stage(kind: .local, card: "sample-Wish list-0"), Stage(kind: .prod, environment: "production", card: d.rollout)]
+            d.stages = [Stage(kind: .local, card: "sample-Wish list-0"), Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: d.rollout)]
         }
         _ = book.look(board, dispatcher: dispatcher)
         if let d = book.deliverables.first(where: { $0.id == "Wish list" }) {

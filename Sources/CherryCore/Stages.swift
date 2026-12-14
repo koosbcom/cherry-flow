@@ -169,6 +169,8 @@ public enum StageDecision: String, Codable, Sendable { case approved, rejected, 
 public struct Stage: Codable, Equatable, Sendable {
     public var kind: StageKind
     public var environment: String?
+    /// True when `environment` is Cherry Flow's generated default ("dev", "production") rather than one configured in Settings.
+    public var defaultEnvironment: Bool?
     /// Its stage card. Nil while skipped.
     public var card: String?
     public var round: Int
@@ -183,9 +185,14 @@ public struct Stage: Codable, Equatable, Sendable {
     /// Step 13: he chose to ship other commits than the approved ones, with this reason.
     public var shipReason: String?
     public var shipPins: [String]?
-    public init(kind: StageKind, environment: String? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
+    /// True when this stage's name is Cherry Flow's generated default rather than a configured environment name.
+    public var usesDefaultEnvironment: Bool {
+        kind == .local || environment == nil || defaultEnvironment == true
+    }
+
+    public init(kind: StageKind, environment: String? = nil, defaultEnvironment: Bool? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
                 pins: [String] = [], link: String? = nil, at: Date? = nil, reason: String? = nil) {
-        self.kind = kind; self.environment = environment; self.card = card; self.round = round; self.decided = decided
+        self.kind = kind; self.environment = environment; self.defaultEnvironment = defaultEnvironment; self.card = card; self.round = round; self.decided = decided
         self.pins = pins; self.link = link; self.at = at; self.reason = reason
     }
 }

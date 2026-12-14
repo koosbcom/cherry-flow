@@ -3224,7 +3224,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "rode o comando abaixo"
+            "value": "o comando abaixo"
           }
         }
       }
@@ -3234,7 +3234,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "rode os comandos abaixo"
+            "value": "os comandos abaixo"
           }
         }
       }

@@ -7,6 +7,57 @@ import Testing
 @Suite struct TestPanelLocalizationTests {
     private static let noon = Date(timeIntervalSince1970: 1_780_000_000)
 
+    @Test("F1: defaultStageName distinguishes generated defaults from explicitly configured environment names")
+    func defaultStageNameFlag() throws {
+        let pt = try catalogHook("pt-BR")
+        let scenarios = [AcceptanceScenario(id: "S1", text: "Abre a loja")]
+        func deliverable(_ settings: ProjectSettings) -> Deliverable {
+            var choices = defaultStageChoices(settings)
+            choices[1] = StageChoice(kind: .dev, on: false, reason: "not chosen")
+            let draft = DeliverableDraft(feature: "Loja", name: "Loja", promise: "Funciona", scenarios: scenarios, steps: "Abra", stages: choices)
+            return Deliverable(draft: draft, project: "Loja", rollout: nil, estimate: nil, at: Self.noon, stageCards: [.local: "CF-14", .prod: "CF-16"], settings: settings, language: .ptBR)
+        }
+        func board(_ stages: [String: CardStage]) -> [FeatureCard] {
+            stages.sorted { $0.key < $1.key }.map { id, s in
+                FeatureCard(id: id, project: "Loja", feature: "Loja", seen: SeenCard(title: id, shortLink: id, stage: s, started: s != .resting))
+            }
+        }
+        let prodWaiting = board(["CF-14": .done, "CF-16": .needsYou])
+
+        // Generated default prod (prodName == nil): defaultStageName is true
+        var defaultBook = DeliverableBook()
+        _ = defaultBook.save(deliverable(ProjectSettings(stages: [.local, .prod])), board: prodWaiting, dispatcher: DispatcherData())
+        let defaultPlan = testPlan(defaultBook.deliverables[0], note: nil)
+        #expect(defaultPlan.stage == .prod && defaultPlan.stageName == "production" && defaultPlan.defaultStageName == true)
+
+        // Explicitly configured environment named "production": defaultStageName is false (stays as entered)
+        var configuredBook = DeliverableBook()
+        _ = configuredBook.save(deliverable(ProjectSettings(stages: [.local, .prod], prodName: "production")), board: prodWaiting, dispatcher: DispatcherData())
+        let configuredPlan = testPlan(configuredBook.deliverables[0], note: nil)
+        #expect(configuredPlan.stage == .prod && configuredPlan.stageName == "production" && configuredPlan.defaultStageName == false)
+
+        // Failure report respects defaultStageName: generated default -> produção, configured "production" -> production
+        let run = TestRun(stage: .prod, round: 1, checks: [ScenarioCheck(scenario: "S1", result: .doesntWork, saw: "Erro")])
+        let ptDefaultReport = withCoreText(pt) { failureReport(defaultBook.deliverables[0], run: run, plan: defaultPlan) }
+        let ptConfiguredReport = withCoreText(pt) { failureReport(configuredBook.deliverables[0], run: run, plan: configuredPlan) }
+        #expect(ptDefaultReport.contains("em produção (rodada 1)"))
+        #expect(ptConfiguredReport.contains("em production (rodada 1)"))
+
+        // Restarting stages keeps defaultEnvironment intact
+        defaultBook.restartStages(defaultBook.deliverables[0].id, cards: [.local: "CF-24", .prod: "CF-26"])
+        configuredBook.restartStages(configuredBook.deliverables[0].id, cards: [.local: "CF-34", .prod: "CF-36"])
+        #expect(defaultBook.deliverables[0].stages.last?.defaultEnvironment == true)
+        #expect(configuredBook.deliverables[0].stages.last?.defaultEnvironment == nil)
+
+        // Unstaged deliverable: default production -> true; explicit test env named "production" -> false
+        var unstagedDefault = Deliverable(project: "Loja", feature: "F", name: "F", rollout: "CF-1")
+        unstagedDefault.scenarios = scenarios
+        #expect(testPlan(unstagedDefault, note: nil).defaultStageName == true)
+        var unstagedConfigured = unstagedDefault
+        unstagedConfigured.runsIn = .test("production")
+        #expect(testPlan(unstagedConfigured, note: nil).defaultStageName == false)
+    }
+
     @Test("F2: shownResetBecause localizes both reset explanations, including saved runs, preserving commit IDs")
     func resetBecauseLocalized() throws {
         let pt = try catalogHook("pt-BR")
@@ -24,11 +75,11 @@ import Testing
         #expect(ptNext != next && ptNext.contains("shop@abc1234 → shop@def5678") && !ptNext.contains("The agent"))
     }
 
-    @Test("F3: stepParts localizes singular and plural command phrases while preserving commands and surrounding text")
+    @Test("F3: stepParts localizes singular and plural command phrases without doubling verbs, preserving commands")
     func stepPartsLocalized() throws {
         let pt = try catalogHook("pt-BR")
         let single = "Execute `swift test` no Terminal."
-        let multi = "Opcional: `/tmp/a.sh`, depois `swift test --filter L10n`."
+        let multi = "Execute `/tmp/a.sh`, depois `swift test --filter L10n` no Terminal."
 
         let enSingle = stepParts(single)
         #expect(enSingle.words == "Execute run the command below no Terminal.")
@@ -36,11 +87,11 @@ import Testing
 
         let ptSingle = withCoreText(pt) { stepParts(single) }
         #expect(ptSingle.commands == ["swift test"])
-        #expect(ptSingle.words == "Execute rode o comando abaixo no Terminal.")
+        #expect(ptSingle.words == "Execute o comando abaixo no Terminal.")
 
         let ptMulti = withCoreText(pt) { stepParts(multi) }
         #expect(ptMulti.commands == ["/tmp/a.sh", "swift test --filter L10n"])
-        #expect(ptMulti.words == "Opcional: rode os comandos abaixo.")
+        #expect(ptMulti.words == "Execute os comandos abaixo no Terminal.")
 
         // Command-only step still drops words in PT-BR.
         let ptOnly = withCoreText(pt) { stepParts("`bash scripts/start.sh`") }
@@ -50,7 +101,8 @@ import Testing
     @Test("F4: acceptedText and OpenNote.pinsLine localize all states in PT-BR while preserving pins and configured env names")
     func shippedLocalized() throws {
         let pt = try catalogHook("pt-BR")
-        let prodSettings = ProjectSettings(stages: [.local, .prod], prodName: "production")
+        let defaultProd = ProjectSettings(stages: [.local, .prod])
+        let configuredProd = ProjectSettings(stages: [.local, .prod], prodName: "production")
         let liveSettings = ProjectSettings(stages: [.local, .prod], prodName: "live")
         let scenarios = [AcceptanceScenario(id: "S1", text: "Abre a loja")]
 
@@ -68,22 +120,27 @@ import Testing
         }
         let disp = DispatcherData(cards: ["CF-16": CardState(shortLink: "CF-16", phase: .asking, resumeTo: "stage")])
 
-        // Approved with pins (default production -> produção)
-        var withPins = makeBook(prodSettings)
+        // Approved with pins (generated default production -> produção)
+        var withPins = makeBook(defaultProd)
         _ = withPins.look(board(["CF-14": .done, "CF-16": .needsYou]), dispatcher: disp)
         withPins.approveStage(withPins.deliverables[0].id, pins: ["acme/shop@abcdef1234567"], link: nil, now: Self.noon, note: "Builder | Link: x\nPinned: acme/shop@abcdef1234567")
         let dPins = withPins.deliverables[0]
         #expect(withCoreText(pt) { acceptedText(dPins) } == "produção em shop@abcdef1")
         #expect(withCoreText(pt) { dPins.howToOpen[0].pinsLine } == "Roda shop@abcdef1")
 
-        // Configured env name ("live") is preserved
+        // Configured env name ("production" or "live") is preserved verbatim
+        var withConfiguredProd = makeBook(configuredProd)
+        _ = withConfiguredProd.look(board(["CF-14": .done, "CF-16": .needsYou]), dispatcher: disp)
+        withConfiguredProd.approveStage(withConfiguredProd.deliverables[0].id, pins: ["acme/shop@abcdef1234567"], link: nil, now: Self.noon, note: "Builder | Link: x")
+        #expect(withCoreText(pt) { acceptedText(withConfiguredProd.deliverables[0]) } == "production em shop@abcdef1")
+
         var withLive = makeBook(liveSettings)
         _ = withLive.look(board(["CF-14": .done, "CF-16": .needsYou]), dispatcher: disp)
         withLive.approveStage(withLive.deliverables[0].id, pins: ["acme/shop@abcdef1234567"], link: nil, now: Self.noon, note: "Builder | Link: x")
         #expect(withCoreText(pt) { acceptedText(withLive.deliverables[0]) } == "live em shop@abcdef1")
 
         // Approved on card (no pins recorded)
-        var onCard = makeBook(prodSettings)
+        var onCard = makeBook(defaultProd)
         _ = onCard.look(board(["CF-14": .done, "CF-16": .done]), dispatcher: DispatcherData())
         onCard.keepNote(onCard.deliverables[0].id, card: "CF-16", text: "Builder | Link: x")
         let dCard = onCard.deliverables[0]
@@ -93,7 +150,7 @@ import Testing
         #expect(ptCardPins == "Commits fixados não registrados: aprovada no cartão")
 
         // Not approved on card, no pins
-        let plainOpen = OpenNote(stage: Stage(kind: .prod, environment: "production", decided: .approved), note: StageNote(), approvedOnCard: false)
+        let plainOpen = OpenNote(stage: Stage(kind: .prod, environment: "production", defaultEnvironment: true, decided: .approved), note: StageNote(), approvedOnCard: false)
         #expect(withCoreText(pt) { plainOpen.pinsLine } == "Commits fixados não registrados")
         var noPins = dPins
         noPins.stages[2].pins = []

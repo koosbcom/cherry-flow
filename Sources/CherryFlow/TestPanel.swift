@@ -12,25 +12,25 @@ func testPlace(_ plan: TestPlan) -> String {
     switch plan.stage {
     case .local: return String(localized: "locally", table: "Deliverables", bundle: .cherry)
     case .dev: return String(localized: "on \(plan.stageName.isEmpty ? "dev" : plan.stageName)", table: "Deliverables", bundle: .cherry)
-    case .prod: return plan.stageName.isEmpty || plan.stageName == "production"
+    case .prod: return plan.stageName.isEmpty || (plan.defaultStageName && plan.stageName == "production")
         ? String(localized: "in production", table: "Deliverables", bundle: .cherry)
         : String(localized: "in \(plan.stageName)", table: "Deliverables", bundle: .cherry)
-    case nil: return plan.stageName.isEmpty || plan.stageName == "production"
+    case nil: return plan.stageName.isEmpty || (plan.defaultStageName && plan.stageName == "production")
         ? String(localized: "in production", table: "Deliverables", bundle: .cherry)
         : String(localized: "on \(plan.stageName)", table: "Deliverables", bundle: .cherry)
     }
 }
 
 /// Display name of a stage, localizing Cherry Flow's generated defaults ("local", "production")
-/// while preserving configured environment names (such as "staging" or "live").
-func shownStageName(_ stage: StageKind, _ name: String, capitalized: Bool = false) -> String {
+/// while preserving configured environment names (including one explicitly named "production").
+func shownStageName(_ stage: StageKind, _ name: String, isDefault: Bool, capitalized: Bool = false) -> String {
     switch stage {
     case .local:
         return capitalized
             ? String(localized: "Local", table: "Deliverables", bundle: .cherry)
             : String(localized: "local", table: "Deliverables", bundle: .cherry)
     case .prod:
-        if name.isEmpty || name == "production" {
+        if name.isEmpty || (isDefault && name == "production") {
             return capitalized
                 ? String(localized: "Production", table: "Deliverables", bundle: .cherry)
                 : String(localized: "production", table: "Deliverables", bundle: .cherry)
@@ -186,7 +186,7 @@ private struct PanelHeader: View {
 
     private var badge: String {
         guard let stage = plan.stage else { return String(localized: "Production rollout", table: "Deliverables", bundle: .cherry) }
-        let name = shownStageName(stage, plan.stageName, capitalized: true)
+        let name = shownStageName(stage, plan.stageName, isDefault: plan.defaultStageName, capitalized: true)
         return plan.round > 1 ? String(localized: "\(name), round \(plan.round)", table: "Deliverables", bundle: .cherry) : name
     }
 }
@@ -734,7 +734,7 @@ private struct DecisionBar: View {
     /// "Approve staging (cherry-flow@abc1234)", or "It's good" without stages.
     private var approveTitle: String {
         guard let stage = plan.stage else { return String(localized: "It's good", table: "Deliverables", bundle: .cherry) }
-        let name = shownStageName(stage, plan.stageName)
+        let name = shownStageName(stage, plan.stageName, isDefault: plan.defaultStageName)
         let pins = shortPins(plan.pins)
         return pins.isEmpty ? String(localized: "Approve \(name)", table: "Deliverables", bundle: .cherry) : String(localized: "Approve \(name) (\(pins))", table: "Deliverables", bundle: .cherry)
     }

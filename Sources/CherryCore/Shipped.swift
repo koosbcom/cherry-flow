@@ -87,7 +87,7 @@ public func acceptedText(_ d: Deliverable) -> String {
     case .local: coreText("local", table: "Deliverables")
     case .dev: last.environment ?? "dev"
     case .prod:
-        if let env = last.environment, !env.isEmpty, env != "production" { env }
+        if let env = last.environment, !env.isEmpty, !(last.usesDefaultEnvironment && env == "production") { env }
         else { coreText("production", table: "Deliverables") }
     }
     if last.decided == .approved, !last.pins.isEmpty {
@@ -159,7 +159,7 @@ public func deliverableAlert(_ d: Deliverable) -> Alert {
         case .local: coreText("the local stage", table: "AppMessages")
         case .dev: s.environment ?? s.kind.rawValue
         case .prod:
-            if let env = s.environment, !env.isEmpty, env != "production" { env }
+            if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment && env == "production") { env }
             else { coreText("production", table: "Deliverables") }
         }
         return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@: %@ is ready to test", table: "AppMessages", d.name, place),

@@ -163,8 +163,24 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
                   language: language)
         let defaults = defaultStageChoices(settings)
         stages = (draft.stages ?? []).map { c in
-            let env = c.kind == .local ? nil : c.environment ?? defaults.first { $0.kind == c.kind }?.environment
-            return c.on ? Stage(kind: c.kind, environment: env, card: stageCards[c.kind]) : Stage(kind: c.kind, environment: env, decided: .skipped, reason: c.reason)
+            let fallback = defaults.first { $0.kind == c.kind }
+            let env = c.kind == .local ? nil : c.environment ?? fallback?.environment
+            let isDefault: Bool?
+            if c.kind == .local {
+                isDefault = nil
+            } else if let chosen = c.environment {
+                if let explicit = c.defaultEnvironment {
+                    isDefault = explicit ? true : nil
+                } else {
+                    let named = c.kind == .dev ? settings?.devName : c.kind == .prod ? settings?.prodName : nil
+                    isDefault = (named == nil && chosen == (c.kind == .dev ? "dev" : c.kind == .prod ? "production" : nil)) ? true : nil
+                }
+            } else {
+                isDefault = fallback?.defaultEnvironment == true ? true : nil
+            }
+            return c.on
+                ? Stage(kind: c.kind, environment: env, defaultEnvironment: isDefault, card: stageCards[c.kind])
+                : Stage(kind: c.kind, environment: env, defaultEnvironment: isDefault, decided: .skipped, reason: c.reason)
         }
     }
 
@@ -356,7 +372,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
             case .local: coreText("local", table: "Deliverables")
             case .dev: s.environment ?? s.kind.rawValue
             case .prod:
-                if let env = s.environment, !env.isEmpty, env != "production" { env }
+                if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment && env == "production") { env }
                 else { coreText("production", table: "Deliverables") }
             }
             switch trouble {
@@ -590,7 +606,7 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         change(id) { d in
             d.history += d.stages.filter { $0.decided == .approved || $0.decided == .rejected }.map { var s = $0; s.decided = .void; return s }
             d.stages = d.stages.map { s in
-                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, card: cards[s.kind], round: s.round + 1)
+                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, defaultEnvironment: s.defaultEnvironment, card: cards[s.kind], round: s.round + 1)
             }
             if let last = d.stages.last(where: { $0.decided != .skipped })?.card { d.rollout = last }
             d.complaint = nil; d.announced = false; d.acceptedAt = nil

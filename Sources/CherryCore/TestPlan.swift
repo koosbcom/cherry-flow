@@ -174,7 +174,8 @@ public func testPlan(_ d: Deliverable, note: StageNote?) -> TestPlan {
                              proof: n?.proof ?? [], evidence: n?.evidence, suggested: suggested)
     }
     let link = note?.link ?? (trimmed(d.link).isEmpty ? nil : trimmed(d.link))
-    return TestPlan(phase: phase, stage: stage?.kind, stageName: stage.map(stageName) ?? (d.stages.isEmpty ? d.place : ""), round: stage?.round ?? 1,
+    let defaultName: Bool = if let stage { stage.usesDefaultEnvironment } else if d.stages.isEmpty { d.runsIn == nil || d.runsIn == .production } else { false }
+    return TestPlan(phase: phase, stage: stage?.kind, stageName: stage.map(stageName) ?? (d.stages.isEmpty ? d.place : ""), defaultStageName: defaultName, round: stage?.round ?? 1,
                     link: link, needs: needs, steps: steps, items: items, pins: (note?.pins ?? []).sorted(), worded: wording != nil)
 }
 
@@ -212,10 +213,10 @@ private func cut(_ text: String) -> String {
 }
 
 /// Localized stage label for generated defaults ("local", "production"), preserving configured environment names.
-private func coreStageLabel(_ stage: StageKind, _ name: String) -> String {
+private func coreStageLabel(_ stage: StageKind, _ name: String, isDefault: Bool) -> String {
     switch stage {
     case .local: coreText("local", table: "Deliverables")
-    case .prod: name.isEmpty || name == "production" ? coreText("production", table: "Deliverables") : name
+    case .prod: name.isEmpty || (isDefault && name == "production") ? coreText("production", table: "Deliverables") : name
     case .dev: name.isEmpty ? "dev" : name
     }
 }
@@ -226,7 +227,7 @@ public func failureReport(_ d: Deliverable, run: TestRun, plan: TestPlan) -> Str
     let checks = aligned(run.checks, plan)
     let failing = zip(plan.items, checks).filter { $0.1.result == .doesntWork }
     let place: String = if let stage = plan.stage {
-        coreText("on %@ (round %lld)", table: "Deliverables", coreStageLabel(stage, plan.stageName), Int64(plan.round))
+        coreText("on %@ (round %lld)", table: "Deliverables", coreStageLabel(stage, plan.stageName, isDefault: plan.defaultStageName), Int64(plan.round))
     } else if case .test(let env) = d.runsIn {
         coreText("on %@", table: "Deliverables", env)
     } else {
