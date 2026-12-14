@@ -36,12 +36,25 @@ public struct CardState: Equatable, Sendable {
     public var ledger: [LedgerFinding]
     /// The PR's head the dispatcher last saw (step 8, for the vault's review log).
     public var head: String?
+    /// Step 13b: what a parked card waits for, and the feature branch a promote card brings into the base.
+    public var wait: CardWait?
+    public var promote: String?
 
     public init(shortLink: String, repo: String? = nil, phase: Phase, phaseAt: Date? = nil, startedAt: Date? = nil, askAt: Date? = nil, doneAt: Date? = nil, builder: String? = nil, verifier: String? = nil, decider: String? = nil, pr: URL? = nil, blocked: Int = 0, business: String? = nil, resumeTo: String? = nil, scopedReview: Bool = false, reviews: Int? = nil, ledger: [LedgerFinding] = [], head: String? = nil) {
         self.shortLink = shortLink; self.repo = repo; self.phase = phase; self.phaseAt = phaseAt; self.startedAt = startedAt; self.askAt = askAt; self.doneAt = doneAt
         self.builder = builder; self.verifier = verifier; self.decider = decider; self.pr = pr; self.blocked = blocked; self.business = business
         self.resumeTo = resumeTo; self.scopedReview = scopedReview; self.reviews = reviews; self.ledger = ledger; self.head = head
     }
+}
+
+/// Step 13b: a parked card's condition: a PR to be merged (by Sergio when `own`), approved, or mergeable again.
+public struct CardWait: Equatable, Sendable {
+    public var pr: URL?
+    public var needs: String
+    public var text: String
+    public var since: Date?
+    public var own: Bool
+    public init(pr: URL?, needs: String, text: String = "", since: Date? = nil, own: Bool = false) { self.pr = pr; self.needs = needs; self.text = text; self.since = since; self.own = own }
 }
 
 public struct PhaseEvent: Equatable, Sendable {
@@ -86,6 +99,9 @@ private struct StateFile: Decodable {
         var ledger: [LedgerFinding]?
         var decision: Decision?
         var resume: Resume?
+        struct Wait: Decodable { var pr, needs, text: String?; var since: Double?; var own: Bool? }
+        var wait: Wait?
+        var promote: String?
     }
     var cards: [String: Card]
 }
@@ -100,6 +116,10 @@ public func loadState(_ data: Data) throws -> [String: CardState] {
         CardState(shortLink: c.shortLink, repo: c.repo, phase: Phase(c.phase ?? ""), phaseAt: date(c.phaseAt), startedAt: date(c.startedAt), askAt: date(c.askAt), doneAt: date(c.doneAt),
                   builder: c.builder, verifier: c.verifier, decider: c.decision?.thread, pr: c.pr.flatMap { URL(string: $0) }, blocked: c.blocked ?? 0, business: c.business,
                   resumeTo: c.resume?.to ?? "building", scopedReview: c.pr.map(scopedPRs.contains) ?? false, reviews: c.reviews, ledger: c.ledger ?? [], head: c.head)
+    }
+    for (id, c) in cards {
+        found[id]?.promote = c.promote
+        if let w = c.wait { found[id]?.wait = CardWait(pr: w.pr.flatMap { URL(string: $0) }, needs: w.needs ?? "merged", text: w.text ?? "", since: date(w.since), own: w.own ?? false) }
     }
     for id in scoped { found[id]?.scopedReview = true }
     return found
