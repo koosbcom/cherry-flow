@@ -1,0 +1,7 @@
+{"id":"b-e2e",
+ "lists":[{"id":"l-back","name":"Backlog","pos":0},{"id":"l-todo","name":"To Do","pos":1},{"id":"l-ready","name":"Ready","pos":2},
+          {"id":"l-build","name":"Building","pos":3},{"id":"l-verify","name":"Verifying","pos":4},{"id":"l-need","name":"Needs Sergio","pos":5},
+          {"id":"l-done","name":"Done","pos":6},{"id":"l-disc","name":"Discarded","pos":8}],
+ "cards":[{"id":"6b000c10aaaaaaaaaaaaaaaa","shortLink":"Eeee1111","name":"[Shop] Pick a payment provider","desc":"Repo: acme/shop\nTopic: Payments","idList":"l-need","pos":1},
+          {"id":"6b000c50bbbbbbbbbbbbbbbb","shortLink":"Eeee2222","name":"[Shop] Checkout page","desc":"Repo: acme/shop\nTopic: Payments","idList":"l-build","pos":1},
+          {"id":"6b000c90cccccccccccccccc","shortLink":"Eeee3333","name":"[Garden] Seed list","desc":"Repo: acme/garden","idList":"l-todo","pos":1}]}

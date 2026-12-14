@@ -61,6 +61,16 @@
         }
       }
     },
+    "%@ could not be understood, so it was left as it is.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não pôde ser entendido, então foi deixado como estava."
+          }
+        }
+      }
+    },
     "%@ deleted": {
       "localizations": {
         "pt-BR": {
@@ -469,6 +479,36 @@
         }
       }
     },
+    "Could not lock %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível travar %@."
+          }
+        }
+      }
+    },
+    "Could not replace %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível substituir %@."
+          }
+        }
+      }
+    },
+    "Could not write %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar %@."
+          }
+        }
+      }
+    },
     "Created %@ in %@": {
       "localizations": {
         "pt-BR": {
@@ -597,6 +637,16 @@
         }
       }
     },
+    "Feature ideas from your iPad were not turned into drafts: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As ideias de funcionalidade do seu iPad não viraram rascunhos: %@"
+          }
+        }
+      }
+    },
     "Features can be deleted on Cherry Flow only.": {
       "localizations": {
         "pt-BR": {
@@ -693,6 +743,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nova funcionalidade"
+          }
+        }
+      }
+    },
+    "New feature idea from your iPad: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova ideia de funcionalidade do seu iPad: %@"
           }
         }
       }
@@ -1657,6 +1717,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "uma página"
+          }
+        }
+      }
+    },
+    "a saved feature drafts file could not be read, so they wait until it can.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um arquivo salvo de rascunhos de funcionalidade não pôde ser lido, então elas esperam até que possa."
           }
         }
       }

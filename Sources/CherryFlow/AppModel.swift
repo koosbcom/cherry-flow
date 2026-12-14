@@ -1009,6 +1009,8 @@ final class AppModel {
     }
 
     func dismiss(_ trouble: AnswerTrouble) { troubles.removeAll { $0.id == trouble.id } }
+    /// For extension files, which can't set `troubles` themselves.
+    func report(_ trouble: AnswerTrouble) { troubles.append(trouble) }
 
     /// The one place that writes to Trello.
     @discardableResult
@@ -1256,7 +1258,7 @@ final class AppModel {
         return r.status.map { String(localized: "CherryAgent answered with error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "CherryAgent did not answer. Is it running?", table: "AppMessages", bundle: .cherry)
     }
 
-    private func say(_ text: String) {
+    func say(_ text: String) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task { try? await Task.sleep(for: .seconds(4)); if !Task.isCancelled { notice = nil } }
@@ -1539,6 +1541,16 @@ final class AppModel {
         }
         featureBoard = board
         editFeatureDrafts { _ = $0.archiveStale(now: Date()) } // archived, never deleted
+        importFeatureIdeas() // CF-211: ideas sent from the iPad since the last load
+    }
+
+    /// Replaces the drafts and saves them, throwing when they can't be kept, so feature ideas are marked imported only once
+    /// their drafts are on disk (CF-211).
+    func commitFeatureDrafts(_ next: FeatureDrafts) throws {
+        guard !sample, let board = featureBoard else { throw CocoaError(.fileWriteUnknown) }
+        try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try saveFeatureDrafts(next, to: featureFile(board))
+        featureDrafts = next
     }
 
     /// Every change to drafts goes through here and is saved at once (decision 19).
@@ -1632,7 +1644,7 @@ final class AppModel {
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
     func reopenFeatureLine(_ id: String, _ field: DeliverableField) {
-        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        guard let d = featureDraft(id), !d.locked, featureWork[id] == nil, d.interviewStarted else { return }
         var cleared: DeliverableField?
         changeFeature(id) { cleared = $0.reopen(field: field, now: Date()) }
         guard cleared != nil, let next = featureDraft(id) else { return }
@@ -1680,7 +1692,7 @@ final class AppModel {
     /// Locks the deliverable, under his name for the feature if he changed it, and starts planning. `enough` fills open lines as marked defaults.
     /// The interviewer's proposal was already merged into the draft by `apply` when it came (`take`).
     func lockFeature(_ id: String, name: String? = nil, enough: Bool = false) {
-        guard var d = featureDraft(id), !d.locked, featureWork[id] == nil else { return }
+        guard var d = featureDraft(id), !d.locked, featureWork[id] == nil, d.interviewStarted else { return } // CF-211: not before the interviewer's first reply
         let now = Date()
         if enough { d.enough(now: now) }
         let wanted = (name ?? d.deliverable.feature).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2000,13 +2012,35 @@ final class AppModel {
         }
     }
 
+    /// A draft from an iPad idea sent without a project (CF-211): he picks one, the draft takes that project's stage defaults like
+    /// one started here, and the interview starts.
+    func pickFeatureProject(_ id: String, project: String) {
+        guard let d = featureDraft(id), !d.interviewStarted, let project = knownProject(project) else { return }
+        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) }
+        retryFeature(id)
+    }
+
+    /// The loaded board's project for this name (`matchProject`): exact first, else the only one matching ignoring case and accents.
+    /// Nil when none or several match, so the picker asks.
+    func knownProject(_ name: String) -> String? { matchProject(name, in: projectsWithAdded) }
+
     /// Starts again from where a draft stopped: a failed helper, or a restart of the app.
     func retryFeature(_ id: String) {
         guard let d = featureDraft(id), featureWork[id] == nil else { return }
         switch d.phase {
         case .deliverable:
-            if d.deliverable.feature.isEmpty && d.asked.isEmpty {
-                interview(id, prompt: interviewerPrompt(project: d.project, description: d.description, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage),
+            if !d.interviewStarted {
+                // The project as the loaded board spells it, with its stage defaults; an iPad idea may name none, or one the board
+                // doesn't have, and then the flow asks for one (pickFeatureProject).
+                guard let project = knownProject(d.project) else { return }
+                if project != d.project || d.deliverable.stages == nil {
+                    changeFeature(id) { $0.project = project; if $0.deliverable.stages == nil { $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) } }
+                    retryFeature(id)
+                    return
+                }
+                // An iPad idea may come with no text: its title is then what the interviewer starts from.
+                let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
+                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)

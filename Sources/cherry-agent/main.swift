@@ -25,6 +25,12 @@ switch command {
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
     let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
+    // Off unless passed. The LaunchAgent passes --remote-port 47821 and `tailscale serve` points at http://127.0.0.1:47821.
+    if args.contains("--remote-port") && option("--remote-port") == nil { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
+    let remotePort: Int? = option("--remote-port").map { text in
+        guard let n = Int(text), (0...65_535).contains(n) else { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
+        return n
+    }
     let store = open()
     let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
     // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
@@ -38,10 +44,11 @@ case "serve":
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
-    })
+    }, devices: Devices(folder: support), support: support)
     let server: AgentServer
-    do { server = try AgentServer(socket: socket, router: router) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")
+    if let port = server.remotePort { say("CherryAgent remote on 127.0.0.1:\(port)") }
     backUp()
     var lastBackup = Date()
     while true {
@@ -81,16 +88,36 @@ case "rewrite-ids":
             say("\(url.lastPathComponent): \(changed) ids moved to \(back ? "Trello" : "CF") ids")
         } catch { fail("\(file): \(error)") }
     }
+case "device":
+    // The iPads that may reach the agent. The token is printed once, by add; list never shows one.
+    let devices = Devices(folder: support)
+    let sub = args.first ?? "", name = args.dropFirst().joined(separator: " ")
+    do {
+        switch sub {
+        case "add" where !name.isEmpty:
+            let token = try devices.add(name: name)
+            say("Token for \(name), shown only now:")
+            say(token)
+        case "list":
+            let iso = ISO8601DateFormatter()
+            for d in try devices.list() { say("\(d.name)\tadded \(iso.string(from: d.created))\tlast seen \(d.lastSeen.map(iso.string) ?? "never")") }
+        case "remove" where !name.isEmpty:
+            try devices.remove(name: name)
+            say("removed \(name)")
+        default: fail("usage: cherry-agent device add NAME | device list | device remove NAME")
+        }
+    } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
 case "changes":
     guard let since = option("--since").flatMap(isoDate) else { fail("usage: cherry-agent changes --since 2026-12-10T21:00:00Z [--db PATH]") }
     do { for c in try open().changes(since: since) { say("\(c.at)\t\(c.card)\t\(c.kind)\t\(c.author)\t\(c.detail.replacingOccurrences(of: "\n", with: " ⏎ "))") } }
     catch { fail("\(error)") }
 default:
     say("""
-    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER]
+    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
+    cherry-agent device add NAME | device list | device remove NAME
     """)
 }
