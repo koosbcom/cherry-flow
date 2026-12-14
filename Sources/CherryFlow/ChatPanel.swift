@@ -309,7 +309,8 @@ private struct ChatProposalBox: View {
 
     private var cardTitle: String {
         if proposal.kind == .create {
-            return proposal.title ?? "New card"
+            let trimmed = proposal.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? "Title missing" : trimmed
         }
         if let title = displayed.snapshot?.title, !title.isEmpty {
             return title
@@ -317,7 +318,11 @@ private struct ChatProposalBox: View {
         if let id = cardID, let task = model.task(id) {
             return task.title
         }
-        return proposal.title ?? cardID ?? "Card"
+        return proposal.title ?? cardID ?? "Card missing"
+    }
+
+    private var isApplying: Bool {
+        item.state == .applying || model.chatApplying.contains(item.id)
     }
 
     private var kindLabel: String {
@@ -476,8 +481,7 @@ private struct ChatProposalBox: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            switch item.state {
-            case .applying:
+            if isApplying {
                 HStack(spacing: 6) {
                     Working()
                     Text("Applying\u{2026}")
@@ -486,11 +490,11 @@ private struct ChatProposalBox: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Applying")
-            case .applied:
+            } else if item.state == .applied {
                 Label("Applied", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ChatInk.good)
-            case .ready, .stale, .refused, .failed:
+            } else {
                 Button {
                     model.applyChat(item.id)
                 } label: {
@@ -523,8 +527,39 @@ private struct ChatProposalDiff: View {
         case .editText: "Card text"
         case .comment: "Comment (as you)"
         case .move: "List"
-        case .create: "New card in \(proposal.list?.rawValue ?? "To Do")"
+        case .create:
+            if let list = proposal.list {
+                "New card in \(list.rawValue)"
+            } else {
+                "New card"
+            }
         case .answerDecision: "Decision answer (as you)"
+        }
+    }
+
+    private var missingFields: [String] {
+        switch proposal.kind {
+        case .editTitle:
+            let after = (proposal.after ?? proposal.title)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return after.isEmpty ? ["new title"] : []
+        case .editText:
+            return proposal.after == nil ? ["replacement text"] : []
+        case .comment:
+            let after = proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return after.isEmpty ? ["comment text"] : []
+        case .move:
+            let dest = proposal.list?.rawValue ?? proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return dest.isEmpty ? ["destination list"] : []
+        case .create:
+            var missing: [String] = []
+            if proposal.list == nil { missing.append("destination list") }
+            if (proposal.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty {
+                missing.append("title")
+            }
+            return missing
+        case .answerDecision:
+            let after = proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return after.isEmpty ? ["answer"] : []
         }
     }
 
@@ -532,25 +567,41 @@ private struct ChatProposalDiff: View {
         switch proposal.kind {
         case .editTitle:
             var out: [DiffLine] = []
-            if let before = proposal.before ?? checked.snapshot?.title, !before.isEmpty {
-                out.append(DiffLine(.remove, before))
+            let before = proposal.before ?? checked.snapshot?.title
+            let after = proposal.after ?? proposal.title
+            if let before, !before.isEmpty {
+                out.append(DiffLine(after != nil ? .remove : .context, before))
             }
-            if let after = proposal.after ?? proposal.title, !after.isEmpty {
+            if let after, !after.isEmpty {
                 out.append(DiffLine(.add, after))
             }
             return out
         case .editText:
-            let before = proposal.before ?? checked.snapshot?.desc ?? ""
-            let after = proposal.after ?? ""
-            return lineDiff(before: before, after: after)
+            let before = proposal.before ?? checked.snapshot?.desc
+            let after = proposal.after
+            switch (before, after) {
+            case (let before?, let after?):
+                return lineDiff(before: before, after: after)
+            case (let before?, nil):
+                // No replacement text was provided: show current text as unchanged context, never as a deletion.
+                return splitDisplayLines(before).map { DiffLine(.context, $0) }
+            case (nil, let after?):
+                return splitDisplayLines(after).map { DiffLine(.add, $0) }
+            case (nil, nil):
+                return []
+            }
         case .comment:
-            return splitLines(proposal.after ?? "").map { DiffLine(.add, $0) }
+            guard let after = proposal.after, !after.isEmpty else { return [] }
+            return splitDisplayLines(after).map { DiffLine(.add, $0) }
         case .move:
             var out: [DiffLine] = []
-            if let before = proposal.before ?? checked.snapshot?.list.rawValue, !before.isEmpty {
-                out.append(DiffLine(.remove, before))
+            let before = proposal.before ?? checked.snapshot?.list.rawValue
+            let after = proposal.after ?? proposal.list?.rawValue
+            let hasDestination = !(after?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if let before, !before.isEmpty {
+                out.append(DiffLine(hasDestination ? .remove : .context, before))
             }
-            if let after = proposal.after ?? proposal.list?.rawValue, !after.isEmpty {
+            if let after, hasDestination {
                 out.append(DiffLine(.add, after))
             }
             return out
@@ -559,21 +610,23 @@ private struct ChatProposalDiff: View {
             if let title = proposal.title, !title.isEmpty {
                 out.append(DiffLine(.add, title))
             }
-            let bodyLines = splitLines(proposal.after ?? "")
-            if !bodyLines.isEmpty {
-                if !out.isEmpty {
-                    out.append(DiffLine(.add, ""))
+            if let after = proposal.after, !after.isEmpty {
+                let bodyLines = splitDisplayLines(after)
+                if !bodyLines.isEmpty {
+                    if !out.isEmpty {
+                        out.append(DiffLine(.add, ""))
+                    }
+                    out.append(contentsOf: bodyLines.map { DiffLine(.add, $0) })
                 }
-                out.append(contentsOf: bodyLines.map { DiffLine(.add, $0) })
             }
             return out
         case .answerDecision:
             var out: [DiffLine] = []
             if let question = proposal.before, !question.isEmpty {
-                out.append(contentsOf: splitLines(question).map { DiffLine(.context, $0) })
+                out.append(contentsOf: splitDisplayLines(question).map { DiffLine(.context, $0) })
             }
             if let answer = proposal.after, !answer.isEmpty {
-                out.append(contentsOf: splitLines(answer).map { DiffLine(.add, $0) })
+                out.append(contentsOf: splitDisplayLines(answer).map { DiffLine(.add, $0) })
             }
             return out
         }
@@ -581,7 +634,7 @@ private struct ChatProposalDiff: View {
 
     @ViewBuilder
     var body: some View {
-        if !lines.isEmpty {
+        if !lines.isEmpty || !missingFields.isEmpty {
             diffBox
         }
     }
@@ -604,6 +657,14 @@ private struct ChatProposalDiff: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     ChatDiffRow(line: line)
+                }
+                if !missingFields.isEmpty {
+                    Text("Missing: \(missingFields.joined(separator: ", "))")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color.soft)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.vertical, 6)
@@ -681,18 +742,108 @@ private enum ChatInk {
     }
 }
 
-private func splitLines(_ text: String) -> [String] {
+private struct RawLine: Equatable {
+    var content: String
+    var ending: String
+}
+
+/// Splits text into lines preserving exact line endings (`\r\n`, `\r`, `\n`, or none) so byte-level
+/// line-ending edits are never hidden during comparison.
+private func splitRawLines(_ text: String) -> [RawLine] {
     guard !text.isEmpty else { return [] }
-    return text
-        .replacingOccurrences(of: "\r\n", with: "\n")
-        .replacingOccurrences(of: "\r", with: "\n")
-        .split(separator: "\n", omittingEmptySubsequences: false)
-        .map(String.init)
+    var lines: [RawLine] = []
+    var current = String.UnicodeScalarView()
+    let scalars = text.unicodeScalars
+    var i = scalars.startIndex
+    while i < scalars.endIndex {
+        let s = scalars[i]
+        if s == "\r" {
+            let next = scalars.index(after: i)
+            if next < scalars.endIndex && scalars[next] == "\n" {
+                lines.append(RawLine(content: String(current), ending: "\r\n"))
+                current = String.UnicodeScalarView()
+                i = scalars.index(after: next)
+            } else {
+                lines.append(RawLine(content: String(current), ending: "\r"))
+                current = String.UnicodeScalarView()
+                i = next
+            }
+        } else if s == "\n" {
+            lines.append(RawLine(content: String(current), ending: "\n"))
+            current = String.UnicodeScalarView()
+            i = scalars.index(after: i)
+        } else {
+            current.append(s)
+            i = scalars.index(after: i)
+        }
+    }
+    if !current.isEmpty {
+        lines.append(RawLine(content: String(current), ending: ""))
+    }
+    return lines
+}
+
+private func formatRawLine(_ line: RawLine, showEnding: Bool) -> String {
+    guard showEnding else { return line.content }
+    let tag: String? = switch line.ending {
+    case "\r\n": "[CRLF]"
+    case "\r": "[CR]"
+    case "\n": "[LF]"
+    default: nil
+    }
+    guard let tag else { return line.content }
+    return line.content.isEmpty ? tag : "\(line.content) \(tag)"
+}
+
+private func splitLFLines(_ text: String) -> [String] {
+    guard !text.isEmpty else { return [] }
+    return text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+}
+
+private func splitDisplayLines(_ text: String) -> [String] {
+    guard !text.isEmpty else { return [] }
+    if text.unicodeScalars.contains("\r") {
+        return splitRawLines(text).map { formatRawLine($0, showEnding: true) }
+    }
+    return splitLFLines(text)
 }
 
 private func lineDiff(before: String, after: String) -> [DiffLine] {
-    let oldLines = splitLines(before)
-    let newLines = splitLines(after)
+    if before.unicodeScalars.contains("\r") || after.unicodeScalars.contains("\r") {
+        let oldLines = splitRawLines(before)
+        let newLines = splitRawLines(after)
+        let diff = newLines.difference(from: oldLines)
+        var removed = Set<Int>()
+        var inserted: [Int: RawLine] = [:]
+        for change in diff {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, let element, _): inserted[offset] = element
+            }
+        }
+        var result: [DiffLine] = []
+        var oldIndex = 0
+        var newIndex = 0
+        while oldIndex < oldLines.count || newIndex < newLines.count {
+            if oldIndex < oldLines.count, removed.contains(oldIndex) {
+                result.append(DiffLine(.remove, formatRawLine(oldLines[oldIndex], showEnding: true)))
+                oldIndex += 1
+            } else if let line = inserted[newIndex] {
+                result.append(DiffLine(.add, formatRawLine(line, showEnding: true)))
+                newIndex += 1
+            } else if oldIndex < oldLines.count {
+                result.append(DiffLine(.context, formatRawLine(oldLines[oldIndex], showEnding: false)))
+                oldIndex += 1
+                newIndex += 1
+            } else {
+                break
+            }
+        }
+        return result
+    }
+
+    let oldLines = splitLFLines(before)
+    let newLines = splitLFLines(after)
     let diff = newLines.difference(from: oldLines)
     var removed = Set<Int>()
     var inserted: [Int: String] = [:]

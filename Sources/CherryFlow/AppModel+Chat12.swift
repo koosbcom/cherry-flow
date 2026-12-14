@@ -132,7 +132,7 @@ extension AppModel {
     /// the card stays busy from that read until its write ends, and the write goes to the board that read came from.
     /// In `--sample` nothing is read or sent.
     func applyChat(_ id: String) {
-        guard let item = chat.proposal(id: id), item.state == .ready else { return }
+        guard let item = chat.proposal(id: id), item.state == .ready, !chatApplying.contains(id) else { return }
         let target = chatTask(item.proposal.card)
         if sample {
             guard chat.apply(id, current: chatCardSnapshot(target)) != nil else { return }
@@ -145,9 +145,13 @@ extension AppModel {
             return
         }
         let epoch = chatEpoch, board = store, from = folder
+        chatApplying.insert(id)
         if let target { chatBusyCards.insert(target.id) }
         Task {
-            defer { if let target { chatBusyCards.remove(target.id) } }
+            defer {
+                if epoch == chatEpoch { chatApplying.remove(id) }
+                if let target { chatBusyCards.remove(target.id) }
+            }
             var current: CardSnapshot?
             if let target {
                 guard case .read(let now) = await chatFreshCard(target, on: board) else {
@@ -226,6 +230,7 @@ extension AppModel {
         // A first turn may have saved on its copy before `askChat` published it: give New chat the folder so it clears that file.
         if !sample, chat.store == nil { chat.store = ChatProposalStore(support: AppModel.support, owner: chat.owner) }
         chatProjectAsked = nil
+        chatApplying.removeAll()
         chat.newChat()
         chatDraft = ""
     }
