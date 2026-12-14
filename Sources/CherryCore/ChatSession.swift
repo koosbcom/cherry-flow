@@ -20,13 +20,16 @@ public enum ChatProposalState: Codable, Equatable, Sendable {
 public struct ChatProposalItem: Codable, Equatable, Identifiable, Sendable {
     public var checked: CheckedProposal
     public var state: ChatProposalState
+    /// A line shown beside the item, such as how long until a queued answer is sent.
+    public var note: String?
 
     public var id: String { checked.id }
     public var proposal: ChatProposal { checked.proposal }
 
-    public init(checked: CheckedProposal, state: ChatProposalState = .ready) {
+    public init(checked: CheckedProposal, state: ChatProposalState = .ready, note: String? = nil) {
         self.checked = checked
         self.state = state
+        self.note = note
     }
 }
 
