@@ -36,9 +36,13 @@ func chatCardTitle(_ task: TaskItem) -> String {
     task.name.isEmpty ? "[\(task.project)] \(task.title)" : task.name
 }
 
-/// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up).
-func chatCardRepo(_ task: TaskItem, desc: String) -> String? {
-    task.repo ?? repoLine(desc)
+/// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up),
+/// but only when that line names one of the project's repos, ignoring case. Any other `Repo:` line counts as no repo.
+func chatCardRepo(_ task: TaskItem, desc: String, projectRepos: Set<String>) -> String? {
+    if let repo = task.repo { return repo }
+    guard let line = repoLine(desc) else { return nil }
+    let wanted = line.lowercased()
+    return projectRepos.contains { $0.lowercased() == wanted } ? line : nil
 }
 
 /// What a card looks like now, to compare at Apply with what was checked. Nil without a card.
@@ -57,9 +61,11 @@ public func cardSnapshot(task: TaskItem?, desc: String, decision: Decision?) -> 
 }
 
 /// The material for one project: only its cards, and only the clones and history of repos its cards name.
+/// `projectRepos` are the GitHub `owner/name` repos configured for the project.
 /// A selected card from another project is dropped.
 public func chatMaterial(
     project: String,
+    projectRepos: Set<String>,
     tasks: [TaskItem],
     descs: [String: String],
     comments: [String: [TrelloComment]],
@@ -71,13 +77,13 @@ public func chatMaterial(
     selected: String?
 ) -> ChatMaterial {
     let own = tasks.filter { $0.project == project }
-    let repos = Set(own.compactMap { chatCardRepo($0, desc: descs[$0.id] ?? "") })
+    let repos = Set(own.compactMap { chatCardRepo($0, desc: descs[$0.id] ?? "", projectRepos: projectRepos) })
     let cards = own.map { task in
         ChatCard(
             id: task.id,
             title: chatCardTitle(task),
             list: task.list,
-            repo: chatCardRepo(task, desc: descs[task.id] ?? ""),
+            repo: chatCardRepo(task, desc: descs[task.id] ?? "", projectRepos: projectRepos),
             pr: task.pr,
             desc: descs[task.id] ?? "",
             comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) }

@@ -102,7 +102,7 @@ import Testing
     @Test("A snapshot from cardSnapshot matches the one checked from chatMaterial")
     func snapshotMatchesMaterial() {
         let t = task("CF-7")
-        let m = chatMaterial(project: "Storefront", tasks: [t], descs: ["CF-7": "Text."], comments: [:], repoFolders: [:],
+        let m = chatMaterial(project: "Storefront", projectRepos: ["acme/shop"], tasks: [t], descs: ["CF-7": "Text."], comments: [:], repoFolders: [:],
                              history: [:], vault: nil, claude: claude, support: support, selected: nil)
         let c = m.cards[0]
         let checked = CardSnapshot(card: c.id, title: c.title, desc: c.desc, list: c.list)
@@ -118,7 +118,7 @@ import Testing
         let before = board("[Storefront] Fix totals · to do (priority 1)")
         let after = board("[Storefront] Fix totals · to do (priority 2)")
         #expect(before.title == after.title) // the parsed title cannot tell them apart
-        let m = chatMaterial(project: "Storefront", tasks: [before], descs: [before.id: "Text."], comments: [:], repoFolders: [:],
+        let m = chatMaterial(project: "Storefront", projectRepos: ["acme/shop"], tasks: [before], descs: [before.id: "Text."], comments: [:], repoFolders: [:],
                              history: [:], vault: nil, claude: claude, support: support, selected: nil)
         #expect(m.cards[0].title == "[Storefront] Fix totals · to do (priority 1)")
         let c = m.cards[0]
@@ -135,6 +135,7 @@ import Testing
         let other = task("CF-9", project: "Warehouse", repo: nil)
         let m = chatMaterial(
             project: "Storefront",
+            projectRepos: ["acme/shop"],
             tasks: [untracked, other],
             descs: ["CF-5": "Type: build\nRepo: acme/shop · Path: x · Spec: none", "CF-9": "Repo: acme/stock"],
             comments: [:],
@@ -155,6 +156,7 @@ import Testing
         let comment = TrelloComment(at: noon, text: "Looks stuck.")
         let m = chatMaterial(
             project: "Storefront",
+            projectRepos: ["acme/shop"],
             tasks: [mine, other, mineNoRepo],
             descs: ["CF-1": "Shop text.", "CF-9": "Stock text."],
             comments: ["CF-1": [comment], "CF-9": [comment]],
@@ -185,9 +187,41 @@ import Testing
         #expect(!files.values.contains { $0.contains("Stock text.") || $0.contains("commit b") })
     }
 
+    @Test("S3 a Repo: line naming another project's repo brings no clone or history")
+    func materialRefusesOtherProjectsRepoLine() {
+        let untracked = task("CF-5", list: .backlog, repo: nil)
+        let m = chatMaterial(
+            project: "Storefront",
+            projectRepos: ["acme/shop"],
+            tasks: [untracked],
+            descs: ["CF-5": "Type: build\nRepo: acme/stock · Path: x · Spec: none"],
+            comments: [:],
+            repoFolders: ["acme/shop": URL(fileURLWithPath: "/src/shop"), "acme/stock": URL(fileURLWithPath: "/src/stock")],
+            history: ["acme/shop": "commit a", "acme/stock": "commit b"],
+            vault: nil, claude: claude, support: support, selected: nil
+        )
+        #expect(m.cards.map(\.id) == ["CF-5"])
+        #expect(m.cards[0].repo == nil)
+        #expect(m.repoFolders["acme/stock"] == nil)
+        #expect(m.history["acme/stock"] == nil)
+    }
+
+    @Test("A Repo: line matches the project's repos ignoring case")
+    func materialRepoLineIgnoresCase() {
+        let m = chatMaterial(
+            project: "Storefront",
+            projectRepos: ["Acme/Shop"],
+            tasks: [task("CF-5", repo: nil)],
+            descs: ["CF-5": "Repo: acme/shop"],
+            comments: [:], repoFolders: [:], history: [:],
+            vault: nil, claude: claude, support: support, selected: nil
+        )
+        #expect(m.cards[0].repo == "acme/shop")
+    }
+
     @Test("chatMaterial keeps a selected card of this project")
     func materialKeepsSelected() {
-        let m = chatMaterial(project: "Storefront", tasks: [task("CF-1", list: .done)], descs: [:], comments: [:], repoFolders: [:],
+        let m = chatMaterial(project: "Storefront", projectRepos: ["acme/shop"], tasks: [task("CF-1", list: .done)], descs: [:], comments: [:], repoFolders: [:],
                              history: [:], vault: nil, claude: claude, support: support, selected: "CF-1")
         #expect(m.selected == "CF-1")
         #expect(chatFiles(m)["CF-1.md"] != nil)
