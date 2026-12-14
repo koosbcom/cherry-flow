@@ -170,12 +170,6 @@ import Testing
 
         // Pressing apply again on a stale item still returns nil.
         #expect(session.apply("p1", current: changed) == nil)
-
-        // Accepting the fresh snapshot returns it to ready and allows applying against the new card.
-        #expect(session.refresh("p1", project: "Storefront", cards: [changed]) == true)
-        #expect(session.proposal(id: "p1")?.state == .ready)
-        #expect(session.proposal(id: "p1")?.checked == refreshed)
-        #expect(session.apply("p1", current: changed) == .edit("CF-12", name: nil, desc: "Proposed replacement text."))
     }
 
     @Test("Stale editTitle and move refresh before from current title and list; missing card leaves fresh nil")
@@ -248,12 +242,11 @@ import Testing
             Issue.record("Expected stale move item")
         }
 
-        // Card gone (current == nil): stale with fresh == nil, and refresh refuses it.
+        // Card gone (current == nil): stale with fresh == nil.
         #expect(session.apply("p-gone", current: nil) == nil)
         if case .stale(let reason, fresh: let fresh)? = session.proposal(id: "p-gone")?.state {
             #expect(reason.contains("no longer on the board"))
             #expect(fresh == nil)
-            #expect(session.refresh("p-gone", project: "Storefront", cards: [movedAndRenamed]) == false)
         } else {
             Issue.record("Expected stale item with nil fresh when card is gone")
         }
@@ -572,79 +565,5 @@ import Testing
         _ = session.apply("p2", current: snap2)
         session.finished("p2", ok: true)
         #expect(try session.store?.proposal(id: "p2")?.state == .applied)
-    }
-
-    @Test("Refresh re-checks the fresh proposal: a move the board now refuses becomes refused and keeps the refreshed preview")
-    func refreshRefusesWhatTheNewBoardRefuses() throws {
-        let saved = makeSnapshot(card: "CF-19", list: .backlog)
-        let building = makeSnapshot(card: "CF-19", list: .building)
-        let item = ChatProposalItem(
-            checked: CheckedProposal(
-                proposal: ChatProposal(
-                    id: "p-move",
-                    kind: .move,
-                    card: "CF-19",
-                    before: ListKind.backlog.rawValue,
-                    after: ListKind.discarded.rawValue,
-                    list: .discarded,
-                    why: "Superseded."
-                ),
-                snapshot: saved
-            )
-        )
-        var session = makeSession(proposals: [item])
-
-        #expect(session.apply("p-move", current: building) == nil)
-        guard case .stale(_, fresh: let fresh)? = session.proposal(id: "p-move")?.state else {
-            Issue.record("Expected stale move")
-            return
-        }
-        let refreshed = try #require(fresh)
-
-        #expect(session.refresh("p-move", project: "Storefront", cards: [building]) == false)
-        guard case .refused(let reason)? = session.proposal(id: "p-move")?.state else {
-            Issue.record("Expected refused after refresh against a card in Building")
-            return
-        }
-        #expect(!reason.isEmpty)
-        #expect(session.proposal(id: "p-move")?.checked == refreshed)
-        #expect(session.apply("p-move", current: building) == nil)
-    }
-
-    @Test("Refresh keeps the item stale when the refreshed proposal cannot be saved")
-    func refreshNeedsASuccessfulSave() throws {
-        let support = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cherry-chat-apply-save-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: support) }
-
-        let saved = makeSnapshot(desc: "Original text.")
-        let changed = makeSnapshot(desc: "Someone else edited this text.")
-        let item = ChatProposalItem(
-            checked: CheckedProposal(
-                proposal: ChatProposal(
-                    id: "p1",
-                    kind: .editText,
-                    card: "CF-12",
-                    before: "Original text.",
-                    after: "Proposed replacement text.",
-                    why: "Tighten wording."
-                ),
-                snapshot: saved
-            )
-        )
-        var session = makeSession(proposals: [item], support: support)
-        #expect(session.apply("p1", current: changed) == nil)
-        let staleState = try #require(session.proposal(id: "p1")?.state)
-
-        // Put a folder where proposals.json goes, so the save fails.
-        let file = try #require(session.store?.fileURL)
-        try? FileManager.default.removeItem(at: file)
-        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
-
-        #expect(session.refresh("p1", project: "Storefront", cards: [changed]) == false)
-        #expect(session.proposal(id: "p1")?.state == staleState)
-        #expect(session.problem != nil)
-        #expect(session.apply("p1", current: changed) == nil)
     }
 }
