@@ -557,4 +557,180 @@ private func makeDecision(
         #expect(onlyRefusals.contains("Repo:"))
         #expect(!onlyRefusals.contains("Shape problems:"))
     }
+
+    // MARK: - Verifier regression tests (F1-F5)
+
+    @Test("F1 editTitle keeps prefix even when existing title has leading whitespace") func editTitleLeadingSpacePrefix() {
+        let spaced = CardSnapshot(card: "CF-30", title: " [Storefront] Old title", desc: standaloneContractDesc, list: .backlog)
+        let hijack = ChatProposal(id: "f1a", kind: .editTitle, card: "CF-30", after: "[Billing] Hijacked", why: "Bad")
+        #expect((try? validate(hijack, project: "Storefront", cards: [spaced], decisions: []).get()) == nil)
+
+        let dropped = ChatProposal(id: "f1b", kind: .editTitle, card: "CF-30", after: "New title", why: "Bad")
+        #expect((try? validate(dropped, project: "Storefront", cards: [spaced], decisions: []).get()) == nil)
+
+        let valid = ChatProposal(id: "f1c", kind: .editTitle, card: "CF-30", after: "[Storefront] Clean title", why: "Rename")
+        guard case .success(let checked) = validate(valid, project: "Storefront", cards: [spaced], decisions: []) else {
+            Issue.record("Expected editTitle keeping [Storefront] to pass")
+            return
+        }
+        #expect(checked.proposal.after == "[Storefront] Clean title")
+
+        let otherCard = CardSnapshot(card: "CF-31", title: "Plain title", desc: "", list: .backlog)
+        let hijackOther = ChatProposal(id: "f1d", kind: .editTitle, card: "CF-31", after: "[Billing] Hijacked", why: "Bad")
+        #expect((try? validate(hijackOther, project: "Other", cards: [otherCard], decisions: []).get()) == nil)
+    }
+
+    @Test("F2 snapshot openAskAt clears after user answers or decision closes, so staleness fires") func snapshotOpenAskClearedWhenAnswered() {
+        let trelloCard = TrelloCard(id: "CF-40", shortLink: "CF-40", name: "[Storefront] Decide", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let askComment = TrelloComment(at: sampleTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let botComment = TrelloComment(at: sampleTime.addingTimeInterval(30), text: "Dispatcher | Reminder sent.")
+        let userAnswer = TrelloComment(at: sampleTime.addingTimeInterval(60), text: "Round per line.")
+
+        let openSnap = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment, botComment])
+        #expect(openSnap.openAskAt == sampleTime)
+
+        let answeredSnap = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment, botComment, userAnswer])
+        #expect(answeredSnap.openAskAt == nil)
+        #expect(staleness(openSnap, current: answeredSnap) != nil)
+
+        let movedAwaySnap = CardSnapshot(card: trelloCard, list: .toDo, comments: [askComment])
+        #expect(movedAwaySnap.openAskAt == nil)
+
+        // Derived directly from Decision state
+        let openDecision = makeDecision(cardID: "CF-40", askAt: sampleTime)
+        let answeredDecision = makeDecision(cardID: "CF-40", askAt: sampleTime, answer: .no("You already answered this."))
+        let fromOpenDecision = CardSnapshot(card: trelloCard, list: .needsYou, decision: openDecision)
+        let fromAnsweredDecision = CardSnapshot(card: trelloCard, list: .needsYou, decision: answeredDecision)
+        #expect(fromOpenDecision.openAskAt == sampleTime)
+        #expect(fromAnsweredDecision.openAskAt == nil)
+        #expect(staleness(fromOpenDecision, current: fromAnsweredDecision) != nil)
+
+        // validate reflects closed decision state in recorded snapshot
+        let commentProposal = ChatProposal(id: "f2", kind: .comment, card: "CF-40", after: "Follow-up note.", why: "Note")
+        guard case .success(let checked) = validate(commentProposal, project: "Storefront", cards: [openSnap], decisions: [answeredDecision]) else {
+            Issue.record("Expected comment to pass")
+            return
+        }
+        #expect(checked.snapshot?.openAskAt == nil)
+    }
+
+    @Test("F3 To Do contract resolves imported card short links") func toDoContractResolvesShortLinks() throws {
+        let importedTrello = TrelloCard(id: "CF-50", shortLink: "Aaaa1111", name: "[Storefront] Imported card", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let imported = CardSnapshot(card: importedTrello, list: .toDo)
+        #expect(imported.shortLink == "Aaaa1111")
+
+        let roundTripped = try JSONDecoder().decode(CardSnapshot.self, from: JSONEncoder().encode(imported))
+        #expect(roundTripped == imported)
+
+        let depOnShortLink = """
+        Repo: acme/storefront
+        Depends on: D1 Aaaa1111 merged
+
+        ## Acceptance criteria
+        - tests pass
+        """
+
+        let createToDo = ChatProposal(id: "f3a", kind: .create, after: depOnShortLink, list: .toDo, title: "[Storefront] Dependent card", why: "Depends on imported card.")
+        #expect((try? validate(createToDo, project: "Storefront", cards: [imported], decisions: []).get()) != nil)
+
+        let backlogDependent = CardSnapshot(card: "CF-51", title: "[Storefront] Move me", desc: depOnShortLink, list: .backlog)
+        let moveToToDo = ChatProposal(id: "f3b", kind: .move, card: "CF-51", list: .toDo, why: "Promote.")
+        #expect((try? validate(moveToToDo, project: "Storefront", cards: [imported, backlogDependent], decisions: []).get()) != nil)
+
+        // Proposal targeting the shortLink resolves to canonical card id
+        let commentByShortLink = ChatProposal(id: "f3c", kind: .comment, card: "Aaaa1111", after: "Note on imported card.", why: "Context.")
+        guard case .success(let checked) = validate(commentByShortLink, project: "Storefront", cards: [imported], decisions: []) else {
+            Issue.record("Expected proposal referencing shortLink to pass")
+            return
+        }
+        #expect(checked.proposal.card == "CF-50")
+    }
+
+    @Test("F4 parseChatReply reports a shape problem when answer is null and there are no usable blocks") func nullAnswerReportsShapeProblem() {
+        let nullAnswer = parseChatReply("""
+        === CHAT REPLY ===
+        {
+          "answer": null,
+          "proposals": [
+            {"id": "p1", "kind": "comment", "card": "CF-10", "after": "Hi"}
+          ]
+        }
+        === END ===
+        """)
+        #expect(!nullAnswer.problems.isEmpty)
+        #expect(nullAnswer.proposals.count == 1)
+
+        let nullBoth = parseChatReply("""
+        === CHAT REPLY ===
+        {
+          "answer": null,
+          "blocks": null,
+          "proposals": [
+            {"id": "p1", "kind": "comment", "card": "CF-10", "after": "Hi"}
+          ]
+        }
+        === END ===
+        """)
+        #expect(!nullBoth.problems.isEmpty)
+
+        let nullAndEmptyBlocks = parseChatReply("""
+        === CHAT REPLY ===
+        {
+          "answer": null,
+          "blocks": [],
+          "proposals": [
+            {"id": "p1", "kind": "comment", "card": "CF-10", "after": "Hi"}
+          ]
+        }
+        === END ===
+        """)
+        #expect(!nullAndEmptyBlocks.problems.isEmpty)
+    }
+
+    @Test("F5 editTitle rejects conflicting after and title fields and returns one validated title") func editTitleRejectsConflictingFields() {
+        let card = CardSnapshot(card: "CF-60", title: "[Storefront] Old title", desc: standaloneContractDesc, list: .toDo)
+
+        let conflicting = ChatProposal(
+            id: "f5a",
+            kind: .editTitle,
+            card: "CF-60",
+            before: card.title,
+            after: "[Storefront] Good title",
+            title: "[Billing] Conflicting title",
+            why: "Rename"
+        )
+        #expect((try? validate(conflicting, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+
+        let matching = ChatProposal(
+            id: "f5b",
+            kind: .editTitle,
+            card: "CF-60",
+            before: card.title,
+            after: "[Storefront] Good title",
+            title: "[Storefront] Good title",
+            why: "Rename"
+        )
+        guard case .success(let checkedMatching) = validate(matching, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected matching after/title to pass")
+            return
+        }
+        #expect(checkedMatching.proposal.after == "[Storefront] Good title")
+        #expect(checkedMatching.proposal.title == nil)
+
+        let titleOnly = ChatProposal(
+            id: "f5c",
+            kind: .editTitle,
+            card: "CF-60",
+            before: card.title,
+            after: nil,
+            title: "[Storefront] Title-only rename",
+            why: "Rename"
+        )
+        guard case .success(let checkedTitleOnly) = validate(titleOnly, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected title-only editTitle to pass")
+            return
+        }
+        #expect(checkedTitleOnly.proposal.after == "[Storefront] Title-only rename")
+        #expect(checkedTitleOnly.proposal.title == nil)
+    }
 }

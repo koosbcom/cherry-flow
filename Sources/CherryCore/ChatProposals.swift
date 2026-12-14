@@ -89,38 +89,75 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
 /// What a target card looked like when a proposal was checked, so Apply can detect changes since then.
 public struct CardSnapshot: Codable, Equatable, Sendable {
     public var card: String
+    /// Supported Trello short link (or alias) when it differs from `card`, e.g. imported cards.
+    public var shortLink: String?
     public var title: String
     public var desc: String
     public var list: ListKind
-    /// Time of the card's open ask, when it has one.
+    /// Time of the card's open ask, when it has an unanswered decision open.
     public var openAskAt: Date?
 
-    public init(card: String, title: String, desc: String, list: ListKind, openAskAt: Date? = nil) {
+    public init(
+        card: String,
+        shortLink: String? = nil,
+        title: String,
+        desc: String,
+        list: ListKind,
+        openAskAt: Date? = nil
+    ) {
         self.card = card
+        self.shortLink = (shortLink?.isEmpty == false && shortLink != card) ? shortLink : nil
         self.title = title
         self.desc = desc
         self.list = list
         self.openAskAt = openAskAt
     }
 
-    /// Captures a card from the board along with its newest open ask time, if any.
-    public init(card: TrelloCard, list: ListKind, comments: [TrelloComment] = []) {
+    /// The open ask time for a decision, or nil when the decision is not open to an answer.
+    public static func openAskAt(for decision: Decision?) -> Date? {
+        guard let decision, case .yes(let window) = decision.answer else { return nil }
+        return decision.ask?.at ?? window.askAt
+    }
+
+    /// Captures a card from the board using its current open decision state.
+    public init(card: TrelloCard, list: ListKind, decision: Decision?) {
         self.init(
             card: card.id,
+            shortLink: card.shortLink,
             title: card.name,
             desc: card.desc,
             list: list,
-            openAskAt: latestAsk(comments)?.at
+            openAskAt: Self.openAskAt(for: decision)
         )
     }
 
+    /// Captures a card from the board along with its open ask time, if it is waiting in Needs you and unanswered.
+    public init(card: TrelloCard, list: ListKind, comments: [TrelloComment] = []) {
+        self.init(
+            card: card.id,
+            shortLink: card.shortLink,
+            title: card.name,
+            desc: card.desc,
+            list: list,
+            openAskAt: Self.openAskAt(in: list, comments: comments)
+        )
+    }
+
+    private static func openAskAt(in list: ListKind, comments: [TrelloComment]) -> Date? {
+        guard list == .needsYou, let ask = latestAsk(comments) else { return nil }
+        let answered = comments.contains { $0.at > ask.at && !looksSigned($0.text) }
+        return answered ? nil : ask.at
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case card, title, desc, list, openAskAt
+        case card, shortLink, title, desc, list, openAskAt
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         card = try c.decode(String.self, forKey: .card)
+        let rawShortLink = try c.decodeIfPresent(String.self, forKey: .shortLink)
+        shortLink = (rawShortLink?.isEmpty == false && rawShortLink != card) ? rawShortLink : nil
         title = try c.decode(String.self, forKey: .title)
         desc = try c.decode(String.self, forKey: .desc)
         let listName = try c.decode(String.self, forKey: .list)
@@ -134,6 +171,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(card, forKey: .card)
+        try c.encodeIfPresent(shortLink, forKey: .shortLink)
         try c.encode(title, forKey: .title)
         try c.encode(desc, forKey: .desc)
         try c.encode(list.rawValue, forKey: .list)
@@ -222,34 +260,36 @@ public func parseChatReply(_ reply: String) -> ChatReply {
     }
 
     var answer: String?
+    var reportedAnswerOrBlocksProblem = false
     if let rawAnswer = object["answer"], !(rawAnswer is NSNull) {
         if let text = rawAnswer as? String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
                 problems.append("\"answer\" is empty")
+                reportedAnswerOrBlocksProblem = true
             } else {
                 answer = trimmed
             }
         } else {
             problems.append("\"answer\" must be a string")
+            reportedAnswerOrBlocksProblem = true
         }
     }
 
     var blocks: [ExplainBlock]?
     if let rawBlocks = object["blocks"], !(rawBlocks is NSNull) {
         let parsed = explainBlocks(from: rawBlocks)
-        problems += parsed.problems
+        if !parsed.problems.isEmpty {
+            problems += parsed.problems
+            reportedAnswerOrBlocksProblem = true
+        }
         if !parsed.blocks.isEmpty {
             blocks = parsed.blocks
         }
     }
 
-    if answer == nil && blocks == nil {
-        if object["answer"] == nil && object["blocks"] == nil {
-            problems.append("the reply needs \"answer\" (text) or \"blocks\" (a list of explain blocks)")
-        } else if object["blocks"] != nil && (blocks == nil) && problems.isEmpty {
-            problems.append("\"blocks\" has no usable blocks")
-        }
+    if answer == nil && blocks == nil && !reportedAnswerOrBlocksProblem {
+        problems.append("the reply needs \"answer\" (text) or \"blocks\" (a list of explain blocks)")
     }
 
     var proposals: [ChatProposal] = []
@@ -403,24 +443,39 @@ public func validate(
         .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: reason))
     }
 
-    let knownCards = Set(cards.map(\.card))
+    var knownCards: Set<String> = []
+    for c in cards {
+        knownCards.insert(c.card)
+        if let link = c.shortLink, !link.isEmpty { knownCards.insert(link) }
+    }
+    for d in decisions {
+        if let task = d.card {
+            knownCards.insert(task.id)
+            if !task.shortLink.isEmpty { knownCards.insert(task.shortLink) }
+        }
+    }
     let cardExists: (String) -> Bool = { knownCards.contains($0) }
+
+    func matches(_ decision: Decision, target: CardSnapshot) -> Bool {
+        guard let task = decision.card else { return false }
+        let targetIDs = Set([target.card] + (target.shortLink.map { [$0] } ?? []))
+        return targetIDs.contains(task.id) || (!task.shortLink.isEmpty && targetIDs.contains(task.shortLink))
+    }
 
     func targetCard() -> Result<(CardSnapshot, CardSnapshot), ChatRefusal> {
         guard let cardID = proposal.card?.trimmingCharacters(in: .whitespacesAndNewlines), !cardID.isEmpty else {
             return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: "A \(proposal.kind.rawValue) proposal needs a card."))
         }
-        guard let target = cards.first(where: { $0.card == cardID }) else {
+        guard let target = cards.first(where: { $0.card == cardID || $0.shortLink == cardID }) else {
             return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: cardID, reason: "Card \(cardID) was not found on the board."))
         }
         let cardProject = parseTitle(target.title).project
         guard sameName(cardProject, project) else {
-            return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: cardID, reason: "Card \(cardID) belongs to \(cardProject), not \(project)."))
+            return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: target.card, reason: "Card \(target.card) belongs to \(cardProject), not \(project)."))
         }
-        let matchingDecision = decisions.first { $0.card?.id == cardID || $0.card?.shortLink == cardID }
         var snapshot = target
-        if snapshot.openAskAt == nil {
-            snapshot.openAskAt = matchingDecision?.ask?.at
+        if let matchingDecision = decisions.first(where: { matches($0, target: target) }) {
+            snapshot.openAskAt = CardSnapshot.openAskAt(for: matchingDecision)
         }
         return .success((target, snapshot))
     }
@@ -433,11 +488,19 @@ public func validate(
         case .success(let pair): (target, snapshot) = pair
         case .failure(let refusal): return .failure(refusal)
         }
+        if let rawAfter = proposal.after, rawAfter.contains(where: \.isNewline) {
+            return refuse("A card title must be a single line.")
+        }
+        if let rawTitleField = proposal.title, rawTitleField.contains(where: \.isNewline) {
+            return refuse("A card title must be a single line.")
+        }
+        if let rawAfter = proposal.after, let rawTitleField = proposal.title {
+            if rawAfter.trimmingCharacters(in: .whitespaces) != rawTitleField.trimmingCharacters(in: .whitespaces) {
+                return refuse("An editTitle proposal has conflicting \"after\" and \"title\" values.")
+            }
+        }
         guard let rawTitle = proposal.after ?? proposal.title else {
             return refuse("An editTitle proposal needs a new title.")
-        }
-        if rawTitle.contains(where: \.isNewline) {
-            return refuse("A card title must be a single line.")
         }
         let newTitle = rawTitle.trimmingCharacters(in: .whitespaces)
         if let existingPrefix = titleProjectPrefix(target.title) {
@@ -447,9 +510,13 @@ public func validate(
         } else if newTitle.isEmpty {
             return refuse("A card title cannot be empty.")
         }
+        guard sameName(parseTitle(newTitle).project, project) else {
+            return refuse("Title must stay in project \(project).")
+        }
         var checked = proposal
         checked.card = target.card
         checked.after = newTitle
+        checked.title = nil
         let refreshed = proposal.before != nil && proposal.before != target.title
         checked.before = target.title
         return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
@@ -506,6 +573,12 @@ public func validate(
         switch targetCard() {
         case .success(let pair): (target, snapshot) = pair
         case .failure(let refusal): return .failure(refusal)
+        }
+        if let list = proposal.list,
+           let afterRaw = proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !afterRaw.isEmpty,
+           ListKind(listName: afterRaw) != list {
+            return refuse("A move proposal has conflicting \"list\" (\"\(list.rawValue)\") and \"after\" (\"\(afterRaw)\") values.")
         }
         guard let destination = proposal.list ?? proposal.after.flatMap(ListKind.init(listName:)) else {
             return refuse("A move proposal needs a destination list.")
@@ -570,7 +643,7 @@ public func validate(
         case .success(let pair): (target, snapshot) = pair
         case .failure(let refusal): return .failure(refusal)
         }
-        guard let decision = decisions.first(where: { $0.card?.id == target.card || $0.card?.shortLink == target.card }) else {
+        guard let decision = decisions.first(where: { matches($0, target: target) }) else {
             return refuse("Card \(target.card) has no open decision to answer.")
         }
         let window: AnswerWindow
@@ -588,9 +661,7 @@ public func validate(
         guard !question.isEmpty else {
             return refuse("This decision has no recorded question.")
         }
-        if snapshot.openAskAt == nil {
-            snapshot.openAskAt = decision.ask?.at ?? window.askAt
-        }
+        snapshot.openAskAt = CardSnapshot.openAskAt(for: decision)
         var checked = proposal
         checked.card = target.card
         let refreshed = proposal.before != nil && proposal.before != question
@@ -600,7 +671,8 @@ public func validate(
 }
 
 private func titleProjectPrefix(_ title: String) -> String? {
-    title.firstMatch(of: /^\[([^\]\n]+)\]/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.firstMatch(of: /^\[([^\]\n]+)\]/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
 }
 
 private func hasProjectPrefix(_ title: String, project: String) -> Bool {
