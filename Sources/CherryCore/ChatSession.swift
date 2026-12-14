@@ -28,12 +28,25 @@ public struct ChatProposalItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+private struct ChatStorageError: LocalizedError, Sendable {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+private struct StoredProposalsEnvelope: Codable {
+    var sessionTag: String?
+    var proposals: [ChatProposalItem]
+}
+
 /// Persists all proposals for the active chat session to `<support>/chat/proposals.json`.
 public struct ChatProposalStore: Equatable, Sendable {
     public var support: URL
+    /// Optional conversation tag used to invalidate records left behind by an earlier session.
+    public var sessionTag: String?
 
-    public init(support: URL) {
+    public init(support: URL, sessionTag: String? = nil) {
         self.support = support
+        self.sessionTag = sessionTag
     }
 
     /// `<support>/chat/proposals.json`
@@ -47,17 +60,27 @@ public struct ChatProposalStore: Equatable, Sendable {
     public func save(_ items: [ChatProposalItem]) throws {
         let folder = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(items)
+        let data = try encodeEnvelope(items)
         try data.write(to: fileURL, options: .atomic)
     }
 
-    /// Loads stored proposals, or an empty list when `proposals.json` does not exist.
+    /// Loads stored proposals, or an empty list when `proposals.json` does not exist
+    /// or belongs to a different session tag.
     public func load() throws -> [ChatProposalItem] {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
         let data = try Data(contentsOf: fileURL)
-        return try JSONDecoder().decode([ChatProposalItem].self, from: data)
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(StoredProposalsEnvelope.self, from: data) {
+            if let expectedTag = sessionTag, envelope.sessionTag != expectedTag {
+                return []
+            }
+            return envelope.proposals
+        }
+        let legacyItems = try decoder.decode([ChatProposalItem].self, from: data)
+        if sessionTag != nil {
+            return []
+        }
+        return legacyItems
     }
 
     /// Looks up one stored proposal by id.
@@ -65,9 +88,29 @@ public struct ChatProposalStore: Equatable, Sendable {
         try load().first { $0.id == id }
     }
 
-    /// Removes `proposals.json` when present.
-    public func clear() {
-        try? FileManager.default.removeItem(at: fileURL)
+    /// Removes `proposals.json` when present. Surfaces deletion errors instead of swallowing them;
+    /// if directory permissions block unlink, attempts an in-place wipe so stale proposals cannot be read.
+    public func clear() throws {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: fileURL.path, isDirectory: &isDir) else { return }
+        if isDir.boolValue {
+            throw ChatStorageError(message: "Expected proposals.json to be a file, not a directory.")
+        }
+        do {
+            try fm.removeItem(at: fileURL)
+        } catch {
+            if let empty = try? encodeEnvelope([]) {
+                try? empty.write(to: fileURL)
+            }
+            throw error
+        }
+    }
+
+    private func encodeEnvelope(_ items: [ChatProposalItem]) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(StoredProposalsEnvelope(sessionTag: sessionTag, proposals: items))
     }
 }
 
@@ -106,6 +149,11 @@ public struct ChatSession: Equatable, Sendable {
     public var model: String
     public var store: ChatProposalStore?
 
+    private var sessionStarted: Bool
+    private var sessionTag: String
+    private var storeClearedForCurrentSession: Bool
+    private var pendingCleanupSessionIDs: [String]
+
     public init(
         id: String? = nil,
         turns: [ChatTurn] = [],
@@ -119,7 +167,31 @@ public struct ChatSession: Equatable, Sendable {
         self.working = working
         self.problem = problem
         self.model = model
-        self.store = support.map(ChatProposalStore.init(support:))
+        self.sessionStarted = (id != nil && !turns.isEmpty)
+        let tag = UUID().uuidString.lowercased()
+        self.sessionTag = tag
+        self.pendingCleanupSessionIDs = []
+
+        if let support {
+            let activeStore = ChatProposalStore(support: support, sessionTag: tag)
+            self.store = activeStore
+            if turns.isEmpty {
+                do {
+                    try activeStore.clear()
+                    self.storeClearedForCurrentSession = true
+                } catch {
+                    self.storeClearedForCurrentSession = false
+                    if self.problem == nil {
+                        self.problem = "Could not clear stored proposals: \(error.localizedDescription)"
+                    }
+                }
+            } else {
+                self.storeClearedForCurrentSession = true
+            }
+        } else {
+            self.store = nil
+            self.storeClearedForCurrentSession = false
+        }
     }
 
     /// `<support>/chat/<session>`
@@ -147,11 +219,26 @@ public struct ChatSession: Equatable, Sendable {
     ) async {
         working = true
         problem = nil
-        let activeStore = ChatProposalStore(support: material.support)
+        let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
+        let activeStore = ChatProposalStore(support: material.support, sessionTag: sessionTag)
         store = activeStore
+        if supportChanged {
+            storeClearedForCurrentSession = false
+        }
         defer { working = false }
 
-        let isResume = (id != nil && !turns.isEmpty)
+        // Discard any leftover proposals from an earlier session before starting a fresh conversation.
+        if !sessionStarted && turns.isEmpty && !storeClearedForCurrentSession {
+            do {
+                try activeStore.clear()
+                storeClearedForCurrentSession = true
+            } catch {
+                problem = "Could not clear stored proposals: \(error.localizedDescription)"
+                return
+            }
+        }
+
+        let isResume = sessionStarted && (id != nil)
         let activeSessionID = id ?? UUID().uuidString.lowercased()
         let sessionDir = Self.sessionFolder(support: material.support, session: activeSessionID)
         let filesDir = Self.filesFolder(support: material.support, session: activeSessionID)
@@ -182,7 +269,7 @@ public struct ChatSession: Equatable, Sendable {
 
         let firstResult = await execute(run, args: args, in: filesDir)
         let firstDecoded: ChatResult
-        switch extractChatResult(firstResult) {
+        switch extractChatResult(firstResult, expectedSessionID: activeSessionID) {
         case .success(let decoded):
             firstDecoded = decoded
         case .failure(let failure):
@@ -191,7 +278,10 @@ public struct ChatSession: Equatable, Sendable {
             return
         }
 
-        var resolvedSessionID = firstDecoded.sessionID
+        // Claude accepted this session ID; keep using it on subsequent turns even if this turn fails to save.
+        id = activeSessionID
+        sessionStarted = true
+
         let snapshots = material.cards.map {
             CardSnapshot(card: $0.id, title: $0.title, desc: $0.desc, list: $0.list)
         }
@@ -202,11 +292,14 @@ public struct ChatSession: Equatable, Sendable {
             decisions: decisions
         )
 
-        var chosen = firstEval
+        var chosenReply = firstEval.reply
+        var chosenItems = firstEval.items
+        var remainingShapeProblem: String?
+
         if firstEval.needsFix {
             let fixPrompt = chatFixRequest(problems: firstEval.reply.problems, refusals: firstEval.refusals)
             let fixArgs = [material.claude.path] + chatArguments(
-                session: resolvedSessionID,
+                session: activeSessionID,
                 resume: true,
                 model: model,
                 dirs: dirs,
@@ -214,81 +307,118 @@ public struct ChatSession: Equatable, Sendable {
             )
             let fixResult = await execute(run, args: fixArgs, in: filesDir)
             let fixDecoded: ChatResult
-            switch extractChatResult(fixResult) {
+            switch extractChatResult(fixResult, expectedSessionID: activeSessionID) {
             case .success(let decoded):
                 fixDecoded = decoded
             case .failure(let failure):
                 problem = failure.message
-                cleanupUnusedSessionFolder()
                 return
             }
 
-            resolvedSessionID = fixDecoded.sessionID
             let fixedEval = evaluateReply(
                 fixDecoded.result,
                 project: material.project,
                 cards: snapshots,
                 decisions: decisions
             )
+
+            if !fixedEval.reply.problems.isEmpty {
+                remainingShapeProblem = fixedEval.reply.problems.joined(separator: "; ")
+            }
+
             if fixedEval.hasContent {
-                chosen = fixedEval
-            } else if !firstEval.hasContent {
-                let details = fixedEval.reply.problems.isEmpty
-                    ? "The chat agent's reply could not be read."
-                    : fixedEval.reply.problems.joined(separator: "; ")
-                problem = details
-                cleanupUnusedSessionFolder()
+                chosenReply = fixedEval.reply
+                var items = fixedEval.items
+                if let shapeProblem = remainingShapeProblem {
+                    items = withholdForShapeErrors(items, reason: shapeProblem)
+                }
+                chosenItems = mergeUnresolvedRefusals(from: firstEval.items, into: items)
+            } else if firstEval.hasContent {
+                chosenReply = firstEval.reply
+                var items = firstEval.items
+                if !firstEval.reply.problems.isEmpty {
+                    let firstShape = firstEval.reply.problems.joined(separator: "; ")
+                    items = withholdForShapeErrors(items, reason: firstShape)
+                }
+                chosenItems = items
+                if remainingShapeProblem == nil {
+                    remainingShapeProblem = "The chat agent's fix reply could not be read."
+                }
+            } else {
+                problem = remainingShapeProblem ?? "The chat agent's reply could not be read."
                 return
             }
-        } else if !chosen.hasContent {
-            let details = chosen.reply.problems.isEmpty
+        } else if !firstEval.hasContent {
+            let details = firstEval.reply.problems.isEmpty
                 ? "The chat agent's reply could not be read."
-                : chosen.reply.problems.joined(separator: "; ")
+                : firstEval.reply.problems.joined(separator: "; ")
             problem = details
-            cleanupUnusedSessionFolder()
             return
         }
 
-        let turnItems = disambiguateIDs(chosen.items, existing: turns)
+        let turnItems = disambiguateIDs(chosenItems, existing: turns)
         let allProposals = turns.flatMap(\.proposals) + turnItems
         do {
             try activeStore.save(allProposals)
         } catch {
             problem = "Could not save chat proposals: \(error.localizedDescription)"
-            cleanupUnusedSessionFolder()
             return
         }
 
-        // Keep the files folder aligned with the session id returned by Claude so turn 2 replaces it and newChat removes it.
-        let resolvedDir = Self.sessionFolder(support: material.support, session: resolvedSessionID)
-        if resolvedDir.standardizedFileURL != sessionDir.standardizedFileURL {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: resolvedDir.path) {
-                try? fm.removeItem(at: resolvedDir)
-            }
-            try? fm.moveItem(at: sessionDir, to: resolvedDir)
-        }
-
-        id = resolvedSessionID
         turns.append(ChatTurn(
             question: question,
             context: context,
-            answer: chosen.reply.answer,
-            blocks: chosen.reply.blocks,
+            answer: chosenReply.answer,
+            blocks: chosenReply.blocks,
             proposals: turnItems
         ))
+        problem = remainingShapeProblem
     }
 
-    /// Discards the conversation, drops the session id, and removes stored proposals.
+    /// Discards the conversation, drops the session id, invalidates prior proposals,
+    /// and deletes `proposals.json`. Surfaces deletion failures in `problem` so the caller can retry.
     public mutating func newChat() {
-        if let oldID = id, let support = store?.support {
-            try? FileManager.default.removeItem(at: Self.sessionFolder(support: support, session: oldID))
+        var sessionIDsToRemove = pendingCleanupSessionIDs
+        if let oldID = id, !sessionIDsToRemove.contains(oldID) {
+            sessionIDsToRemove.append(oldID)
         }
+
         turns = []
         id = nil
+        sessionStarted = false
         working = false
-        problem = nil
-        store?.clear()
+
+        sessionTag = UUID().uuidString.lowercased()
+        if let support = store?.support {
+            let nextStore = ChatProposalStore(support: support, sessionTag: sessionTag)
+            store = nextStore
+
+            var remainingCleanup: [String] = []
+            for oldID in sessionIDsToRemove {
+                let folder = Self.sessionFolder(support: support, session: oldID)
+                if FileManager.default.fileExists(atPath: folder.path) {
+                    do {
+                        try FileManager.default.removeItem(at: folder)
+                    } catch {
+                        remainingCleanup.append(oldID)
+                    }
+                }
+            }
+            pendingCleanupSessionIDs = remainingCleanup
+
+            do {
+                try nextStore.clear()
+                storeClearedForCurrentSession = true
+                problem = nil
+            } catch {
+                storeClearedForCurrentSession = false
+                problem = "Could not clear stored proposals: \(error.localizedDescription)"
+            }
+        } else {
+            pendingCleanupSessionIDs = []
+            storeClearedForCurrentSession = false
+            problem = nil
+        }
     }
 }
 
@@ -318,7 +448,10 @@ private func execute(_ runner: any CommandRunner, args: [String], in dir: URL) a
     }.value
 }
 
-private func extractChatResult(_ command: CommandResult) -> Result<ChatResult, ChatCommandError> {
+private func extractChatResult(
+    _ command: CommandResult,
+    expectedSessionID: String
+) -> Result<ChatResult, ChatCommandError> {
     if command.status != 0 {
         if let decoded = decodeChatResult(Data(command.out.utf8)) {
             let text = decoded.result.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -350,6 +483,12 @@ private func extractChatResult(_ command: CommandResult) -> Result<ChatResult, C
         return .failure(ChatCommandError(message: text.isEmpty ? "The chat agent reported an error." : text))
     }
 
+    guard decoded.sessionID == expectedSessionID else {
+        return .failure(ChatCommandError(
+            message: "The chat agent replied for session \(decoded.sessionID) instead of \(expectedSessionID)."
+        ))
+    }
+
     return .success(decoded)
 }
 
@@ -375,6 +514,40 @@ private func evaluateReply(
     }
 
     return EvaluatedReply(reply: reply, items: items, refusals: refusals)
+}
+
+/// Withholds any `.ready` proposals from Apply when the reply still has parser shape errors after the fix run.
+private func withholdForShapeErrors(_ items: [ChatProposalItem], reason: String) -> [ChatProposalItem] {
+    items.map { item in
+        guard case .ready = item.state else { return item }
+        var withheld = item
+        withheld.state = .refused("Proposal withheld because the reply still had shape errors: \(reason)")
+        return withheld
+    }
+}
+
+/// Keeps original refused proposals that the fix reply dropped without resolving.
+private func mergeUnresolvedRefusals(
+    from firstItems: [ChatProposalItem],
+    into fixedItems: [ChatProposalItem]
+) -> [ChatProposalItem] {
+    var result = fixedItems
+    for orig in firstItems {
+        guard case .refused = orig.state else { continue }
+        let matchedByID = fixedItems.contains { $0.id == orig.id }
+        let resolvedByReady = fixedItems.contains { candidate in
+            guard case .ready = candidate.state else { return false }
+            guard candidate.proposal.kind == orig.proposal.kind else { return false }
+            if orig.proposal.kind == .create {
+                return orig.proposal.title != nil && candidate.proposal.title == orig.proposal.title
+            }
+            return orig.proposal.card != nil && candidate.proposal.card == orig.proposal.card
+        }
+        if !matchedByID && !resolvedByReady {
+            result.append(orig)
+        }
+    }
+    return result
 }
 
 private func disambiguateIDs(_ items: [ChatProposalItem], existing turns: [ChatTurn]) -> [ChatProposalItem] {

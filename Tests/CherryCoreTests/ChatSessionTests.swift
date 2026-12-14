@@ -525,6 +525,106 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(!session.working)
     }
 
+    @Test("F3 remaining shape error after fix run sets problem and withholds malformed proposal from Apply")
+    func remainingShapeErrorAfterFixWithholdsProposalAndSetsProblem() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let malformedProposalReply = replyEnvelope([
+            "answer": "Here is an edit for CF-12.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "editText",
+                "card": "CF-12",
+                "before": "Old description.",
+                "after": "Updated description.",
+                "why": "Clarify",
+                "unknownField": "should be rejected",
+            ]],
+        ])
+
+        let runner = FakeChatRunner([
+            echoReply(malformedProposalReply),
+            echoReply(malformedProposalReply),
+        ])
+
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        await session.ask("Edit CF-12", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem?.contains("unknownField") == true)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].proposals.count == 1)
+        guard case .refused(let reason) = session.turns[0].proposals[0].state else {
+            Issue.record("Expected malformed proposal to be withheld as .refused, got \(session.turns[0].proposals[0].state)")
+            return
+        }
+        #expect(reason.contains("unknownField"))
+
+        let stored = try ChatProposalStore(support: support).load()
+        #expect(stored.count == 1)
+        #expect(stored[0].state == session.turns[0].proposals[0].state)
+    }
+
+    @Test("F4 answer-only correction keeps unresolved refused proposal and reason on turn and in proposals.json")
+    func answerOnlyFixKeepsUnresolvedRefusedProposal() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let refusedFirst = replyEnvelope([
+            "answer": "I will move CF-14 back to To Do.",
+            "proposals": [[
+                "id": "move-1",
+                "kind": "move",
+                "card": "CF-14",
+                "before": "Building",
+                "list": "To Do",
+                "why": "Restart build",
+            ]],
+        ])
+        let answerOnlyFix = replyEnvelope([
+            "answer": "CF-14 is in Building so chat cannot move it.",
+            "proposals": [],
+        ])
+
+        let runner = FakeChatRunner([
+            echoReply(refusedFirst),
+            echoReply(answerOnlyFix),
+        ])
+
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(
+            support: support,
+            cards: [
+                sampleCard(id: "CF-12", list: .backlog, desc: "Old description."),
+                sampleCard(id: "CF-14", title: "[Storefront] In flight", list: .building, desc: "Busy."),
+            ]
+        )
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-14")
+
+        await session.ask("Move CF-14 back to To Do", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].answer == "CF-14 is in Building so chat cannot move it.")
+        #expect(session.turns[0].proposals.count == 1)
+        #expect(session.turns[0].proposals[0].id == "move-1")
+        guard case .refused(let reason) = session.turns[0].proposals[0].state else {
+            Issue.record("Expected unresolved refusal to stay .refused, got \(session.turns[0].proposals[0].state)")
+            return
+        }
+        #expect(reason.contains("Building"))
+
+        let stored = try ChatProposalStore(support: support).load()
+        #expect(stored.count == 1)
+        #expect(stored[0].id == "move-1")
+        #expect(stored[0].state == .refused(reason))
+    }
+
     @Test("Runner exiting 1 sets problem and leaves earlier turns untouched")
     func runnerExitOneSetsProblemAndKeepsEarlierTurns() async throws {
         let support = try makeTempSupport()
@@ -763,25 +863,22 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(try store.load() == items)
         #expect(try store.proposal(id: "p5")?.state == .refused("Card is in Building."))
 
-        store.clear()
+        try store.clear()
         #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
         #expect(try store.load().isEmpty)
 
         // Calling clear again when the file is already absent is a no-op.
-        store.clear()
+        try store.clear()
         #expect(!FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 
-    @Test("Save failure sets problem and never exposes unstored proposals on turns")
-    func proposalSaveFailureDoesNotExposeUnstoredProposals() async throws {
+    @Test("F2 save failure keeps unstored proposals out of turns and resumes the established session on the next ask")
+    func proposalSaveFailureKeepsEstablishedSessionAndExcludesUnstoredTurn() async throws {
         let support = try makeTempSupport()
         defer { try? FileManager.default.removeItem(at: support) }
 
-        // Put a directory where proposals.json must be written so atomic file write fails.
         let blockingDir = ChatProposalStore(support: support).fileURL
-        try FileManager.default.createDirectory(at: blockingDir, withIntermediateDirectories: true)
-
-        let reply = replyEnvelope([
+        let reply1 = replyEnvelope([
             "answer": "Ready to edit CF-12.",
             "proposals": [[
                 "id": "p1",
@@ -792,7 +889,21 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
                 "why": "Update text",
             ]],
         ])
-        let runner = FakeChatRunner([echoReply(reply)])
+        let reply2 = replyEnvelope([
+            "answer": "Second turn saved cleanly.",
+            "proposals": [],
+        ])
+
+        // On turn 1, Claude succeeds, then a blocking directory at proposals.json causes save to fail.
+        let runner = FakeChatRunner([
+            { args, _ in
+                try? FileManager.default.createDirectory(at: blockingDir, withIntermediateDirectories: true)
+                let sid = sessionFlagValue(args) ?? "missing"
+                return CommandResult(status: 0, out: claudeJSON(sessionID: sid, result: reply1), err: "")
+            },
+            echoReply(reply2),
+        ])
+
         var session = ChatSession(support: support)
         let material = sampleMaterial(support: support)
         let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
@@ -801,8 +912,20 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
 
         #expect(session.problem != nil)
         #expect(session.turns.isEmpty)
-        #expect(session.id == nil)
         #expect(!session.working)
+        let establishedID = try #require(session.id)
+        #expect(flagValue(runner.calls[0].args, "--session-id") == establishedID)
+
+        // Remove the blocker; the next question must resume the established Claude session rather than starting a new one.
+        try FileManager.default.removeItem(at: blockingDir)
+        await session.ask("Try again", context: context, material: material, run: runner)
+
+        #expect(session.problem == nil)
+        #expect(session.id == establishedID)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].answer == "Second turn saved cleanly.")
+        #expect(flagValue(runner.calls[1].args, "--resume") == establishedID)
+        #expect(flagValue(runner.calls[1].args, "--session-id") == nil)
     }
 
     @Test("Pre-seeded session id uses --session-id on turn 1 and --resume on turn 2")
@@ -824,32 +947,147 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(flagValue(runner.calls[1].args, "--session-id") == nil)
     }
 
-    @Test("Adopted session id from Claude JSON aligns files folder and cleans up on newChat")
-    func adoptedSessionIDAlignsFolderAndCleansUp() async throws {
+    @Test("F1 mismatching session_id in CLI response reports problem and never switches sessions")
+    func mismatchingSessionIDReportsProblemWithoutSwitching() async throws {
         let support = try makeTempSupport()
         defer { try? FileManager.default.removeItem(at: support) }
 
-        let reply = replyEnvelope(["answer": "Adopted.", "proposals": []])
-        let runner = FakeChatRunner([
-            { _, _ in CommandResult(status: 0, out: claudeJSON(sessionID: "server-session-42", result: reply), err: "") },
-            echoReply(reply),
-        ])
+        let okReply = replyEnvelope(["answer": "Good turn.", "proposals": []])
+        let rogueReply = replyEnvelope(["answer": "Wrong session.", "proposals": []])
 
-        var session = ChatSession(support: support)
+        // 1) Turn 1 receives a different session_id ("rogue-Y"): rejected, id not switched.
+        let runner1 = FakeChatRunner([
+            { _, _ in CommandResult(status: 0, out: claudeJSON(sessionID: "rogue-Y", result: rogueReply), err: "") },
+            echoReply(okReply),
+        ])
+        var session1 = ChatSession(id: "session-X", support: support)
         let material = sampleMaterial(support: support)
         let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
 
-        await session.ask("Turn 1", context: context, material: material, run: runner)
-        #expect(session.id == "server-session-42")
-        let alignedFiles = ChatSession.filesFolder(support: support, session: "server-session-42")
-        #expect(FileManager.default.fileExists(atPath: alignedFiles.appendingPathComponent("CF-12.md").path))
+        await session1.ask("Turn 1", context: context, material: material, run: runner1)
+        #expect(session1.problem?.contains("rogue-Y") == true)
+        #expect(session1.problem?.contains("session-X") == true)
+        #expect(session1.turns.isEmpty)
+        #expect(session1.id == "session-X")
 
-        await session.ask("Turn 2", context: context, material: material, run: runner)
-        #expect(flagValue(runner.calls[1].args, "--resume") == "server-session-42")
+        // Next call still uses --session-id session-X, never --resume rogue-Y.
+        await session1.ask("Retry Turn 1", context: context, material: material, run: runner1)
+        #expect(session1.problem == nil)
+        #expect(session1.id == "session-X")
+        #expect(flagValue(runner1.calls[1].args, "--session-id") == "session-X")
+        #expect(flagValue(runner1.calls[1].args, "--resume") == nil)
+
+        // 2) On Turn 2 (resume), a response with "rogue-Z" reports problem and keeps session-X for Turn 3.
+        let runner2 = FakeChatRunner([
+            { _, _ in CommandResult(status: 0, out: claudeJSON(sessionID: "rogue-Z", result: rogueReply), err: "") },
+            echoReply(okReply),
+        ])
+        let turnsBeforeMismatch = session1.turns
+        await session1.ask("Turn 2 mismatch", context: context, material: material, run: runner2)
+        #expect(session1.problem?.contains("rogue-Z") == true)
+        #expect(session1.turns == turnsBeforeMismatch)
+        #expect(session1.id == "session-X")
+
+        await session1.ask("Turn 3", context: context, material: material, run: runner2)
+        #expect(session1.problem == nil)
+        #expect(session1.id == "session-X")
+        #expect(flagValue(runner2.calls[1].args, "--resume") == "session-X")
+    }
+
+    @Test("F5 fresh session using the same support directory cannot load prior session proposals")
+    func freshSessionInvalidatesAndDiscardsPriorProposals() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let reply = replyEnvelope([
+            "answer": "Proposed a comment.",
+            "proposals": [[
+                "id": "old-p1",
+                "kind": "comment",
+                "card": "CF-12",
+                "after": "From previous session.",
+                "why": "Previous session",
+            ]],
+        ])
+        let runner = FakeChatRunner([echoReply(reply)])
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        var previous = ChatSession(support: support)
+        await previous.ask("Turn 1", context: context, material: material, run: runner)
+        #expect(try ChatProposalStore(support: support).load().count == 1)
+
+        // Opening a fresh session with the same support directory immediately discards old proposals.
+        let freshWithSupport = ChatSession(support: support)
+        #expect(freshWithSupport.problem == nil)
+        #expect(!FileManager.default.fileExists(atPath: ChatProposalStore(support: support).fileURL.path))
+        #expect(try (freshWithSupport.store?.load() ?? []).isEmpty)
+        #expect(try ChatProposalStore(support: support).load().isEmpty)
+
+        // Also when a fresh session is created without support and its first ask fails, old proposals are discarded first.
+        try ChatProposalStore(support: support).save(previous.turns[0].proposals)
+        #expect(try ChatProposalStore(support: support).load().count == 1)
+
+        var freshWithoutSupport = ChatSession()
+        let failingRunner = FakeChatRunner([{ _, _ in CommandResult(status: 1, out: "", err: "offline") }])
+        await freshWithoutSupport.ask("Will fail", context: context, material: material, run: failingRunner)
+        #expect(freshWithoutSupport.problem == "offline")
+        #expect(!FileManager.default.fileExists(atPath: ChatProposalStore(support: support).fileURL.path))
+        #expect(try ChatProposalStore(support: support).load().isEmpty)
+    }
+
+    @Test("F6 nonwritable chat directory surfaces clear error, hides old proposals, and succeeds on retry")
+    func nonwritableChatDirectorySurfacesClearFailureAndAllowsRetry() async throws {
+        let support = try makeTempSupport()
+        let chatDir = support.appendingPathComponent("chat", isDirectory: true)
+        let proposalsURL = ChatProposalStore(support: support).fileURL
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chatDir.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: proposalsURL.path)
+            try? FileManager.default.removeItem(at: support)
+        }
+
+        let reply = replyEnvelope([
+            "answer": "Proposed edit.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "comment",
+                "card": "CF-12",
+                "after": "Stale proposal from old chat.",
+                "why": "Old chat",
+            ]],
+        ])
+        let runner = FakeChatRunner([echoReply(reply)])
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        var session = ChatSession(support: support)
+        await session.ask("Turn 1", context: context, material: material, run: runner)
+        #expect(FileManager.default.fileExists(atPath: proposalsURL.path))
+
+        // Lock permissions on both the file and chat directory so unlink AND in-place write fail.
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: proposalsURL.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: chatDir.path)
+
+        // Direct store.clear() must throw instead of swallowing deletion failure.
+        #expect(throws: Error.self) {
+            try ChatProposalStore(support: support).clear()
+        }
+
+        // newChat() resets conversation, surfaces deletion failure, and hides old proposals from the new conversation.
+        session.newChat()
+        #expect(session.id == nil)
+        #expect(session.turns.isEmpty)
+        #expect(session.problem != nil)
+        #expect(try (session.store?.load() ?? []).isEmpty)
+
+        // Restore write permissions and retry newChat(): deletion now succeeds and problem clears.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chatDir.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: proposalsURL.path)
 
         session.newChat()
-        let chatDir = support.appendingPathComponent("chat", isDirectory: true)
-        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: chatDir.path)) ?? []
-        #expect(remaining.isEmpty)
+        #expect(session.problem == nil)
+        #expect(!FileManager.default.fileExists(atPath: proposalsURL.path))
+        #expect(try ChatProposalStore(support: support).load().isEmpty)
     }
 }
