@@ -23,7 +23,7 @@ extension Deliverable {
         guard !open.isEmpty else { return nil }
         // A card waiting for his merge wins, whatever list it is in: the dispatcher may have parked it before step 13b.
         for id in open.keys.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) {
-            if let st = dispatcher.cards[id], st.phase == .waiting, let w = st.wait, w.needs == "merged", w.own || st.promote != nil, let pr = w.pr {
+            if let st = dispatcher.cards[id], st.phase == .waiting || (st.phase == .asking && st.resumeTo == "merge"), let w = st.wait, w.needs == "merged", w.own || st.promote != nil, let pr = w.pr {
                 return .needsMerge(card: id, pr: pr)
             }
         }
@@ -143,4 +143,10 @@ public func parseUnstick(_ answer: String) -> UnstickSuggestion? {
     }
     if text.isEmpty && action == nil { return nil }
     return UnstickSuggestion(text: text.isEmpty ? "The helper suggests this:" : text, action: action)
+}
+
+/// Step 13c: his "no" to a merge ask. With conflicts the dispatcher makes a merge card; otherwise the card goes to Backlog.
+public func rejectMergeAnswer(_ why: String) -> String {
+    let one = why.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+    return "reject: " + (one.isEmpty ? "it has conflicts" : one)
 }

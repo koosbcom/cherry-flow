@@ -19,6 +19,21 @@ extension AppModel {
         startUnstickJob(d) { unstickPrompt(d, chain: chain, card: card, comments: comments, cards: self.helperCards(d.project, d.feature)) }
     }
 
+    /// Step 13c: the PR a merge ask waits for, when the dispatcher asks him to merge it.
+    func mergeAsk(_ card: String) -> URL? {
+        guard let st = files.value?.cards[card], st.phase == .asking, st.resumeTo == "merge" else { return nil }
+        return st.wait?.pr
+    }
+
+    /// Step 13c: "Reject": with conflicts, the dispatcher makes a card that merges main into the feature branch.
+    func rejectMerge(_ card: String, why: String) {
+        Task {
+            guard await postComment(card, rejectMergeAnswer(why)) else { return }
+            say("Sent. With conflicts, the dispatcher makes a card to merge main into the feature branch.")
+            hurryTrello()
+        }
+    }
+
     /// "Snooze for a day".
     func snoozeStuck(_ id: String) {
         edit { $0.snooze(id, until: Date().addingTimeInterval(86400)); $0.keepUnstick(id, nil) }

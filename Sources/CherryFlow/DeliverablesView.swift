@@ -626,8 +626,10 @@ private struct StuckPanel: View {
                 Text("Needs your merge").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
                 Text("\(card) waits for PR #\(pr.lastPathComponent) to be merged, and only you merge it. The dispatcher continues by itself within 30 minutes of the merge.")
                     .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                Button { model.open(pr) } label: { Text("Open PR #\(pr.lastPathComponent)").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 4) }
-                    .buttonStyle(.borderedProminent).tint(Color.cherry).controlSize(.large)
+                if model.mergeAsk(card) != nil { MergeAsk(card: card, pr: pr) } else {
+                    Button { model.open(pr) } label: { Text("Open PR #\(pr.lastPathComponent)").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 4) }
+                        .buttonStyle(.borderedProminent).tint(Color.cherry).controlSize(.large)
+                }
             case .quiet(let since, let chain, let card):
                 Text(stuckFor(since, now: Date())).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
                 Text("Nothing on this feature changed since \(since.formatted(date: .omitted, time: .shortened)). What waits on what:").font(.system(size: 13)).foregroundStyle(Color.soft)
