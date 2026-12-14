@@ -325,19 +325,7 @@ public final class Store {
 
     /// Why a card can't go to To Do, or nil when the dispatcher can work from it.
     private func toDoProblem(title: String, desc: String) throws -> String? {
-        var missing: [String] = []
-        if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
-        if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
-        if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
-        if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
-            if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
-                for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try resolve(String(m.output.1)) == nil {
-                    missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
-                }
-            }
-        } else { missing.append("a Depends on: line (or Depends on: none)") }
-        if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
-        return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
+        try toDoProblems(title: title, desc: desc) { try resolve($0) != nil }
     }
 
     private func listID(_ kind: ListKind) throws -> String {
