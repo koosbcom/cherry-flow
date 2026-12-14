@@ -788,6 +788,11 @@ final class AppModel {
         startJob(.fix, d, cards) { fixPrompt(d, problem: problem, cards: cards) }
     }
 
+    /// Step 13b: "Ask a helper what to do" on a stuck deliverable.
+    func startUnstickJob(_ d: Deliverable, prompt: @escaping () async -> String) {
+        startJob(.unstick, d, helperCards(d.project, d.feature), prompt)
+    }
+
     private func startJob(_ kind: Deliverable.Job.Kind, _ d: Deliverable, _ cards: [HelperCard], _ prompt: @escaping () async -> String) {
         guard !starting.contains(d.id), d.job == nil else { return }
         starting.insert(d.id)
@@ -828,8 +833,10 @@ final class AppModel {
             switch kind {
             case .finish: d.complete(found)
             case .fix: d.complaint?.fix = fix
+            case .unstick: d.unstick = parseUnstick(text)
             }
         } }
+        if kind == .unstick { if parseUnstick(text) == nil { jobProblems[id] = "The helper gave no suggestion." }; return }
         if kind == .fix ? fix == nil && d.complaint != nil : found == DeliverableSuggestion() { jobProblems[id] = kind == .fix ? "The helper did not write a card." : "The helper found no link and no steps." }
         if kind == .fix, let fix, !d.stages.isEmpty { createStageFix(id, fix) }
     }

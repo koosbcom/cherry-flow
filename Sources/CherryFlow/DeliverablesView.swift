@@ -72,9 +72,15 @@ private struct StatusLine: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let p = deliverable.progress, status = deliverable.status
+        // Step 13b: a stuck deliverable says so in its status line, in amber.
+        let stuck: String? = switch model.stall(deliverable) {
+        case .needsMerge(_, let pr)?: "Needs your merge: PR #\(pr.lastPathComponent)"
+        case .quiet(let since, _, _)?: stuckFor(since, now: Date())
+        case nil: nil
+        }
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(testing ?? deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Text(stuck ?? testing ?? deliverable.stageLine ?? status.rawValue).fontWeight(.medium).foregroundStyle(stuck != nil ? Color.amber : status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
                 Spacer(minLength: 6)
                 Text(p.all == 0 ? "no cards" : "\(p.done) of \(p.all) done\(p.needYou > 0 ? ", \(p.needYou) need you" : "")").foregroundStyle(Color.soft)
             }
@@ -121,6 +127,7 @@ private struct DeliverableDetail: View {
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
+                    if let stall = model.stall(d) { StuckPanel(deliverable: d, stall: stall) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -601,5 +608,76 @@ struct StageHandoff: View {
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
         }
+    }
+}
+
+// MARK: Step 13b
+
+/// Why it is stuck and the way out: his merge, or the chain with a helper's suggestion and a snooze.
+private struct StuckPanel: View {
+    let deliverable: Deliverable
+    let stall: Stall
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch stall {
+            case .needsMerge(let card, let pr):
+                Text("Needs your merge").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
+                Text("\(card) waits for PR #\(pr.lastPathComponent) to be merged, and only you merge it. The dispatcher continues by itself within 30 minutes of the merge.")
+                    .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                Button { model.open(pr) } label: { Text("Open PR #\(pr.lastPathComponent)").font(.system(size: 15, weight: .semibold)).padding(.horizontal, 10).padding(.vertical, 4) }
+                    .buttonStyle(.borderedProminent).tint(Color.cherry).controlSize(.large)
+            case .quiet(let since, let chain, let card):
+                Text(stuckFor(since, now: Date())).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
+                Text("Nothing on this feature changed since \(since.formatted(date: .omitted, time: .shortened)). What waits on what:").font(.system(size: 13)).foregroundStyle(Color.soft)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(chain, id: \.self) { Text("• " + $0).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                }
+                if let s = deliverable.unstick { Suggestion(deliverable: deliverable, suggestion: s) }
+                else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .unstick {
+                    HStack(spacing: 10) { ProgressView().controlSize(.small); Text("A helper is looking for what would get it moving").font(.system(size: 13)).foregroundStyle(Color.soft) }
+                } else if let problem = model.jobProblems[deliverable.id] {
+                    Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber)
+                }
+                HStack(spacing: 10) {
+                    Button("Open \(card)") { model.openTask = card }.buttonStyle(.bordered)
+                    Button("Ask a helper what to do") { model.askUnstick(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                        .disabled(model.starting.contains(deliverable.id) || deliverable.job != nil)
+                    Button("Snooze for a day") { model.snoozeStuck(deliverable.id) }.buttonStyle(.bordered)
+                }
+                .controlSize(.large)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.amber.opacity(0.10), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// The helper's suggestion, and the one thing the app can do for him once he confirms.
+private struct Suggestion: View {
+    let deliverable: Deliverable
+    let suggestion: UnstickSuggestion
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("The helper suggests").font(.system(size: 13, weight: .semibold))
+            Text(suggestion.text).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            switch suggestion.action {
+            case .createCard(let text)?:
+                ScrollView { Text(text).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 180)
+                Button("Create this card in To Do") { model.doUnstick(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+            case .mergePR(let url)?:
+                Button("Open PR #\(url.lastPathComponent) to merge it") { model.doUnstick(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+            case .moveToReady(let card)?:
+                Button("Move \(card) to Ready") { model.doUnstick(deliverable.id) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+            case nil:
+                EmptyView()
+            }
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 12))
     }
 }
