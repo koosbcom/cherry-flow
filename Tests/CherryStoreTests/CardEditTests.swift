@@ -164,4 +164,38 @@ private func routeRequest(_ router: Router, _ request: URLRequest) throws -> HTT
         #expect(logged.map(\.kind) == ["title", "description"])
         #expect(logged.allSatisfy { $0.author == "user" && $0.card == "CF-1" })
     }
+
+    @Test("PUT with an invalid idList rolls back title and desc so card and change log stay untouched") func atomicPutOnBadList() throws {
+        let s = try board()
+        let router = Router(store: s, dispatcher: { nil })
+        let before = try s.changes(since: .distantPast).count
+        let beforeActive = try onBoard(s, "CF-1")["dateLastActivity"] as? String
+
+        let res = router.handle(put("/1/cards/CF-1", form: ["name": "[Shop] Should roll back", "desc": "Should roll back", "idList": "l-nope"], author: "user"))
+        #expect(res.status == 404)
+        #expect(try cardJSON(s, "CF-1")["name"] as? String == "[Shop] Cart")
+        #expect(try onBoard(s, "CF-1")["desc"] as? String == "Repo: acme/shop\nOriginal text")
+        #expect(try onBoard(s, "CF-1")["idList"] as? String == "l-todo")
+        #expect(try onBoard(s, "CF-1")["dateLastActivity"] as? String == beforeActive)
+        #expect(try s.changes(since: .distantPast).count == before)
+    }
+
+    @Test("Titles containing a NUL byte are rejected with 403 and leave card and change log untouched") func rejectsNulInTitle() throws {
+        let s = try board()
+        let router = Router(store: s, dispatcher: { nil })
+        let w = CherryWriter()
+        let before = try s.changes(since: .distantPast).count
+        let beforeActive = try onBoard(s, "CF-1")["dateLastActivity"] as? String
+
+        for bad in ["\0", "\0[Shop] Hidden", "[Shop] Before\0After", "[Shop] Trailing\0", "\0\u{0301}Combining"] {
+            let err = #expect(throws: StoreError.self) { try s.setName("CF-1", bad, by: .user) }
+            if case .notAllowed = err {} else { Issue.record("Expected .notAllowed for \(bad.debugDescription), got \(String(describing: err))") }
+            #expect(router.handle(put("/1/cards/CF-1", form: ["name": bad], author: "user")).status == 403)
+            #expect(try routeRequest(router, w.edit(card: "CF-1", name: bad)).status == 403)
+        }
+        #expect(try cardJSON(s, "CF-1")["name"] as? String == "[Shop] Cart")
+        #expect(try onBoard(s, "CF-1")["desc"] as? String == "Repo: acme/shop\nOriginal text")
+        #expect(try onBoard(s, "CF-1")["dateLastActivity"] as? String == beforeActive)
+        #expect(try s.changes(since: .distantPast).count == before)
+    }
 }
