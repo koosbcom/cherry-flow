@@ -101,3 +101,23 @@ private func state(_ id: String, _ phase: Phase, at: Date, wait: CardWait? = nil
         #expect(back.snoozedUntil == noon && back.unstick == x.unstick)
     }
 }
+
+// Step 13c (2026-12-14): the merge ask can be rejected; conflicts send it back to a merge card.
+@Suite struct MergeAskTests {
+    @Test("13c a merge ask takes only reject: <why>, and says what a merge and a reject do") func answers() {
+        let w = AnswerWindow(askAt: noon, resumeTo: "merge")
+        #expect(answerProblem("looks fine", w) == "Here the dispatcher only understands reject: <why>. To accept, merge the pull request on GitHub.")
+        #expect(answerProblem("reject: it has conflicts", w) == nil)
+        #expect(answerReach(w)?.hasPrefix("Merge the pull request on GitHub") == true)
+        #expect(rejectMergeAnswer("") == "reject: it has conflicts")
+        #expect(rejectMergeAnswer("two\nlines") == "reject: two lines")
+    }
+
+    @Test("13c a card asking him to merge is a merge stall too") func askingStall() {
+        var x = Deliverable(project: "Shop", feature: "Gift cards", name: "Pay")
+        x.cards = ["CF-2": SeenCard(title: "Promote", shortLink: "CF-2", stage: .needsYou, started: true)]
+        var st = CardState(shortLink: "CF-2", phase: .asking, phaseAt: ago(10), resumeTo: "merge")
+        st.wait = CardWait(pr: URL(string: "https://github.com/acme/shop/pull/36")!, needs: "merged", own: true)
+        #expect(x.stall(dispatcher: DispatcherData(cards: ["CF-2": st]), now: noon) == .needsMerge(card: "CF-2", pr: URL(string: "https://github.com/acme/shop/pull/36")!))
+    }
+}
