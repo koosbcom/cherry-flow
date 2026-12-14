@@ -72,12 +72,13 @@ final class AppModel {
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     // Step 12: the chat (AppModel+Chat12.swift). Kept here, not in a view, so it lives across screens until New chat.
-    var chat = ChatSession()
+    var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() // the owner lets New chat stop an old turn's writes
     var chatOpen = false
     var chatDraft = ""
     @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn or write still running belongs to no conversation
     @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read
-    @ObservationIgnored var chatCardWrites: [String: Date] = [:] // card → when a chat write to it ended (distantFuture while on its way)
+    @ObservationIgnored var chatBusyCards: Set<String> = [] // cards a chat Apply is reading or writing, from its check to its write
+    @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
     private(set) var boardCards: [FeatureCard] = []
     private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -276,6 +277,7 @@ final class AppModel {
         // Only the added repos the dispatcher kit will take (same rules as the overrides file).
         let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
         repos = own.map { $0.union(added.keys) }
+        repoBusinesses = data.map(configRepoBusinesses) ?? [:]
         helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 

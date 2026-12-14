@@ -47,11 +47,7 @@ extension AppModel {
         let before = chat.turns.count
         var session = chat
         await session.ask(text, context: context, material: material, decisions: snapshot.decisions, run: ChatReadyRunner(ProcessRunner()))
-        guard epoch == chatEpoch else {
-            // That conversation is gone. Its save may have written over the new one's proposals: put the live ones back.
-            if let store = chat.store { try? store.save(chat.turns.flatMap(\.proposals)) } else { clearChatAtLaunch() }
-            return
-        }
+        guard epoch == chatEpoch else { return } // New chat revoked its owner, so it wrote nothing
         // Proposals applied or settled while the turn ran keep their live state, not the copy's.
         let live = Dictionary(chat.turns.flatMap(\.proposals).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var changed = false
@@ -118,43 +114,57 @@ extension AppModel {
         return shown
     }
 
-    /// Everything `chatMaterial` needs, read on the main actor so the rest can run off it.
+    /// The model's values `chatMaterial` needs, copied on the main actor without looking at any card; the per-card work is
+    /// done by `assembleChatMaterial` off it. Only the projects' added repos are read here (a few projects, not cards).
     private func chatInputs(project: String, selected: String?, claude: URL) -> ChatInputs {
-        let tasks = snapshot.tasks
-        let own = tasks.filter { $0.project == project }
         let othersAdded = step9ByProject.keys.filter { !sameName($0, project) }.reduce(into: Set<String>()) { $0.formUnion(addedRepoNames($1)) }
         return ChatInputs(
-            project: project,
-            projectRepos: chatProjectRepos(project: project, tasks: tasks, served: repos ?? [], added: addedRepoNames(project), addedByOthers: othersAdded),
-            tasks: tasks,
-            descs: Dictionary(own.map { ($0.id, trelloCard($0.id)?.desc ?? "") }, uniquingKeysWith: { a, _ in a }),
-            known: Dictionary(own.compactMap { t in (details[t.id]?.comments ?? comments[t.id]).map { (t.id, $0) } }, uniquingKeysWith: { a, _ in a }),
-            reread: own.filter { ![.done, .discarded].contains($0.list) || $0.id == selected }.map(\.id),
-            folders: (helper?.repos ?? [:]).compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } },
-            vault: vaultStatus.first { $0.project == project }?.folder,
-            claude: claude,
-            support: AppModel.support,
-            selected: selected
+            project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
+            details: details.mapValues(\.comments), cached: comments,
+            served: repos ?? [], businesses: repoBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
+            helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
         )
     }
 
     // MARK: Applying
 
-    /// Applies one proposal as the user. The card is compared with what was checked first; in `--sample` nothing is sent.
+    /// Applies one proposal as the user. The card is read again from the board first and compared with what was checked;
+    /// the card stays busy from that read until its write ends, and the write goes to the board that read came from.
+    /// In `--sample` nothing is read or sent.
     func applyChat(_ id: String) {
-        guard let item = chat.proposal(id: id) else { return }
+        guard let item = chat.proposal(id: id), item.state == .ready else { return }
         let target = chatTask(item.proposal.card)
-        // The board read before a chat write can't show that write: wait for a read that came after it.
-        if let target, let wrote = chatCardWrites[target.id], (trello.lastGood ?? .distantPast) <= wrote {
-            say("\(target.title) was just changed. Apply again once the board has been read.")
-            return
-        }
-        guard let write = chat.apply(id, current: chatCardSnapshot(target)) else { return }
         if sample {
+            guard chat.apply(id, current: chatCardSnapshot(target)) != nil else { return }
             chat.finished(id, ok: false, message: "Sample board: nothing was changed")
             say("Sample board: nothing was changed")
             return
         }
+        if let target, chatBusyCards.contains(target.id) {
+            say("\(target.title) is being changed. Apply again in a moment.")
+            return
+        }
+        let epoch = chatEpoch, board = store, from = folder
+        if let target { chatBusyCards.insert(target.id) }
+        Task {
+            defer { if let target { chatBusyCards.remove(target.id) } }
+            var current: CardSnapshot?
+            if let target {
+                guard case .read(let now) = await chatFreshCard(target, on: board) else {
+                    say("The board could not be read, so nothing was changed. Try again.")
+                    return
+                }
+                current = now
+            }
+            // The proposal belongs to the conversation and board it was checked on.
+            guard epoch == chatEpoch, board == store, from == folder else { return }
+            guard let write = chat.apply(id, current: current) else { return }
+            await sendChatWrite(write, id: id, card: target?.id, board: board, epoch: epoch)
+        }
+    }
+
+    /// Sends one checked write: CherryAgent for a card change, the outbox for a decision answer.
+    private func sendChatWrite(_ write: ChatWrite, id: String, card: String?, board: CardStore, epoch: Int) async {
         switch chatDispatch(write, lists: lists) {
         case .refused(let why):
             chat.finished(id, ok: false, message: why)
@@ -170,22 +180,35 @@ extension AppModel {
                 chatAnswerSettled(card: cardID, event: .queued)
             }
         case .request(let request):
-            guard onCherry else {
+            guard case .cherry = board else {
                 chat.finished(id, ok: false, message: "Cards change from the chat only on Cherry Flow's own board.")
                 return
             }
-            let epoch = chatEpoch, card = target?.id
-            if let card { chatCardWrites[card] = .distantFuture }
-            Task {
-                let r = await Web.load(request)
-                if let card { chatCardWrites[card] = Date() }
-                let ok = r.status == 200
-                say(ok ? "Changed as you asked" : "Not changed. \(agentError(r))")
-                hurryTrello()
-                guard epoch == chatEpoch else { return } // another conversation may use this proposal id now
-                chat.finished(id, ok: ok, message: ok ? "" : agentError(r))
-            }
+            let r = await Web.load(request, store: board)
+            let ok = r.status == 200
+            say(ok ? "Changed as you asked" : "Not changed. \(agentError(r))")
+            hurryTrello()
+            guard epoch == chatEpoch else { return } // another conversation may use this proposal id now
+            chat.finished(id, ok: ok, message: ok ? "" : agentError(r))
         }
+    }
+
+    /// What a fresh board read found: the card now (nil when it is not on the board any more), or nothing readable.
+    private enum ChatFreshCard { case read(CardSnapshot?), unreadable }
+
+    /// The card as the board has it now, read from `board`.
+    private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
+        guard let reader = try? await trelloAccess().reader else { return .unreadable }
+        let r = await Web.load(reader.board(), store: board)
+        guard r.status == 200, let read = try? decodeLists(r.data) else { return .unreadable }
+        for list in read {
+            guard let found = list.cards.first(where: { $0.id == task.id }), let kind = ListKind(listName: list.name) else { continue }
+            var now = task
+            now.name = found.name
+            now.list = kind
+            return .read(cardSnapshot(task: now, desc: found.desc, decision: snapshot.decisions.first { $0.card?.id == task.id }))
+        }
+        return .read(nil)
     }
 
     /// What a decision answer from the chat became: only `ChatSession.settle`, whose lookup is tested in CherryCore.
@@ -198,6 +221,8 @@ extension AppModel {
     /// Starts over: drops the conversation, its session and its proposals. A turn or write still running is dropped too.
     func newChat() {
         chatEpoch += 1
+        chat.owner?.revoke() // a turn of this conversation still running can no longer write proposals.json
+        chat.owner = ChatOwner()
         chatProjectAsked = nil
         chat.newChat()
         chatDraft = ""
@@ -223,33 +248,44 @@ extension AppModel {
     }
 }
 
-/// The model's inputs for one turn's material, copied on the main actor.
+/// The model's values for one turn's material, copied on the main actor.
 struct ChatInputs: Sendable {
     var project: String
-    var projectRepos: Set<String>
     var tasks: [TaskItem]
-    var descs: [String: String]
-    var known: [String: [TrelloComment]] // comments the app already has, kept when a read fails
-    var reread: [String] // cards whose comments are read again, as `loadDetails` reads them
-    var folders: [String: URL]
-    var vault: URL?
+    var lists: [TrelloList] // the board read, for each card's text
+    var details: [String: [TrelloComment]] // comments of cards opened in the app
+    var cached: [String: [TrelloComment]] // comments read with the questions
+    var served: Set<String>
+    var businesses: [String: String]
+    var added: Set<String>
+    var addedByOthers: Set<String>
+    var helperRepos: [String: HelperSetup.Repo]
+    var vaults: [VaultProjectStatus]
     var claude: URL
     var support: URL
     var selected: String?
 }
 
-/// Reads comments, runs `git log` in the clones `chatMaterial` keeps and builds the material, off the main actor.
+/// Off the main actor: picks the project's cards and their text, reads comments as `loadDetails` does, runs `git log`
+/// in the clones `chatMaterial` keeps, and builds the material.
 private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async -> ChatMaterial {
-    var comments = i.known
+    let own = i.tasks.filter { $0.project == i.project }
+    let cardsByID = Dictionary(i.lists.flatMap(\.cards).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let descs = Dictionary(own.map { ($0.id, cardsByID[$0.id]?.desc ?? "") }, uniquingKeysWith: { a, _ in a })
+    var comments = Dictionary(own.compactMap { t in (i.details[t.id] ?? i.cached[t.id]).map { (t.id, $0) } }, uniquingKeysWith: { a, _ in a })
     if let reader {
-        for id in i.reread {
-            let r = await Web.load(reader.comments(card: id))
-            if r.status == 200, let read = try? decodeComments(r.data) { comments[id] = read }
+        // Comments are read again for the cards still in play and the selected one; a failed read keeps what the app had.
+        for t in own where ![.done, .discarded].contains(t.list) || t.id == i.selected {
+            let r = await Web.load(reader.comments(card: t.id))
+            if r.status == 200, let read = try? decodeComments(r.data) { comments[t.id] = read }
         }
     }
+    let projectRepos = chatProjectRepos(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers, businesses: i.businesses)
+    let folders = i.helperRepos.compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    let vault = i.vaults.first { $0.project == i.project }?.folder
     func material(history: [String: String]) -> ChatMaterial {
-        chatMaterial(project: i.project, projectRepos: i.projectRepos, tasks: i.tasks, descs: i.descs, comments: comments, repoFolders: i.folders,
-                     history: history, vault: i.vault, claude: i.claude, support: i.support, selected: i.selected)
+        chatMaterial(project: i.project, projectRepos: projectRepos, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
+                     history: history, vault: vault, claude: i.claude, support: i.support, selected: i.selected)
     }
     // History only for the clones `chatMaterial` keeps, so no other repo is read.
     let runner = ProcessRunner()
