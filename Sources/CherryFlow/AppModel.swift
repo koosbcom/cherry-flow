@@ -79,6 +79,7 @@ final class AppModel {
     @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read
     @ObservationIgnored var chatBusyCards: Set<String> = [] // cards a chat Apply is reading or writing, from its check to its write
     @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
+    @ObservationIgnored private(set) var configBusinesses: Set<String> = [] // config.json's businesses, for step 12's chat
     private(set) var boardCards: [FeatureCard] = []
     private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -278,6 +279,7 @@ final class AppModel {
         let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
         repos = own.map { $0.union(added.keys) }
         repoBusinesses = data.map(configRepoBusinesses) ?? [:]
+        configBusinesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 

@@ -121,7 +121,7 @@ extension AppModel {
         return ChatInputs(
             project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
             details: details.mapValues(\.comments), cached: comments,
-            served: repos ?? [], businesses: repoBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
+            served: repos ?? [], businesses: repoBusinesses, configBusinesses: configBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
             helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
         )
     }
@@ -223,6 +223,8 @@ extension AppModel {
         chatEpoch += 1
         chat.owner?.revoke() // a turn of this conversation still running can no longer write proposals.json
         chat.owner = ChatOwner()
+        // A first turn may have saved on its copy before `askChat` published it: give New chat the folder so it clears that file.
+        if !sample, chat.store == nil { chat.store = ChatProposalStore(support: AppModel.support, owner: chat.owner) }
         chatProjectAsked = nil
         chat.newChat()
         chatDraft = ""
@@ -257,6 +259,7 @@ struct ChatInputs: Sendable {
     var cached: [String: [TrelloComment]] // comments read with the questions
     var served: Set<String>
     var businesses: [String: String]
+    var configBusinesses: Set<String> // config.json's businesses (`wip`)
     var added: Set<String>
     var addedByOthers: Set<String>
     var helperRepos: [String: HelperSetup.Repo]
@@ -280,7 +283,7 @@ private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async 
             if r.status == 200, let read = try? decodeComments(r.data) { comments[t.id] = read }
         }
     }
-    let projectRepos = chatProjectRepos(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers, businesses: i.businesses)
+    let projectRepos = chatProjectRepos(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers, businesses: i.businesses, configBusinesses: i.configBusinesses)
     let folders = i.helperRepos.compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
     let vault = i.vaults.first { $0.project == i.project }?.folder
     func material(history: [String: String]) -> ChatMaterial {

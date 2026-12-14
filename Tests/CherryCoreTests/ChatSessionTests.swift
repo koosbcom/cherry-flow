@@ -1418,6 +1418,32 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(session.problem != nil)
     }
 
+    @Test("CF-242 F3 New chat deletes proposals.json a first turn saved on a copy while the live session had no store")
+    func newChatClearsFirstTurnsFile() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope([
+            "answer": "Proposed.",
+            "proposals": [["id": "p1", "kind": "editText", "card": "CF-12", "before": "Old description.", "after": "New description.", "why": "Clearer"]],
+        ])
+        let old = ChatOwner()
+        var live = ChatSession()
+        live.owner = old
+        #expect(live.store == nil)
+        var copy = live // the app asks on a copy
+        await copy.ask("Rewrite CF-12", context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                       material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        let file = ChatProposalStore(support: support).fileURL
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        // New chat before the copy was published: revoke, new owner, give the live session the store, then start over.
+        old.revoke()
+        live.owner = ChatOwner()
+        if live.store == nil { live.store = ChatProposalStore(support: support, owner: live.owner) }
+        live.newChat()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(live.problem == nil)
+    }
+
     @Test("CF-242 F3 the current conversation saves and clears as before")
     func currentOwnerWrites() throws {
         let support = try makeTempSupport()

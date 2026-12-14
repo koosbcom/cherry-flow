@@ -482,6 +482,27 @@ extension ChatAppGlueTests {
         #expect(configRepoBusinesses(config: Data(#"{"repos":{"acme/bills":{"business":" Billing "},"acme/x":{}}}"#.utf8)) == ["acme/bills": "billing"])
     }
 
+    @Test("F12 Shop and Shops are separate businesses, and a repo a tracked Shop card claims is never Shops'")
+    func pluralBusinesses() {
+        let tasks = [task("1", project: "Shop", repo: "acme/shop"), task("2", project: "Shops", list: .backlog, repo: nil)]
+        let businesses = ["acme/shop": "shop", "acme/shop-api": "shop", "acme/shops": "shops"]
+        let served: Set<String> = ["acme/shop", "acme/shop-api", "acme/shops"]
+        let shops = chatProjectRepos(project: "Shops", tasks: tasks, served: served, added: [], addedByOthers: [],
+                                     businesses: businesses, configBusinesses: ["shop", "shops"])
+        #expect(shops == ["acme/shops"])
+        let m = chatMaterial(project: "Shops", projectRepos: shops, tasks: tasks, descs: ["2": "Repo: acme/shop"], comments: [:],
+                             repoFolders: ["acme/shop": URL(fileURLWithPath: "/w/shop", isDirectory: true)], history: ["acme/shop": "log"],
+                             vault: nil, claude: claude, support: support, selected: nil)
+        #expect(m.repoFolders.isEmpty)
+        #expect(m.history.isEmpty)
+        let shop = chatProjectRepos(project: "Shop", tasks: tasks, served: served, added: [], addedByOthers: [],
+                                    businesses: businesses, configBusinesses: ["shop", "shops"])
+        #expect(shop == ["acme/shop", "acme/shop-api"])
+        // With only `shop` configured, `Shops` still falls back to it.
+        #expect(chatProjectRepos(project: "Shops", tasks: [], served: ["acme/shop-api"], added: [], addedByOthers: [],
+                                 businesses: ["acme/shop-api": "shop"], configBusinesses: ["shop"]) == ["acme/shop-api"])
+    }
+
     @Test("F9 a Backlog card's Repo: line in other casing gets the configured repo's clone and history")
     func repoLineCasing() {
         let backlog = task("CF-9", list: .backlog, repo: nil)

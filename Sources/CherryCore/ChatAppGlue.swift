@@ -227,15 +227,20 @@ public func configRepoBusinesses(config: Data) -> [String: String] {
 }
 
 /// The repos a project's cards may name: those its tracked cards or Add project… use; served repos whose configured
-/// `business` is this project's (`dispatcherBusiness`); and served repos with no business that no other project claims.
-/// A repo configured for another business is never this project's, even with no card tracked on it yet.
+/// `business` is this project's; and served repos with no business. A repo another project claims is never this one's.
+/// The project's business is resolved once among `businesses`' values and `configBusinesses` (config.json's `wip`):
+/// an exact lower-cased match wins over the plural fallback (`Shops` → `shop`), so `Shop` and `Shops` stay apart.
 public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>,
-                             businesses: [String: String] = [:]) -> Set<String> {
+                             businesses: [String: String] = [:], configBusinesses: Set<String> = []) -> Set<String> {
     let own = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(added)
     let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers).subtracting(own)
+    let allBusinesses = Set(businesses.values).union(configBusinesses.map { $0.lowercased() })
+    let n = project.trimmingCharacters(in: .whitespaces).lowercased()
+    let currentBusiness = allBusinesses.contains(n) ? n : allBusinesses.sorted().first { n == $0 + "s" }
     let configured = served.filter { repo in
-        if let business = businesses[repo] { return dispatcherBusiness(project: project, businesses: [business]) != nil }
-        return !others.contains(repo)
+        guard !others.contains(repo) else { return false }
+        guard let business = businesses[repo] else { return true }
+        return business == currentBusiness
     }
     return own.union(configured)
 }
