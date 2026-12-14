@@ -31,6 +31,16 @@
         }
       }
     },
+    "%@ appeared more than once in its \"Look for\" lines": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ apareceu mais de uma vez nas linhas “Observe”"
+          }
+        }
+      }
+    },
     "%@ approved. The next stage starts by itself.": {
       "localizations": {
         "pt-BR": {
@@ -217,6 +227,16 @@
         }
       }
     },
+    "%@ is not one of the scenarios": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não é um dos cenários"
+          }
+        }
+      }
+    },
     "%@ is now %@": {
       "localizations": {
         "pt-BR": {
@@ -273,6 +293,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ recomeça da primeira etapa."
+          }
+        }
+      }
+    },
+    "%@ was missing from its \"Look for\" lines": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "faltou %@ nas linhas “Observe”"
+          }
+        }
+      }
+    },
+    "%@'s line was empty": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a linha de %@ estava vazia"
+          }
+        }
+      }
+    },
+    "%@'s line was not text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a linha de %@ não era texto"
+          }
+        }
+      }
+    },
+    "%@'s line was too long": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a linha de %@ ficou longa demais"
           }
         }
       }
@@ -2057,6 +2117,186 @@
           "stringUnit": {
             "state": "translated",
             "value": "ele não retornou nenhum"
+          }
+        }
+      }
+    },
+    "it listed too many items you need": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ele listou itens demais do que você precisa"
+          }
+        }
+      }
+    },
+    "its \"Look for\" lines were missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "faltaram as linhas “Observe”"
+          }
+        }
+      }
+    },
+    "its \"Look for\" lines were not in the expected format": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "as linhas “Observe” não estavam no formato esperado"
+          }
+        }
+      }
+    },
+    "its list of what you need was missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "faltou a lista do que você precisa"
+          }
+        }
+      }
+    },
+    "its list of what you need was not in the expected format": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a lista do que você precisa não estava no formato esperado"
+          }
+        }
+      }
+    },
+    "its reply could not be read": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "não foi possível ler a resposta dele"
+          }
+        }
+      }
+    },
+    "its reply did not match the rules": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a resposta dele não seguiu as regras"
+          }
+        }
+      }
+    },
+    "its reply was not in the expected format": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a resposta dele não estava no formato esperado"
+          }
+        }
+      }
+    },
+    "its reply was not valid JSON": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a resposta dele não era um JSON válido"
+          }
+        }
+      }
+    },
+    "its reply was too long": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "a resposta dele ficou longa demais"
+          }
+        }
+      }
+    },
+    "one of its lines claimed whether the feature works": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma das linhas afirmou se a funcionalidade funciona"
+          }
+        }
+      }
+    },
+    "one of its lines had a line break": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma das linhas tinha quebra de linha"
+          }
+        }
+      }
+    },
+    "one of its lines included a commit id": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma das linhas incluía um ID de commit"
+          }
+        }
+      }
+    },
+    "one of its lines included a web address": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma das linhas incluía um endereço web"
+          }
+        }
+      }
+    },
+    "one of its lines used wording the panel does not allow": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "uma das linhas usou um texto que o painel não permite"
+          }
+        }
+      }
+    },
+    "one of the items you need was empty": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um dos itens de que você precisa estava vazio"
+          }
+        }
+      }
+    },
+    "one of the items you need was not text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um dos itens de que você precisa não era texto"
+          }
+        }
+      }
+    },
+    "one of the items you need was too long": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um dos itens de que você precisa ficou longo demais"
           }
         }
       }

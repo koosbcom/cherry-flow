@@ -21,6 +21,27 @@ func testPlace(_ plan: TestPlan) -> String {
     }
 }
 
+/// Display name of a stage, localizing Cherry Flow's generated defaults ("local", "production")
+/// while preserving configured environment names (such as "staging" or "live").
+func shownStageName(_ stage: StageKind, _ name: String, capitalized: Bool = false) -> String {
+    switch stage {
+    case .local:
+        return capitalized
+            ? String(localized: "Local", table: "Deliverables", bundle: .cherry)
+            : String(localized: "local", table: "Deliverables", bundle: .cherry)
+    case .prod:
+        if name.isEmpty || name == "production" {
+            return capitalized
+                ? String(localized: "Production", table: "Deliverables", bundle: .cherry)
+                : String(localized: "production", table: "Deliverables", bundle: .cherry)
+        }
+        return capitalized ? name.prefix(1).uppercased() + String(name.dropFirst()) : name
+    case .dev:
+        let env = name.isEmpty ? "dev" : name
+        return capitalized ? env.prefix(1).uppercased() + String(env.dropFirst()) : env
+    }
+}
+
 /// His run, when it belongs to this plan's stage and round.
 func currentRun(_ run: TestRun?, _ plan: TestPlan) -> TestRun? {
     guard let run, run.stage == plan.stage, run.round == plan.round else { return nil }
@@ -56,7 +77,7 @@ struct TestPanel: View {
         case .testing:
             TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
         case .preview(let place):
-            if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: place, items: plan.items) }
+            if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
         }
     }
 }
@@ -81,7 +102,7 @@ private struct TestingPanel: View {
         VStack(alignment: .leading, spacing: 16) {
             PanelHeader(plan: plan, checked: checkedCount(run, plan))
             if let why = run?.resetBecause, !why.isEmpty {
-                Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                Text(shownResetBecause(why)).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
             if model.testPanel.suggesting.contains(id) {
                 Helping(text: String(localized: "A helper is suggesting what to test", table: "Deliverables", bundle: .cherry))
@@ -165,8 +186,7 @@ private struct PanelHeader: View {
 
     private var badge: String {
         guard let stage = plan.stage else { return String(localized: "Production rollout", table: "Deliverables", bundle: .cherry) }
-        let env = plan.stageName.isEmpty ? stage.rawValue : plan.stageName
-        let name: String = stage == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : env.prefix(1).uppercased() + String(env.dropFirst())
+        let name = shownStageName(stage, plan.stageName, capitalized: true)
         return plan.round > 1 ? String(localized: "\(name), round \(plan.round)", table: "Deliverables", bundle: .cherry) : name
     }
 }
@@ -713,9 +733,10 @@ private struct DecisionBar: View {
 
     /// "Approve staging (cherry-flow@abc1234)", or "It's good" without stages.
     private var approveTitle: String {
-        guard plan.stage != nil else { return String(localized: "It's good", table: "Deliverables", bundle: .cherry) }
+        guard let stage = plan.stage else { return String(localized: "It's good", table: "Deliverables", bundle: .cherry) }
+        let name = shownStageName(stage, plan.stageName)
         let pins = shortPins(plan.pins)
-        return pins.isEmpty ? String(localized: "Approve \(plan.stageName)", table: "Deliverables", bundle: .cherry) : String(localized: "Approve \(plan.stageName) (\(pins))", table: "Deliverables", bundle: .cherry)
+        return pins.isEmpty ? String(localized: "Approve \(name)", table: "Deliverables", bundle: .cherry) : String(localized: "Approve \(name) (\(pins))", table: "Deliverables", bundle: .cherry)
     }
 
     /// A scenario that doesn't work still has no "What did you see?".

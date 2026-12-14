@@ -352,7 +352,13 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
         if let (s, trouble) = stuck {
-            let name = s.kind == .local ? "local" : s.environment ?? s.kind.rawValue
+            let name: String = switch s.kind {
+            case .local: coreText("local", table: "Deliverables")
+            case .dev: s.environment ?? s.kind.rawValue
+            case .prod:
+                if let env = s.environment, !env.isEmpty, env != "production" { env }
+                else { coreText("production", table: "Deliverables") }
+            }
             switch trouble {
             case .question: found.append(coreText("The %@ stage has a question for you. Open its card to answer it.", table: "Deliverables", name))
             case .stopped: found.append(coreText("The %@ stage stopped. Open its card to see why; move it to Ready to start it again.", table: "Deliverables", name))

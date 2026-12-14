@@ -490,7 +490,7 @@ private struct StageRows: View {
     }
 
     private func title(_ s: Stage) -> String {
-        let env = s.environment ?? s.kind.rawValue
+        let env = s.kind == .prod && s.environment == "production" ? String(localized: "production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue
         let name = s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .dev ? String(localized: "Dev (\(env))", table: "Deliverables", bundle: .cherry) : String(localized: "Prod (\(env))", table: "Deliverables", bundle: .cherry)
         return s.round > 1 ? String(localized: "\(name), round \(s.round)", table: "Deliverables", bundle: .cherry) : name
     }
@@ -553,7 +553,7 @@ private struct StageOpen: View {
     var body: some View {
         let s = open.stage, n = open.note
         VStack(alignment: .leading, spacing: 8) {
-            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .prod && (s.environment == nil || s.environment == "production") ? String(localized: "Production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
             if let link = n.link { Text(link).font(.system(size: 14)).textSelection(.enabled).lineLimit(2) }
             ForEach(n.needs, id: \.self) { Text("Needs: \($0)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             if !n.steps.isEmpty { StepList(steps: n.steps) }

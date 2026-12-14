@@ -18,8 +18,12 @@ public struct OpenNote: Equatable, Sendable {
     /// "Runs cherry-flow@abc1234", or why there are no pins.
     public var pinsLine: String {
         let pins = stage.decided == .approved && !stage.pins.isEmpty ? stage.pins : approvedOnCard ? [] : note.pins
-        if pins.isEmpty { return approvedOnCard ? "Pins not recorded: approved on its card" : "Pins not recorded" }
-        return "Runs " + shortPins(pins)
+        if pins.isEmpty {
+            return approvedOnCard
+                ? coreText("Pins not recorded: approved on its card", table: "Deliverables")
+                : coreText("Pins not recorded", table: "Deliverables")
+        }
+        return coreText("Runs %@", table: "Deliverables", shortPins(pins))
     }
 }
 
@@ -76,10 +80,22 @@ public func prodApprovalProblem(_ kind: StageKind, pins: [String]) -> String? {
 
 /// "production at cherry-flow@abc1234", or that the pins were not recorded.
 public func acceptedText(_ d: Deliverable) -> String {
-    guard let last = d.stages.last(where: { $0.decided != .skipped }) else { return d.place }
-    let place = last.kind == .local ? "local" : last.environment ?? last.kind.rawValue
-    if last.decided == .approved, !last.pins.isEmpty { return "\(place) at \(shortPins(last.pins))" }
-    return "\(place) at pins not recorded\(d.approvedOnCard(last) ? " (approved on its card)" : "")"
+    guard let last = d.stages.last(where: { $0.decided != .skipped }) else {
+        return d.place == "production" ? coreText("production", table: "Deliverables") : d.place
+    }
+    let place: String = switch last.kind {
+    case .local: coreText("local", table: "Deliverables")
+    case .dev: last.environment ?? "dev"
+    case .prod:
+        if let env = last.environment, !env.isEmpty, env != "production" { env }
+        else { coreText("production", table: "Deliverables") }
+    }
+    if last.decided == .approved, !last.pins.isEmpty {
+        return coreText("%@ at %@", table: "Deliverables", place, shortPins(last.pins))
+    }
+    return d.approvedOnCard(last)
+        ? coreText("%@ at pins not recorded (approved on its card)", table: "Deliverables", place)
+        : coreText("%@ at pins not recorded", table: "Deliverables", place)
 }
 
 /// R163-style line in the decisions log when a deliverable is accepted.
@@ -139,7 +155,13 @@ public let testAgainAnswer = stageRejectAnswer("pins differ, test it again from 
 /// "Cherry Flow for iPad: production is ready to test" for a stage, else as before.
 public func deliverableAlert(_ d: Deliverable) -> Alert {
     if let s = d.awaiting {
-        let place = s.kind == .local ? coreText("the local stage", table: "AppMessages") : s.environment ?? s.kind.rawValue
+        let place: String = switch s.kind {
+        case .local: coreText("the local stage", table: "AppMessages")
+        case .dev: s.environment ?? s.kind.rawValue
+        case .prod:
+            if let env = s.environment, !env.isEmpty, env != "production" { env }
+            else { coreText("production", table: "Deliverables") }
+        }
         return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@: %@ is ready to test", table: "AppMessages", d.name, place),
                      body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
     }

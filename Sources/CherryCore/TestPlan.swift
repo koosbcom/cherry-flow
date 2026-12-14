@@ -211,34 +211,58 @@ private func cut(_ text: String) -> String {
     return one.count > 80 ? trimmed(one.prefix(79)) + "…" : one
 }
 
+/// Localized stage label for generated defaults ("local", "production"), preserving configured environment names.
+private func coreStageLabel(_ stage: StageKind, _ name: String) -> String {
+    switch stage {
+    case .local: coreText("local", table: "Deliverables")
+    case .prod: name.isEmpty || name == "production" ? coreText("production", table: "Deliverables") : name
+    case .dev: name.isEmpty ? "dev" : name
+    }
+}
+
 /// For the stage card's reject answer and the fix-card helper: every scenario that doesn't work, with stage, pins, steps,
 /// what was expected, what he saw and his screenshots' paths.
 public func failureReport(_ d: Deliverable, run: TestRun, plan: TestPlan) -> String {
     let checks = aligned(run.checks, plan)
     let failing = zip(plan.items, checks).filter { $0.1.result == .doesntWork }
-    let place = plan.stage != nil ? "on \(plan.stageName) (round \(plan.round))" : placeWords(d)
+    let place: String = if let stage = plan.stage {
+        coreText("on %@ (round %lld)", table: "Deliverables", coreStageLabel(stage, plan.stageName), Int64(plan.round))
+    } else if case .test(let env) = d.runsIn {
+        coreText("on %@", table: "Deliverables", env)
+    } else {
+        coreText("in production", table: "Deliverables")
+    }
     let pins = run.pins.isEmpty ? plan.pins : run.pins
-    let testing = pins.isEmpty ? "" : ", testing " + shortPins(pins)
-    var parts = ["\(failing.count) of \(plan.items.count) scenarios don't work \(place)\(testing)."]
+    let header = pins.isEmpty
+        ? coreText("%lld of %lld scenarios don't work %@.", table: "Deliverables", Int64(failing.count), Int64(plan.items.count), place)
+        : coreText("%lld of %lld scenarios don't work %@, testing %@.", table: "Deliverables", Int64(failing.count), Int64(plan.items.count), place, shortPins(pins))
+    var parts = [header]
     for (item, check) in failing {
         var lines = ["\(item.id): \(item.text)"]
-        if !plan.steps.isEmpty { lines.append("Steps given: " + plan.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " ")) }
-        if let t = item.tryText { lines.append("Try: \(t)") }
-        if let e = item.expect ?? item.lookFor { lines.append("Expected: \(e)") }
-        lines.append("Sergio saw: \(check.saw.isEmpty ? "(nothing written)" : check.saw)")
-        if !check.screenshots.isEmpty { lines.append("Screenshots: " + check.screenshots.joined(separator: ", ")) }
+        if !plan.steps.isEmpty {
+            let joined = plan.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " ")
+            lines.append(coreText("Steps given: %@", table: "Deliverables", joined))
+        }
+        if let t = item.tryText { lines.append(coreText("Try: %@", table: "Deliverables", t)) }
+        if let e = item.expect ?? item.lookFor { lines.append(coreText("Expected: %@", table: "Deliverables", e)) }
+        let saw = check.saw.isEmpty ? coreText("(nothing written)", table: "Deliverables") : check.saw
+        lines.append(coreText("Sergio saw: %@", table: "Deliverables", saw))
+        if !check.screenshots.isEmpty { lines.append(coreText("Screenshots: %@", table: "Deliverables", check.screenshots.joined(separator: ", "))) }
         parts.append(lines.joined(separator: "\n"))
     }
     let works = checks.filter { $0.result == .works }.map(\.scenario)
     let notTried = checks.compactMap { c -> String? in
         switch c.result {
         case .notTested: c.scenario
-        case .couldntTry: c.saw.isEmpty ? "\(c.scenario) (couldn't try)" : "\(c.scenario) (couldn't try: \(cut(c.saw)))"
+        case .couldntTry:
+            c.saw.isEmpty
+                ? coreText("%@ (couldn't try)", table: "Deliverables", c.scenario)
+                : coreText("%@ (couldn't try: %@)", table: "Deliverables", c.scenario, cut(c.saw))
         default: nil
         }
     }
-    func list(_ l: [String]) -> String { l.isEmpty ? "none" : l.joined(separator: ", ") }
-    parts.append("Works: \(list(works)). Not tried: \(list(notTried)).")
+    func list(_ l: [String]) -> String { l.isEmpty ? coreText("none", table: "Deliverables") : l.joined(separator: ", ") }
+    parts.append(coreText("Works: %@. Not tried: %@.", table: "Deliverables", list(works), list(notTried)))
     return parts.joined(separator: "\n\n")
 }
 
@@ -247,20 +271,37 @@ public func resultsLine(_ run: TestRun, plan: TestPlan) -> String {
     let checks = aligned(run.checks, plan)
     guard !checks.isEmpty else { return "" }
     let clauses = checks.map { c in
-        let saw = c.saw.isEmpty ? "" : " (\(cut(c.saw)))"
-        return switch c.result {
-        case .works: "\(c.scenario) works"
-        case .doesntWork: "\(c.scenario) doesn't work\(saw)"
-        case .couldntTry: "\(c.scenario) couldn't try\(saw)"
-        case .notTested: "\(c.scenario) not tested"
+        switch c.result {
+        case .works: coreText("%@ works", table: "Deliverables", c.scenario)
+        case .doesntWork:
+            c.saw.isEmpty
+                ? coreText("%@ doesn't work", table: "Deliverables", c.scenario)
+                : coreText("%@ doesn't work (%@)", table: "Deliverables", c.scenario, cut(c.saw))
+        case .couldntTry:
+            c.saw.isEmpty
+                ? coreText("%@ couldn't try", table: "Deliverables", c.scenario)
+                : coreText("%@ couldn't try (%@)", table: "Deliverables", c.scenario, cut(c.saw))
+        case .notTested: coreText("%@ not tested", table: "Deliverables", c.scenario)
         }
     }
     var line = clauses.joined(separator: ", ") + "."
     if let why = run.approvedWithout.map(trimmed), !why.isEmpty {
         let without = checks.filter { $0.result == .couldntTry }.map(\.scenario).joined(separator: ", ")
-        line += " Approved without \(without): \(why)" + (why.last.map { ".!?".contains($0) } == true ? "" : ".")
+        let ended = why + (why.last.map { ".!?".contains($0) } == true ? "" : ".")
+        line += " " + coreText("Approved without %@: %@", table: "Deliverables", without, ended)
     }
     return line
+}
+
+/// Displays a stored `resetBecause` explanation in the app's language, including for saved runs, preserving commit IDs.
+public func shownResetBecause(_ text: String) -> String {
+    if let m = text.wholeMatch(of: /^The agent posted its commits \((.+)\) after you started\. Your earlier results were for an earlier note\.$/) {
+        return coreText("The agent posted its commits (%@) after you started. Your earlier results were for an earlier note.", table: "Deliverables", String(m.1))
+    }
+    if let m = text.wholeMatch(of: /^The agent posted new commits \((.+) → (.+)\)\. Your earlier results were for the old ones\.$/) {
+        return coreText("The agent posted new commits (%@ → %@). Your earlier results were for the old ones.", table: "Deliverables", String(m.1), String(m.2))
+    }
+    return text
 }
 
 extension DeliverableBook {
@@ -393,7 +434,9 @@ public func stepParts(_ step: String) -> StepParts {
     guard pieces.count > 1, pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
     let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
     guard let first = found.first, let last = found.last else { return StepParts(words: pieces.joined(), commands: []) }
-    let here = found.count == 1 ? "run the command below" : "run the commands below"
+    let here = found.count == 1
+        ? coreText("run the command below", table: "Deliverables")
+        : coreText("run the commands below", table: "Deliverables")
     let words = (pieces[..<first].joined() + here + pieces[(last + 1)...].joined()).trimmingCharacters(in: .whitespaces)
     return StepParts(words: words == here || words == here + "." ? "" : words,
                      commands: found.map { pieces[$0].trimmingCharacters(in: .whitespaces) })

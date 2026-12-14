@@ -1,12 +1,112 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (couldn't try)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (não deu para testar)"
+          }
+        }
+      }
+    },
+    "%@ (couldn't try: %@)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (não deu para testar: %@)"
+          }
+        }
+      }
+    },
     "%@ already has a deliverable.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ já tem uma entrega."
+          }
+        }
+      }
+    },
+    "%@ at %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ em %@"
+          }
+        }
+      }
+    },
+    "%@ at pins not recorded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ com commits fixados não registrados"
+          }
+        }
+      }
+    },
+    "%@ at pins not recorded (approved on its card)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ com commits fixados não registrados (aprovada no cartão)"
+          }
+        }
+      }
+    },
+    "%@ couldn't try": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não deu para testar"
+          }
+        }
+      }
+    },
+    "%@ couldn't try (%@)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não deu para testar (%@)"
+          }
+        }
+      }
+    },
+    "%@ doesn't work": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não funciona"
+          }
+        }
+      }
+    },
+    "%@ doesn't work (%@)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não funciona (%@)"
+          }
+        }
+      }
+    },
+    "%@ not tested": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não testado"
           }
         }
       }
@@ -37,6 +137,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Etapa %@ pulada: não escolhida"
+          }
+        }
+      }
+    },
+    "%@ works": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ funciona"
           }
         }
       }
@@ -343,6 +453,26 @@
         }
       }
     },
+    "%lld of %lld scenarios don't work %@, testing %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld de %lld cenários não funcionam %@, testando %@."
+          }
+        }
+      }
+    },
+    "%lld of %lld scenarios don't work %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld de %lld cenários não funcionam %@."
+          }
+        }
+      }
+    },
     "%lld scenarios have no result yet.": {
       "localizations": {
         "pt-BR": {
@@ -359,6 +489,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld coisas para testar %@"
+          }
+        }
+      }
+    },
+    "(nothing written)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(nada escrito)"
           }
         }
       }
@@ -579,6 +719,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aprovada no cartão"
+          }
+        }
+      }
+    },
+    "Approved without %@: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aprovada sem %@: %@"
           }
         }
       }
@@ -1019,6 +1169,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Editar entrega"
+          }
+        }
+      }
+    },
+    "Expected: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperado: %@"
           }
         }
       }
@@ -1643,6 +1803,26 @@
         }
       }
     },
+    "Pins not recorded": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commits fixados não registrados"
+          }
+        }
+      }
+    },
+    "Pins not recorded: approved on its card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commits fixados não registrados: aprovada no cartão"
+          }
+        }
+      }
+    },
     "Planned": {
       "localizations": {
         "pt-BR": {
@@ -1689,6 +1869,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "A produção publicaria código que você não aprovou. Escolha na entrega: testar de novo a partir da etapa local ou publicar mesmo assim com um motivo."
+          }
+        }
+      }
+    },
+    "Production": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Produção"
           }
         }
       }
@@ -1923,6 +2113,16 @@
         }
       }
     },
+    "Runs %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roda %@"
+          }
+        }
+      }
+    },
     "Runs in %@": {
       "localizations": {
         "pt-BR": {
@@ -1949,6 +2149,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Captura de tela %@"
+          }
+        }
+      }
+    },
+    "Screenshots: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capturas de tela: %@"
           }
         }
       }
@@ -1989,6 +2199,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Devolver (1 não funciona)"
+          }
+        }
+      }
+    },
+    "Sergio saw: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sergio viu: %@"
           }
         }
       }
@@ -2119,6 +2339,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Passos"
+          }
+        }
+      }
+    },
+    "Steps given: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passos informados: %@"
           }
         }
       }
@@ -2269,6 +2499,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "A etapa %@ publicaria código que você não aprovou. Escolha abaixo."
+          }
+        }
+      }
+    },
+    "The agent posted its commits (%@) after you started. Your earlier results were for an earlier note.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente publicou os commits (%@) depois que você começou. Seus resultados anteriores eram de uma nota anterior."
+          }
+        }
+      }
+    },
+    "The agent posted new commits (%@ → %@). Your earlier results were for the old ones.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente publicou novos commits (%@ → %@). Seus resultados anteriores eram dos antigos."
           }
         }
       }
@@ -2429,6 +2679,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Try: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teste: %@"
           }
         }
       }
@@ -2693,6 +2953,16 @@
         }
       }
     },
+    "Works: %@. Not tried: %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funciona: %@. Não testados: %@."
+          }
+        }
+      }
+    },
     "Would ship": {
       "localizations": {
         "pt-BR": {
@@ -2823,6 +3093,16 @@
         }
       }
     },
+    "local": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "local"
+          }
+        }
+      }
+    },
     "locally": {
       "localizations": {
         "pt-BR": {
@@ -2883,6 +3163,16 @@
         }
       }
     },
+    "on %@ (round %lld)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "em %@ (rodada %lld)"
+          }
+        }
+      }
+    },
     "probe": {
       "localizations": {
         "en": {
@@ -2895,6 +3185,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "production": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "produção"
           }
         }
       }
@@ -2915,6 +3215,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "lançamento"
+          }
+        }
+      }
+    },
+    "run the command below": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rode o comando abaixo"
+          }
+        }
+      }
+    },
+    "run the commands below": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "rode os comandos abaixo"
           }
         }
       }

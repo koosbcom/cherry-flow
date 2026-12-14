@@ -170,7 +170,9 @@ extension AppModel {
         case .someDontWork(let ids): say(ids.count == 1 ? String(localized: "\(ids.joined(separator: ", ")) doesn't work: send it back, or change the result.", table: "AppMessages", bundle: .cherry) : String(localized: "\(ids.joined(separator: ", ")) don't work: send it back, or change the result.", table: "AppMessages", bundle: .cherry)); return
         }
         guard let after = deliverable(id) else { return }
-        let line = resultsLine(testRun(after) ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins), plan: plan)
+        let line = inFeatureLanguage(after.outputLanguage, translations: Localization.coreTextHook(for: after.outputLanguage)) {
+            resultsLine(testRun(after) ?? TestRun(stage: plan.stage, round: plan.round, pins: plan.pins), plan: plan)
+        }
         if after.awaiting != nil { approveStage(id, results: line, pins: plan.pins, link: plan.link) } else { accept(id) }
     }
 
@@ -184,8 +186,10 @@ extension AppModel {
         guard case .someDontWork(let ids) = testOutcome(d), let run = testRun(d) else { say(String(localized: "Nothing is marked Doesn't work.", table: "AppMessages", bundle: .cherry)); return }
         let unsaid = ids.filter { id in run.checks.first { $0.scenario == id }?.saw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true }
         guard unsaid.isEmpty else { say(String(localized: "Say what you saw for \(unsaid.joined(separator: ", ")) first.", table: "AppMessages", bundle: .cherry)); return }
-        let report = failureReport(d, run: run, plan: plan)
-        if d.awaiting != nil { rejectStage(id, report, results: resultsLine(run, plan: plan), pins: plan.pins) }
+        let (report, line) = inFeatureLanguage(d.outputLanguage, translations: Localization.coreTextHook(for: d.outputLanguage)) {
+            (failureReport(d, run: run, plan: plan), resultsLine(run, plan: plan))
+        }
+        if d.awaiting != nil { rejectStage(id, report, results: line, pins: plan.pins) }
         else if complain(id, report) { edit { $0.endTestRun(id) } } // the complaint keeps what failed; the next ready plan starts fresh
     }
 
@@ -296,7 +300,7 @@ extension AppModel {
                     read = parseTestWording(try await nextAnswer(in: started, after: turns), scenarios: ids, key: key)
                 }
                 if let wording = read.wording { edit { $0.setWording(id, wording) } }
-                else { failWording(id, key: key, read.problems.first ?? String(localized: "it gave none", table: "AppMessages", bundle: .cherry)) }
+                else { failWording(id, key: key, shownTestWordingProblem(read.problems.first)) }
             } catch { failWording(id, key: key, "\(error)") }
             if let thread { settleHelper(thread) }
         }
