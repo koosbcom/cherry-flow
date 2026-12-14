@@ -833,7 +833,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             .ready,
             .applying,
             .applied,
-            .stale,
+            .stale("Card changed.", fresh: nil),
             .refused("Card is in Building."),
             .failed("Network offline."),
         ]

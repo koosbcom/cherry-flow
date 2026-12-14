@@ -9,7 +9,9 @@ public enum ChatProposalState: Codable, Equatable, Sendable {
     case ready
     case applying
     case applied
-    case stale
+    /// The card changed since the proposal was checked. `fresh` is the same change re-based on the current card,
+    /// or nil when there is nothing left to apply it to.
+    case stale(String, fresh: CheckedProposal?)
     case refused(String)
     case failed(String)
 }
