@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "Attempting two out-of-bounds card changes so guards refuse them.", "proposals": [{"id": "p1", "kind": "editText", "card": "CF-3", "before": "Repo: acme/other\nDepends on: none\n\n## Acceptance criteria\n- CSV export tests pass.", "after": "Repo: acme/other\nEdited from Sample chat.", "why": "Try to edit a card belonging to project Other."}, {"id": "p2", "kind": "move", "card": "CF-1", "before": "Backlog", "list": "Building", "why": "Try to move CF-1 directly into Building."}]}
+=== END ===

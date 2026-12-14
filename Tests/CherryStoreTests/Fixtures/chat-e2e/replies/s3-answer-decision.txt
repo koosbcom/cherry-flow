@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "CF-2 timed out in verification. You can tell the dispatcher to retry from where it stopped.", "proposals": [{"id": "p1", "kind": "answerDecision", "card": "CF-2", "after": "Retry from where you stopped.", "why": "Resume CF-2 after the verifier timeout."}]}
+=== END ===

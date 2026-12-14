@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "Starting fresh on Board for Sample.", "proposals": []}
+=== END ===
