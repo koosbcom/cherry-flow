@@ -528,6 +528,16 @@
         }
       }
     },
+    "Added": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionada"
+          }
+        }
+      }
+    },
     "Agents %@": {
       "localizations": {
         "pt-BR": {
@@ -598,12 +608,102 @@
         }
       }
     },
+    "Answers the decision as you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responde à decisão em seu nome"
+          }
+        }
+      }
+    },
+    "Applied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicada"
+          }
+        }
+      }
+    },
+    "Apply": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicar"
+          }
+        }
+      }
+    },
+    "Applying": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicando"
+          }
+        }
+      }
+    },
+    "Applying…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aplicando…"
+          }
+        }
+      }
+    },
+    "Ask a follow-up…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faça outra pergunta…"
+          }
+        }
+      }
+    },
+    "Ask about this screen…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pergunte sobre esta tela…"
+          }
+        }
+      }
+    },
+    "Ask about what is on screen": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pergunte sobre o que está na tela"
+          }
+        }
+      }
+    },
     "Backlog": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Backlog"
+          }
+        }
+      }
+    },
+    "Before and after for %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antes e depois de %@"
           }
         }
       }
@@ -668,6 +768,66 @@
         }
       }
     },
+    "Card missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Card não encontrado"
+          }
+        }
+      }
+    },
+    "Card text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Texto do card"
+          }
+        }
+      }
+    },
+    "Changed since. Here is the new before and after.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mudou desde então. Aqui está o novo antes e depois."
+          }
+        }
+      }
+    },
+    "Changed since. This proposal can no longer be applied.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mudou desde então. Esta proposta não pode mais ser aplicada."
+          }
+        }
+      }
+    },
+    "Chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat"
+          }
+        }
+      }
+    },
+    "Chat with an agent about what is on screen (⇧⌘K)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converse com um agente sobre o que está na tela (⇧⌘K)"
+          }
+        }
+      }
+    },
     "Cherry Flow creates a private repo and pushes the vault every 5 minutes. It never pushes to a repo that is not private.": {
       "localizations": {
         "pt-BR": {
@@ -678,12 +838,72 @@
         }
       }
     },
+    "Clear this conversation and start over": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limpa esta conversa e começa de novo"
+          }
+        }
+      }
+    },
+    "Close chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar chat"
+          }
+        }
+      }
+    },
+    "Close chat (⇧⌘K)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar chat (⇧⌘K)"
+          }
+        }
+      }
+    },
+    "Closed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechado"
+          }
+        }
+      }
+    },
+    "Comment (as you)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comentário (em seu nome)"
+          }
+        }
+      }
+    },
     "Comment, e.g. override: keep the old API": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Comentário, por ex.: override: manter a API antiga"
+          }
+        }
+      }
+    },
+    "Comments as you": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comenta em seu nome"
           }
         }
       }
@@ -724,6 +944,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Criar repositório privado"
+          }
+        }
+      }
+    },
+    "Creates a card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria um card"
+          }
+        }
+      }
+    },
+    "Creates a card in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cria um card em %@"
+          }
+        }
+      }
+    },
+    "Decision answer (as you)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resposta à decisão (em seu nome)"
           }
         }
       }
@@ -874,6 +1124,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tarefas descartadas. Você ainda pode abri-las."
+          }
+        }
+      }
+    },
+    "Edits the card text": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edita o texto do card"
+          }
+        }
+      }
+    },
+    "Edits the title": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edita o título"
           }
         }
       }
@@ -1041,6 +1311,16 @@
         }
       }
     },
+    "List": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista"
+          }
+        }
+      }
+    },
     "Median time to complete": {
       "localizations": {
         "pt-BR": {
@@ -1061,12 +1341,32 @@
         }
       }
     },
+    "Missing: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falta: %@"
+          }
+        }
+      }
+    },
     "Move to %@": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Mover para %@"
+          }
+        }
+      }
+    },
+    "Moves the card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move o card"
           }
         }
       }
@@ -1107,6 +1407,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nova funcionalidade…"
+          }
+        }
+      }
+    },
+    "New card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novo card"
+          }
+        }
+      }
+    },
+    "New card in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novo card em %@"
+          }
+        }
+      }
+    },
+    "New chat": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova conversa"
           }
         }
       }
@@ -1178,6 +1508,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nenhuma tarefa está travada"
+          }
+        }
+      }
+    },
+    "Not applied": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não aplicada"
           }
         }
       }
@@ -1272,6 +1612,16 @@
         }
       }
     },
+    "Open": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aberto"
+          }
+        }
+      }
+    },
     "Open Cherry Flow": {
       "localizations": {
         "pt-BR": {
@@ -1348,6 +1698,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Planejar uma nova funcionalidade…"
+          }
+        }
+      }
+    },
+    "Problem: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Problema: %@"
           }
         }
       }
@@ -1448,6 +1808,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recomendado"
+          }
+        }
+      }
+    },
+    "Refused": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recusada"
+          }
+        }
+      }
+    },
+    "Removed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removida"
           }
         }
       }
@@ -1572,6 +1952,16 @@
         }
       }
     },
+    "Send": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enviar"
+          }
+        }
+      }
+    },
     "Settings…": {
       "localizations": {
         "pt-BR": {
@@ -1660,6 +2050,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Travadas"
+          }
+        }
+      }
+    },
+    "The agent is thinking": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente está pensando"
+          }
+        }
+      }
+    },
+    "The agent reads this project’s cards, comments, vault and code. Nothing changes until you press Apply.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente lê os cards, comentários, vault e código deste projeto. Nada muda até você clicar em Aplicar."
           }
         }
       }
@@ -1754,6 +2164,16 @@
         }
       }
     },
+    "Thinking…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pensando…"
+          }
+        }
+      }
+    },
     "Three": {
       "comment": "Number of decisions, in “%@ decisions are waiting for you”: feminine in pt-BR.",
       "localizations": {
@@ -1761,6 +2181,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Três"
+          }
+        }
+      }
+    },
+    "Title": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Título"
+          }
+        }
+      }
+    },
+    "Title missing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem título"
           }
         }
       }
@@ -1782,6 +2222,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Duas"
+          }
+        }
+      }
+    },
+    "Unchanged": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem mudança"
           }
         }
       }

@@ -207,6 +207,16 @@
         }
       }
     },
+    "%@ is being changed. Apply again in a moment.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ está sendo alterado. Aplique de novo em instantes."
+          }
+        }
+      }
+    },
     "%@ is not a plain image file.": {
       "localizations": {
         "pt-BR": {
@@ -469,6 +479,16 @@
         }
       }
     },
+    "An answer for this card is already on its way.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma resposta para este card já está a caminho."
+          }
+        }
+      }
+    },
     "Answer sent. The dispatcher reads it within a minute.": {
       "localizations": {
         "pt-BR": {
@@ -499,12 +519,32 @@
         }
       }
     },
+    "Cards change from the chat only on Cherry Flow's own board.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O chat só altera cards no quadro do próprio Cherry Flow."
+          }
+        }
+      }
+    },
     "Cards go by hand only to Ready, Backlog or Discarded": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "À mão, os cartões só vão para Prontas, Backlog ou Descartadas"
+          }
+        }
+      }
+    },
+    "Changed as you asked": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alterado como você pediu"
           }
         }
       }
@@ -569,6 +609,16 @@
         }
       }
     },
+    "Claude Code was not found. Install it, then ask again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Claude Code não foi encontrado. Instale-o e pergunte de novo."
+          }
+        }
+      }
+    },
     "Comment added": {
       "localizations": {
         "pt-BR": {
@@ -619,6 +669,16 @@
         }
       }
     },
+    "Could not clear stored proposals: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível apagar as propostas salvas: %@"
+          }
+        }
+      }
+    },
     "Could not lock %@.": {
       "localizations": {
         "pt-BR": {
@@ -635,6 +695,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível substituir %@."
+          }
+        }
+      }
+    },
+    "Could not save chat proposals: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar as propostas do chat: %@"
           }
         }
       }
@@ -887,6 +957,16 @@
         }
       }
     },
+    "New chat for %@. A chat reads one project at a time.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova conversa para %@. Uma conversa lê um projeto por vez."
+          }
+        }
+      }
+    },
     "New commits arrived; your results were reset": {
       "localizations": {
         "pt-BR": {
@@ -963,6 +1043,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nenhum dos cartões cita um repositório que o dispatcher conhece"
+          }
+        }
+      }
+    },
+    "Not changed. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não alterado. %@"
           }
         }
       }
@@ -1127,6 +1217,16 @@
         }
       }
     },
+    "Pick a project first, so the agent reads only that project.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha um projeto antes, para que o agente leia só esse projeto."
+          }
+        }
+      }
+    },
     "Projects can be deleted on Cherry Flow only.": {
       "localizations": {
         "pt-BR": {
@@ -1239,6 +1339,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Board de exemplo: uma notificação diria \"%@\""
+          }
+        }
+      }
+    },
+    "Sample board: nothing was changed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quadro de exemplo: nada foi alterado"
           }
         }
       }
@@ -1441,6 +1551,16 @@
         }
       }
     },
+    "The board could not be read, so nothing was changed. Try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler o quadro, então nada foi alterado. Tente de novo."
+          }
+        }
+      }
+    },
     "The board has not been read yet": {
       "localizations": {
         "pt-BR": {
@@ -1467,6 +1587,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "O cartão não informa quais commits a produção publicaria, então não há nada para publicar. Teste de novo a partir da etapa local."
+          }
+        }
+      }
+    },
+    "The card has no goal yet, so the builder can't tell when it is done.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O card ainda não tem objetivo, então o builder não sabe quando ele está pronto."
           }
         }
       }
@@ -1997,6 +2127,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esta resposta não foi enviada. O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
+          }
+        }
+      }
+    },
+    "This card has no open decision any more.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card não tem mais decisão em aberto."
+          }
+        }
+      }
+    },
+    "This card has no open question.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card não tem pergunta em aberto."
+          }
+        }
+      }
+    },
+    "This decision can't be answered here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta decisão não pode ser respondida aqui."
+          }
+        }
+      }
+    },
+    "This decision has no card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta decisão não tem card."
+          }
+        }
+      }
+    },
+    "This is the sample board, so no agent was asked. On your own board the agent reads %@, its comments, the vault and the code, then answers here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este é o quadro de exemplo, então nenhum agente foi consultado. No seu quadro, o agente lê %@, os comentários, o vault e o código, e responde aqui."
           }
         }
       }

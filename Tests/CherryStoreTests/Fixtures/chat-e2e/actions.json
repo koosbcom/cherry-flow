@@ -1,0 +1,26 @@
+[
+  {
+    "type": "commentCard",
+    "date": "2026-11-30T10:00:00.000Z",
+    "data": {
+      "card": {"id": "6b000c10aaaaaaaaaaaaaaaa"},
+      "text": "Builder | Waiting on the billing webhook schema confirmation."
+    }
+  },
+  {
+    "type": "commentCard",
+    "date": "2026-11-30T11:00:00.000Z",
+    "data": {
+      "card": {"id": "6b000c10aaaaaaaaaaaaaaaa"},
+      "text": "Confirm currency rounding rules before moving CF-1 to To Do."
+    }
+  },
+  {
+    "type": "commentCard",
+    "date": "2026-11-30T12:00:00.000Z",
+    "data": {
+      "card": {"id": "6b000c50bbbbbbbbbbbbbbbb"},
+      "text": "Dispatcher | Sergio ask: Verifier run failed: the run timed out.\nReply with a comment on this card; I pass it on and resume."
+    }
+  }
+]

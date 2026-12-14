@@ -169,18 +169,53 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction {
-            try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
-            try log(c.cf, "move", by, "to \(name)")
-        }
+        try db.transaction { try applyMove(c, toList: list, listName: name, by: by) }
+    }
+
+    public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
+        let c = try need(idOrAlias), cleaned = try checkedName(name)
+        try db.transaction { try applyName(c, cleaned, by: by) }
     }
 
     public func setDesc(_ idOrAlias: String, _ desc: String, by: Author) throws {
         let c = try need(idOrAlias)
+        try db.transaction { try applyDesc(c, desc, by: by) }
+    }
+
+    /// Applies name, desc and idList in that order in one transaction, so a bad list or title leaves the card untouched.
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, by: Author) throws {
         try db.transaction {
-            try db.run("UPDATE cards SET desc = ?, active = ? WHERE seq = ?", [.text(desc), .real(stamp()), .int(c.seq)])
-            try log(c.cf, "description", by, desc)
+            let c = try need(idOrAlias)
+            let cleaned = try name.map(checkedName)
+            let listName = try list.map(needList)
+            if let cleaned { try applyName(c, cleaned, by: by) }
+            if let desc { try applyDesc(c, desc, by: by) }
+            if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
         }
+    }
+
+    private func checkedName(_ name: String) throws -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { throw StoreError.notAllowed("A card needs a title.") }
+        guard !trimmed.contains(where: \.isNewline) else { throw StoreError.notAllowed("A card's title takes one line.") }
+        guard !trimmed.utf8.contains(0) else { throw StoreError.notAllowed("A card's title cannot contain a NUL character.") }
+        return trimmed
+    }
+
+    private func applyName(_ c: StoredCard, _ trimmed: String, by: Author) throws {
+        let stored = storingTitle(trimmed, try shownNames())
+        try db.run("UPDATE cards SET name = ?, active = ? WHERE seq = ?", [.text(stored), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "title", by, stored)
+    }
+
+    private func applyDesc(_ c: StoredCard, _ desc: String, by: Author) throws {
+        try db.run("UPDATE cards SET desc = ?, active = ? WHERE seq = ?", [.text(desc), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "description", by, desc)
+    }
+
+    private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
+        try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "move", by, "to \(listName)")
     }
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
@@ -325,19 +360,7 @@ public final class Store {
 
     /// Why a card can't go to To Do, or nil when the dispatcher can work from it.
     private func toDoProblem(title: String, desc: String) throws -> String? {
-        var missing: [String] = []
-        if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
-        if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
-        if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
-        if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
-            if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
-                for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try resolve(String(m.output.1)) == nil {
-                    missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
-                }
-            }
-        } else { missing.append("a Depends on: line (or Depends on: none)") }
-        if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
-        return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
+        try toDoProblems(title: title, desc: desc) { try resolve($0) != nil }
     }
 
     private func listID(_ kind: ListKind) throws -> String {
