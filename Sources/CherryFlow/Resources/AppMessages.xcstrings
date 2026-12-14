@@ -597,6 +597,16 @@
         }
       }
     },
+    "Feature ideas from your iPad were not turned into drafts: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As ideias de funcionalidade do seu iPad não viraram rascunhos: %@"
+          }
+        }
+      }
+    },
     "Features can be deleted on Cherry Flow only.": {
       "localizations": {
         "pt-BR": {
@@ -693,6 +703,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nova funcionalidade"
+          }
+        }
+      }
+    },
+    "New feature idea from your iPad: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nova ideia de funcionalidade do seu iPad: %@"
           }
         }
       }
@@ -1657,6 +1677,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "uma página"
+          }
+        }
+      }
+    },
+    "a saved feature drafts file could not be read, so they wait until it can.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "um arquivo salvo de rascunhos de funcionalidade não pôde ser lido, então elas esperam até que possa."
           }
         }
       }

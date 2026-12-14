@@ -281,7 +281,7 @@ public func folderIgnoresCase(_ path: String) -> Bool {
 /// and case-insensitively on a volume that ignores case.
 public func existingProject(name: String, cards: Int, vaultFolder: String?, vaultRepo: String?, configData: Data?, added: [String: ProjectStep9],
                             t3Projects: [(id: String, title: String, root: String)], folders: [String],
-                            home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                            home: URL = defaultHome,
                             ignoresCase: (String) -> Bool = folderIgnoresCase) -> ExistingProject {
     var e = ExistingProject()
     e.cards = cards; e.vaultFolder = vaultFolder; e.vaultRepo = vaultRepo

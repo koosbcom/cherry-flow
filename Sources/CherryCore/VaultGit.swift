@@ -15,6 +15,7 @@ public protocol CommandRunner: Sendable {
     func run(_ args: [String], in dir: URL) -> CommandResult
 }
 
+#if os(macOS) || os(Linux)
 /// Runs a program found on PATH. Never asks for input: git and gh get no terminal.
 public struct ProcessRunner: CommandRunner {
     public var environment: [String: String]?
@@ -33,6 +34,16 @@ public struct ProcessRunner: CommandRunner {
         p.waitUntilExit()
         return CommandResult(status: p.terminationStatus, out: String(decoding: o, as: UTF8.self), err: String(decoding: e, as: UTF8.self))
     }
+}
+#endif
+
+/// The user's home folder. iOS has no `homeDirectoryForCurrentUser`; its app sandbox stands in there.
+@usableFromInline var defaultHome: URL {
+    #if os(macOS) || os(Linux)
+    FileManager.default.homeDirectoryForCurrentUser
+    #else
+    URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    #endif
 }
 
 public enum VaultGitError: Error, Equatable, CustomStringConvertible {
@@ -78,7 +89,7 @@ public struct VaultGit: Sendable {
     public var vault: URL
     public var runner: any CommandRunner
     public var home: URL
-    public init(vault: URL, runner: any CommandRunner, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(vault: URL, runner: any CommandRunner, home: URL = defaultHome) {
         self.vault = vault; self.runner = runner; self.home = home
     }
 

@@ -23,4 +23,11 @@ targets.append(.executableTarget(
 ))
 #endif
 
-let package = Package(name: "CherryFlow", defaultLocalization: "en", platforms: [.macOS(.v26)], targets: targets)
+// CherryCore also builds for iOS so an iPad app can link it; the other targets stay Mac and Linux only.
+let package = Package(
+    name: "CherryFlow",
+    defaultLocalization: "en",
+    platforms: [.macOS(.v26), .iOS(.v26)],
+    products: [.library(name: "CherryCore", targets: ["CherryCore"])],
+    targets: targets
+)

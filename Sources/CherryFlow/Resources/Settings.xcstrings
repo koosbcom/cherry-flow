@@ -335,12 +335,32 @@
         }
       }
     },
+    "A tailscale serve started without --bg still serves https 443. Stop it with Control-C in the Terminal where it runs.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um tailscale serve iniciado sem --bg ainda serve https 443. Pare com Control-C no Terminal onde ele roda."
+          }
+        }
+      }
+    },
     "Add a fallback for %@": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Adicionar uma reserva para %@"
+          }
+        }
+      }
+    },
+    "Add an iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar um iPad"
           }
         }
       }
@@ -371,6 +391,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Adicionar projeto… (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Add this to the CherryAgent LaunchAgent's ProgramArguments, then restart CherryAgent:": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicione isto aos ProgramArguments do LaunchAgent do CherryAgent e depois reinicie o CherryAgent:"
           }
         }
       }
@@ -521,6 +551,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Antes de começar"
+          }
+        }
+      }
+    },
+    "Both the App Store and the standalone Tailscale are installed. Running both can break Tailscale's network extension: uninstall one.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale da App Store e o Tailscale avulso estão instalados. Rodar os dois pode quebrar a extensão de rede do Tailscale: desinstale um deles."
           }
         }
       }
@@ -685,6 +725,16 @@
         }
       }
     },
+    "CherryAgent port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porta do CherryAgent"
+          }
+        }
+      }
+    },
     "Choose": {
       "localizations": {
         "pt-BR": {
@@ -755,6 +805,16 @@
         }
       }
     },
+    "Command-line tool": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferramenta de linha de comando"
+          }
+        }
+      }
+    },
     "Conflict with GitHub: resolve it in the folder": {
       "localizations": {
         "pt-BR": {
@@ -811,6 +871,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Convergir"
+          }
+        }
+      }
+    },
+    "Copied. Paste it on the iPad (Universal Clipboard carries it over).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado. Cole no iPad (a Área de Transferência Universal leva ele até lá)."
+          }
+        }
+      }
+    },
+    "Copy": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar"
+          }
+        }
+      }
+    },
+    "Copy the string on this Mac and paste it in Cherry Flow on the iPad; Universal Clipboard carries it over.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copie o código neste Mac e cole no Cherry Flow do iPad; a Área de Transferência Universal leva ele até lá."
           }
         }
       }
@@ -1065,6 +1155,26 @@
         }
       }
     },
+    "HTTPS address": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Endereço HTTPS"
+          }
+        }
+      }
+    },
+    "HTTPS is not on for your tailnet yet. Turn on MagicDNS and HTTPS certificates on the admin console's DNS page, then Check again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O HTTPS ainda não está ligado na sua tailnet. Ligue o MagicDNS e os certificados HTTPS na página de DNS do console de administração e depois clique em Verificar de novo."
+          }
+        }
+      }
+    },
     "Half as urgent": {
       "localizations": {
         "pt-BR": {
@@ -1161,6 +1271,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Só notificações do Mac, enquanto o Cherry Flow está aberto."
+          }
+        }
+      }
+    },
+    "MagicDNS": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MagicDNS"
           }
         }
       }
@@ -1335,6 +1455,26 @@
         }
       }
     },
+    "No": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não"
+          }
+        }
+      }
+    },
+    "No HTTPS address yet: turn on MagicDNS and HTTPS certificates on the admin console's DNS page.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não há endereço HTTPS: ligue o MagicDNS e os certificados HTTPS na página de DNS do console de administração."
+          }
+        }
+      }
+    },
     "No effect until: bash specs/step-9/apply.sh graphify-on": {
       "localizations": {
         "pt-BR": {
@@ -1415,12 +1555,52 @@
         }
       }
     },
+    "Not a port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não é uma porta"
+          }
+        }
+      }
+    },
+    "Not checked": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não verificada"
+          }
+        }
+      }
+    },
     "Not saved": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Não salvo"
+          }
+        }
+      }
+    },
+    "Not seen yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não visto"
+          }
+        }
+      }
+    },
+    "Nothing answers": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nada responde"
           }
         }
       }
@@ -1525,12 +1705,32 @@
         }
       }
     },
+    "Open the admin console's DNS page": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir a página de DNS do console de administração"
+          }
+        }
+      }
+    },
     "Override": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Substituir"
+          }
+        }
+      }
+    },
+    "Pairing string for %@. It is shown only now.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Código de pareamento para %@. Ele só aparece agora."
           }
         }
       }
@@ -1601,6 +1801,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Planejador"
+          }
+        }
+      }
+    },
+    "Port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Porta"
           }
         }
       }
@@ -1735,6 +1945,26 @@
         }
       }
     },
+    "Remove": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover %@"
+          }
+        }
+      }
+    },
     "Remove fallback %lld": {
       "localizations": {
         "pt-BR": {
@@ -1751,6 +1981,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Remover arquivos de rascunhos de funcionalidades após"
+          }
+        }
+      }
+    },
+    "Removed %@. That iPad can no longer reach this Mac.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ removido. Esse iPad não consegue mais acessar este Mac."
           }
         }
       }
@@ -1785,6 +2025,26 @@
         }
       }
     },
+    "Running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rodando"
+          }
+        }
+      }
+    },
+    "Runs tailscale serve in the background on https port 443, in front of http://127.0.0.1:%@. Only devices on your tailnet can reach it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Roda o tailscale serve em segundo plano na porta https 443, na frente de http://127.0.0.1:%@. Só dispositivos da sua tailnet conseguem acessá-lo."
+          }
+        }
+      }
+    },
     "Sample board: nothing is registered for real": {
       "localizations": {
         "pt-BR": {
@@ -1801,6 +2061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Salvo, mas ainda sem efeito: rode bash specs/step-9/apply.sh apply uma vez."
+          }
+        }
+      }
+    },
+    "Seen %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visto em %@"
           }
         }
       }
@@ -1851,6 +2121,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "Configurações…"
+          }
+        }
+      }
+    },
+    "Share with iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar com o iPad"
+          }
+        }
+      }
+    },
+    "Share with iPad needs Tailscale running, this Mac's tailnet name shown above, HTTPS on for your tailnet, and a port from 1 to 65535.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar com o iPad precisa do Tailscale rodando, do nome deste Mac na tailnet mostrado acima, do HTTPS ligado na sua tailnet e de uma porta de 1 a 65535."
+          }
+        }
+      }
+    },
+    "Sharing did not turn on. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou. %@"
+          }
+        }
+      }
+    },
+    "Sharing did not turn on: HTTPS is not on for your tailnet. Tailscale said: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou: o HTTPS não está ligado na sua tailnet. O Tailscale disse: %@"
+          }
+        }
+      }
+    },
+    "Sharing did not turn on: tailscale serve could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento não ligou: não foi possível iniciar o tailscale serve."
+          }
+        }
+      }
+    },
+    "Sharing may still be on. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento talvez ainda esteja ligado. %@"
+          }
+        }
+      }
+    },
+    "Sharing serves this Mac as %@ over HTTPS. HTTPS for your tailnet publishes this name to a public certificate log.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O compartilhamento serve este Mac como %@ por HTTPS. O HTTPS da sua tailnet publica este nome num registro público de certificados."
+          }
+        }
+      }
+    },
+    "Sharing with iPad at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhando com o iPad em %@."
+          }
+        }
+      }
+    },
+    "Something answers on this port": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Algo responde nesta porta"
           }
         }
       }
@@ -1925,6 +2285,26 @@
         }
       }
     },
+    "Stop sharing": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Parar de compartilhar"
+          }
+        }
+      }
+    },
+    "Stopped sharing.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhamento parado."
+          }
+        }
+      }
+    },
     "Switch away below": {
       "localizations": {
         "pt-BR": {
@@ -1941,6 +2321,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "T3 Code"
+          }
+        }
+      }
+    },
+    "Tailscale": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale"
+          }
+        }
+      }
+    },
+    "Tailscale did not answer. Open the Tailscale app and log in.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não respondeu. Abra o app do Tailscale e entre na sua conta."
+          }
+        }
+      }
+    },
+    "Tailscale is not installed. Install it from the App Store or tailscale.com, then log in.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não está instalado. Instale pela App Store ou por tailscale.com e depois entre na sua conta."
+          }
+        }
+      }
+    },
+    "Tailscale is not running.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Tailscale não está rodando."
+          }
+        }
+      }
+    },
+    "Tailscale's command-line tool could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível iniciar a ferramenta de linha de comando do Tailscale."
+          }
+        }
+      }
+    },
+    "Tailscale's command-line tool was not found.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A ferramenta de linha de comando do Tailscale não foi encontrada."
           }
         }
       }
@@ -2225,6 +2665,16 @@
         }
       }
     },
+    "This Mac's tailnet name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome deste Mac na tailnet"
+          }
+        }
+      }
+    },
     "This folder has files and is not this project's vault. Pick an empty folder, or one that is this project's vault.": {
       "localizations": {
         "pt-BR": {
@@ -2325,12 +2775,52 @@
         }
       }
     },
+    "Try again": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Turn on HTTPS for your tailnet first: the iPad needs the https address.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligue antes o HTTPS da sua tailnet: o iPad precisa do endereço https."
+          }
+        }
+      }
+    },
+    "Turning on HTTPS publishes this name and your tailnet's DNS name to a public certificate log. Rename the Mac in Tailscale first if the name says more than you want public.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligar o HTTPS publica este nome e o nome DNS da sua tailnet num registro público de certificados. Renomeie o Mac no Tailscale antes se o nome revela mais do que você quer tornar público."
+          }
+        }
+      }
+    },
     "Twice as urgent": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Duas vezes mais urgente"
+          }
+        }
+      }
+    },
+    "Type a port from 1 to 65535.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Digite uma porta de 1 a 65535."
           }
         }
       }
@@ -2475,6 +2965,16 @@
         }
       }
     },
+    "Yes": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sim"
+          }
+        }
+      }
+    },
     "brief": {
       "localizations": {
         "pt-BR": {
@@ -2591,6 +3091,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "alto"
+          }
+        }
+      }
+    },
+    "iPad": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPad"
+          }
+        }
+      }
+    },
+    "iPad name": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nome do iPad"
+          }
+        }
+      }
+    },
+    "iPads": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPads"
+          }
+        }
+      }
+    },
+    "iPads pair with CherryAgent. Switch the card store to Cherry Flow first.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os iPads pareiam com o CherryAgent. Mude antes o armazenamento de cards para o Cherry Flow."
           }
         }
       }
@@ -2857,6 +3397,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "status %lld"
+          }
+        }
+      }
+    },
+    "tailscale serve could not be started.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "não foi possível iniciar o tailscale serve."
           }
         }
       }

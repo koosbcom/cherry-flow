@@ -2563,6 +2563,36 @@
           }
         }
       }
+    },
+    "This idea came from your iPad without a project. Pick the project, then the interviewer starts." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ideia veio do seu iPad sem projeto. Escolha o projeto e o entrevistador começa."
+          }
+        }
+      }
+    },
+    "This draft names %@, which is not a project on this board. Pick the project, then the interviewer starts." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este rascunho cita %@, que não é um projeto deste quadro. Escolha o projeto e o entrevistador começa."
+          }
+        }
+      }
+    },
+    "The interviewer has not started yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O entrevistador ainda não começou."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

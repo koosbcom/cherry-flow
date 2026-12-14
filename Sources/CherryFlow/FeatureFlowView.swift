@@ -576,8 +576,9 @@ private struct ActionBar: View {
                 Button(String(localized: "That's enough", table: "Feature", bundle: .cherry)) { lockAndPlan(d, enough: true) }
                     .buttonStyle(.glass).controlSize(.large)
                     .keyboardShortcut("l", modifiers: .command)
-                    .disabled(working || d.deliverable.feature.isEmpty)
+                    .disabled(working || d.deliverable.feature.isEmpty || !d.interviewStarted)
                     .help(working ? String(localized: "The interviewer is writing; you can stop once it has asked.", table: "Feature", bundle: .cherry)
+                           : !d.interviewStarted ? String(localized: "The interviewer has not started yet.", table: "Feature", bundle: .cherry)
                            : d.deliverable.feature.isEmpty ? String(localized: "The interviewer has not named the feature yet.", table: "Feature", bundle: .cherry)
                            : String(localized: "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.", table: "Feature", bundle: .cherry))
                 Spacer(minLength: 12)
@@ -598,6 +599,7 @@ private struct ActionBar: View {
 
     /// The lock card dims, then the deliverable seals into the strip above the plan (UI3 D1).
     private func lockAndPlan(_ d: FeatureDraft, enough: Bool) {
+        guard d.interviewStarted else { return } // CF-211: ⌘L on an imported draft before its interview starts
         withAnimation(Motion.a(Motion.snap, still)) { ui.lockDimmed = true }
         Task {
             try? await Task.sleep(for: .milliseconds(120))
@@ -859,7 +861,8 @@ private struct InterviewStage: View {
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             shell.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working) { field in
+            // Nothing can be reopened before the interviewer's first reply: a follow-up then would miss the first prompt (CF-211).
+            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working || !draft.interviewStarted) { field in
                 ui.forward = false // the question it brings back comes from the left
                 withAnimation(Motion.a(Motion.move, still)) { model.reopenFeatureLine(draft.id, field) }
             }
@@ -911,11 +914,15 @@ private struct InterviewStage: View {
                          : String(localized: "The interviewer is writing the next question.", table: "Feature", bundle: .cherry))
                         .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(model.featureStalled(draft) ? String(localized: "The interviewer is not working on this draft right now.", table: "Feature", bundle: .cherry)
-                         : String(localized: "The interviewer is thinking about the next question.", table: "Feature", bundle: .cherry))
-                        .font(.system(size: 15)).foregroundStyle(.secondary)
-                    if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                        PaneButton(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                    if !draft.interviewStarted && model.knownProject(draft.project) == nil {
+                        IdeaProjectPicker(draft: draft) // CF-211: an iPad idea sent without a project
+                    } else {
+                        Text(model.featureStalled(draft) ? String(localized: "The interviewer is not working on this draft right now.", table: "Feature", bundle: .cherry)
+                             : String(localized: "The interviewer is thinking about the next question.", table: "Feature", bundle: .cherry))
+                            .font(.system(size: 15)).foregroundStyle(.secondary)
+                        if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
+                            PaneButton(String(localized: "Try again", table: "Feature", bundle: .cherry)) { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                        }
                     }
                 }
             }
@@ -1297,5 +1304,25 @@ private struct LockContent: View {
         .opacity(ui.lockDimmed ? 0.45 : 1)
         .animation(Motion.a(Motion.snap, still), value: ui.lockDimmed)
         .onAppear { if ui.lockName.isEmpty { ui.lockName = draft.deliverable.feature } }
+    }
+}
+
+/// CF-211: a feature idea from the iPad that named no project. He picks one here, then the interview starts.
+private struct IdeaProjectPicker: View {
+    @Environment(AppModel.self) private var model
+    let draft: FeatureDraft
+    @State private var project = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(draft.project.isEmpty ? String(localized: "This idea came from your iPad without a project. Pick the project, then the interviewer starts.", table: "Feature", bundle: .cherry)
+                 : String(localized: "This draft names \(draft.project), which is not a project on this board. Pick the project, then the interviewer starts.", table: "Feature", bundle: .cherry))
+                .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Picker(String(localized: "Project", table: "Feature", bundle: .cherry), selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
+                .pickerStyle(.menu)
+                .fixedSize()
+            PaneButton(String(localized: "Start the interview", table: "Feature", bundle: .cherry), disabled: project.isEmpty) { model.pickFeatureProject(draft.id, project: project) }
+        }
+        .onAppear { if project.isEmpty { project = model.project ?? model.projectsWithAdded.first ?? "" } }
     }
 }
