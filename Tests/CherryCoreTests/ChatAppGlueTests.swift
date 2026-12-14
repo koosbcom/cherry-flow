@@ -234,7 +234,8 @@ import Testing
     func settleOnlyApplying() {
         var s = session([[answerItem("p1", card: "CF-2", state: .failed("Undone. Nothing was sent."))],
                          [answerItem("p2", card: "CF-2", state: .applying)]])
-        #expect(s.settle(card: "CF-2", event: .sent))
+        let settled = s.settle(card: "CF-2", event: .sent)
+        #expect(settled)
         #expect(states(s) == ["p1": .failed("Undone. Nothing was sent."), "p2": .applied])
     }
 
@@ -242,21 +243,24 @@ import Testing
     func settleNewest() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)],
                          [answerItem("p2", card: "CF-2", state: .applying)]])
-        #expect(s.settle(card: "CF-2", event: .undone))
+        let settled = s.settle(card: "CF-2", event: .undone)
+        #expect(settled)
         #expect(states(s) == ["p1": .applying, "p2": .failed("Undone. Nothing was sent.")])
     }
 
     @Test("settle finds the card by its short link too")
     func settleByShortLink() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
-        #expect(s.settle(card: "s-CF-2", event: .notSent("Trello did not answer.")))
+        let settled = s.settle(card: "s-CF-2", event: .notSent("Trello did not answer."))
+        #expect(settled)
         #expect(states(s) == ["p1": .failed("Trello did not answer.")])
     }
 
     @Test("settle on queued keeps the item applying")
     func settleQueued() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
-        #expect(s.settle(card: "CF-2", event: .queued))
+        let settled = s.settle(card: "CF-2", event: .queued)
+        #expect(settled)
         #expect(states(s) == ["p1": .applying])
     }
 
@@ -264,7 +268,8 @@ import Testing
     func settleUnknownCard() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
         let before = s
-        #expect(!s.settle(card: "CF-99", event: .sent))
+        let settled = s.settle(card: "CF-99", event: .sent)
+        #expect(!settled)
         #expect(s == before)
     }
 
@@ -272,7 +277,8 @@ import Testing
     func settleLeavesReadyAndApplied() {
         var s = session([[answerItem("p1", card: "CF-2", state: .ready), answerItem("p2", card: "CF-2", state: .applied)]])
         let before = s
-        #expect(!s.settle(card: "CF-2", event: .notSent("Nope.")))
+        let settled = s.settle(card: "CF-2", event: .notSent("Nope."))
+        #expect(!settled)
         #expect(s == before)
     }
 
@@ -283,7 +289,8 @@ import Testing
             state: .applying
         )
         var s = session([[comment]])
-        #expect(!s.settle(card: "CF-2", event: .sent))
+        let settled = s.settle(card: "CF-2", event: .sent)
+        #expect(!settled)
         #expect(states(s) == ["p1": .applying])
     }
 
@@ -294,7 +301,8 @@ import Testing
         var s = ChatSession(id: "s", turns: [ChatTurn(question: "q", context: ChatScreenContext(screen: "Decisions"),
                                                        proposals: [answerItem("p1", card: "CF-2", state: .applying)])],
                             support: folder)
-        #expect(s.settle(card: "CF-2", event: .sent))
+        let settled = s.settle(card: "CF-2", event: .sent)
+        #expect(settled)
         let saved = try #require(s.store).load()
         #expect(saved.map(\.state) == [.applied])
     }

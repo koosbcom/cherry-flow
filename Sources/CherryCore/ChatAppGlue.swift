@@ -1,0 +1,175 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Every decision the Mac app makes for the chat, kept here so `swift test` covers it: which screen and id
+// the agent is told, which material it gets, what a card looked like at Apply, how each write is sent,
+// and whether a decision answer really went out. The app only calls these.
+
+/// The app's six screens, by the names the app shows (`Screen` in the app).
+public enum ChatAppScreen: String, CaseIterable, Sendable {
+    case overview = "Overview", decisions = "Decisions", board = "Board", deliverables = "Deliverables", backlog = "Backlog", discarded = "Discarded"
+}
+
+/// What the agent is told about the screen: the one id that screen shows, and no other.
+public func chatContext(
+    screen: ChatAppScreen,
+    project: String?,
+    openTask: String?,
+    pickedDecision: String?,
+    pickedDeliverable: String?
+) -> ChatScreenContext {
+    var context = ChatScreenContext(screen: screen.rawValue, project: project)
+    switch screen {
+    case .board, .backlog, .discarded: context.card = openTask
+    case .decisions: context.decisionCard = pickedDecision
+    case .deliverables: context.deliverable = pickedDeliverable
+    case .overview: break
+    }
+    return context
+}
+
+/// The card's full title as it stands on the board. `TaskItem.title` has the project taken off.
+func chatCardTitle(_ task: TaskItem) -> String {
+    "[\(task.project)] \(task.title)"
+}
+
+/// What a card looks like now, to compare at Apply with what was checked. Nil without a card.
+/// The open ask is kept only while the decision can be answered (`.yes`).
+public func cardSnapshot(task: TaskItem?, desc: String, decision: Decision?) -> CardSnapshot? {
+    guard let task else { return nil }
+    return CardSnapshot(
+        card: task.id,
+        shortLink: task.shortLink,
+        title: chatCardTitle(task),
+        desc: desc,
+        list: task.list,
+        openAskAt: CardSnapshot.openAskAt(for: decision),
+        openAsk: CardSnapshot.openAsk(for: decision)
+    )
+}
+
+/// The material for one project: only its cards, and only the clones and history of repos its cards name.
+/// A selected card from another project is dropped.
+public func chatMaterial(
+    project: String,
+    tasks: [TaskItem],
+    descs: [String: String],
+    comments: [String: [TrelloComment]],
+    repoFolders: [String: URL],
+    history: [String: String],
+    vault: URL?,
+    claude: URL,
+    support: URL,
+    selected: String?
+) -> ChatMaterial {
+    let own = tasks.filter { $0.project == project }
+    let repos = Set(own.compactMap(\.repo))
+    let cards = own.map { task in
+        ChatCard(
+            id: task.id,
+            title: chatCardTitle(task),
+            list: task.list,
+            repo: task.repo,
+            pr: task.pr,
+            desc: descs[task.id] ?? "",
+            comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) }
+        )
+    }
+    return ChatMaterial(
+        project: project,
+        cards: cards,
+        selected: selected.flatMap { id in own.contains { $0.id == id } ? id : nil },
+        repoFolders: repoFolders.filter { repos.contains($0.key) },
+        history: history.filter { repos.contains($0.key) },
+        vault: vault,
+        claude: claude,
+        support: support
+    )
+}
+
+/// How one chat write leaves the app.
+public enum ChatDispatch: Equatable {
+    /// Send this request to CherryAgent.
+    case request(URLRequest)
+    /// Hand the answer to the app's outbox (`AppModel.answer`), which queues it with Undo.
+    case outbox(card: String, text: String)
+    /// Nothing is sent, for this reason.
+    case refused(String)
+}
+
+/// The way a write is sent: its `chatRequest`, the outbox for an answer, or a refusal when the list is not on the board.
+public func chatDispatch(_ write: ChatWrite, lists: [ListKind: String]) -> ChatDispatch {
+    if case .answer(let card, let text) = write { return .outbox(card: card, text: text) }
+    if let request = chatRequest(write, lists: lists) { return .request(request) }
+    switch write {
+    case .move(_, let list), .create(let list, _, _):
+        return .refused("The \(list.rawValue) list is not on the board.")
+    default:
+        return .refused("This change could not be turned into a request.")
+    }
+}
+
+/// What happened to a decision answer the chat handed to the outbox.
+public enum ChatAnswerEvent: Equatable, Sendable {
+    /// The outbox took it and will send it in 5 seconds unless undone.
+    case queued
+    /// The outbox did not take it.
+    case notQueued(String)
+    /// The user pressed Undo.
+    case undone
+    /// It is on the card.
+    case sent
+    /// Sending it failed.
+    case notSent(String)
+}
+
+/// The state a chat answer item takes for an event, and a line to show beside it.
+public struct ChatAnswerOutcome: Equatable, Sendable {
+    public var state: ChatProposalState
+    public var note: String?
+
+    public init(state: ChatProposalState, note: String? = nil) {
+        self.state = state
+        self.note = note
+    }
+}
+
+/// Only `.sent` makes an answer applied, so an item never shows as applied with nothing sent.
+public func chatAnswerOutcome(_ event: ChatAnswerEvent) -> ChatAnswerOutcome {
+    switch event {
+    case .queued: ChatAnswerOutcome(state: .applying, note: "Sending in 5 seconds. Undo is in the outbox.")
+    case .sent: ChatAnswerOutcome(state: .applied)
+    case .undone: ChatAnswerOutcome(state: .failed("Undone. Nothing was sent."))
+    case .notQueued(let reason), .notSent(let reason): ChatAnswerOutcome(state: .failed(reason))
+    }
+}
+
+extension ChatSession {
+    /// Applies an answer event to the newest `applying` decision answer for `card` (its id or short link)
+    /// and saves the proposals. False, with nothing changed, when no such item exists.
+    @discardableResult
+    public mutating func settle(card: String, event: ChatAnswerEvent) -> Bool {
+        for t in turns.indices.reversed() {
+            for i in turns[t].proposals.indices.reversed() {
+                let item = turns[t].proposals[i]
+                guard item.proposal.kind == .answerDecision, item.state == .applying else { continue }
+                let ids = [item.proposal.card, item.checked.snapshot?.card, item.checked.snapshot?.shortLink].compactMap { $0 }
+                guard ids.contains(card) else { continue }
+                let state = chatAnswerOutcome(event).state
+                guard state != item.state else { return true }
+                turns[t].proposals[i].state = state
+                if let store {
+                    do {
+                        try store.save(turns.flatMap(\.proposals))
+                    } catch {
+                        problem = "Could not save chat proposals: \(error.localizedDescription)"
+                    }
+                }
+                return true
+            }
+        }
+        return false
+    }
+}
