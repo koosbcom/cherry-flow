@@ -113,6 +113,7 @@ private struct DecisionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
+                if let pr = model.mergeAsk(id) { MergeAsk(card: id, pr: pr) }
                 if let stage = model.book.waitingStage(card: id) { StageHandoff(deliverable: stage) } else {
                 if model.canAsk(decision) { HelperPanel(decision: decision) }
                 if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -633,6 +634,27 @@ struct AllDone: View {
         .onAppear {
             withAnimation(still ? nil : .spring(response: 0.8, dampingFraction: 0.75)) { met = true }
             withAnimation(still ? nil : .easeOut(duration: 0.45).delay(0.7)) { checked = true }
+        }
+    }
+}
+
+/// Step 13c: "Merge PR #N yourself": he merges it on GitHub, or rejects it (conflicts make a merge card).
+struct MergeAsk: View {
+    let card: String
+    let pr: URL
+    @Environment(AppModel.self) private var model
+    @State private var why = "it has conflicts"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Merge it on GitHub, or reject it. When it has conflicts, rejecting makes a card that merges main into the feature branch, and you are asked again once the PR is mergeable.")
+                .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button("Open PR #\(pr.lastPathComponent)") { model.open(pr) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                TextField("Why", text: $why).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                Button("Reject") { model.rejectMerge(card, why: why) }.buttonStyle(.bordered).disabled(model.answered(card))
+            }
+            .controlSize(.large)
         }
     }
 }

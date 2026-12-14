@@ -82,7 +82,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public struct Complaint: Codable, Equatable, Sendable { public var text: String; public var cards: Set<String>; public var fix: String? }
     /// A helper at work, so that it can be followed after a restart.
     public struct Job: Codable, Equatable, Sendable {
-        public enum Kind: String, Codable, Sendable { case finish, fix }
+        public enum Kind: String, Codable, Sendable { case finish, fix, unstick }
         public var kind: Kind
         public var thread: String
         public init(kind: Kind, thread: String) { self.kind = kind; self.thread = thread }
@@ -124,6 +124,9 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     /// asks him ("stage" is his approval), and the cards it stopped.
     public var stageAsks: [String: String] = [:]
     public var stoppedStages: Set<String> = []
+    /// Step 13b: "Snooze for a day" on a stuck deliverable, and a helper's suggestion for getting it moving.
+    public var snoozedUntil: Date?
+    public var unstick: UnstickSuggestion?
     fileprivate var announced = false
     /// The cards there were when it was last ready or accepted.
     fileprivate var settled: Set<String>?
@@ -155,6 +158,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case scenarios, runsIn, outOfScope, estimate, plannedAt
         case stages, history
         case testRun, wording
+        case snoozedUntil, unstick
     }
     /// Files written before step 4 have none of its fields.
     public init(from decoder: any Decoder) throws {
@@ -176,6 +180,8 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
         testRun = try c.decodeIfPresent(TestRun.self, forKey: .testRun)
         wording = try c.decodeIfPresent(TestWording.self, forKey: .wording)
+        snoozedUntil = try c.decodeIfPresent(Date.self, forKey: .snoozedUntil)
+        unstick = try c.decodeIfPresent(UnstickSuggestion.self, forKey: .unstick)
     }
 
     /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:

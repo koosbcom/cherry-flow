@@ -64,6 +64,7 @@ public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
     if word.isEmpty { return "The answer is empty." }
     if text.utf16.count > 16_384 { return "Trello takes at most 16,384 characters." }
     if window.resumeTo == "starting", word != "retry" { return "Here the dispatcher only understands the word retry." }
+    if window.resumeTo == "merge", !word.hasPrefix("reject:") { return "Here the dispatcher only understands reject: <why>. To accept, merge the pull request on GitHub." }
     if looksSigned(text) { return "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar." }
     if word.hasPrefix("override:") { return "Leave out \"override:\". The agent would get this answer twice." }
     return nil
@@ -75,6 +76,7 @@ public func answerReach(_ window: AnswerWindow) -> String? {
     case "ci": "This sends the card back to the checks. Once the dispatcher has it, Cherry Flow gives your text to the builder as an override."
     case "waiting": "Any answer makes this keep waiting. The builder will not get your text."
     case "starting": "Here the dispatcher only understands the word retry."
+    case "merge": "Merge the pull request on GitHub and the dispatcher continues by itself. A reply counts only as reject: <why>: with conflicts it makes a card that merges main into the feature branch, otherwise the card goes to Backlog."
     default: nil
     }
 }
