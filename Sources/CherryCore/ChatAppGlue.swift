@@ -37,12 +37,13 @@ func chatCardTitle(_ task: TaskItem) -> String {
 }
 
 /// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up),
-/// but only when that line names one of the project's repos, ignoring case. Any other `Repo:` line counts as no repo.
+/// but only when that line names one of the project's repos, ignoring case, and then spelled as configured,
+/// so its clone and history are found. Any other `Repo:` line counts as no repo.
 func chatCardRepo(_ task: TaskItem, desc: String, projectRepos: Set<String>) -> String? {
     if let repo = task.repo { return repo }
     guard let line = repoLine(desc) else { return nil }
     let wanted = line.lowercased()
-    return projectRepos.contains { $0.lowercased() == wanted } ? line : nil
+    return projectRepos.sorted().first { $0.lowercased() == wanted }
 }
 
 /// What a card looks like now, to compare at Apply with what was checked. Nil without a card.
@@ -218,10 +219,23 @@ public struct ChatReadyRunner: CommandRunner {
     }
 }
 
-/// The repos a project's cards may name: those its tracked cards or Add project… use, plus every served repo
-/// that no other project's tracked cards or Add project… claim. config.json does not say which project a repo is for.
-public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>) -> Set<String> {
+/// Each config.json repo's `business`, lower-cased; repos without one are left out.
+public func configRepoBusinesses(config: Data) -> [String: String] {
+    struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
+    guard let c = try? JSONDecoder().decode(C.self, from: config) else { return [:] }
+    return (c.repos ?? [:]).compactMapValues { $0.business?.trimmingCharacters(in: .whitespaces).lowercased() }
+}
+
+/// The repos a project's cards may name: those its tracked cards or Add project… use; served repos whose configured
+/// `business` is this project's (`dispatcherBusiness`); and served repos with no business that no other project claims.
+/// A repo configured for another business is never this project's, even with no card tracked on it yet.
+public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>,
+                             businesses: [String: String] = [:]) -> Set<String> {
     let own = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(added)
     let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers).subtracting(own)
-    return own.union(served.subtracting(others))
+    let configured = served.filter { repo in
+        if let business = businesses[repo] { return dispatcherBusiness(project: project, businesses: [business]) != nil }
+        return !others.contains(repo)
+    }
+    return own.union(configured)
 }

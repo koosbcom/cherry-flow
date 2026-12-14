@@ -206,7 +206,7 @@ import Testing
         #expect(m.history["acme/stock"] == nil)
     }
 
-    @Test("A Repo: line matches the project's repos ignoring case")
+    @Test("A Repo: line matches the project's repos ignoring case, and is spelled as configured (CF-242 F9)")
     func materialRepoLineIgnoresCase() {
         let m = chatMaterial(
             project: "Storefront",
@@ -216,7 +216,7 @@ import Testing
             comments: [:], repoFolders: [:], history: [:],
             vault: nil, claude: claude, support: support, selected: nil
         )
-        #expect(m.cards[0].repo == "acme/shop")
+        #expect(m.cards[0].repo == "Acme/Shop")
     }
 
     @Test("chatMaterial keeps a selected card of this project")
@@ -470,5 +470,26 @@ extension ChatAppGlueTests {
         let repos = chatProjectRepos(project: "Storefront", tasks: tasks, served: ["acme/shop", "acme/bills", "acme/new", "acme/theirs"],
                                      added: ["acme/added"], addedByOthers: ["acme/theirs"])
         #expect(repos == ["acme/shop", "acme/new", "acme/added"])
+    }
+
+    @Test("F9 a repo configured for another business is not the project's, even with no tracked card; its own business's is")
+    func configuredOwnership() {
+        let tasks = [task("1", project: "Storefront", repo: "acme/shop")]
+        let businesses = ["acme/bills": "billing", "acme/shop-api": "storefront"]
+        let repos = chatProjectRepos(project: "Storefront", tasks: tasks, served: ["acme/shop", "acme/bills", "acme/shop-api"],
+                                     added: [], addedByOthers: [], businesses: businesses)
+        #expect(repos == ["acme/shop", "acme/shop-api"])
+        #expect(configRepoBusinesses(config: Data(#"{"repos":{"acme/bills":{"business":" Billing "},"acme/x":{}}}"#.utf8)) == ["acme/bills": "billing"])
+    }
+
+    @Test("F9 a Backlog card's Repo: line in other casing gets the configured repo's clone and history")
+    func repoLineCasing() {
+        let backlog = task("CF-9", list: .backlog, repo: nil)
+        let folder = URL(fileURLWithPath: "/w/shop", isDirectory: true)
+        let m = chatMaterial(project: "Storefront", projectRepos: ["Acme/Shop"], tasks: [backlog], descs: ["CF-9": "Repo: acme/shop"], comments: [:],
+                             repoFolders: ["Acme/Shop": folder], history: ["Acme/Shop": "log"], vault: nil, claude: claude, support: support, selected: nil)
+        #expect(m.repoFolders == ["Acme/Shop": folder])
+        #expect(m.history == ["Acme/Shop": "log"])
+        #expect(m.cards.first?.repo == "Acme/Shop")
     }
 }

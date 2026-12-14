@@ -43,15 +43,41 @@ private struct StoredProposalsEnvelope: Codable {
     var proposals: [ChatProposalItem]
 }
 
+/// The conversation that may write `proposals.json`. New chat revokes it, so a turn of the old conversation
+/// still running can't write the shared file afterwards. A save holds the lock, so revoking waits for one in progress.
+public final class ChatOwner: Equatable, @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = true
+
+    public init() {}
+
+    public static func == (a: ChatOwner, b: ChatOwner) -> Bool { a === b }
+
+    public var isCurrent: Bool { lock.lock(); defer { lock.unlock() }; return current }
+
+    public func revoke() { lock.lock(); current = false; lock.unlock() }
+
+    /// Runs `body` only while this conversation is current, holding the lock. False when revoked.
+    func whileCurrent(_ body: () throws -> Void) throws -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard current else { return false }
+        try body()
+        return true
+    }
+}
+
 /// Persists all proposals for the active chat session to `<support>/chat/proposals.json`.
 public struct ChatProposalStore: Equatable, Sendable {
     public var support: URL
     /// Optional conversation tag used to invalidate records left behind by an earlier session.
     public var sessionTag: String?
+    /// When set, saving and clearing happen only while this conversation is current.
+    public var owner: ChatOwner?
 
-    public init(support: URL, sessionTag: String? = nil) {
+    public init(support: URL, sessionTag: String? = nil, owner: ChatOwner? = nil) {
         self.support = support
         self.sessionTag = sessionTag
+        self.owner = owner
     }
 
     /// `<support>/chat/proposals.json`
@@ -63,6 +89,14 @@ public struct ChatProposalStore: Equatable, Sendable {
 
     /// Writes every proposal for the current session atomically.
     public func save(_ items: [ChatProposalItem]) throws {
+        if let owner {
+            guard try owner.whileCurrent({ try write(items) }) else { throw ChatStorageError(message: "This chat was replaced by a new one.") }
+            return
+        }
+        try write(items)
+    }
+
+    private func write(_ items: [ChatProposalItem]) throws {
         let folder = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let data = try encodeEnvelope(items)
@@ -104,6 +138,14 @@ public struct ChatProposalStore: Equatable, Sendable {
     /// surfaces permission and other deletion errors (including a non-searchable parent directory)
     /// and attempts an in-place wipe when unlink is blocked.
     public func clear() throws {
+        if let owner {
+            guard try owner.whileCurrent({ try remove() }) else { throw ChatStorageError(message: "This chat was replaced by a new one.") }
+            return
+        }
+        try remove()
+    }
+
+    private func remove() throws {
         let fm = FileManager.default
         do {
             let attrs = try fm.attributesOfItem(atPath: fileURL.path)
@@ -171,6 +213,8 @@ public struct ChatSession: Equatable, Sendable {
     public var problem: String?
     public var model: String
     public var store: ChatProposalStore?
+    /// The conversation's write permission for `proposals.json`, given to every store this session makes. Nil: always.
+    public var owner: ChatOwner?
 
     private var sessionStarted: Bool
     private var sessionTag: String
@@ -243,7 +287,7 @@ public struct ChatSession: Equatable, Sendable {
         working = true
         problem = nil
         let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
-        let activeStore = ChatProposalStore(support: material.support, sessionTag: sessionTag)
+        let activeStore = ChatProposalStore(support: material.support, sessionTag: sessionTag, owner: owner)
         store = activeStore
         if supportChanged {
             storeClearedForCurrentSession = false
@@ -413,7 +457,7 @@ public struct ChatSession: Equatable, Sendable {
 
         sessionTag = UUID().uuidString.lowercased()
         if let support = store?.support {
-            let nextStore = ChatProposalStore(support: support, sessionTag: sessionTag)
+            let nextStore = ChatProposalStore(support: support, sessionTag: sessionTag, owner: owner)
             store = nextStore
 
             var remainingCleanup: [String] = []

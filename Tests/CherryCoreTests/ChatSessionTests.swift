@@ -1394,3 +1394,41 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(try ChatProposalStore(support: support).load() == items)
     }
 }
+
+@Suite struct ChatOwnerTests {
+    @Test("CF-242 F3 a turn whose conversation was replaced while it ran writes no proposals.json")
+    func revokedTurnWritesNothing() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope([
+            "answer": "Proposed.",
+            "proposals": [["id": "p1", "kind": "editText", "card": "CF-12", "before": "Old description.", "after": "New description.", "why": "Clearer"]],
+        ])
+        let owner = ChatOwner()
+        let runner = FakeChatRunner([{ args, dir in
+            owner.revoke() // New chat pressed while the agent was answering
+            return echoReply(reply)(args, dir)
+        }])
+        var session = ChatSession()
+        session.owner = owner
+        await session.ask("Rewrite CF-12", context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                          material: sampleMaterial(support: support), run: runner)
+        #expect(!FileManager.default.fileExists(atPath: ChatProposalStore(support: support).fileURL.path))
+        #expect(session.turns.isEmpty)
+        #expect(session.problem != nil)
+    }
+
+    @Test("CF-242 F3 the current conversation saves and clears as before")
+    func currentOwnerWrites() throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let owner = ChatOwner()
+        let store = ChatProposalStore(support: support, owner: owner)
+        try store.save([])
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
+        owner.revoke()
+        #expect(throws: (any Error).self) { try store.save([]) }
+        #expect(throws: (any Error).self) { try store.clear() }
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+}
