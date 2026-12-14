@@ -421,3 +421,54 @@ private final class ClaudeProbe: CommandRunner, @unchecked Sendable {
         #expect(chatClaude(at: "/opt/homebrew/bin/claude", run: probe, in: dir) == .ready(URL(fileURLWithPath: "/opt/homebrew/bin/claude")))
     }
 }
+
+/// Counts the real launches behind a `ChatReadyRunner`.
+private final class LaunchProbe: CommandRunner, @unchecked Sendable {
+    var version: String
+    var commands: [[String]] = []
+    init(version: String) { self.version = version }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        switch args.last {
+        case "--version": return CommandResult(status: 0, out: version, err: "")
+        case "--help": return CommandResult(status: 0, out: "Usage: claude [options]\n  --restricted   Restricted mode\n", err: "")
+        default: return CommandResult(status: 0, out: "{}", err: "")
+        }
+    }
+}
+
+@Suite struct ChatReadyRunnerTests {
+    private let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+
+    @Test("each launch checks the executable it launches, and an old one never runs the chat")
+    func refusesOld() {
+        let probe = LaunchProbe(version: "2.1.52 (Claude Code)")
+        let r = ChatReadyRunner(probe).run(["/w/bin/claude", "-p", "hi"], in: dir)
+        #expect(r.status != 0)
+        #expect(r.err == claudeReady(versionOutput: "2.1.52 (Claude Code)", helpOutput: "Usage: claude [options]\n  --restricted   Restricted mode\n"))
+        #expect(probe.commands == [["/w/bin/claude", "--version"], ["/w/bin/claude", "--help"]])
+    }
+
+    @Test("a ready executable is checked again on every launch, then runs")
+    func checksEveryLaunch() {
+        let probe = LaunchProbe(version: "2.1.60 (Claude Code)")
+        let runner = ChatReadyRunner(probe)
+        _ = runner.run(["/w/bin/claude", "-p", "one"], in: dir)
+        probe.version = "2.1.52"
+        let second = runner.run(["/w/bin/claude", "-p", "two"], in: dir)
+        #expect(probe.commands.filter { $0.last == "--version" }.count == 2)
+        #expect(probe.commands.contains(["/w/bin/claude", "-p", "one"]))
+        #expect(!probe.commands.contains(["/w/bin/claude", "-p", "two"]))
+        #expect(second.status != 0)
+    }
+}
+
+extension ChatAppGlueTests {
+    @Test("F9 a project may name its own repos and served repos no other project uses")
+    func projectRepos() {
+        let tasks = [task("1", project: "Storefront", repo: "acme/shop"), task("2", project: "Billing", repo: "acme/bills")]
+        let repos = chatProjectRepos(project: "Storefront", tasks: tasks, served: ["acme/shop", "acme/bills", "acme/new", "acme/theirs"],
+                                     added: ["acme/added"], addedByOthers: ["acme/theirs"])
+        #expect(repos == ["acme/shop", "acme/new", "acme/added"])
+    }
+}

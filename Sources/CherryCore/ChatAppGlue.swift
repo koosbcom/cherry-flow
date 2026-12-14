@@ -202,3 +202,26 @@ public func chatClaude(at path: String?, run: any CommandRunner, in dir: URL) ->
     if let reason = claudeReady(versionOutput: version.out, helpOutput: help.out) { return .problem(reason) }
     return .ready(URL(fileURLWithPath: path))
 }
+
+/// The runner the chat hands to `ChatSession.ask`: before each launch it checks the executable being launched
+/// (`args[0]`) with `chatClaude`, so a `claude` replaced since the last turn is checked again. A refused launch
+/// fails with `claudeReady`'s reason, which `ask` shows as its problem.
+public struct ChatReadyRunner: CommandRunner {
+    public var inner: any CommandRunner
+    public init(_ inner: any CommandRunner) { self.inner = inner }
+    public func run(_ args: [String], in dir: URL) -> CommandResult {
+        guard let executable = args.first else { return inner.run(args, in: dir) }
+        if case .problem(let reason) = chatClaude(at: executable, run: inner, in: dir) {
+            return CommandResult(status: 1, out: "", err: reason)
+        }
+        return inner.run(args, in: dir)
+    }
+}
+
+/// The repos a project's cards may name: those its tracked cards or Add project… use, plus every served repo
+/// that no other project's tracked cards or Add project… claim. config.json does not say which project a repo is for.
+public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>) -> Set<String> {
+    let own = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(added)
+    let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers).subtracting(own)
+    return own.union(served.subtracting(others))
+}
