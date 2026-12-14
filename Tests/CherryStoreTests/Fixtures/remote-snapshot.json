@@ -1,0 +1,93 @@
+{
+  "columns": [
+    {
+      "cards": [
+        {
+          "id": "CF-4",
+          "project": "Garden",
+          "running": false,
+          "stuck": "Depends on a card that was not found",
+          "title": "Seed list",
+          "topic": null
+        }
+      ],
+      "kind": "To Do"
+    },
+    {
+      "cards": [],
+      "kind": "Ready"
+    },
+    {
+      "cards": [
+        {
+          "id": "CF-2",
+          "project": "Shop",
+          "running": true,
+          "stuck": null,
+          "title": "Checkout page",
+          "topic": "Payments"
+        },
+        {
+          "id": "CF-3",
+          "project": "Shop",
+          "running": false,
+          "stuck": "Blocked 2 times",
+          "title": "Refund flow",
+          "topic": null
+        }
+      ],
+      "kind": "Building"
+    },
+    {
+      "cards": [],
+      "kind": "Verifying"
+    },
+    {
+      "cards": [
+        {
+          "id": "CF-1",
+          "project": "Shop",
+          "running": false,
+          "stuck": null,
+          "title": "Pick a payment provider",
+          "topic": "Payments"
+        }
+      ],
+      "kind": "Needs you"
+    },
+    {
+      "cards": [],
+      "kind": "Done"
+    }
+  ],
+  "decisions": [
+    {
+      "answerWindow": {
+        "askAt": "2026-12-08T11:50:00.123Z",
+        "phaseAt": "2026-12-08T11:50:00.456Z",
+        "questions": 0,
+        "resumeTo": "building"
+      },
+      "card": "CF-1",
+      "options": [
+        {
+          "action": "openPR",
+          "detail": "Opens it on GitHub.",
+          "label": "Look at the pull request",
+          "recommended": false,
+          "url": "https://github.com/acme/shop/pull/7"
+        },
+        {
+          "action": "openCard",
+          "detail": "Read everything on Trello.",
+          "label": "Open the card",
+          "recommended": false
+        }
+      ],
+      "project": "Shop",
+      "question": "Builder asks: Stripe or Adyen for card payments?",
+      "title": "Pick a payment provider"
+    }
+  ],
+  "dispatcher": "ok"
+}

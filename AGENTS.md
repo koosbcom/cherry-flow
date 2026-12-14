@@ -1,0 +1,57 @@
+# AGENTS.md
+
+Cherry Flow is a macOS app plus command-line tools that show and drive an agent workflow (cards, dispatcher, T3 threads). It is one SwiftPM package with no outside dependencies. `Package.swift` lists the targets.
+
+## Rules
+
+These rules win over a card. If one blocks the work, stop and say so.
+
+- Work only in this repo. Leave other projects' folders and repos untouched.
+- Keep secrets out of reach: never read, print or commit `.env` files, keys or tokens.
+- Change CI, branch protection, deploy or cloud settings only when the card asks for it.
+- Run `scripts/check-private.sh` before every commit and push. Edit the script or its word list only when the card asks for it.
+- Leave signing alone: never read or export signing certificates, provisioning profiles or Keychain items, and never change signing or team settings.
+- Publish a build (App Store, TestFlight, notarization, release tags) only when the card asks for it.
+- Build and test with `swift build` and `swift test`. Add a package dependency only when the card asks for it.
+
+## Commands
+
+Run these from the repo root. Times were measured on an Apple Silicon Mac on a warm `.build`.
+
+| Step | Command | Notes |
+|---|---|---|
+| Install | `swift package resolve` | No package dependencies, so it only checks the manifest. Needs Swift 6.2+ (tools version) and macOS 26 for the app target |
+| Build | `swift build` | About 15 s. Builds every target, the SwiftUI app `CherryFlow` included |
+| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 619 tests in 77 suites (CherryCoreTests). Run the whole suite before you push |
+| One suite | `swift test --filter StuckTests` | Use while you work on one area |
+| Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
+| App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications`. Only when a card asks for the app; `swift build` is enough to prove a change compiles |
+
+## Layout
+
+- `Sources/CherryCore/`: all logic, written without UI so it builds and tests on Linux too: parsing, decisions, the vault, the T3 and Trello readers. New behaviour goes here first, in a file named after the feature (`Sources/CherryCore/ReviewLoop.swift`).
+- `Sources/CherryStore/`: the SQLite cards database, CherryAgent's socket routes and the MCP server (`Store.swift`, `Agent.swift`, `MCP.swift`).
+- `Sources/CherryFlow/`: the SwiftUI app, macOS only (`#if os(macOS)` in `Package.swift`), Swift 5 language mode. Views call into CherryCore and stay thin. Big additions to `AppModel` go in extension files named `AppModel+<Area><step>.swift`, such as `Sources/CherryFlow/AppModel+AddProject10.swift`.
+- `Sources/cherry-agent/`, `Sources/cherry-flow/`, `Sources/cherry-inspect/`: one `main.swift` each. `cherry-flow mcp` serves MCP on stdio, `cherry-agent` owns the database, `cherry-inspect` reads a dispatcher folder and changes nothing.
+- `Sources/CSQLite/`: system library shim for SQLite on Linux. Leave it alone.
+- `Tests/CherryCoreTests/`, `Tests/CherryStoreTests/`: one test file per source area, named `<Area>Tests.swift`.
+
+## Conventions
+
+- **Swift Testing, not XCTest.** Every suite is `@Suite struct …Tests` with `@Test` functions. Most tests carry a display name, often starting with the spec's test id: `@Test("T16 silence over 30 minutes")` in `Tests/CherryCoreTests/StuckTests.swift`. Some are unnamed (`@Test func planOrderForANewProject()` in `Tests/CherryCoreTests/ProjectSetupTests.swift`). For a new test tied to a spec, name it with the spec's id.
+- **Invented data, fixed clock where time matters.** Most time-based tests use the helpers in `Tests/CherryCoreTests/Support.swift` (`noon`, `ago(_:)`, `card(_:)`); a few call `Date()` where the exact time doesn't change the result (`Tests/CherryCoreTests/FeatureProgressTests.swift`). Use `noon` and `ago(_:)` when the outcome depends on time. Every sample is invented: client names and real card ids belong only in `.private-words`.
+- **Fake the shell.** Code that runs `git` or `gh` takes a `CommandRunner` (`ProcessRunner` in `Sources/CherryCore/VaultGit.swift`); tests pass a `FakeRunner` (`Tests/CherryCoreTests/ProjectSetupTests.swift`). Tests that need real git make a temporary repo under `FileManager.default.temporaryDirectory` (`Tests/CherryCoreTests/VaultRelocateAttackTests.swift`).
+- **Red first, often.** Many changes land as a `test: … (step N, red)` commit followed by the `feat:` or `fix:` that turns it green, for example `4e9664b` (red) then `f84790a fix: joins (step 10)`. Other changes come as a single `feat:` or `fix:` commit. Most subjects are `feat|fix|test: <what changed, in plain words> (step N)`; merge commits and the odd `docs:` or `chore:` also appear in `git log`.
+- **Plain comments.** One-line comments that say why, in plain English (`Package.swift`, `scripts/build-app.sh`).
+
+## Pitfalls
+
+- **New worktrees have no `.private-words`.** The file is gitignored, so `scripts/check-private.sh` exits 2 in a fresh worktree. Copy it from the main clone (`cp ../cherry-flow/.private-words .`) without printing it. Never commit it, edit it or show its words.
+- **One SwiftPM at a time per `.build`.** A second `swift build` or `swift test` in the same folder waits with "Another instance of SwiftPM is already running". Wait for it, and leave SwiftPM's lock file `.build/.lock` in place.
+- **"Executed 0 tests" is normal.** `swift test` first prints empty XCTest summaries, then one Swift Testing summary per test target. Check both lines: `Test run with 46 tests in 8 suites passed` (store) and `Test run with 619 tests in 77 suites passed` (core).
+- **Slow suites.** `VaultRelocateAttackTests` takes about 19 s (real git repos and file copies); `ProjectDetectTests` and `VaultRelocateTests` about 5 s each. None was flaky in two full runs.
+- **SwiftUI only compiles on the Mac.** On Linux, `swift build` skips `CherryFlow`, so a change to `Sources/CherryFlow/` is only proven by a build on macOS.
+- **Generated files.** `Assets/AppIcon.png` and `Assets/AppIcon.icns` come from `Assets/AppIcon-source.png` through `scripts/make-icon.py` (needs Pillow). Regenerate them; don't edit them by hand. `.build/` and `.swiftpm/` are build output.
+- **Untracked folders that stay untracked.** `vault/`, `docs/`, `specs/` and `HANDOFF.md` name clients and are kept out of git. Some source comments point at `specs/…` files you won't find in a clone. Stage files by name rather than `git add -A`, so tool output such as `graphify-out/` stays out of commits.
+- **No network in tests.** The suite needs no network or account. The app and tools reach T3, Trello, GitHub (`gh`) and `~/Library/Application Support/Cherry Flow/` only when run, so leave `scripts/build-app.sh --open` and `cherry-agent` to cards that ask for them: they act on live data.
+- **No CI.** There are no CI workflows, so the commands above, run locally, are the only check before review.

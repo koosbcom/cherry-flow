@@ -570,8 +570,8 @@ private struct ActionBar: View {
                 Button("That's enough") { lockAndPlan(d, enough: true) }
                     .buttonStyle(.glass).controlSize(.large)
                     .keyboardShortcut("l", modifiers: .command)
-                    .disabled(working || d.deliverable.feature.isEmpty)
-                    .help(working ? "The interviewer is writing; you can stop once it has asked." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
+                    .disabled(working || d.deliverable.feature.isEmpty || !d.interviewStarted)
+                    .help(working ? "The interviewer is writing; you can stop once it has asked." : !d.interviewStarted ? "The interviewer has not started yet." : d.deliverable.feature.isEmpty ? "The interviewer has not named the feature yet." : "Locks the deliverable now (⌘L). Open lines are filled with defaults, marked as such.")
                 Spacer(minLength: 12)
                 if !working, d.open != nil { missing("Pick an answer above, or press its number") }
             }
@@ -590,6 +590,7 @@ private struct ActionBar: View {
 
     /// The lock card dims, then the deliverable seals into the strip above the plan (UI3 D1).
     private func lockAndPlan(_ d: FeatureDraft, enough: Bool) {
+        guard d.interviewStarted else { return } // CF-211: ⌘L on an imported draft before its interview starts
         withAnimation(Motion.a(Motion.snap, still)) { ui.lockDimmed = true }
         Task {
             try? await Task.sleep(for: .milliseconds(120))
@@ -846,7 +847,8 @@ private struct InterviewStage: View {
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             shell.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working) { field in
+            // Nothing can be reopened before the interviewer's first reply: a follow-up then would miss the first prompt (CF-211).
+            DeliverablePanel(draft: draft, lock: lock, flight: flight, flying: flying, glows: glows, working: working || !draft.interviewStarted) { field in
                 ui.forward = false // the question it brings back comes from the left
                 withAnimation(Motion.a(Motion.move, still)) { model.reopenFeatureLine(draft.id, field) }
             }
@@ -897,10 +899,14 @@ private struct InterviewStage: View {
                     Text(draft.answers.isEmpty ? "The interviewer reads your description and the code, then asks its first question." : "The interviewer is writing the next question.")
                         .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
-                        .font(.system(size: 15)).foregroundStyle(.secondary)
-                    if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
-                        PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                    if !draft.interviewStarted && model.knownProject(draft.project) == nil {
+                        IdeaProjectPicker(draft: draft) // CF-211: an iPad idea sent without a project
+                    } else {
+                        Text(model.featureStalled(draft) ? "The interviewer is not working on this draft right now." : "The interviewer is thinking about the next question.")
+                            .font(.system(size: 15)).foregroundStyle(.secondary)
+                        if model.featureStalled(draft), model.featureProblems[draft.id] == nil {
+                            PaneButton("Try again") { model.retryFeature(draft.id) } // a light fill: the sheet is glass already
+                        }
                     }
                 }
             }
@@ -1280,5 +1286,25 @@ private struct LockContent: View {
         .opacity(ui.lockDimmed ? 0.45 : 1)
         .animation(Motion.a(Motion.snap, still), value: ui.lockDimmed)
         .onAppear { if ui.lockName.isEmpty { ui.lockName = draft.deliverable.feature } }
+    }
+}
+
+/// CF-211: a feature idea from the iPad that named no project. He picks one here, then the interview starts.
+private struct IdeaProjectPicker: View {
+    @Environment(AppModel.self) private var model
+    let draft: FeatureDraft
+    @State private var project = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(draft.project.isEmpty ? "This idea came from your iPad without a project. Pick the project, then the interviewer starts."
+                 : "This draft names \(draft.project), which is not a project on this board. Pick the project, then the interviewer starts.")
+                .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Picker("Project", selection: $project) { ForEach(model.projectsWithAdded, id: \.self) { Text($0).tag($0) } }
+                .pickerStyle(.menu)
+                .fixedSize()
+            PaneButton("Start the interview", disabled: project.isEmpty) { model.pickFeatureProject(draft.id, project: project) }
+        }
+        .onAppear { if project.isEmpty { project = model.project ?? model.projectsWithAdded.first ?? "" } }
     }
 }
