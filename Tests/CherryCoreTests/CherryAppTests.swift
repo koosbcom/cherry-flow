@@ -68,6 +68,30 @@ import Testing
         #expect(d.title == "[Shop] Save a cart for later" && d.desc.hasPrefix("Type: build") && d.desc.hasSuffix("- a test") && !d.desc.contains("=== END"))
         #expect(parseTaskDraft("no draft here") == nil && parseTaskDraft("TITLE: x\nno card") == nil)
     }
+
+    @Test("edit sends PUT /1/cards/<id> with only the fields given, percent-encoded like comment, signed as user") func editCard() throws {
+        let w = CherryWriter()
+
+        let titleReq = w.edit(card: "CF-7", name: "[Shop] A & B")
+        #expect(titleReq.httpMethod == "PUT" && titleReq.url?.absoluteString == "http://cherry-agent/1/cards/CF-7")
+        #expect(titleReq.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded; charset=utf-8")
+        #expect(String(decoding: titleReq.httpBody ?? Data(), as: UTF8.self) == "name=%5BShop%5D%20A%20%26%20B")
+        let titleRouted = try #require(agentRoute(titleReq))
+        #expect(titleRouted.method == "PUT" && titleRouted.target == "/1/cards/CF-7" && titleRouted.headers["X-Cherry-Author"] == "user")
+        #expect(String(decoding: titleRouted.body, as: UTF8.self) == "name=%5BShop%5D%20A%20%26%20B")
+
+        let descReq = w.edit(card: "CF-7", desc: "line 1\n& line 2")
+        #expect(descReq.httpMethod == "PUT" && descReq.url?.absoluteString == "http://cherry-agent/1/cards/CF-7")
+        #expect(String(decoding: descReq.httpBody ?? Data(), as: UTF8.self) == "desc=line%201%0A%26%20line%202")
+        let descRouted = try #require(agentRoute(descReq))
+        #expect(descRouted.headers["X-Cherry-Author"] == "user" && String(decoding: descRouted.body, as: UTF8.self) == "desc=line%201%0A%26%20line%202")
+
+        let bothReq = w.edit(card: "CF-7", name: "[Shop] A & B", desc: "line 1\n& line 2")
+        #expect(bothReq.httpMethod == "PUT" && bothReq.url?.absoluteString == "http://cherry-agent/1/cards/CF-7")
+        #expect(String(decoding: bothReq.httpBody ?? Data(), as: UTF8.self) == "desc=line%201%0A%26%20line%202&name=%5BShop%5D%20A%20%26%20B")
+        let bothRouted = try #require(agentRoute(bothReq))
+        #expect(bothRouted.headers["X-Cherry-Author"] == "user")
+    }
 }
 
 private func formDecodeForTests(_ s: String) -> [String: String] {

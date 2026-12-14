@@ -169,18 +169,53 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction {
-            try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
-            try log(c.cf, "move", by, "to \(name)")
-        }
+        try db.transaction { try applyMove(c, toList: list, listName: name, by: by) }
+    }
+
+    public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
+        let c = try need(idOrAlias), cleaned = try checkedName(name)
+        try db.transaction { try applyName(c, cleaned, by: by) }
     }
 
     public func setDesc(_ idOrAlias: String, _ desc: String, by: Author) throws {
         let c = try need(idOrAlias)
+        try db.transaction { try applyDesc(c, desc, by: by) }
+    }
+
+    /// Applies name, desc and idList in that order in one transaction, so a bad list or title leaves the card untouched.
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, by: Author) throws {
         try db.transaction {
-            try db.run("UPDATE cards SET desc = ?, active = ? WHERE seq = ?", [.text(desc), .real(stamp()), .int(c.seq)])
-            try log(c.cf, "description", by, desc)
+            let c = try need(idOrAlias)
+            let cleaned = try name.map(checkedName)
+            let listName = try list.map(needList)
+            if let cleaned { try applyName(c, cleaned, by: by) }
+            if let desc { try applyDesc(c, desc, by: by) }
+            if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
         }
+    }
+
+    private func checkedName(_ name: String) throws -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { throw StoreError.notAllowed("A card needs a title.") }
+        guard !trimmed.contains(where: \.isNewline) else { throw StoreError.notAllowed("A card's title takes one line.") }
+        guard !trimmed.utf8.contains(0) else { throw StoreError.notAllowed("A card's title cannot contain a NUL character.") }
+        return trimmed
+    }
+
+    private func applyName(_ c: StoredCard, _ trimmed: String, by: Author) throws {
+        let stored = storingTitle(trimmed, try shownNames())
+        try db.run("UPDATE cards SET name = ?, active = ? WHERE seq = ?", [.text(stored), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "title", by, stored)
+    }
+
+    private func applyDesc(_ c: StoredCard, _ desc: String, by: Author) throws {
+        try db.run("UPDATE cards SET desc = ?, active = ? WHERE seq = ?", [.text(desc), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "description", by, desc)
+    }
+
+    private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
+        try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
+        try log(c.cf, "move", by, "to \(listName)")
     }
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
