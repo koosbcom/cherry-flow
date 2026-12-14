@@ -175,6 +175,18 @@ public final class Store {
         }
     }
 
+    public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
+        let c = try need(idOrAlias)
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { throw StoreError.notAllowed("A card needs a title.") }
+        guard !trimmed.contains(where: \.isNewline) else { throw StoreError.notAllowed("A card's title takes one line.") }
+        try db.transaction {
+            let stored = storingTitle(trimmed, try shownNames())
+            try db.run("UPDATE cards SET name = ?, active = ? WHERE seq = ?", [.text(stored), .real(stamp()), .int(c.seq)])
+            try log(c.cf, "title", by, stored)
+        }
+    }
+
     public func setDesc(_ idOrAlias: String, _ desc: String, by: Author) throws {
         let c = try need(idOrAlias)
         try db.transaction {

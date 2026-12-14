@@ -44,6 +44,12 @@ public struct CherryWriter: Sendable {
     public func move(card: String, toList list: String) -> URLRequest { request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
+    public func edit(card: String, name: String? = nil, desc: String? = nil) -> URLRequest {
+        var form: [String: String] = [:]
+        if let name { form["name"] = name }
+        if let desc { form["desc"] = desc }
+        return request("PUT", "/1/cards/\(card)", [], form: form.isEmpty ? nil : form)
+    }
     /// Every card of a feature in one call, created all or nothing (step 4, R72).
     public func createFeature(cards: [NewFeatureCard]) -> URLRequest {
         var r = request("POST", "/agent/features", [], form: nil)

@@ -395,4 +395,21 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         defer { server.close() }
         #expect(server.remotePort == nil)
     }
+
+    @Test("A paired device's PUT with name gets 403 and the title stays the same") func refusesNameEdit() throws {
+        let folder = try tempFolder(), devices = Devices(folder: folder), store = try filled()
+        let before = try store.changes(since: .distantPast).count
+        let token = try devices.add(name: "Test iPad")
+        let path = folder.appendingPathComponent("a.sock").path
+        let running = try Running { log in try AgentServer(socket: path, router: Router(store: store, dispatcher: { nil }, devices: devices), remotePort: 0, log: log) }
+        defer { running.stop() }
+        let port = try #require(running.server.remotePort)
+        let w = CherryWriter()
+        #expect(try tcp(port, raw(w.edit(card: "CF-1", name: "[Shop] Hijacked"), headers: bearer(token))).0 == 403)
+        #expect(try tcp(port, raw(w.edit(card: "CF-1", name: "[Shop] Hijacked", desc: "changed"), headers: bearer(token))).0 == 403)
+        #expect(try tcp(port, raw("PUT", "/1/cards/CF-1?name=Hijacked", headers: bearer(token))).0 == 403)
+        let card = try JSONSerialization.jsonObject(with: store.card("CF-1")) as? [String: Any]
+        #expect(card?["name"] as? String == "[Shop] One")
+        #expect(try store.changes(since: .distantPast).count == before)
+    }
 }
