@@ -1,0 +1,678 @@
+import Foundation
+
+// Chat card-change proposals: parsing the agent's structured reply, checking every field against the board,
+// recording a snapshot of each target card, detecting staleness, and formatting one fix request.
+
+public let chatReplyStart = "=== CHAT REPLY ==="
+public let chatReplyEnd = "=== END ==="
+
+/// The six card changes the chat agent may propose. Nothing is written until the user presses Apply.
+public enum ChatChangeKind: String, Codable, CaseIterable, Equatable, Sendable {
+    case editTitle
+    case editText
+    case comment
+    case move
+    case create
+    case answerDecision
+}
+
+/// Lists the chat agent may move a card between. Cards in Building, Verifying, Needs you or Done stay put.
+public let chatMovableLists: Set<ListKind> = [.backlog, .toDo, .ready, .discarded]
+
+/// One card change proposed by the chat agent, before or after validation.
+public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var kind: ChatChangeKind
+    public var card: String?
+    public var before: String?
+    public var after: String?
+    public var list: ListKind?
+    public var title: String?
+    public var why: String
+
+    public init(
+        id: String,
+        kind: ChatChangeKind,
+        card: String? = nil,
+        before: String? = nil,
+        after: String? = nil,
+        list: ListKind? = nil,
+        title: String? = nil,
+        why: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.card = card
+        self.before = before
+        self.after = after
+        self.list = list
+        self.title = title
+        self.why = why
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, card, before, after, list, title, why
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(ChatChangeKind.self, forKey: .kind)
+        card = try c.decodeIfPresent(String.self, forKey: .card)
+        before = try c.decodeIfPresent(String.self, forKey: .before)
+        after = try c.decodeIfPresent(String.self, forKey: .after)
+        if let listName = try c.decodeIfPresent(String.self, forKey: .list) {
+            guard let parsed = ListKind(listName: listName) else {
+                throw DecodingError.dataCorruptedError(forKey: .list, in: c, debugDescription: "Unknown list \(listName).")
+            }
+            list = parsed
+        } else {
+            list = nil
+        }
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(card, forKey: .card)
+        try c.encodeIfPresent(before, forKey: .before)
+        try c.encodeIfPresent(after, forKey: .after)
+        try c.encodeIfPresent(list?.rawValue, forKey: .list)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encode(why, forKey: .why)
+    }
+}
+
+/// What a target card looked like when a proposal was checked, so Apply can detect changes since then.
+public struct CardSnapshot: Codable, Equatable, Sendable {
+    public var card: String
+    public var title: String
+    public var desc: String
+    public var list: ListKind
+    /// Time of the card's open ask, when it has one.
+    public var openAskAt: Date?
+
+    public init(card: String, title: String, desc: String, list: ListKind, openAskAt: Date? = nil) {
+        self.card = card
+        self.title = title
+        self.desc = desc
+        self.list = list
+        self.openAskAt = openAskAt
+    }
+
+    /// Captures a card from the board along with its newest open ask time, if any.
+    public init(card: TrelloCard, list: ListKind, comments: [TrelloComment] = []) {
+        self.init(
+            card: card.id,
+            title: card.name,
+            desc: card.desc,
+            list: list,
+            openAskAt: latestAsk(comments)?.at
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case card, title, desc, list, openAskAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        card = try c.decode(String.self, forKey: .card)
+        title = try c.decode(String.self, forKey: .title)
+        desc = try c.decode(String.self, forKey: .desc)
+        let listName = try c.decode(String.self, forKey: .list)
+        guard let parsed = ListKind(listName: listName) else {
+            throw DecodingError.dataCorruptedError(forKey: .list, in: c, debugDescription: "Unknown list \(listName).")
+        }
+        list = parsed
+        openAskAt = try c.decodeIfPresent(Date.self, forKey: .openAskAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(card, forKey: .card)
+        try c.encode(title, forKey: .title)
+        try c.encode(desc, forKey: .desc)
+        try c.encode(list.rawValue, forKey: .list)
+        try c.encodeIfPresent(openAskAt, forKey: .openAskAt)
+    }
+}
+
+/// The parsed chat reply: plain-text answer and/or explain blocks, structured proposals, and any shape problems.
+public struct ChatReply: Equatable, Sendable {
+    public var answer: String?
+    public var blocks: [ExplainBlock]?
+    public var proposals: [ChatProposal]
+    public var problems: [String]
+
+    public init(
+        answer: String? = nil,
+        blocks: [ExplainBlock]? = nil,
+        proposals: [ChatProposal] = [],
+        problems: [String] = []
+    ) {
+        self.answer = answer
+        self.blocks = blocks
+        self.proposals = proposals
+        self.problems = problems
+    }
+}
+
+/// A proposal that passed board validation, with the card snapshot captured at check time.
+public struct CheckedProposal: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { proposal.id }
+    public var proposal: ChatProposal
+    /// What the target card looked like when checked. Nil for `create`.
+    public var snapshot: CardSnapshot?
+    /// True when the agent's `before` differed from the card and was replaced by the current value.
+    public var refreshed: Bool
+
+    public init(proposal: ChatProposal, snapshot: CardSnapshot?, refreshed: Bool = false) {
+        self.proposal = proposal
+        self.snapshot = snapshot
+        self.refreshed = refreshed
+    }
+}
+
+/// Why one proposal was refused during validation against the board.
+public struct ChatRefusal: Error, Codable, Equatable, Sendable {
+    public var proposalID: String
+    public var kind: ChatChangeKind
+    public var card: String?
+    public var reason: String
+
+    public init(proposalID: String, kind: ChatChangeKind, card: String? = nil, reason: String) {
+        self.proposalID = proposalID
+        self.kind = kind
+        self.card = card
+        self.reason = reason
+    }
+}
+
+// MARK: - Parsing chat replies
+
+/// Reads one JSON object between `=== CHAT REPLY ===` and `=== END ===` into an answer (text or explain blocks),
+/// proposals, and any shape problems.
+public func parseChatReply(_ reply: String) -> ChatReply {
+    let body: String
+    do {
+        body = try chatReplyJSON(reply)
+    } catch {
+        let message = (error as? ReplyProblem)?.message ?? "the reply markers could not be read"
+        return ChatReply(problems: [message])
+    }
+
+    guard let value = try? JSONSerialization.jsonObject(with: Data(body.utf8)) else {
+        return ChatReply(problems: [
+            "the text between the markers is not valid JSON\(jsonPlace(body)). Check quotes, commas and brackets, and escape line breaks inside strings as \\n."
+        ])
+    }
+    guard let object = value as? [String: Any] else {
+        return ChatReply(problems: ["the reply must be one JSON object, in braces, not a list or a single value."])
+    }
+
+    var problems: [String] = []
+    let allowedTopKeys: Set<String> = ["answer", "blocks", "proposals"]
+    let extraKeys = object.keys.filter { !allowedTopKeys.contains($0) }.sorted()
+    if !extraKeys.isEmpty {
+        problems.append("unknown field(s): \(extraKeys.map { "\"\($0)\"" }.joined(separator: ", ")); use only \"answer\", \"blocks\" and \"proposals\"")
+    }
+
+    var answer: String?
+    if let rawAnswer = object["answer"], !(rawAnswer is NSNull) {
+        if let text = rawAnswer as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                problems.append("\"answer\" is empty")
+            } else {
+                answer = trimmed
+            }
+        } else {
+            problems.append("\"answer\" must be a string")
+        }
+    }
+
+    var blocks: [ExplainBlock]?
+    if let rawBlocks = object["blocks"], !(rawBlocks is NSNull) {
+        let parsed = explainBlocks(from: rawBlocks)
+        problems += parsed.problems
+        if !parsed.blocks.isEmpty {
+            blocks = parsed.blocks
+        }
+    }
+
+    if answer == nil && blocks == nil {
+        if object["answer"] == nil && object["blocks"] == nil {
+            problems.append("the reply needs \"answer\" (text) or \"blocks\" (a list of explain blocks)")
+        } else if object["blocks"] != nil && (blocks == nil) && problems.isEmpty {
+            problems.append("\"blocks\" has no usable blocks")
+        }
+    }
+
+    var proposals: [ChatProposal] = []
+    if let rawProposals = object["proposals"], !(rawProposals is NSNull) {
+        guard let list = rawProposals as? [Any] else {
+            problems.append("\"proposals\" must be a list of proposal objects")
+            return ChatReply(answer: answer, blocks: blocks, proposals: [], problems: problems)
+        }
+        let parsed = parseProposals(list)
+        proposals = parsed.proposals
+        problems += parsed.problems
+    }
+
+    return ChatReply(answer: answer, blocks: blocks, proposals: proposals, problems: problems)
+}
+
+private func chatReplyJSON(_ text: String) throws -> String {
+    var body = try chatReplyBody(text)
+    if body.hasPrefix("```") {
+        body = body.drop { $0 != "\n" }.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if body.hasSuffix("```") {
+        body = String(body.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return body
+}
+
+private func chatReplyBody(_ text: String) throws -> String {
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let rawLines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+    let trimmedLines = rawLines.map { $0.trimmingCharacters(in: .whitespaces) }
+    let starts = trimmedLines.indices.filter { trimmedLines[$0] == chatReplyStart }
+    guard !starts.isEmpty else {
+        throw ReplyProblem("there is no `\(chatReplyStart)` line. End the reply with one JSON object between a line `\(chatReplyStart)` and a line `\(chatReplyEnd)`.")
+    }
+    for start in starts.reversed() {
+        if let end = trimmedLines[(start + 1)...].firstIndex(of: chatReplyEnd) {
+            return rawLines[(start + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+    throw ReplyProblem("there is a `\(chatReplyStart)` line but no `\(chatReplyEnd)` line after it. Close the JSON object with a line `\(chatReplyEnd)`.")
+}
+
+private func parseProposals(_ array: [Any]) -> (proposals: [ChatProposal], problems: [String]) {
+    let allowedKeys: Set<String> = ["id", "kind", "card", "before", "after", "list", "title", "why"]
+    let allowedKinds = ChatChangeKind.allCases.map(\.rawValue).joined(separator: ", ")
+    var proposals: [ChatProposal] = []
+    var problems: [String] = []
+    var seenIDs: Set<String> = []
+
+    for (index, item) in array.enumerated() {
+        let label = "proposal \(index + 1)"
+        guard let o = item as? [String: Any] else {
+            problems.append("\(label) must be a JSON object")
+            continue
+        }
+
+        let extra = o.keys.filter { !allowedKeys.contains($0) }.sorted()
+        if !extra.isEmpty {
+            problems.append("\(label): unknown field(s) \(extra.map { "\"\($0)\"" }.joined(separator: ", "))")
+        }
+
+        guard let kindRaw = o["kind"] as? String, let kind = ChatChangeKind(rawValue: kindRaw) else {
+            problems.append("\(label): \"kind\" must be one of \(allowedKinds)")
+            continue
+        }
+
+        var malformed = false
+        func optionalString(_ key: String) -> String? {
+            guard let raw = o[key], !(raw is NSNull) else { return nil }
+            guard let s = raw as? String else {
+                problems.append("\(label): \"\(key)\" must be a string")
+                malformed = true
+                return nil
+            }
+            return s
+        }
+
+        let rawID = optionalString("id")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = (rawID?.isEmpty == false) ? rawID! : "p\(index + 1)"
+        let cardRaw = optionalString("card")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let card = (cardRaw?.isEmpty == false) ? cardRaw : nil
+        let before = optionalString("before")
+        let after = optionalString("after")
+        let title = optionalString("title")
+        let why = optionalString("why")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let listRaw = optionalString("list")?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var list: ListKind?
+        if let listRaw, !listRaw.isEmpty {
+            guard let parsed = ListKind(listName: listRaw) else {
+                problems.append("\(label): \"list\" \"\(listRaw)\" is not a known list")
+                malformed = true
+                continue
+            }
+            list = parsed
+        }
+
+        if kind == .move {
+            let afterTrimmed = after?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if list == nil, let afterTrimmed, !afterTrimmed.isEmpty {
+                guard let parsed = ListKind(listName: afterTrimmed) else {
+                    problems.append("\(label): \"after\" \"\(afterTrimmed)\" is not a known list")
+                    malformed = true
+                    continue
+                }
+                list = parsed
+            } else if let list, let afterTrimmed, !afterTrimmed.isEmpty {
+                if ListKind(listName: afterTrimmed) != list {
+                    problems.append("\(label): \"list\" (\"\(list.rawValue)\") and \"after\" (\"\(afterTrimmed)\") do not match")
+                    malformed = true
+                }
+            }
+        }
+
+        if malformed { continue }
+
+        if !seenIDs.insert(id).inserted {
+            problems.append("\(label): duplicate \"id\" \"\(id)\"")
+            continue
+        }
+
+        proposals.append(ChatProposal(
+            id: id,
+            kind: kind,
+            card: card,
+            before: before,
+            after: after,
+            list: list,
+            title: title,
+            why: why
+        ))
+    }
+
+    return (proposals, problems)
+}
+
+// MARK: - Validating proposals against the board
+
+private let maxCardTextLength = 16_384
+
+/// Checks every field of one proposal against the current project, cards and open decisions.
+/// Replaces a stale `before` with the card's current value and marks `refreshed`.
+public func validate(
+    _ proposal: ChatProposal,
+    project: String,
+    cards: [CardSnapshot],
+    decisions: [Decision] = []
+) -> Result<CheckedProposal, ChatRefusal> {
+    func refuse(_ reason: String) -> Result<CheckedProposal, ChatRefusal> {
+        .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: reason))
+    }
+
+    let knownCards = Set(cards.map(\.card))
+    let cardExists: (String) -> Bool = { knownCards.contains($0) }
+
+    func targetCard() -> Result<(CardSnapshot, CardSnapshot), ChatRefusal> {
+        guard let cardID = proposal.card?.trimmingCharacters(in: .whitespacesAndNewlines), !cardID.isEmpty else {
+            return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: "A \(proposal.kind.rawValue) proposal needs a card."))
+        }
+        guard let target = cards.first(where: { $0.card == cardID }) else {
+            return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: cardID, reason: "Card \(cardID) was not found on the board."))
+        }
+        let cardProject = parseTitle(target.title).project
+        guard sameName(cardProject, project) else {
+            return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: cardID, reason: "Card \(cardID) belongs to \(cardProject), not \(project)."))
+        }
+        let matchingDecision = decisions.first { $0.card?.id == cardID || $0.card?.shortLink == cardID }
+        var snapshot = target
+        if snapshot.openAskAt == nil {
+            snapshot.openAskAt = matchingDecision?.ask?.at
+        }
+        return .success((target, snapshot))
+    }
+
+    switch proposal.kind {
+    case .editTitle:
+        let target: CardSnapshot
+        let snapshot: CardSnapshot
+        switch targetCard() {
+        case .success(let pair): (target, snapshot) = pair
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let rawTitle = proposal.after ?? proposal.title else {
+            return refuse("An editTitle proposal needs a new title.")
+        }
+        if rawTitle.contains(where: \.isNewline) {
+            return refuse("A card title must be a single line.")
+        }
+        let newTitle = rawTitle.trimmingCharacters(in: .whitespaces)
+        if let existingPrefix = titleProjectPrefix(target.title) {
+            guard hasProjectPrefix(newTitle, project: existingPrefix) else {
+                return refuse("Title must keep the [\(existingPrefix)] prefix followed by the card title.")
+            }
+        } else if newTitle.isEmpty {
+            return refuse("A card title cannot be empty.")
+        }
+        var checked = proposal
+        checked.card = target.card
+        checked.after = newTitle
+        let refreshed = proposal.before != nil && proposal.before != target.title
+        checked.before = target.title
+        return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
+
+    case .editText:
+        let target: CardSnapshot
+        let snapshot: CardSnapshot
+        switch targetCard() {
+        case .success(let pair): (target, snapshot) = pair
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let newText = proposal.after else {
+            return refuse("An editText proposal needs new text in \"after\".")
+        }
+        if newText.utf16.count > maxCardTextLength {
+            return refuse("Card text takes at most 16,384 characters.")
+        }
+        if target.list == .toDo || target.list == .ready,
+           let problem = toDoProblems(title: target.title, desc: newText, cardExists: cardExists) {
+            return refuse(problem)
+        }
+        var checked = proposal
+        checked.card = target.card
+        checked.after = newText
+        let refreshed = proposal.before != nil && proposal.before != target.desc
+        checked.before = target.desc
+        return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
+
+    case .comment:
+        let target: CardSnapshot
+        let snapshot: CardSnapshot
+        switch targetCard() {
+        case .success(let pair): (target, snapshot) = pair
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let rawComment = proposal.after else {
+            return refuse("A comment proposal needs text in \"after\".")
+        }
+        let trimmed = rawComment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return refuse("A comment cannot be empty.")
+        }
+        if trimmed.utf16.count > maxCardTextLength {
+            return refuse("A comment takes at most 16,384 characters.")
+        }
+        var checked = proposal
+        checked.card = target.card
+        checked.after = trimmed
+        return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: false))
+
+    case .move:
+        let target: CardSnapshot
+        let snapshot: CardSnapshot
+        switch targetCard() {
+        case .success(let pair): (target, snapshot) = pair
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let destination = proposal.list ?? proposal.after.flatMap(ListKind.init(listName:)) else {
+            return refuse("A move proposal needs a destination list.")
+        }
+        guard chatMovableLists.contains(target.list) else {
+            return refuse("Card \(target.card) is in \(target.list.rawValue) and cannot be moved by chat; only cards in Backlog, To Do, Ready or Discarded may be moved.")
+        }
+        guard chatMovableLists.contains(destination) else {
+            return refuse("Chat cannot move a card into \(destination.rawValue); allowed lists are Backlog, To Do, Ready and Discarded.")
+        }
+        guard destination != target.list else {
+            return refuse("Card \(target.card) is already in \(target.list.rawValue).")
+        }
+        if destination == .toDo,
+           let problem = toDoProblems(title: target.title, desc: target.desc, cardExists: cardExists) {
+            return refuse(problem)
+        }
+        var checked = proposal
+        checked.card = target.card
+        checked.list = destination
+        checked.after = destination.rawValue
+        let refreshed = proposal.before != nil && proposal.before != target.list.rawValue
+        checked.before = target.list.rawValue
+        return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
+
+    case .create:
+        guard let destination = proposal.list else {
+            return refuse("A create proposal needs a destination list (To Do or Backlog).")
+        }
+        guard destination == .toDo || destination == .backlog else {
+            return refuse("Chat can create cards in To Do or Backlog only, not \(destination.rawValue).")
+        }
+        guard let rawTitle = proposal.title else {
+            return refuse("A new card needs a title.")
+        }
+        if rawTitle.contains(where: \.isNewline) {
+            return refuse("A card title must be a single line.")
+        }
+        let newTitle = rawTitle.trimmingCharacters(in: .whitespaces)
+        guard hasProjectPrefix(newTitle, project: project) else {
+            return refuse("A new card title must start with [\(project)] followed by what the card does.")
+        }
+        let desc = proposal.after ?? ""
+        if desc.utf16.count > maxCardTextLength {
+            return refuse("Card text takes at most 16,384 characters.")
+        }
+        if destination == .toDo,
+           let problem = toDoProblems(title: newTitle, desc: desc, cardExists: cardExists) {
+            return refuse(problem)
+        }
+        var checked = proposal
+        checked.card = nil
+        checked.list = destination
+        checked.title = newTitle
+        checked.after = desc
+        return .success(CheckedProposal(proposal: checked, snapshot: nil, refreshed: false))
+
+    case .answerDecision:
+        let target: CardSnapshot
+        var snapshot: CardSnapshot
+        switch targetCard() {
+        case .success(let pair): (target, snapshot) = pair
+        case .failure(let refusal): return .failure(refusal)
+        }
+        guard let decision = decisions.first(where: { $0.card?.id == target.card || $0.card?.shortLink == target.card }) else {
+            return refuse("Card \(target.card) has no open decision to answer.")
+        }
+        let window: AnswerWindow
+        switch decision.answer {
+        case .yes(let w): window = w
+        case .no(let why): return refuse(why.isEmpty ? "This decision cannot be answered right now." : why)
+        }
+        guard let answerText = proposal.after else {
+            return refuse("An answerDecision proposal needs an answer in \"after\".")
+        }
+        if let problem = answerProblem(answerText, window) {
+            return refuse(problem)
+        }
+        let question = decision.question.isEmpty ? (decision.ask?.text ?? "") : decision.question
+        guard !question.isEmpty else {
+            return refuse("This decision has no recorded question.")
+        }
+        if snapshot.openAskAt == nil {
+            snapshot.openAskAt = decision.ask?.at ?? window.askAt
+        }
+        var checked = proposal
+        checked.card = target.card
+        let refreshed = proposal.before != nil && proposal.before != question
+        checked.before = question
+        return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
+    }
+}
+
+private func titleProjectPrefix(_ title: String) -> String? {
+    title.firstMatch(of: /^\[([^\]\n]+)\]/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+}
+
+private func hasProjectPrefix(_ title: String, project: String) -> Bool {
+    guard let match = title.wholeMatch(of: /\[([^\]\n]+)\][ \t]+\S.*/) else { return false }
+    return sameName(String(match.1), project)
+}
+
+// MARK: - Staleness
+
+/// Why a saved card snapshot no longer matches the board, or nil when nothing changed.
+public func staleness(_ saved: CardSnapshot, current: CardSnapshot?) -> String? {
+    guard let current else {
+        return "Card \(saved.card) is no longer on the board."
+    }
+    guard current.card == saved.card else {
+        return "Card \(saved.card) does not match \(current.card)."
+    }
+    var changes: [String] = []
+    if current.title != saved.title {
+        changes.append("its title changed")
+    }
+    if current.desc != saved.desc {
+        changes.append("its text changed")
+    }
+    if current.list != saved.list {
+        changes.append("it moved from \(saved.list.rawValue) to \(current.list.rawValue)")
+    }
+    if current.openAskAt != saved.openAskAt {
+        switch (saved.openAskAt, current.openAskAt) {
+        case (.some, .none): changes.append("its open question was cleared")
+        case (.none, .some): changes.append("it now has a new open question")
+        default: changes.append("its open question changed")
+        }
+    }
+    guard !changes.isEmpty else { return nil }
+    return "Card \(saved.card) changed since this proposal was made: \(changes.joined(separator: "; "))."
+}
+
+/// Why a checked proposal has gone stale against the current card, or nil.
+/// A `create` proposal has no target card, so it does not go stale on its own.
+public func staleness(_ checked: CheckedProposal, current: CardSnapshot?) -> String? {
+    guard let saved = checked.snapshot else { return nil }
+    return staleness(saved, current: current)
+}
+
+// MARK: - Fix request
+
+/// One message naming both shape problems and each refused proposal with its reason,
+/// so the chat agent can send corrected proposals once.
+public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> String {
+    var sections: [String] = []
+    if !problems.isEmpty {
+        let lines = problems.map { "- " + singleLine($0) }.joined(separator: "\n")
+        sections.append("Shape problems:\n\(lines)")
+    }
+    if !refusals.isEmpty {
+        let lines = refusals.map { r -> String in
+            let target = r.card.map { " on \($0)" } ?? ""
+            return "- proposal \(r.proposalID) (\(r.kind.rawValue)\(target)): \(singleLine(r.reason))"
+        }.joined(separator: "\n")
+        sections.append("Refused proposals:\n\(lines)")
+    }
+    let details = sections.isEmpty ? "" : "\n\n" + sections.joined(separator: "\n\n")
+    return """
+    \(fixMarker)
+    You only propose changes, so change nothing yourself.
+    Your last reply had problems that need fixing:\(details)
+
+    Send the same reply again with these fixed, as one JSON object between a line `\(chatReplyStart)` and a line `\(chatReplyEnd)`, in the same shape as before. Keep everything else as it was.
+    """
+}
+
+private func singleLine(_ text: String) -> String {
+    text.split(whereSeparator: \.isNewline).joined(separator: " ")
+}

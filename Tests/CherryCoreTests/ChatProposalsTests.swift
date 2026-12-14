@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import CherryCore
+@testable import CherryCore
 
 private let validContractDesc = """
 Repo: acme/storefront
