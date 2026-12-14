@@ -345,10 +345,30 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         #expect(Set(historyFiles.keys.map { $0.lowercased() }).count == 3)
 
         for (repo, commitLine) in histories {
-            let entry = try #require(historyFiles.first { $0.value.contains("# History: \(repo)") })
+            let entry = try #require(historyFiles.first { $0.value.hasPrefix("# History: \(repo)\n") })
             #expect(entry.value.contains(commitLine))
             #expect(prompt.contains("- \(repo): \(entry.key)"), "Prompt should list \(entry.key) for \(repo)")
         }
+    }
+
+    @Test("F7 create example JSON-escapes project names containing quotes")
+    func createExampleEscapesProjectQuotes() throws {
+        let project = #"Bob's "Demo""#
+        let prompt = chatPrompt(
+            material: sampleMaterial(project: project, history: [:]),
+            context: ChatScreenContext(screen: "Board", project: project),
+            filesFolder: filesURL,
+            question: "Create a card."
+        )
+
+        let match = try #require(prompt.firstMatch(of: /`(\{"kind":"create"[^`]+\})`/))
+        let jsonText = String(match.1)
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: Data(jsonText.utf8)) as? [String: Any],
+            "Create example must be valid JSON: \(jsonText)"
+        )
+        #expect(object["kind"] as? String == "create")
+        #expect(object["title"] as? String == "[\(project)] <short title>")
     }
 
     @Test("S1 chatHistoryArguments carries --no-ext-diff and --no-textconv")

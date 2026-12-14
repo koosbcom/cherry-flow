@@ -141,6 +141,7 @@ public func chatPrompt(
         }.joined(separator: "\n")
 
     let vaultLine = material.vault.map { "\($0.path) (start with INDEX.md)" } ?? "none"
+    let createTitleJSON = jsonStringLiteral("[\(material.project)] <short title>")
 
     return """
     You are the read-only chat agent inside Cherry Flow for project \(material.project). Answer the user's question about what is on screen, and when their request needs a card changed, propose each change so they can review and press Apply.
@@ -155,7 +156,7 @@ public func chatPrompt(
       - `editText`: `{"kind":"editText","card":"CF-<n>","before":"<exact Description from the card file>","after":"<new description>","why":"<why>"}`
       - `comment`: `{"kind":"comment","card":"CF-<n>","after":"<comment to post as the user>","why":"<why>"}`
       - `move`: `{"kind":"move","card":"CF-<n>","before":"<exact List from the card file>","list":"Backlog|To Do|Ready|Discarded","why":"<why>"}`
-      - `create`: `{"kind":"create","list":"To Do|Backlog","title":"[\(material.project)] <short title>","after":"<full description>","why":"<why>"}`
+      - `create`: `{"kind":"create","list":"To Do|Backlog","title":\(createTitleJSON),"after":"<full description>","why":"<why>"}`
       - `answerDecision`: `{"kind":"answerDecision","card":"CF-<n>","after":"<answer to post as the user>","why":"<why>"}`
     - For `editTitle`, `editText`, and `move`, copy `before` verbatim from the card's `.md` file so Apply can refuse if the card changed since you read it.
     - Allowed move lists: move cards only between Backlog, To Do, Ready, and Discarded. Never move a card into or out of Building, Verifying, Needs you, or Done.
@@ -316,4 +317,13 @@ private func utcTimestamp(_ date: Date) -> String {
     f.timeZone = TimeZone(secondsFromGMT: 0)
     f.dateFormat = "yyyy-MM-dd HH:mm 'UTC'"
     return f.string(from: date)
+}
+
+private func jsonStringLiteral(_ value: String) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    if let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) {
+        return text
+    }
+    return "\"\""
 }
