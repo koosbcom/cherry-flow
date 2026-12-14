@@ -1,0 +1,560 @@
+import Foundation
+import Testing
+import CherryCore
+
+private let validContractDesc = """
+Repo: acme/storefront
+Depends on: D1 CF-10 merged
+
+## Acceptance criteria
+- tests pass
+"""
+
+private let standaloneContractDesc = """
+Repo: acme/storefront
+Depends on: none
+
+## Acceptance criteria
+- tests pass
+"""
+
+private let sampleTime = Date(timeIntervalSince1970: 1_796_731_200) // 2026-12-08 12:00:00 UTC
+
+private func makeTask(
+    id: String,
+    project: String = "Storefront",
+    title: String = "A task",
+    list: ListKind = .needsYou
+) -> TaskItem {
+    TaskItem(
+        id: id,
+        shortLink: id,
+        url: URL(string: "cherryflow://card/\(id)")!,
+        project: project,
+        title: title,
+        topic: nil,
+        list: list,
+        phase: nil,
+        status: "Needs your answer",
+        running: false,
+        stuck: nil,
+        since: sampleTime,
+        lastActivity: nil,
+        repo: nil,
+        pr: nil
+    )
+}
+
+private func makeDecision(
+    cardID: String,
+    project: String = "Storefront",
+    question: String = "Round per line or per invoice?",
+    askAt: Date = sampleTime,
+    resumeTo: String? = "building",
+    answer: Answerable? = nil
+) -> Decision {
+    var d = Decision(kind: .question, question: question, reason: "Two options.", askedAt: askAt)
+    d.card = makeTask(id: cardID, project: project, title: "Rounding")
+    d.ask = TrelloComment(at: askAt, text: question)
+    d.answer = answer ?? .yes(AnswerWindow(askAt: askAt, phaseAt: askAt, resumeTo: resumeTo))
+    return d
+}
+
+@Suite struct ChatProposalsTests {
+
+    // MARK: - Codable & Models
+
+    @Test("ChatProposal and CardSnapshot round-trip through Codable") func codableRoundTrip() throws {
+        #expect(ChatChangeKind.allCases.count == 6)
+
+        let proposal = ChatProposal(
+            id: "p1",
+            kind: .move,
+            card: "CF-10",
+            before: "To Do",
+            after: "Discarded",
+            list: .discarded,
+            title: nil,
+            why: "Replaced by a cleaner card."
+        )
+        let encodedProposal = try JSONEncoder().encode(proposal)
+        let decodedProposal = try JSONDecoder().decode(ChatProposal.self, from: encodedProposal)
+        #expect(decodedProposal == proposal)
+
+        let snapshot = CardSnapshot(
+            card: "CF-10",
+            title: "[Storefront] Add receipt export",
+            desc: standaloneContractDesc,
+            list: .needsYou,
+            openAskAt: sampleTime
+        )
+        let encodedSnapshot = try JSONEncoder().encode(snapshot)
+        let decodedSnapshot = try JSONDecoder().decode(CardSnapshot.self, from: encodedSnapshot)
+        #expect(decodedSnapshot == snapshot)
+
+        // Convenience init captures latestAsk time from comments.
+        let trelloCard = TrelloCard(id: "CF-10", shortLink: "CF-10", name: "[Storefront] Add receipt export", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let askComment = TrelloComment(at: sampleTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let fromCard = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment])
+        #expect(fromCard == snapshot)
+    }
+
+    // MARK: - Parsing replies
+
+    @Test("S5 parseChatReply reads answer and two proposals between markers") func parseAnswerAndProposals() {
+        let raw = """
+        I looked at the board and prepared both changes.
+        === CHAT REPLY ===
+        ```json
+        {
+          "answer": "I proposed creating the new card in To Do and moving CF-10 to Discarded.",
+          "proposals": [
+            {
+              "id": "p1",
+              "kind": "create",
+              "list": "To Do",
+              "title": "[Storefront] Export receipts",
+              "after": "Repo: acme/storefront\\nDepends on: none\\n\\n## Acceptance criteria\\n- tests pass",
+              "why": "Track the replacement work."
+            },
+            {
+              "id": "p2",
+              "kind": "move",
+              "card": "CF-10",
+              "before": "To Do",
+              "list": "Discarded",
+              "why": "Superseded by the new card."
+            }
+          ]
+        }
+        ```
+        === END ===
+        """
+        let reply = parseChatReply(raw)
+        #expect(reply.problems.isEmpty)
+        #expect(reply.answer == "I proposed creating the new card in To Do and moving CF-10 to Discarded.")
+        #expect(reply.blocks == nil)
+        #expect(reply.proposals.count == 2)
+        #expect(reply.proposals[0].kind == .create)
+        #expect(reply.proposals[0].list == .toDo)
+        #expect(reply.proposals[0].title == "[Storefront] Export receipts")
+        #expect(reply.proposals[1].kind == .move)
+        #expect(reply.proposals[1].card == "CF-10")
+        #expect(reply.proposals[1].list == .discarded)
+
+        let existing = CardSnapshot(
+            card: "CF-10",
+            title: "[Storefront] Old export",
+            desc: standaloneContractDesc,
+            list: .toDo
+        )
+        let results = reply.proposals.map { validate($0, project: "Storefront", cards: [existing], decisions: []) }
+        let checked = results.compactMap { try? $0.get() }
+        #expect(checked.count == 2)
+        #expect(checked[0].proposal.kind == .create)
+        #expect(checked[0].proposal.list == .toDo)
+        #expect(checked[0].snapshot == nil)
+        #expect(checked[1].proposal.kind == .move)
+        #expect(checked[1].proposal.list == .discarded)
+        #expect(checked[1].snapshot == existing)
+    }
+
+    @Test("parseChatReply reads explain blocks, CRLF, and takes the last marker block") func parseBlocksAndEdgeFormatting() {
+        let raw = "=== CHAT REPLY ===\r\n{\"answer\": \"Old draft\"}\r\n=== END ===\r\n" +
+            "=== CHAT REPLY ===\r\n" +
+            "{\r\n" +
+            "  \"blocks\": [\r\n" +
+            "    {\"type\": \"verdict\", \"tone\": \"warn\", \"text\": \"CF-10 is waiting on an answer.\"}\r\n" +
+            "  ],\r\n" +
+            "  \"proposals\": [\r\n" +
+            "    {\"kind\": \"move\", \"card\": \"CF-10\", \"before\": \"To Do\", \"after\": \"Discarded\", \"why\": \"Drop it.\"}\r\n" +
+            "  ]\r\n" +
+            "}\r\n" +
+            "=== END ==="
+        let reply = parseChatReply(raw)
+        #expect(reply.problems.isEmpty)
+        #expect(reply.answer == nil)
+        #expect(reply.blocks == [.verdict(.warn, "CF-10 is waiting on an answer.")])
+        #expect(reply.proposals.count == 1)
+        #expect(reply.proposals[0].id == "p1")
+        #expect(reply.proposals[0].list == .discarded)
+    }
+
+    @Test("parseChatReply reports shape problems for missing markers, bad JSON, bad blocks and bad proposals") func parseShapeProblems() {
+        let noMarkers = parseChatReply("Just plain prose with no markers.")
+        #expect(!noMarkers.problems.isEmpty)
+        #expect(noMarkers.proposals.isEmpty)
+
+        let unclosed = parseChatReply("=== CHAT REPLY ===\n{\"answer\": \"Hi\"}")
+        #expect(!unclosed.problems.isEmpty)
+
+        let badJSON = parseChatReply("=== CHAT REPLY ===\n{not json}\n=== END ===")
+        #expect(!badJSON.problems.isEmpty)
+
+        let missingAnswer = parseChatReply("=== CHAT REPLY ===\n{\"proposals\": []}\n=== END ===")
+        #expect(!missingAnswer.problems.isEmpty)
+
+        let badProposal = parseChatReply("""
+        === CHAT REPLY ===
+        {
+          "answer": "Here you go.",
+          "proposals": [
+            {"id": "p1", "kind": "deleteCard", "card": "CF-10"},
+            {"id": "p2", "kind": "move", "card": "CF-10", "list": "Nonexistent"},
+            {"id": "p3", "kind": "comment", "card": "CF-10", "after": "Valid comment."},
+            {"id": "p3", "kind": "comment", "card": "CF-10", "after": "Duplicate id."}
+          ]
+        }
+        === END ===
+        """)
+        #expect(badProposal.problems.count >= 3)
+        #expect(badProposal.proposals.count == 1)
+        #expect(badProposal.proposals[0].id == "p3")
+    }
+
+    // MARK: - Validate: each of the six kinds (passing + refusals)
+
+    @Test("editTitle passes with kept prefix on one line and refuses bad titles") func validateEditTitle() {
+        let card = CardSnapshot(card: "CF-10", title: "[Storefront] Old title", desc: standaloneContractDesc, list: .toDo)
+
+        let ok = ChatProposal(id: "p1", kind: .editTitle, card: "CF-10", before: "[Storefront] Old title", after: "[Storefront] Clearer title", why: "Clarify scope.")
+        let okResult = validate(ok, project: "Storefront", cards: [card], decisions: [])
+        guard case .success(let checked) = okResult else {
+            Issue.record("Expected editTitle to pass: \(okResult)")
+            return
+        }
+        #expect(checked.proposal.after == "[Storefront] Clearer title")
+        #expect(checked.snapshot == card)
+        #expect(checked.refreshed == false)
+
+        let multiline = ChatProposal(id: "p2", kind: .editTitle, card: "CF-10", before: card.title, after: "[Storefront] Line one\nLine two", why: "Bad")
+        #expect((try? validate(multiline, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+
+        let droppedPrefix = ChatProposal(id: "p3", kind: .editTitle, card: "CF-10", before: card.title, after: "Clearer title", why: "Bad")
+        #expect((try? validate(droppedPrefix, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+
+        let wrongPrefix = ChatProposal(id: "p4", kind: .editTitle, card: "CF-10", before: card.title, after: "[Billing] Clearer title", why: "Bad")
+        #expect((try? validate(wrongPrefix, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+
+        let emptyAfterPrefix = ChatProposal(id: "p5", kind: .editTitle, card: "CF-10", before: card.title, after: "[Storefront]   ", why: "Bad")
+        #expect((try? validate(emptyAfterPrefix, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+    }
+
+    @Test("editText enforces 16,384 limit and To Do / Ready contract") func validateEditText() {
+        let toDoCard = CardSnapshot(card: "CF-10", title: "[Storefront] Task", desc: standaloneContractDesc, list: .toDo)
+        let readyCard = CardSnapshot(card: "CF-11", title: "[Storefront] Ready task", desc: standaloneContractDesc, list: .ready)
+        let backlogCard = CardSnapshot(card: "CF-12", title: "[Storefront] Backlog idea", desc: "Rough notes", list: .backlog)
+        let cards = [toDoCard, readyCard, backlogCard]
+
+        // Passing edit on To Do
+        let okToDo = ChatProposal(id: "p1", kind: .editText, card: "CF-10", before: standaloneContractDesc, after: validContractDesc, why: "Add dependency.")
+        guard case .success(let checked) = validate(okToDo, project: "Storefront", cards: cards, decisions: []) else {
+            Issue.record("Expected To Do editText to pass")
+            return
+        }
+        #expect(checked.refreshed == false)
+        #expect(checked.snapshot == toDoCard)
+
+        // Refused edit on To Do missing Repo:
+        let badToDo = ChatProposal(id: "p2", kind: .editText, card: "CF-10", before: standaloneContractDesc, after: "Depends on: none\n\n## Acceptance criteria\n- tests pass", why: "Trim")
+        guard case .failure(let toDoRefusal) = validate(badToDo, project: "Storefront", cards: cards, decisions: []) else {
+            Issue.record("Expected To Do editText without Repo: to be refused")
+            return
+        }
+        #expect(toDoRefusal.reason.contains("Repo:"))
+
+        // Refused edit on Ready missing ## Acceptance criteria
+        let badReady = ChatProposal(id: "p3", kind: .editText, card: "CF-11", before: standaloneContractDesc, after: "Repo: acme/storefront\nDepends on: none", why: "Trim")
+        #expect((try? validate(badReady, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+
+        // Passing long edit (10,000 chars) on Backlog, refused over 16,384 chars
+        let medium = String(repeating: "a", count: 10_000)
+        let okBacklog = ChatProposal(id: "p4", kind: .editText, card: "CF-12", before: "Rough notes", after: medium, why: "Expand notes.")
+        #expect((try? validate(okBacklog, project: "Storefront", cards: cards, decisions: []).get()) != nil)
+
+        let tooLong = String(repeating: "a", count: 16_385)
+        let badBacklog = ChatProposal(id: "p5", kind: .editText, card: "CF-12", before: "Rough notes", after: tooLong, why: "Too big")
+        #expect((try? validate(badBacklog, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+    }
+
+    @Test("comment passes when non-empty up to 16,384 chars and refuses empty or oversized") func validateComment() {
+        let card = CardSnapshot(card: "CF-10", title: "[Storefront] Task", desc: standaloneContractDesc, list: .building)
+
+        let ok = ChatProposal(id: "p1", kind: .comment, card: "CF-10", after: "Please check the edge case on empty carts.", why: "Leave context.")
+        guard case .success(let checked) = validate(ok, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected comment to pass")
+            return
+        }
+        #expect(checked.snapshot == card)
+
+        let atLimit = ChatProposal(id: "p2", kind: .comment, card: "CF-10", after: String(repeating: "c", count: 16_384), why: "At limit")
+        #expect((try? validate(atLimit, project: "Storefront", cards: [card], decisions: []).get()) != nil)
+
+        let empty = ChatProposal(id: "p3", kind: .comment, card: "CF-10", after: "   \n  ", why: "Empty")
+        #expect((try? validate(empty, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+
+        let tooLong = ChatProposal(id: "p4", kind: .comment, card: "CF-10", after: String(repeating: "c", count: 16_385), why: "Over limit")
+        #expect((try? validate(tooLong, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+    }
+
+    @Test("move allows Backlog/To Do/Ready/Discarded, checks To Do contract, and refuses Building/Verifying/Needs you/Done") func validateMove() {
+        let backlogGood = CardSnapshot(card: "CF-10", title: "[Storefront] Ready idea", desc: standaloneContractDesc, list: .backlog)
+        let backlogDraft = CardSnapshot(card: "CF-11", title: "[Storefront] Rough idea", desc: "Just a note", list: .backlog)
+        let backlogBadDep = CardSnapshot(card: "CF-16", title: "[Storefront] Bad dep", desc: "Repo: acme/storefront\nDepends on: D1 CF-999 merged\n\n## Acceptance criteria\n- tests pass", list: .backlog)
+        let building = CardSnapshot(card: "CF-12", title: "[Storefront] In flight", desc: standaloneContractDesc, list: .building)
+        let verifying = CardSnapshot(card: "CF-13", title: "[Storefront] Reviewing", desc: standaloneContractDesc, list: .verifying)
+        let needsYou = CardSnapshot(card: "CF-14", title: "[Storefront] Waiting", desc: standaloneContractDesc, list: .needsYou)
+        let done = CardSnapshot(card: "CF-15", title: "[Storefront] Shipped", desc: standaloneContractDesc, list: .done)
+        let cards = [backlogGood, backlogDraft, backlogBadDep, building, verifying, needsYou, done]
+
+        // Passing move: Backlog -> To Do (meets contract)
+        let toToDo = ChatProposal(id: "p1", kind: .move, card: "CF-10", before: "Backlog", list: .toDo, why: "Ready for dispatcher.")
+        #expect((try? validate(toToDo, project: "Storefront", cards: cards, decisions: []).get()) != nil)
+
+        // Passing move: Backlog -> Discarded (no To Do contract required)
+        let toDiscarded = ChatProposal(id: "p2", kind: .move, card: "CF-11", before: "Backlog", list: .discarded, why: "No longer needed.")
+        #expect((try? validate(toDiscarded, project: "Storefront", cards: cards, decisions: []).get()) != nil)
+
+        // Refused move: Backlog -> To Do when card fails toDoProblems
+        let draftToToDo = ChatProposal(id: "p3", kind: .move, card: "CF-11", before: "Backlog", list: .toDo, why: "Promote draft")
+        guard case .failure(let contractRefusal) = validate(draftToToDo, project: "Storefront", cards: cards, decisions: []) else {
+            Issue.record("Expected move to To Do without contract to be refused")
+            return
+        }
+        #expect(contractRefusal.reason.contains("Repo:"))
+
+        // Refused move: Backlog -> To Do with unknown Depends on card
+        let badDepMove = ChatProposal(id: "p3b", kind: .move, card: "CF-16", before: "Backlog", list: .toDo, why: "Promote bad dep")
+        #expect((try? validate(badDepMove, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+
+        // Refused moves INTO Building, Verifying, Needs you, Done
+        for forbiddenTarget in [ListKind.building, .verifying, .needsYou, .done] {
+            let p = ChatProposal(id: "into-\(forbiddenTarget.rawValue)", kind: .move, card: "CF-10", before: "Backlog", list: forbiddenTarget, why: "Forbidden")
+            #expect((try? validate(p, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+        }
+
+        // Refused moves FROM Building, Verifying, Needs you, Done
+        for card in [building, verifying, needsYou, done] {
+            let p = ChatProposal(id: "from-\(card.card)", kind: .move, card: card.card, before: card.list.rawValue, list: .discarded, why: "Forbidden")
+            #expect((try? validate(p, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+        }
+
+        // Refused move to the same list
+        let sameList = ChatProposal(id: "same", kind: .move, card: "CF-10", before: "Backlog", list: .backlog, why: "No-op")
+        #expect((try? validate(sameList, project: "Storefront", cards: cards, decisions: []).get()) == nil)
+    }
+
+    @Test("create allows To Do (with contract) and Backlog, refuses Ready and bad titles") func validateCreate() {
+        let existing = CardSnapshot(card: "CF-10", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo)
+
+        let okToDo = ChatProposal(id: "p1", kind: .create, after: validContractDesc, list: .toDo, title: "[Storefront] Follow-up", why: "Next step.")
+        guard case .success(let checkedToDo) = validate(okToDo, project: "Storefront", cards: [existing], decisions: []) else {
+            Issue.record("Expected create in To Do to pass")
+            return
+        }
+        #expect(checkedToDo.snapshot == nil)
+        #expect(staleness(checkedToDo, current: nil) == nil)
+
+        let okBacklog = ChatProposal(id: "p2", kind: .create, after: "Rough idea.", list: .backlog, title: "[Storefront] Later idea", why: "Park for later.")
+        #expect((try? validate(okBacklog, project: "Storefront", cards: [existing], decisions: []).get()) != nil)
+
+        // Refused: create in Ready (and other non-To-Do/Backlog lists)
+        for forbiddenList in [ListKind.ready, .building, .verifying, .needsYou, .done, .discarded] {
+            let p = ChatProposal(id: "in-\(forbiddenList.rawValue)", kind: .create, after: standaloneContractDesc, list: forbiddenList, title: "[Storefront] Skip queue", why: "Bad")
+            #expect((try? validate(p, project: "Storefront", cards: [existing], decisions: []).get()) == nil)
+        }
+
+        // Refused: missing [Project] prefix, wrong project prefix, or multi-line title
+        let noPrefix = ChatProposal(id: "p4", kind: .create, after: "Idea", list: .backlog, title: "Later idea", why: "Bad")
+        #expect((try? validate(noPrefix, project: "Storefront", cards: [existing], decisions: []).get()) == nil)
+
+        let wrongProject = ChatProposal(id: "p5", kind: .create, after: "Idea", list: .backlog, title: "[Billing] Later idea", why: "Bad")
+        #expect((try? validate(wrongProject, project: "Storefront", cards: [existing], decisions: []).get()) == nil)
+
+        let multilineTitle = ChatProposal(id: "p5b", kind: .create, after: "Idea", list: .backlog, title: "[Storefront] Line 1\nLine 2", why: "Bad")
+        #expect((try? validate(multilineTitle, project: "Storefront", cards: [existing], decisions: []).get()) == nil)
+
+        // Refused: create in To Do missing Repo: or naming unknown dependency
+        let noRepo = ChatProposal(id: "p6", kind: .create, after: "Depends on: none\n\n## Acceptance criteria\n- tests pass", list: .toDo, title: "[Storefront] Incomplete", why: "Bad")
+        guard case .failure(let refusal) = validate(noRepo, project: "Storefront", cards: [existing], decisions: []) else {
+            Issue.record("Expected create in To Do without Repo: to be refused")
+            return
+        }
+        #expect(refusal.reason.contains("Repo:"))
+
+        let unknownDep = ChatProposal(id: "p7", kind: .create, after: "Repo: acme/storefront\nDepends on: D1 CF-999 merged\n\n## Acceptance criteria\n- tests pass", list: .toDo, title: "[Storefront] Bad dep", why: "Bad")
+        #expect((try? validate(unknownDep, project: "Storefront", cards: [existing], decisions: []).get()) == nil)
+    }
+
+    @Test("S3 answerDecision checks .yes, answerProblem and records question in before") func validateAnswerDecision() {
+        let card = CardSnapshot(card: "CF-20", title: "[Storefront] Rounding", desc: standaloneContractDesc, list: .needsYou, openAskAt: sampleTime)
+        let openDecision = makeDecision(cardID: "CF-20", question: "Round per line or per invoice?", askAt: sampleTime)
+
+        let ok = ChatProposal(id: "p1", kind: .answerDecision, card: "CF-20", before: "Round per line or per invoice?", after: "Round per line.", why: "Matches tax receipts.")
+        guard case .success(let checked) = validate(ok, project: "Storefront", cards: [card], decisions: [openDecision]) else {
+            Issue.record("Expected answerDecision to pass")
+            return
+        }
+        #expect(checked.proposal.before == "Round per line or per invoice?")
+        #expect(checked.snapshot?.openAskAt == sampleTime)
+        #expect(checked.refreshed == false)
+
+        // Refused: decision.answer is .no
+        let unanswerable = makeDecision(cardID: "CF-20", answer: .no("You already answered this."))
+        guard case .failure(let noRefusal) = validate(ok, project: "Storefront", cards: [card], decisions: [unanswerable]) else {
+            Issue.record("Expected .no decision to be refused")
+            return
+        }
+        #expect(noRefusal.reason.contains("already answered"))
+
+        // Refused: answerProblem catches signed text, override:, and non-retry on starting window
+        let signed = ChatProposal(id: "p2", kind: .answerDecision, card: "CF-20", before: openDecision.question, after: "Helper | Round per line.", why: "Bad")
+        #expect((try? validate(signed, project: "Storefront", cards: [card], decisions: [openDecision]).get()) == nil)
+
+        let withOverride = ChatProposal(id: "p3", kind: .answerDecision, card: "CF-20", before: openDecision.question, after: "override: Round per line.", why: "Bad")
+        #expect((try? validate(withOverride, project: "Storefront", cards: [card], decisions: [openDecision]).get()) == nil)
+
+        let startingDecision = makeDecision(cardID: "CF-20", question: "Could not start. Retry?", resumeTo: "starting")
+        let nonRetry = ChatProposal(id: "p4", kind: .answerDecision, card: "CF-20", before: startingDecision.question, after: "Go ahead.", why: "Bad")
+        #expect((try? validate(nonRetry, project: "Storefront", cards: [card], decisions: [startingDecision]).get()) == nil)
+        let retry = ChatProposal(id: "p5", kind: .answerDecision, card: "CF-20", before: startingDecision.question, after: "retry", why: "Try again.")
+        #expect((try? validate(retry, project: "Storefront", cards: [card], decisions: [startingDecision]).get()) != nil)
+
+        // Refused: no matching open decision
+        #expect((try? validate(ok, project: "Storefront", cards: [card], decisions: []).get()) == nil)
+    }
+
+    @Test("Another project's card is refused across card-targeting kinds") func refusesOtherProjectCard() {
+        let other = CardSnapshot(card: "CF-99", title: "[Billing] Other project card", desc: standaloneContractDesc, list: .toDo)
+        let otherDecision = makeDecision(cardID: "CF-99", project: "Billing")
+
+        let proposals = [
+            ChatProposal(id: "p1", kind: .editTitle, card: "CF-99", after: "[Billing] Renamed", why: "Test"),
+            ChatProposal(id: "p2", kind: .editText, card: "CF-99", after: standaloneContractDesc, why: "Test"),
+            ChatProposal(id: "p3", kind: .comment, card: "CF-99", after: "Hello", why: "Test"),
+            ChatProposal(id: "p4", kind: .move, card: "CF-99", list: .discarded, why: "Test"),
+            ChatProposal(id: "p5", kind: .answerDecision, card: "CF-99", after: "Yes", why: "Test"),
+        ]
+        for p in proposals {
+            #expect((try? validate(p, project: "Storefront", cards: [other], decisions: [otherDecision]).get()) == nil)
+        }
+    }
+
+    @Test("Differing before is replaced by current value and marked refreshed") func refreshesStaleBefore() {
+        let card = CardSnapshot(card: "CF-10", title: "[Storefront] Current title", desc: "Current text", list: .backlog, openAskAt: sampleTime)
+        let decision = makeDecision(cardID: "CF-10", question: "Current question?", askAt: sampleTime)
+
+        let editText = ChatProposal(id: "p1", kind: .editText, card: "CF-10", before: "Outdated text", after: "New text", why: "Update.")
+        guard case .success(let checkedText) = validate(editText, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected editText with outdated before to pass as refreshed")
+            return
+        }
+        #expect(checkedText.refreshed == true)
+        #expect(checkedText.proposal.before == "Current text")
+
+        let editTitle = ChatProposal(id: "p2", kind: .editTitle, card: "CF-10", before: "[Storefront] Old title", after: "[Storefront] New title", why: "Rename.")
+        guard case .success(let checkedTitle) = validate(editTitle, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected editTitle with outdated before to pass as refreshed")
+            return
+        }
+        #expect(checkedTitle.refreshed == true)
+        #expect(checkedTitle.proposal.before == "[Storefront] Current title")
+
+        let move = ChatProposal(id: "p3", kind: .move, card: "CF-10", before: "To Do", list: .discarded, why: "Drop.")
+        guard case .success(let checkedMove) = validate(move, project: "Storefront", cards: [card], decisions: []) else {
+            Issue.record("Expected move with outdated before to pass as refreshed")
+            return
+        }
+        #expect(checkedMove.refreshed == true)
+        #expect(checkedMove.proposal.before == "Backlog")
+
+        let answer = ChatProposal(id: "p4", kind: .answerDecision, card: "CF-10", before: "Old question?", after: "Go ahead.", why: "Answer.")
+        guard case .success(let checkedAnswer) = validate(answer, project: "Storefront", cards: [card], decisions: [decision]) else {
+            Issue.record("Expected answerDecision with outdated before to pass as refreshed")
+            return
+        }
+        #expect(checkedAnswer.refreshed == true)
+        #expect(checkedAnswer.proposal.before == "Current question?")
+    }
+
+    // MARK: - Staleness
+
+    @Test("S2 S3 staleness reports title, text, list, open ask and removal changes, nil when unchanged") func stalenessChecks() {
+        let saved = CardSnapshot(
+            card: "CF-10",
+            title: "[Storefront] Task",
+            desc: "Original text",
+            list: .toDo,
+            openAskAt: sampleTime
+        )
+
+        #expect(staleness(saved, current: saved) == nil)
+
+        var changedTitle = saved
+        changedTitle.title = "[Storefront] Renamed task"
+        #expect(staleness(saved, current: changedTitle) != nil)
+
+        var changedText = saved
+        changedText.desc = "Edited text"
+        #expect(staleness(saved, current: changedText) != nil)
+
+        var changedList = saved
+        changedList.list = .ready
+        #expect(staleness(saved, current: changedList) != nil)
+
+        var changedAsk = saved
+        changedAsk.openAskAt = sampleTime.addingTimeInterval(120)
+        #expect(staleness(saved, current: changedAsk) != nil)
+
+        var clearedAsk = saved
+        clearedAsk.openAskAt = nil
+        #expect(staleness(saved, current: clearedAsk) != nil)
+
+        #expect(staleness(saved, current: nil) != nil)
+
+        let checked = CheckedProposal(
+            proposal: ChatProposal(id: "p1", kind: .editText, card: "CF-10", before: "Original text", after: "New text", why: "Edit"),
+            snapshot: saved,
+            refreshed: false
+        )
+        #expect(staleness(checked, current: saved) == nil)
+        #expect(staleness(checked, current: changedText) != nil)
+    }
+
+    // MARK: - Fix request
+
+    @Test("S5 chatFixRequest names both a shape problem and a refused proposal's reason") func fixRequestCombinesProblemsAndRefusals() {
+        let existing = CardSnapshot(card: "CF-10", title: "[Storefront] Base", desc: standaloneContractDesc, list: .toDo)
+        let badCreate = ChatProposal(
+            id: "p1",
+            kind: .create,
+            after: "Depends on: none\n\n## Acceptance criteria\n- tests pass",
+            list: .toDo,
+            title: "[Storefront] Missing repo",
+            why: "Track follow-up."
+        )
+        guard case .failure(let refusal) = validate(badCreate, project: "Storefront", cards: [existing], decisions: []) else {
+            Issue.record("Expected create without Repo: to be refused")
+            return
+        }
+
+        let fix = chatFixRequest(
+            problems: ["\"blocks\" must be a list of block objects"],
+            refusals: [refusal]
+        )
+        #expect(fix.hasPrefix(fixMarker))
+        #expect(fix.contains("\"blocks\" must be a list of block objects"))
+        #expect(fix.contains("p1"))
+        #expect(fix.contains("Repo:"))
+        #expect(fix.contains("=== CHAT REPLY ==="))
+        #expect(fix.contains("=== END ==="))
+
+        let onlyProblems = chatFixRequest(problems: ["there is no `=== CHAT REPLY ===` line"], refusals: [])
+        #expect(onlyProblems.contains("there is no `=== CHAT REPLY ===` line"))
+        #expect(!onlyProblems.contains("Refused proposals:"))
+
+        let onlyRefusals = chatFixRequest(problems: [], refusals: [refusal])
+        #expect(onlyRefusals.contains("Repo:"))
+        #expect(!onlyRefusals.contains("Shape problems:"))
+    }
+}
