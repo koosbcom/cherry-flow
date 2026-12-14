@@ -3,7 +3,7 @@ import Testing
 @testable import CherryCore
 
 // Step 12c: a stage approved on its card counts as approved; a stage card that asks something else, or stopped, is named as
-// stuck instead of looking like it is on its way (the iPad companion: local approved on CF-214, prod CF-216 parked).
+// stuck instead of looking like it is on its way (a feature whose local stage was approved on its card and whose prod card was parked).
 
 private let settings = ProjectSettings(stages: [.local, .prod], prodName: "production")
 private let scenarios = [AcceptanceScenario(id: "S1", text: "Same as the Mac: move and comment")]
