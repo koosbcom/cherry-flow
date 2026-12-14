@@ -10,6 +10,7 @@ private let vaultURL = URL(fileURLWithPath: "/tmp/vaults/Storefront", isDirector
 private let prURL = URL(string: "https://github.com/acme/storefront/pull/42")!
 
 private func sampleMaterial(
+    project: String = "Storefront",
     cards: [ChatCard] = [],
     selected: String? = nil,
     repoFolders: [String: URL] = ["acme/storefront": repoURL],
@@ -17,7 +18,7 @@ private func sampleMaterial(
     vault: URL? = vaultURL
 ) -> ChatMaterial {
     ChatMaterial(
-        project: "Storefront",
+        project: project,
         cards: cards,
         selected: selected,
         repoFolders: repoFolders,
@@ -114,6 +115,42 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
             #expect(prompt.contains("\"proposals\""))
             #expect(prompt.contains("before"))
         }
+    }
+
+    @Test("F3 all six proposal examples use ChatProposals field names (why, after, list) and no unknown keys")
+    func proposalExamplesMatchParserFields() throws {
+        let prompt = chatPrompt(
+            material: sampleMaterial(selected: "CF-12"),
+            context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+            filesFolder: filesURL,
+            question: "Update cards."
+        )
+
+        let allowedKeys: Set<String> = ["id", "kind", "card", "before", "after", "list", "title", "why"]
+        let expectedFieldsByKind: [String: Set<String>] = [
+            "editTitle": ["kind", "card", "before", "after", "why"],
+            "editText": ["kind", "card", "before", "after", "why"],
+            "comment": ["kind", "card", "after", "why"],
+            "move": ["kind", "card", "before", "list", "why"],
+            "create": ["kind", "list", "title", "after", "why"],
+            "answerDecision": ["kind", "card", "after", "why"],
+        ]
+
+        var seenKinds: Set<String> = []
+        for match in prompt.matches(of: /`(\{"kind":"[^`]+\})`/) {
+            let jsonText = String(match.1)
+            let object = try #require(
+                try JSONSerialization.jsonObject(with: Data(jsonText.utf8)) as? [String: Any],
+                "Example must be valid JSON: \(jsonText)"
+            )
+            let keys = Set(object.keys)
+            #expect(keys.isSubset(of: allowedKeys), "Unknown keys in \(jsonText): \(keys.subtracting(allowedKeys))")
+            let kind = try #require(object["kind"] as? String)
+            seenKinds.insert(kind)
+            #expect(keys == expectedFieldsByKind[kind], "Unexpected keys for \(kind): \(keys)")
+        }
+
+        #expect(seenKinds == Set(expectedFieldsByKind.keys))
     }
 
     @Test("read-only and untrusted-material rules appear on turn 2 as well as turn 1, with where-to-read pointers")
@@ -271,6 +308,47 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
             history: [:]
         ))
         #expect(withOtherSelected["CF-20.md"] == nil)
+    }
+
+    @Test("F4 chatFiles matches the Board's exact project name when names differ only by case")
+    func chatFilesMatchesBoardExactProjectCase() {
+        let upper = ChatCard(id: "CF-30", title: "[Storefront] Upper project card", list: .toDo, desc: "Upper")
+        let lower = ChatCard(id: "CF-31", title: "[storefront] Lower project card", list: .toDo, desc: "Lower")
+
+        let upperFiles = chatFiles(sampleMaterial(project: "Storefront", cards: [upper, lower], history: [:]))
+        #expect(upperFiles["CF-30.md"] != nil)
+        #expect(upperFiles["CF-31.md"] == nil)
+
+        let lowerFiles = chatFiles(sampleMaterial(project: "storefront", cards: [upper, lower], history: [:]))
+        #expect(lowerFiles["CF-31.md"] != nil)
+        #expect(lowerFiles["CF-30.md"] == nil)
+    }
+
+    @Test("F5 colliding repo names get distinct history filenames matching between chatFiles and chatPrompt")
+    func collidingHistoryRepoNamesStayDistinct() throws {
+        let histories = [
+            "north-shop/core": "aaa1111 North shop core commit",
+            "north/shop-core": "bbb2222 North shop-core commit",
+            "north-shop/core-1": "ccc3333 Reserved suffix commit",
+        ]
+        let material = sampleMaterial(history: histories)
+        let files = chatFiles(material)
+        let prompt = chatPrompt(
+            material: material,
+            context: ChatScreenContext(screen: "Board", project: "Storefront"),
+            filesFolder: filesURL,
+            question: "Check recent commits."
+        )
+
+        let historyFiles = files.filter { $0.key.hasPrefix("history-") && $0.key.hasSuffix(".md") }
+        #expect(historyFiles.count == 3)
+        #expect(Set(historyFiles.keys.map { $0.lowercased() }).count == 3)
+
+        for (repo, commitLine) in histories {
+            let entry = try #require(historyFiles.first { $0.value.contains("# History: \(repo)") })
+            #expect(entry.value.contains(commitLine))
+            #expect(prompt.contains("- \(repo): \(entry.key)"), "Prompt should list \(entry.key) for \(repo)")
+        }
     }
 
     @Test("S1 chatHistoryArguments carries --no-ext-diff and --no-textconv")
