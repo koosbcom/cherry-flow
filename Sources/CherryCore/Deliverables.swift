@@ -260,10 +260,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public func approvedOnCard(_ s: Stage) -> Bool { s.decided == nil && passed(s) }
 
     /// Why the next stage is not moving: its card asks him something other than his approval, or the dispatcher stopped it.
-    public enum StageTrouble: Equatable, Sendable { case question, stopped }
+    public enum StageTrouble: Equatable, Sendable { case question, stopped, pinsDiffer }
     /// Step 12c: the first stage not passed, when it is stuck.
     public var stuck: (stage: Stage, trouble: StageTrouble)? {
         guard let s = stages.first(where: { !passed($0) }), s.decided == nil, let card = s.card, let seen = counted[card] else { return nil }
+        if seen.stage == .needsYou, stageAsks[card] == "pins" { return (s, .pinsDiffer) }
         if seen.stage == .needsYou, let to = stageAsks[card], to != "stage" { return (s, .question) }
         if stoppedStages.contains(card), seen.stage != .done { return (s, .stopped) }
         return nil
@@ -315,8 +316,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         if stages.isEmpty, case .test(let env) = runsIn { found.append("Runs in \(env)") }
         if let (s, trouble) = stuck {
             let name = s.kind == .local ? "local" : s.environment ?? s.kind.rawValue
-            found.append(trouble == .question ? "The \(name) stage has a question for you. Open its card to answer it."
-                                              : "The \(name) stage stopped. Open its card to see why; move it to Ready to start it again.")
+            switch trouble {
+            case .question: found.append("The \(name) stage has a question for you. Open its card to answer it.")
+            case .stopped: found.append("The \(name) stage stopped. Open its card to see why; move it to Ready to start it again.")
+            case .pinsDiffer: found.append("The \(name) stage would ship code you didn't approve. Choose below.")
+            }
         }
         for s in stages where s.decided == .skipped { found.append("\(s.kind.rawValue.prefix(1).uppercased() + s.kind.rawValue.dropFirst()) skipped: \(s.reason ?? "not chosen")") }
         if acceptedAt != nil { return grown > 0 ? found + ["\(cards(grown)) since you accepted it"] : found }
@@ -484,10 +488,11 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
     }
 
     /// He approves the stage waiting for him, with what it ran. The last chosen stage accepts the deliverable.
-    public mutating func approveStage(_ id: String, pins: [String], link: String?, now: Date) {
+    public mutating func approveStage(_ id: String, pins: [String], link: String?, now: Date, note: String? = nil) {
         change(id) { d in
             guard let kind = d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }) else { return }
             d.stages[i].decided = .approved; d.stages[i].pins = pins; d.stages[i].link = link; d.stages[i].at = now
+            if let note, isStageNote(note) { d.stages[i].note = note }
             d.announced = false
             if !d.stages[(i + 1)...].contains(where: { $0.decided == nil }) { d.settle(); d.acceptedAt = now }
         }

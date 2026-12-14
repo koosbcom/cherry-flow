@@ -29,10 +29,11 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
 }
 
 /// R173: after a fix, fresh stage cards (and promote cards, with a local stage) for a running feature, waiting for the fix card.
-public func restartCards(_ d: Deliverable, fix: String, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
+/// Step 13: with no fix (he chose to test again from local after "pins differ"), the first stage card waits on nothing.
+public func restartCards(_ d: Deliverable, fix: String?, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
     let draft = DeliverableDraft(feature: d.feature, name: d.name, promise: d.promise, scenarios: d.scenarios,
                                  stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) })
-    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: [fix], firstRef: 1)
+    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: fix.map { [$0] } ?? [], firstRef: 1)
 }
 
 /// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
@@ -72,6 +73,7 @@ public func settingBase(_ desc: String, to branch: String?) -> String {
 
 /// `D4 {{D4}}` for a planned card, `X1 CF-20` for one that exists.
 private func dependsLine(_ deps: [String]) -> String {
+    if deps.isEmpty { return "none" }
     var n = 0
     return deps.map { d in d.wholeMatch(of: /D\d+/) != nil ? "\(d) {{\(d)}}" : { n += 1; return "X\(n) \(d)" }() }.joined(separator: ", ")
 }
@@ -99,7 +101,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
         place = "in \(environment ?? "production")"
         goal = "Ship the feature \(d.feature) to \(environment ?? "production")\(url.map { " (\($0))" } ?? "") and show that each scenario works there."
         rules = """
-        - Deploy exactly the commits in the `Approved pins:` lines the dispatcher gives you: what was approved on the dev stage, or, after a local stage, the merge commits of its promote pull requests (they hold exactly what was approved locally). If what you would deploy differs, end with `RESULT: BLOCKED decision: pins differ`.
+        - Deploy exactly the commits in the `Approved pins:` lines the dispatcher gives you: what was approved on the dev stage, or, after a local stage, the merge commits of its promote pull requests (they hold exactly what was approved locally). If what you would deploy differs, deploy nothing: write one `Would ship: <owner/repo>@<sha>` line per repo in the CARD NOTE and end with `RESULT: BLOCKED decision: pins differ`. Sergio then chooses in Cherry Flow.
         - Before deploying, write the version that runs now in a `Rollback:` line.
         - Application code only. Database migrations, Terraform apply, secrets, IAM and feature-flag changes end with `RESULT: QUESTION`.
         """

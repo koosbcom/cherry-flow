@@ -117,6 +117,11 @@ public struct Stage: Codable, Equatable, Sendable {
     public var link: String?
     public var at: Date?
     public var reason: String?
+    /// Step 13: the stage agent's note (link, needs, steps, pins) as it was when the stage passed, so How to open it outlives the card.
+    public var note: String?
+    /// Step 13: he chose to ship other commits than the approved ones, with this reason.
+    public var shipReason: String?
+    public var shipPins: [String]?
     public init(kind: StageKind, environment: String? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
                 pins: [String] = [], link: String? = nil, at: Date? = nil, reason: String? = nil) {
         self.kind = kind; self.environment = environment; self.card = card; self.round = round; self.decided = decided
