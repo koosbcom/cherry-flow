@@ -92,10 +92,10 @@ private func makeDecision(
         let decodedSnapshot = try JSONDecoder().decode(CardSnapshot.self, from: encodedSnapshot)
         #expect(decodedSnapshot == snapshot)
 
-        // Convenience init captures latestAsk time from comments.
+        // Convenience init captures AnswerWindow.askAt from the board's open decision.
         let trelloCard = TrelloCard(id: "CF-10", shortLink: "CF-10", name: "[Storefront] Add receipt export", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let askComment = TrelloComment(at: sampleTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
-        let fromCard = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment])
+        let openDecision = makeDecision(cardID: "CF-10", askAt: sampleTime)
+        let fromCard = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [openDecision])
         #expect(fromCard == snapshot)
     }
 
@@ -580,38 +580,79 @@ private func makeDecision(
         #expect((try? validate(hijackOther, project: "Other", cards: [otherCard], decisions: []).get()) == nil)
     }
 
-    @Test("F2 snapshot openAskAt clears after user answers or decision closes, so staleness fires") func snapshotOpenAskClearedWhenAnswered() {
+    @Test("F2 snapshots derive openAskAt from AnswerWindow.askAt on the board's Decision") func snapshotOpenAskFromDecisionWindow() {
+        let windowTime1 = sampleTime
+        let commentTime = sampleTime.addingTimeInterval(120)
+        let answerTime = sampleTime.addingTimeInterval(60) // after windowTime1, before visible commentTime
+        let windowTime2 = sampleTime.addingTimeInterval(300)
+
         let trelloCard = TrelloCard(id: "CF-40", shortLink: "CF-40", name: "[Storefront] Decide", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let askComment = TrelloComment(at: sampleTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
-        let botComment = TrelloComment(at: sampleTime.addingTimeInterval(30), text: "Dispatcher | Reminder sent.")
-        let userAnswer = TrelloComment(at: sampleTime.addingTimeInterval(60), text: "Round per line.")
+        let askComment = TrelloComment(at: commentTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let userAnswer = TrelloComment(at: answerTime, text: "Round per line.")
 
-        let openSnap = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment, botComment])
-        #expect(openSnap.openAskAt == sampleTime)
+        var dispatcher = DispatcherData()
+        dispatcher.cards["CF-40"] = CardState(shortLink: "CF-40", phase: .asking, phaseAt: windowTime1, askAt: windowTime1, resumeTo: "building")
 
-        let answeredSnap = CardSnapshot(card: trelloCard, list: .needsYou, comments: [askComment, botComment, userAnswer])
+        // Before user answers: board decision is open with AnswerWindow.askAt == windowTime1
+        let openBoard = buildSnapshot(
+            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            dispatcher: dispatcher,
+            t3: nil,
+            comments: ["CF-40": [askComment]],
+            now: windowTime2
+        )
+        let savedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: openBoard.decisions)
+        #expect(savedSnap.openAskAt == windowTime1)
+
+        // After user answers (even before commentTime): board marks decision answered, so snapshot clears openAskAt and staleness fires
+        let answeredBoard = buildSnapshot(
+            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            dispatcher: dispatcher,
+            t3: nil,
+            comments: ["CF-40": [askComment, userAnswer]],
+            now: windowTime2
+        )
+        let answeredSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: answeredBoard.decisions)
         #expect(answeredSnap.openAskAt == nil)
-        #expect(staleness(openSnap, current: answeredSnap) != nil)
+        #expect(staleness(savedSnap, current: answeredSnap) != nil)
 
-        let movedAwaySnap = CardSnapshot(card: trelloCard, list: .toDo, comments: [askComment])
-        #expect(movedAwaySnap.openAskAt == nil)
+        // Dispatcher advances AnswerWindow.askAt while ask comment stays the same: staleness still fires
+        var newerDispatcher = DispatcherData()
+        newerDispatcher.cards["CF-40"] = CardState(shortLink: "CF-40", phase: .asking, phaseAt: windowTime2, askAt: windowTime2, resumeTo: "building")
+        let newerWindowBoard = buildSnapshot(
+            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            dispatcher: newerDispatcher,
+            t3: nil,
+            comments: ["CF-40": [askComment]],
+            now: windowTime2
+        )
+        let newerWindowSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: newerWindowBoard.decisions)
+        #expect(newerWindowSnap.openAskAt == windowTime2)
+        #expect(staleness(savedSnap, current: newerWindowSnap) != nil)
 
-        // Derived directly from Decision state
-        let openDecision = makeDecision(cardID: "CF-40", askAt: sampleTime)
-        let answeredDecision = makeDecision(cardID: "CF-40", askAt: sampleTime, answer: .no("You already answered this."))
-        let fromOpenDecision = CardSnapshot(card: trelloCard, list: .needsYou, decision: openDecision)
-        let fromAnsweredDecision = CardSnapshot(card: trelloCard, list: .needsYou, decision: answeredDecision)
-        #expect(fromOpenDecision.openAskAt == sampleTime)
-        #expect(fromAnsweredDecision.openAskAt == nil)
-        #expect(staleness(fromOpenDecision, current: fromAnsweredDecision) != nil)
+        // validate always derives snapshot.openAskAt from decisions (window.askAt when open, nil when closed or absent)
+        let answerProposal = ChatProposal(id: "f2a", kind: .answerDecision, card: "CF-40", before: "Round per line?", after: "Round per line.", why: "Answer.")
+        guard case .success(let checkedOpen) = validate(answerProposal, project: "Storefront", cards: [CardSnapshot(card: "CF-40", title: trelloCard.name, desc: trelloCard.desc, list: .needsYou, openAskAt: commentTime)], decisions: openBoard.decisions) else {
+            Issue.record("Expected answerDecision to pass")
+            return
+        }
+        #expect(checkedOpen.snapshot?.openAskAt == windowTime1)
+        #expect(staleness(checkedOpen, current: savedSnap) == nil)
+        #expect(staleness(checkedOpen, current: answeredSnap) != nil)
+        #expect(staleness(checkedOpen, current: newerWindowSnap) != nil)
 
-        // validate reflects closed decision state in recorded snapshot
-        let commentProposal = ChatProposal(id: "f2", kind: .comment, card: "CF-40", after: "Follow-up note.", why: "Note")
-        guard case .success(let checked) = validate(commentProposal, project: "Storefront", cards: [openSnap], decisions: [answeredDecision]) else {
+        let commentProposal = ChatProposal(id: "f2b", kind: .comment, card: "CF-40", after: "Follow-up note.", why: "Note")
+        guard case .success(let checkedAnswered) = validate(commentProposal, project: "Storefront", cards: [savedSnap], decisions: answeredBoard.decisions) else {
             Issue.record("Expected comment to pass")
             return
         }
-        #expect(checked.snapshot?.openAskAt == nil)
+        #expect(checkedAnswered.snapshot?.openAskAt == nil)
+
+        guard case .success(let checkedNoDecision) = validate(commentProposal, project: "Storefront", cards: [savedSnap], decisions: []) else {
+            Issue.record("Expected comment without open decision to pass")
+            return
+        }
+        #expect(checkedNoDecision.snapshot?.openAskAt == nil)
     }
 
     @Test("F3 To Do contract resolves imported card short links") func toDoContractResolvesShortLinks() throws {

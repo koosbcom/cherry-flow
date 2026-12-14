@@ -113,10 +113,10 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         self.openAskAt = openAskAt
     }
 
-    /// The open ask time for a decision, or nil when the decision is not open to an answer.
+    /// The open ask time for a decision (`AnswerWindow.askAt`), or nil when the decision is not open to an answer.
     public static func openAskAt(for decision: Decision?) -> Date? {
         guard let decision, case .yes(let window) = decision.answer else { return nil }
-        return decision.ask?.at ?? window.askAt
+        return window.askAt
     }
 
     /// Captures a card from the board using its current open decision state.
@@ -131,22 +131,14 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    /// Captures a card from the board along with its open ask time, if it is waiting in Needs you and unanswered.
-    public init(card: TrelloCard, list: ListKind, comments: [TrelloComment] = []) {
-        self.init(
-            card: card.id,
-            shortLink: card.shortLink,
-            title: card.name,
-            desc: card.desc,
-            list: list,
-            openAskAt: Self.openAskAt(in: list, comments: comments)
-        )
-    }
-
-    private static func openAskAt(in list: ListKind, comments: [TrelloComment]) -> Date? {
-        guard list == .needsYou, let ask = latestAsk(comments) else { return nil }
-        let answered = comments.contains { $0.at > ask.at && !looksSigned($0.text) }
-        return answered ? nil : ask.at
+    /// Captures a card from the board by finding its current decision in `decisions`.
+    public init(card: TrelloCard, list: ListKind, decisions: [Decision] = []) {
+        let ids = Set([card.id, card.shortLink].filter { !$0.isEmpty })
+        let matching = decisions.first { d in
+            guard let task = d.card else { return false }
+            return ids.contains(task.id) || (!task.shortLink.isEmpty && ids.contains(task.shortLink))
+        }
+        self.init(card: card, list: list, decision: matching)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -474,9 +466,8 @@ public func validate(
             return .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: target.card, reason: "Card \(target.card) belongs to \(cardProject), not \(project)."))
         }
         var snapshot = target
-        if let matchingDecision = decisions.first(where: { matches($0, target: target) }) {
-            snapshot.openAskAt = CardSnapshot.openAskAt(for: matchingDecision)
-        }
+        let matchingDecision = decisions.first(where: { matches($0, target: target) })
+        snapshot.openAskAt = CardSnapshot.openAskAt(for: matchingDecision)
         return .success((target, snapshot))
     }
 
