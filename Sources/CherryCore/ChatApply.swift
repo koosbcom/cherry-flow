@@ -57,34 +57,61 @@ extension ChatSession {
         return true
     }
 
-    /// Takes the fresh proposal of a stale item and makes it `ready`. False when there is none.
+    /// Takes the fresh proposal of a stale item and makes it `ready`, but only after it passes `validate`
+    /// against the board as it is now and, when a store is set, after it is saved.
+    /// A fresh proposal the board now refuses becomes `refused(reason)` and keeps the refreshed preview.
+    /// False when there is no fresh proposal, it is refused, or it could not be saved.
     @discardableResult
-    public mutating func refresh(_ id: String) -> Bool {
+    public mutating func refresh(
+        _ id: String,
+        project: String,
+        cards: [CardSnapshot],
+        decisions: [Decision] = []
+    ) -> Bool {
         guard case .stale(_, let fresh)? = proposal(id: id)?.state, let fresh else { return false }
-        update(id) { item in
-            item.checked = fresh
-            item.state = .ready
+        switch validate(fresh.proposal, project: project, cards: cards, decisions: decisions) {
+        case .success(var checked):
+            checked.refreshed = true
+            return update(id, mustSave: true) { item in
+                item.checked = checked
+                item.state = .ready
+            }
+        case .failure(let refusal):
+            update(id) { item in
+                item.checked = fresh
+                item.state = .refused(refusal.reason)
+            }
+            return false
         }
-        return true
     }
 
     private mutating func setState(_ id: String, _ state: ChatProposalState) {
         update(id) { $0.state = state }
     }
 
-    private mutating func update(_ id: String, _ change: (inout ChatProposalItem) -> Void) {
-        for t in turns.indices {
-            if let i = turns[t].proposals.firstIndex(where: { $0.id == id }) {
-                change(&turns[t].proposals[i])
+    /// Changes one item and saves every proposal. With `mustSave`, the change is kept only when the save succeeds.
+    @discardableResult
+    private mutating func update(_ id: String, mustSave: Bool = false, _ change: (inout ChatProposalItem) -> Void) -> Bool {
+        var next = turns
+        var found = false
+        for t in next.indices {
+            if let i = next[t].proposals.firstIndex(where: { $0.id == id }) {
+                change(&next[t].proposals[i])
+                found = true
                 break
             }
         }
-        guard let store else { return }
-        do {
-            try store.save(turns.flatMap(\.proposals))
-        } catch {
-            problem = "Could not save chat proposals: \(error.localizedDescription)"
+        guard found else { return false }
+        if let store {
+            do {
+                try store.save(next.flatMap(\.proposals))
+            } catch {
+                problem = "Could not save chat proposals: \(error.localizedDescription)"
+                if mustSave { return false }
+            }
         }
+        turns = next
+        return true
     }
 }
 
@@ -131,12 +158,11 @@ func chatWrite(_ p: ChatProposal) -> ChatWrite? {
 }
 
 /// The `CherryWriter` request for a write. Nil for `.answer` (it goes through the outbox),
-/// for a list with no known id, and for an edit that changes nothing.
+/// and for a list with no known id.
 public func chatRequest(_ write: ChatWrite, lists: [ListKind: String]) -> URLRequest? {
     let writer = CherryWriter()
     switch write {
     case .edit(let card, let name, let desc):
-        guard name != nil || desc != nil else { return nil }
         return writer.edit(card: card, name: name, desc: desc)
     case .comment(let card, let text):
         return writer.comment(card: card, text: text)
