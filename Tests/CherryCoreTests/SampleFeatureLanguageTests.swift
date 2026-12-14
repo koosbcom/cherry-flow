@@ -189,8 +189,14 @@ import Testing
         }
 
         let en = try walkInterview(language: .en)
+        let expectedReopened = expectedQuestions.map { q -> FeatureQuestion in
+            var copy = q
+            copy.id += "-again7"
+            return copy
+        }
         #expect(en.started == "Saved carts")
         #expect(en.questions == expectedQuestions)
+        #expect(en.reopened == expectedReopened)
         #expect(en.proposal == expectedProposal)
 
         var draft = answeredDraft(language: .en)
