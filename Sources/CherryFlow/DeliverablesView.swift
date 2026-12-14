@@ -123,7 +123,7 @@ private struct DeliverableDetail: View {
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
-                    ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(d.hints(locale: .current, settings: model.projectBook.projects[d.project]), id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
                     // Step 12c: once there are scenarios, the panel or its preview says how to try it; the free text goes.
                     if !panel && plan.items.isEmpty {

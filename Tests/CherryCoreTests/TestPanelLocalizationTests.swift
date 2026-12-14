@@ -97,6 +97,27 @@ import Testing
         #expect(withCoreText(pt) { acceptedText(approved, settings: unset) } == "produção em shop@abcdef1")
         #expect(withCoreText(pt) { acceptedText(approved, settings: configured) } == "production em shop@abcdef1")
         #expect("\(withCoreText(pt) { acceptEvent(approved, at: Self.noon, settings: configured) }.changes)".contains("production em shop@abcdef1"))
+
+        // The stuck-stage banner reads the legacy name the same way.
+        func stuckBook() -> DeliverableBook {
+            var choices = defaultStageChoices(configured)
+            choices[1] = StageChoice(kind: .dev, on: false, reason: "not chosen")
+            let draft = DeliverableDraft(feature: "Loja", name: "Loja", promise: "Funciona", scenarios: d.scenarios, steps: "Abra", stages: choices)
+            var saved = Deliverable(draft: draft, project: "Loja", rollout: nil, estimate: nil, at: Self.noon, stageCards: [.local: "CF-14", .prod: "CF-16"], settings: configured, language: .ptBR)
+            saved.stages[2].defaultEnvironment = nil
+            var b = DeliverableBook(); _ = b.save(saved, board: [], dispatcher: DispatcherData())
+            let cards = [("CF-14", CardStage.done), ("CF-16", CardStage.needsYou)].map { id, st in
+                FeatureCard(id: id, project: "Loja", feature: "Loja", seen: SeenCard(title: id, shortLink: id, stage: st, started: true))
+            }
+            _ = b.look(cards, dispatcher: DispatcherData(cards: ["CF-16": CardState(shortLink: "CF-16", phase: .asking, resumeTo: "building")]))
+            return b
+        }
+        let stuck = stuckBook().deliverables[0]
+        #expect(stuck.stuck?.trouble == .question && stuck.stages[2].defaultEnvironment == nil)
+        let ptConfiguredHints = withCoreText(pt) { stuck.hints(locale: Locale(identifier: "pt_BR"), settings: configured) }
+        #expect(ptConfiguredHints.contains("A etapa production tem uma pergunta para você. Abra o cartão dela para responder."))
+        let ptUnsetHints = withCoreText(pt) { stuck.hints(locale: Locale(identifier: "pt_BR"), settings: unset) }
+        #expect(ptUnsetHints.contains("A etapa produção tem uma pergunta para você. Abra o cartão dela para responder."))
     }
 
     @Test("F2: shownResetBecause localizes both reset explanations, including saved runs, preserving commit IDs")
@@ -134,6 +155,11 @@ import Testing
         let ptMulti = withCoreText(pt) { stepParts(multi) }
         #expect(ptMulti.commands == ["/tmp/a.sh", "swift test --filter L10n"])
         #expect(ptMulti.words == "Execute os comandos abaixo no Terminal.")
+
+        // The verb leads the clause, with words between it and the command.
+        #expect(withCoreText(pt) { stepParts("Execute novamente `swift test` no Terminal.") }.words == "Execute novamente o comando abaixo no Terminal.")
+        #expect(withCoreText(pt) { stepParts("No Terminal, rode de novo `swift build`, depois `swift test`.") }.words
+            == "No Terminal, rode de novo os comandos abaixo.")
 
         // No verb before the command: the phrase brings its own.
         #expect(withCoreText(pt) { stepParts("No Terminal, `swift test` para validar a instalação.") }.words

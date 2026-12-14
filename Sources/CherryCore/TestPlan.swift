@@ -443,10 +443,12 @@ public func stepParts(_ step: String) -> StepParts {
     guard pieces.count > 1, pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
     let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
     guard let first = found.first, let last = found.last else { return StepParts(words: pieces.joined(), commands: []) }
-    // "Execute `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
+    // "Execute (novamente) `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
+    // The verb counts when it sits in the clause that leads into the command, after the last punctuation.
     let before = pieces[..<first].joined().trimmingCharacters(in: .whitespaces)
-    let lastWord = before.split(whereSeparator: \.isWhitespace).last.map { $0.lowercased() } ?? ""
-    let hasVerb = !before.isEmpty && !stepPunctuation.contains(where: before.hasSuffix) && commandVerbs.contains(lastWord)
+    let clause = before.split(omittingEmptySubsequences: false, whereSeparator: { stepPunctuation.contains(String($0)) }).last ?? ""
+    let hasVerb = !stepPunctuation.contains(where: before.hasSuffix)
+        && clause.split(whereSeparator: { $0.isWhitespace }).contains { commandVerbs.contains($0.lowercased()) }
     let here = hasVerb
         ? (found.count == 1 ? coreText("the command below", table: "Deliverables") : coreText("the commands below", table: "Deliverables"))
         : (found.count == 1 ? coreText("run the command below", table: "Deliverables") : coreText("run the commands below", table: "Deliverables"))

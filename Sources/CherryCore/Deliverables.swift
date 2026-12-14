@@ -363,7 +363,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public static var appLanguage: String { Bundle.main.preferredLocalizations.first ?? "en" }
 
     /// `hints`, with counts written the way `locale` writes numbers and plural forms chosen by `language`'s rules.
-    public func hints(locale: Locale, language: String = Deliverable.appLanguage) -> [String] {
+    public func hints(locale: Locale, language: String = Deliverable.appLanguage, settings: ProjectSettings? = nil) -> [String] {
         var found: [String] = []
         let grown = settled.map { before in counted.keys.filter { !before.contains($0) }.count } ?? 0
         if stages.isEmpty, case .test(let env) = runsIn { found.append(coreText("Runs in %@", table: "Deliverables", env)) }
@@ -372,7 +372,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
             case .local: coreText("local", table: "Deliverables")
             case .dev: s.environment ?? s.kind.rawValue
             case .prod:
-                if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment && env == "production") { env }
+                if let env = s.environment, !env.isEmpty, !(s.usesDefaultEnvironment(settings: settings) && env == "production") { env }
                 else { coreText("production", table: "Deliverables") }
             }
             switch trouble {
