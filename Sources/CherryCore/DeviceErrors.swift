@@ -13,6 +13,9 @@ public func deviceErrorText(_ message: String) -> String {
         return coreText("Name the device in up to 60 characters, on one line.", table: "Settings")
     }
     if message == "This agent keeps no devices." { return coreText("This agent keeps no devices.", table: "Settings") }
+    if message == "The body is not the JSON this route takes." { return coreText("The body is not the JSON this route takes.", table: "Settings") }
+    if message == "The request could not be understood." { return coreText("The request could not be understood.", table: "Settings") }
+    if let path = middle("", " is not a list of devices.") { return coreText("%@ is not a list of devices.", table: "Settings", path) }
     if let name = middle("There is already a device called ", ". Remove it first to give it a new token.") {
         return coreText("There is already a device called %@. Remove it first to give it a new token.", table: "Settings", name)
     }

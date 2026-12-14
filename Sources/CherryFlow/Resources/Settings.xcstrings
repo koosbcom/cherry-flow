@@ -181,6 +181,16 @@
         }
       }
     },
+    "%@ is not a list of devices.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não é uma lista de dispositivos."
+          }
+        }
+      }
+    },
     "%@ is the vault of %@, not of %@.": {
       "localizations": {
         "pt-BR": {
@@ -2475,6 +2485,16 @@
         }
       }
     },
+    "The body is not the JSON this route takes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O corpo não é o JSON que esta rota aceita."
+          }
+        }
+      }
+    },
     "The cool-down between switches cannot be negative.": {
       "localizations": {
         "pt-BR": {
@@ -2651,6 +2671,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "A faixa de cota precisa trocar abaixo de uma parcela menor do que a parcela acima da qual ela volta (agora %lld %% e %lld %%)."
+          }
+        }
+      }
+    },
+    "The request could not be understood.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível entender o pedido."
           }
         }
       }

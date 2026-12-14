@@ -31,7 +31,22 @@ import Testing
             #expect(deviceErrorText("There is no device called Studio iPad.") == "Não há nenhum dispositivo chamado Studio iPad.")
             #expect(deviceErrorText("Name the device in up to 60 characters, on one line.") == "Dê ao dispositivo um nome de até 60 caracteres, em uma linha.")
             #expect(deviceErrorText("Could not lock /tmp/devices.") == "Não foi possível travar /tmp/devices.")
+            #expect(deviceErrorText("/tmp/support/devices.json is not a list of devices.") == "/tmp/support/devices.json não é uma lista de dispositivos.")
+            #expect(deviceErrorText("The body is not the JSON this route takes.") == "O corpo não é o JSON que esta rota aceita.")
             #expect(deviceErrorText("Something else went wrong.") == "Something else went wrong.")
+        }
+    }
+
+    @Test("CF-251 every error CherryAgent's device file can send has a Portuguese reading on the Mac")
+    func everyDeviceError() throws {
+        let source = try String(contentsOf: packageRoot.appendingPathComponent("Sources/CherryStore/Devices.swift"), encoding: .utf8)
+        let sent = source.matches(of: /StoreError\.notAllowed\("((?:[^"\\]|\\\([^)]*\))*)"\)/).map {
+            String($0.1).replacing(/\\\([^)]*\)/, with: "/tmp/sample")
+        }
+        #expect(sent.count >= 9)
+        let pt = try catalogHook("pt-BR")
+        withCoreText(pt) {
+            for message in sent { #expect(deviceErrorText(message) != message, "\(message)") }
         }
     }
 
