@@ -30,9 +30,15 @@ public func chatContext(
     return context
 }
 
-/// The card's full title as it stands on the board. `TaskItem.title` has the project taken off.
+/// The card's title as it stands on the board, so a change to any part of it shows at Apply.
+/// Falls back to `[project] title` only when the board title is unknown.
 func chatCardTitle(_ task: TaskItem) -> String {
-    "[\(task.project)] \(task.title)"
+    task.name.isEmpty ? "[\(task.project)] \(task.title)" : task.name
+}
+
+/// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up).
+func chatCardRepo(_ task: TaskItem, desc: String) -> String? {
+    task.repo ?? repoLine(desc)
 }
 
 /// What a card looks like now, to compare at Apply with what was checked. Nil without a card.
@@ -65,13 +71,13 @@ public func chatMaterial(
     selected: String?
 ) -> ChatMaterial {
     let own = tasks.filter { $0.project == project }
-    let repos = Set(own.compactMap(\.repo))
+    let repos = Set(own.compactMap { chatCardRepo($0, desc: descs[$0.id] ?? "") })
     let cards = own.map { task in
         ChatCard(
             id: task.id,
             title: chatCardTitle(task),
             list: task.list,
-            repo: task.repo,
+            repo: chatCardRepo(task, desc: descs[task.id] ?? ""),
             pr: task.pr,
             desc: descs[task.id] ?? "",
             comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) }
@@ -157,9 +163,10 @@ extension ChatSession {
                 guard item.proposal.kind == .answerDecision, item.state == .applying else { continue }
                 let ids = [item.proposal.card, item.checked.snapshot?.card, item.checked.snapshot?.shortLink].compactMap { $0 }
                 guard ids.contains(card) else { continue }
-                let state = chatAnswerOutcome(event).state
-                guard state != item.state else { return true }
-                turns[t].proposals[i].state = state
+                let outcome = chatAnswerOutcome(event)
+                guard outcome.state != item.state || outcome.note != item.note else { return true }
+                turns[t].proposals[i].state = outcome.state
+                turns[t].proposals[i].note = outcome.note
                 if let store {
                     do {
                         try store.save(turns.flatMap(\.proposals))

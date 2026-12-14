@@ -58,7 +58,7 @@ extension ChatSession {
     }
 
     private mutating func setState(_ id: String, _ state: ChatProposalState) {
-        update(id) { $0.state = state }
+        update(id) { $0.state = state; $0.note = nil }
     }
 
     /// Changes one item and saves every proposal. A failed save is named in `problem`; the change stays in memory.

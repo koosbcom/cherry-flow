@@ -109,7 +109,43 @@ import Testing
         #expect(staleness(checked, current: cardSnapshot(task: t, desc: "Text.", decision: nil)) == nil)
     }
 
+    @Test("A title change only in its status suffix shows as stale at Apply")
+    func snapshotSeesWholeBoardTitle() {
+        func board(_ name: String) -> TaskItem {
+            let c = card("ab12", name, desc: "Text.")
+            return buildSnapshot(trello: [TrelloList(name: "Backlog", cards: [c])], dispatcher: DispatcherData(), t3: nil, now: noon).tasks[0]
+        }
+        let before = board("[Storefront] Fix totals · to do (priority 1)")
+        let after = board("[Storefront] Fix totals · to do (priority 2)")
+        #expect(before.title == after.title) // the parsed title cannot tell them apart
+        let m = chatMaterial(project: "Storefront", tasks: [before], descs: [before.id: "Text."], comments: [:], repoFolders: [:],
+                             history: [:], vault: nil, claude: claude, support: support, selected: nil)
+        #expect(m.cards[0].title == "[Storefront] Fix totals · to do (priority 1)")
+        let c = m.cards[0]
+        let checked = CardSnapshot(card: c.id, title: c.title, desc: c.desc, list: c.list)
+        #expect(staleness(checked, current: cardSnapshot(task: before, desc: "Text.", decision: nil)) == nil)
+        #expect(staleness(checked, current: cardSnapshot(task: after, desc: "Text.", decision: nil))?.contains("title") == true)
+    }
+
     // MARK: chatMaterial (S3)
+
+    @Test("S3 a card the dispatcher has not picked up keeps its Repo: line's clone and history")
+    func materialUsesRepoLine() {
+        let untracked = task("CF-5", list: .backlog, repo: nil)
+        let other = task("CF-9", project: "Warehouse", repo: nil)
+        let m = chatMaterial(
+            project: "Storefront",
+            tasks: [untracked, other],
+            descs: ["CF-5": "Type: build\nRepo: acme/shop · Path: x · Spec: none", "CF-9": "Repo: acme/stock"],
+            comments: [:],
+            repoFolders: ["acme/shop": URL(fileURLWithPath: "/src/shop"), "acme/stock": URL(fileURLWithPath: "/src/stock")],
+            history: ["acme/shop": "commit a", "acme/stock": "commit b"],
+            vault: nil, claude: claude, support: support, selected: nil
+        )
+        #expect(m.cards.map(\.repo) == ["acme/shop"])
+        #expect(m.repoFolders == ["acme/shop": URL(fileURLWithPath: "/src/shop")])
+        #expect(m.history == ["acme/shop": "commit a"])
+    }
 
     @Test("S3 chatMaterial keeps only this project's cards, repos and history")
     func materialIsOneProject() {
@@ -262,6 +298,12 @@ import Testing
         let settled = s.settle(card: "CF-2", event: .queued)
         #expect(settled)
         #expect(states(s) == ["p1": .applying])
+        #expect(s.turns[0].proposals[0].note == "Sending in 5 seconds. Undo is in the outbox.")
+        // Once sent, the queued line goes.
+        let sent = s.settle(card: "CF-2", event: .sent)
+        #expect(sent)
+        #expect(s.turns[0].proposals[0].state == .applied)
+        #expect(s.turns[0].proposals[0].note == nil)
     }
 
     @Test("S3 settle on an unknown card returns false and changes nothing")
