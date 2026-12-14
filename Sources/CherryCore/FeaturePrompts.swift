@@ -108,10 +108,11 @@ func jsonPlace(_ body: String) -> String {
     return " near line \(line), column \(column)" + (near.isEmpty ? " (the end of the text or of the line)" : ": `\(near)`")
 }
 
-/// The byte offset of the first thing that is not valid JSON, or nil when the text is one valid value.
+/// The byte offset of the first thing that is not valid JSON, or nil when the text is one valid value or nests deeper than 64.
 private func firstJSONError(_ b: [UInt8]) -> Int? {
-    var i = 0
+    var i = 0, depth = 0
     struct Bad: Error { var at: Int }
+    struct TooDeep: Error {}
     func skip() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
     func expect(_ c: UInt8) throws { skip(); guard i < b.count, b[i] == c else { throw Bad(at: i) }; i += 1 }
     func string() throws {
@@ -130,6 +131,8 @@ private func firstJSONError(_ b: [UInt8]) -> Int? {
         skip()
         guard i < b.count else { throw Bad(at: i) }
         let start = i
+        if b[i] == UInt8(ascii: "{") || b[i] == UInt8(ascii: "[") { depth += 1; guard depth <= 64 else { throw TooDeep() } }
+        defer { if b[start] == UInt8(ascii: "{") || b[start] == UInt8(ascii: "[") { depth -= 1 } }
         switch b[i] {
         case UInt8(ascii: "{"):
             i += 1; skip()
@@ -468,7 +471,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - \(whereRule)
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
     - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
-    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
+    - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. The panel shows your proposal and the lock saves it, so write every line in full: a line he answered keeps exactly what he decided, in complete sentences (his answer may be a short option label; spell out what it means, adding nothing he did not choose). Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
     - Write in plain \(language.promptName) and keep it short.
 
     Rules

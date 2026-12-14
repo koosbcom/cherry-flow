@@ -97,9 +97,13 @@ private func stagesLine(_ stages: [StageChoice], shown: Bool) -> String {
         guard shown, c.droppedInInterview == true else { return r }
         return coreText("Dropped in the interview: %@", table: "Feature", r.hasPrefix(droppedPrefix) ? String(r.dropFirst(droppedPrefix.count)) : r)
     }
-    func name(_ c: StageChoice) -> String { c.environment.map { "\(c.kind.rawValue) (\(environment(c, $0)))" } ?? c.kind.rawValue }
-    let notChosen = shown ? coreText("not chosen", table: "Feature") : "not chosen"
-    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in "\(name(c)): \(c.reason.map { reason(c, $0) } ?? notChosen)" }
+    // The environment only when it says more than the stage ("dev (dev)" says nothing twice).
+    func name(_ c: StageChoice) -> String {
+        guard let env = c.environment, env.lowercased() != c.kind.rawValue else { return c.kind.rawValue }
+        return "\(c.kind.rawValue) (\(environment(c, env)))"
+    }
+    // A stage that is off is named on its own; only a reason he gave is added.
+    let on = stages.filter(\.on).map(name), off = stages.filter { !$0.on }.map { c in c.reason.map { "\(name(c)): \(reason(c, $0))" } ?? name(c) }
     let list = on.isEmpty ? (shown ? coreText("none", table: "Feature") : "none") : on.joined(separator: ", ")
     // Every shown line is the catalog's, so a language can reorder or punctuate it.
     if off.isEmpty { return shown ? coreText("%@", table: "Feature", list) : list }
@@ -174,6 +178,11 @@ public struct Stage: Codable, Equatable, Sendable {
     public var link: String?
     public var at: Date?
     public var reason: String?
+    /// Step 13: the stage agent's note (link, needs, steps, pins) as it was when the stage passed, so How to open it outlives the card.
+    public var note: String?
+    /// Step 13: he chose to ship other commits than the approved ones, with this reason.
+    public var shipReason: String?
+    public var shipPins: [String]?
     public init(kind: StageKind, environment: String? = nil, card: String? = nil, round: Int = 1, decided: StageDecision? = nil,
                 pins: [String] = [], link: String? = nil, at: Date? = nil, reason: String? = nil) {
         self.kind = kind; self.environment = environment; self.card = card; self.round = round; self.decided = decided

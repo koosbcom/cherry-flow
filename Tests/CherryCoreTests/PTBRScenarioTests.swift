@@ -256,7 +256,7 @@ private func fixture(_ path: String) throws -> String {
             _ = shownStagesText([StageChoice(kind: .local, on: true)])
         }
         // Each default stage label was asked for in the Feature table, so a key deleted from it fails above.
-        for key in ["production", "dev", "not chosen", "none", "Dropped in the interview: %@", "%@", "%@ · off: %@"] {
+        for key in ["production", "none", "Dropped in the interview: %@", "%@", "%@ · off: %@"] {
             #expect(asked.all.contains { $0.key == key && $0.table == "Feature" }, "Feature: \(key) was not asked for")
         }
         #expect(asked.all.count > 40)

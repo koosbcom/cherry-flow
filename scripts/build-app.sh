@@ -52,6 +52,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+# Step 13: the commit and folder it was built from, so the app can say when main has moved past it.
+if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
+  plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
+  plutil -insert CherryFlowRepo -string "$PWD" "$APP/Contents/Info.plist"
+fi
 codesign --force --sign - "$APP"
 mkdir -p "$DEST"
 rm -rf "$DEST/Cherry Flow.app"

@@ -4,10 +4,12 @@ import SwiftUI
 struct DeliverablesView: View {
     @Environment(AppModel.self) private var model
     @State private var form: Deliverable?
+    @State private var showShipped = false
 
     var body: some View {
         let all = model.deliverables
-        let current = all.first { $0.id == model.pickedDeliverable } ?? all.first
+        let open = all.filter { !$0.shipped }, shipped = all.filter(\.shipped)
+        let current = all.first { $0.id == model.pickedDeliverable } ?? open.first ?? all.first
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
                 Text("Deliverables", tableName: "Deliverables", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
@@ -17,7 +19,21 @@ struct DeliverablesView: View {
             }
             if let current {
                 HStack(alignment: .top, spacing: 22) {
-                    ScrollView { LazyVStack(spacing: 4) { ForEach(all) { row($0, on: $0.id == current.id) } } }.frame(width: 290)
+                    ScrollView {
+                        LazyVStack(spacing: 4) {
+                            ForEach(open) { row($0, on: $0.id == current.id) }
+                            // Step 13: shipped ones leave the list, folded at the bottom.
+                            if !shipped.isEmpty {
+                                DisclosureGroup(isExpanded: $showShipped) {
+                                    ForEach(shipped) { row($0, on: $0.id == current.id) }
+                                } label: {
+                                    Text("Shipped (\(shipped.count))", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+                                }
+                                .padding(.horizontal, 13).padding(.top, open.isEmpty ? 0 : 10)
+                            }
+                        }
+                    }
+                    .frame(width: 290)
                     DeliverableDetail(deliverable: current) { form = current }.id(current.id)
                 }
             } else {
@@ -51,11 +67,14 @@ struct DeliverablesView: View {
 /// The status in words, with a bar for the cards that are done.
 private struct StatusLine: View {
     let deliverable: Deliverable
+    /// The plan, when the caller built it already.
+    var plan: TestPlan? = nil
+    @Environment(AppModel.self) private var model
     var body: some View {
         let p = deliverable.progress, status = deliverable.status
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Text(deliverable.shownStageLine ?? status.shown).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
+                Text(testing ?? deliverable.shownStageLine ?? status.shown).fontWeight(.medium).foregroundStyle(status == .ready ? Color.cherryLight : status == .waitingForYou ? Color.amber : Color.white)
                 Spacer(minLength: 6)
                 (p.all == 0 ? Text("no cards", tableName: "Deliverables", bundle: .cherry) : p.needYou > 0 ? Text("\(p.done) of \(p.all) done, \(p.needYou) need you", tableName: "Deliverables", bundle: .cherry) : Text("\(p.done) of \(p.all) done", tableName: "Deliverables", bundle: .cherry)).foregroundStyle(Color.soft)
             }
@@ -65,6 +84,13 @@ private struct StatusLine: View {
                 .accessibilityHidden(true)
         }
     }
+
+    /// Step 12: "Test on staging: 1 of 3" while a stage waits for his results.
+    private var testing: String? {
+        let plan = self.plan ?? model.testPlan(deliverable)
+        guard plan.phase == .testing, !plan.items.isEmpty else { return nil }
+        return String(localized: "Test \(testPlace(plan)): \(checkedCount(deliverable.testRun, plan)) of \(plan.items.count)", table: "Deliverables", bundle: .cherry)
+    }
 }
 
 private struct DeliverableDetail: View {
@@ -72,38 +98,57 @@ private struct DeliverableDetail: View {
     let edit: () -> Void
     @Environment(AppModel.self) private var model
     @State private var removing = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var d: Deliverable { deliverable }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 10) {
-                    Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
-                    TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
-                    Spacer()
-                    Button(action: edit) { Text("Edit", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).disabled(!model.canEditDeliverables)
-                    Button { removing = true } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
-                }
-                Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
-                StatusLine(deliverable: d).frame(maxWidth: 420)
-                if !d.stages.isEmpty { StageRows(deliverable: d) }
-                if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
-                ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
-                HowToTry(deliverable: d)
-                if d.status == .ready { Verdict(deliverable: d) }
-                if d.status == .accepted {
-                    HStack(spacing: 12) {
-                        (d.acceptedAt.map { Text("You accepted it on \($0.formatted(date: .abbreviated, time: .omitted))", tableName: "Deliverables", bundle: .cherry) } ?? Text("You accepted it", tableName: "Deliverables", bundle: .cherry)).foregroundStyle(Color.soft)
-                        Button { model.reopen(d.id) } label: { Text("Reopen", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
+        let plan = model.testPlan(d)
+        // Step 12: while he tests, the panel replaces How to try it, the verdict and the raw stage note.
+        let panel = plan.phase == .testing
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 10) {
+                        Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
+                        TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
+                        Spacer()
+                        Button(action: edit) { Text("Edit", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).disabled(!model.canEditDeliverables)
+                        Button { removing = true } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
                     }
+                    Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                    TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
+                    StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
+                    if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
+                    if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
+                    if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
+                    ForEach(d.hints, id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                    if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
+                    // Step 12c: once there are scenarios, the panel or its preview says how to try it; the free text goes.
+                    if !panel && plan.items.isEmpty {
+                        HowToTry(deliverable: d)
+                        if d.status == .ready { Verdict(deliverable: d) }
+                    }
+                    if d.status == .accepted {
+                        HStack(spacing: 12) {
+                            let date = d.acceptedAt.map { $0.formatted(date: .abbreviated, time: .omitted) }
+                            let summary = d.stages.isEmpty ? nil : acceptedText(d)
+                            Group {
+                                if let date, let summary { Text("Shipped on \(date): \(summary)", tableName: "Deliverables", bundle: .cherry) }
+                                else if let date { Text("Shipped on \(date)", tableName: "Deliverables", bundle: .cherry) }
+                                else if let summary { Text("Shipped: \(summary)", tableName: "Deliverables", bundle: .cherry) }
+                                else { Text("Shipped", tableName: "Deliverables", bundle: .cherry) }
+                            }.foregroundStyle(Color.soft)
+                            Button { model.reopen(d.id) } label: { Text("Reopen", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
+                        }
+                        if !d.howToOpen.isEmpty { HowToOpen(notes: d.howToOpen) }
+                    }
+                    cards
                 }
-                cards
+                .padding(.horizontal, 34).padding(.vertical, 30)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 34).padding(.vertical, 30)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
@@ -247,6 +292,7 @@ struct ReadyToTry: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let plan = model.testPlan(deliverable)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Text("Ready to try", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
@@ -257,8 +303,23 @@ struct ReadyToTry: View {
             }
             Text(deliverable.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             if !deliverable.promise.isEmpty { Text(deliverable.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
-            HowToTry(deliverable: deliverable)
-            Verdict(deliverable: deliverable)
+            // Step 12: while he tests, results are given one by one on the deliverable, never approved from here.
+            if plan.phase == .testing {
+                HStack(spacing: 14) {
+                    let place = testPlace(plan)
+                    (plan.items.isEmpty ? Text("Scenarios to test \(place) are on their way", tableName: "Deliverables", bundle: .cherry)
+                     : plan.items.count == 1 ? Text("1 thing to test \(place)", tableName: "Deliverables", bundle: .cherry)
+                     : Text("\(plan.items.count) things to test \(place)", tableName: "Deliverables", bundle: .cherry))
+                        .font(.system(size: 16, weight: .medium))
+                    Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: {
+                        Text("Test it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                    }
+                    .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
+                }
+            } else {
+                HowToTry(deliverable: deliverable)
+                Verdict(deliverable: deliverable)
+            }
         }
         .padding(26)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -404,6 +465,8 @@ struct FeatureMenu: View {
 /// Step 8: the feature's stages, in order, with what each ran and what was decided.
 private struct StageRows: View {
     let deliverable: Deliverable
+    /// The stage agent's raw note, shown when no test panel reads it for him.
+    var showNote = true
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -420,7 +483,7 @@ private struct StageRows: View {
                 .padding(.horizontal, 12).frame(minHeight: 32)
                 .background(Color.white.opacity(deliverable.awaiting?.kind == s.kind ? 0.10 : 0.04), in: .rect(cornerRadius: 10))
             }
-            if let note = model.stageEvidence(deliverable), !note.isEmpty {
+            if showNote, let note = model.stageEvidence(deliverable), !note.isEmpty {
                 Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
         }
@@ -437,14 +500,132 @@ private struct StageRows: View {
         case .rejected: String(localized: "Rejected", table: "Deliverables", bundle: .cherry)
         case .void: String(localized: "Void", table: "Deliverables", bundle: .cherry)
         case .skipped: String(localized: "Skipped", table: "Deliverables", bundle: .cherry)
-        case nil: deliverable.awaiting?.kind == s.kind ? String(localized: "Waiting for you", table: "Deliverables", bundle: .cherry) : s.card == nil ? String(localized: "Not planned", table: "Deliverables", bundle: .cherry) : String(localized: "Not ready yet", table: "Deliverables", bundle: .cherry)
+        case nil:
+            if deliverable.approvedOnCard(s) { String(localized: "Approved on its card", table: "Deliverables", bundle: .cherry) }
+            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind {
+                stuck.trouble == .question ? String(localized: "Has a question for you", table: "Deliverables", bundle: .cherry)
+                : stuck.trouble == .pinsDiffer ? String(localized: "Would ship other code", table: "Deliverables", bundle: .cherry)
+                : String(localized: "Stopped", table: "Deliverables", bundle: .cherry)
+            }
+            else if deliverable.awaiting?.kind == s.kind { String(localized: "Waiting for you", table: "Deliverables", bundle: .cherry) }
+            else { s.card == nil ? String(localized: "Not planned", table: "Deliverables", bundle: .cherry) : String(localized: "Not ready yet", table: "Deliverables", bundle: .cherry) }
         }
     }
     private func color(_ s: Stage) -> Color {
         switch s.decided {
         case .approved: Color.live
         case .rejected: Color.amber
-        default: deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft
+        default:
+            if deliverable.approvedOnCard(s) { Color.live }
+            else if deliverable.stuck?.stage.kind == s.kind { Color.amber }
+            else { deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft }
+        }
+    }
+}
+
+// MARK: Step 13
+
+/// After it shipped: how to open it, from the note of the last stage first; earlier stages folded underneath.
+private struct HowToOpen: View {
+    let notes: [OpenNote]
+    @State private var earlier = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("How to open it", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            if let first = notes.first { StageOpen(open: first) }
+            if notes.count > 1 {
+                DisclosureGroup(isExpanded: $earlier) {
+                    VStack(alignment: .leading, spacing: 14) { ForEach(Array(notes.dropFirst().enumerated()), id: \.offset) { _, n in StageOpen(open: n) } }.padding(.top, 8)
+                } label: { Text("Earlier stages", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft) }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// One stage's link, needs, steps (commands with Copy) and pins.
+private struct StageOpen: View {
+    let open: OpenNote
+
+    var body: some View {
+        let s = open.stage, n = open.note
+        VStack(alignment: .leading, spacing: 8) {
+            Text(s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue.capitalized).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
+            if let link = n.link { Text(link).font(.system(size: 14)).textSelection(.enabled).lineLimit(2) }
+            ForEach(n.needs, id: \.self) { Text("Needs: \($0)", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if !n.steps.isEmpty { StepList(steps: n.steps) }
+            Text(open.pinsLine).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled)
+        }
+    }
+}
+
+/// Prod would ship other commits than he approved: what each side holds, and his two choices.
+private struct PinsChoice: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+    @State private var anyway = false
+    @State private var reason = ""
+
+    var body: some View {
+        let p = model.pinsDiffer(deliverable)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Prod would ship code you didn't approve", tableName: "Deliverables", bundle: .cherry).font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.amber)
+            if let p {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow { Text("Approved", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft); Text(p.approved.isEmpty ? String(localized: "none", table: "Deliverables", bundle: .cherry) : shortPins(p.approved)).textSelection(.enabled) }
+                    GridRow { Text("Would ship", tableName: "Deliverables", bundle: .cherry).foregroundStyle(Color.soft); Text(p.would.isEmpty ? String(localized: "not reported", table: "Deliverables", bundle: .cherry) : shortPins(p.would)).textSelection(.enabled) }
+                }
+                .font(.system(size: 14))
+                ForEach(Array(compareLinks(p).enumerated()), id: \.offset) { _, link in
+                    Button { model.open(link.url) } label: { Text("See the commits between them in \(link.repo)", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.link)
+                }
+                (p.blocked ? Text("Nothing was deployed.", tableName: "Deliverables", bundle: .cherry) : Text("The stage note already pins these commits: check what is running before you choose.", tableName: "Deliverables", bundle: .cherry))
+                    .font(.system(size: 13)).foregroundStyle(Color.soft)
+            } else {
+                HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Reading the card", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
+            }
+            HStack(spacing: 10) {
+                Button { model.testAgain(deliverable.id) } label: { Text("Test it again from local", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.borderedProminent).tint(Color.cherry)
+                if !anyway { Button { anyway = true } label: { Text("Ship it anyway…", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.bordered).disabled(p?.would.isEmpty ?? true) }
+            }
+            .controlSize(.large)
+            if anyway {
+                HStack(alignment: .top, spacing: 8) {
+                    TextField(String(localized: "Why is it fine to ship these commits?", table: "Deliverables", bundle: .cherry), text: $reason, axis: .vertical)
+                        .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...3)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
+                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
+                    Button { model.shipAnyway(deliverable.id, reason: reason) } label: { Text("Ship it anyway", tableName: "Deliverables", bundle: .cherry) }
+                        .buttonStyle(.borderedProminent).tint(Color.cherry).disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button { anyway = false } label: { Text("Cancel", tableName: "Common", bundle: .cherry) }.buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.amber.opacity(0.10), in: .rect(cornerRadius: 16))
+    }
+}
+
+/// On a decision or a card panel: a stage waiting for him is tested and approved on its deliverable, never by typing here.
+struct StageHandoff: View {
+    let deliverable: Deliverable
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let pins = deliverable.stuck?.trouble == .pinsDiffer
+        VStack(alignment: .leading, spacing: 10) {
+            (pins ? Text("Prod would ship code you didn't approve. Choose on the deliverable: test it again from local, or ship it anyway with a reason.", tableName: "Deliverables", bundle: .cherry)
+                  : Text("This stage is tested and approved on its deliverable, where the steps are. The approval there records which commits you approved.", tableName: "Deliverables", bundle: .cherry))
+                .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            Button { model.openDeliverable(deliverable.id) } label: {
+                (pins ? Text("Choose on \(deliverable.name)", tableName: "Deliverables", bundle: .cherry) : Text("Test and approve", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+            }
+            .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
         }
     }
 }

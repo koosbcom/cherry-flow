@@ -217,13 +217,14 @@ private struct OptionalCount: View {
     }
 }
 
-/// config.json / On / Off.
+/// config.json (or another default) / On / Off.
 private struct TriState: View {
     let title: String
     @Binding var value: Bool?
+    var unset = "config.json"
     var body: some View {
         Picker(title, selection: $value) {
-            Text(verbatim: "config.json").tag(Bool?.none)
+            Text(unset).tag(Bool?.none)
             Text("On", tableName: "Settings", bundle: .cherry).tag(Bool?.some(true))
             Text("Off", tableName: "Settings", bundle: .cherry).tag(Bool?.some(false))
         }
@@ -997,6 +998,10 @@ private struct DispatcherTab: View {
         Form {
             if !applied { OverridesBanner() }
             SettingsProblems()
+            Section {
+                TriState(title: String(localized: "The reviewer fixes what it finds", table: "Settings", bundle: .cherry), value: model.setting(\.reviewerFixes), unset: String(localized: "Default (On)", table: "Settings", bundle: .cherry))
+                Caption(Text("On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.", tableName: "Settings", bundle: .cherry))
+            } header: { Text("Reviews", tableName: "Settings", bundle: .cherry) }
             if repos.isEmpty {
                 Section { Caption(Text("No repos yet: they come from the dispatcher's config.json.", tableName: "Settings", bundle: .cherry)) }
             }
@@ -1207,6 +1212,7 @@ private struct AdvancedTab: View {
     var body: some View {
         Form {
             SettingsProblems()
+            BuildSection()
             T3Section()
             VaultSyncSection()
             PathsSection()
@@ -1311,5 +1317,17 @@ private struct UpkeepSection: View {
             }
             Caption(Text("Automatic asks 4, 7 or 10 questions by the feature's size. Applies to new cards.", tableName: "Settings", bundle: .cherry))
         }
+    }
+}
+
+/// Step 13: which commit this copy of the app was built from, and whether main has moved since.
+private struct BuildSection: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Section {
+            (model.builtCommit.map { Text("Built from \(String($0.prefix(7)))", tableName: "Settings", bundle: .cherry) } ?? Text("Built without scripts/build-app.sh: the commit is not known", tableName: "Settings", bundle: .cherry)).textSelection(.enabled)
+            if model.buildIsStale { Text("main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.", tableName: "Settings", bundle: .cherry).foregroundStyle(Color.amber) }
+            Caption(Text("scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.", tableName: "Settings", bundle: .cherry))
+        } header: { Text("This build", tableName: "Settings", bundle: .cherry) }
     }
 }

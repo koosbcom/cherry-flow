@@ -282,7 +282,7 @@ private func temporaryFolder() throws -> URL {
         #expect(runs(["Test"], options: [.init(label: "Live", detail: "production"), .init(label: "Test", detail: "staging")]) == .test("Test"))
     }
 
-    @Test("R73.c a lock proposal fills gaps without wiping his work") func proposalKeepsWork() {
+    @Test("R73.c a lock proposal fills every line; his answered line is not a default") func proposalKeepsWork() {
         var d = FeatureDraft(id: "f", project: "Storefront", description: "Upload", at: ago(60))
         _ = d.apply(.started(feature: "Background upload", size: .small), revision: 0, now: ago(50))
         _ = d.rename(feature: "Photo upload", existing: [], now: ago(45))
@@ -292,10 +292,12 @@ private func temporaryFolder() throws -> URL {
         d.enough(now: ago(30)) // name, scenarios, outOfScope, steps defaulted; runsIn production
         _ = d.apply(.proposeLock(fullProposal(feature: "Something else")), revision: d.revision, now: ago(20))
         #expect(d.deliverable.feature == "Photo upload")
-        #expect(d.deliverable.promise == "Photos upload while I browse" && d.deliverable.link == "https://example.com/mine")
+        // The proposal is what Lock saves, so the panel shows it whole: his answer in the interviewer's words.
+        #expect(d.deliverable.promise == "Their promise")
         #expect(d.deliverable.name == "Upload" && d.deliverable.scenarios.count == 2 && d.deliverable.runsIn == .production)
-        // Lines he never answered stay marked as defaults.
-        #expect(d.deliverable.defaulted == [.name, .scenarios, .runsIn, .outOfScope, .steps])
+        // Lines he never answered stay marked as defaults; the answered one is not.
+        #expect(!d.deliverable.defaulted.contains(.promise))
+        #expect(d.deliverable.defaulted.isSuperset(of: [.name, .scenarios, .runsIn, .outOfScope, .steps]))
         // With no name yet, the proposal names it.
         var n = FeatureDraft(id: "n", project: "Storefront", description: "Upload", at: ago(60))
         _ = n.apply(.proposeLock(fullProposal(feature: "Fresh name")), revision: 0, now: noon)
@@ -312,7 +314,7 @@ private func temporaryFolder() throws -> URL {
         #expect(ok && d.deliverable.feature == "Photo upload")
     }
 
-    @Test("R73.c a lock proposal never replaces an answered line and leaves reopened lines alone") func proposalKeepsAnswers() {
+    @Test("R73.c a lock proposal writes answered lines in full and leaves reopened lines alone") func proposalKeepsAnswers() {
         var d = asking(question("q1", .promise))
         _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "MY promise", tookRecommendation: false, at: noon), now: noon)
         _ = d.apply(.question(question("q2", .runsIn)), revision: d.revision, now: noon)
@@ -321,10 +323,11 @@ private func temporaryFolder() throws -> URL {
         _ = d.answer(FeatureAnswer(question: "q3", chosen: ["Recommended q3"], tookRecommendation: true, at: noon), now: noon)
         _ = d.reopen(field: .name, now: noon)
         _ = d.apply(.proposeLock(fullProposal(defaulted: [.runsIn, .promise])), revision: d.revision, now: noon)
-        #expect(d.deliverable.promise == "MY promise" && d.deliverable.runsIn == .test("staging"))
+        #expect(d.deliverable.promise == "Their promise" && d.deliverable.runsIn == .production)
         #expect(d.deliverable.name.isEmpty && d.reopened == [.name])
         #expect(d.deliverable.scenarios.count == 2)
-        #expect(d.deliverable.defaulted.isEmpty) // filled by the proposal, which did not list it as a default (final-review fix 3)
+        // He answered promise and runsIn: the proposal's wording of them is not a default, even when it says so.
+        #expect(d.deliverable.defaulted.isEmpty)
     }
 
     @Test("R73.c where it runs reads production loosely and a test place without its prefix") func runsInNormalised() {
@@ -409,7 +412,7 @@ private func temporaryFolder() throws -> URL {
         #expect(!blank && d.revision == r)
         let taken = d.more("Guests keep their cart too", now: noon.addingTimeInterval(5))
         #expect(taken && d.oneMoreThing == "Guests keep their cart too" && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(5))
-        #expect(d.reopened.isEmpty && d.answers == answers && d.deliverable.promise == "MY promise")
+        #expect(d.reopened.isEmpty && d.answers == answers && d.deliverable.promise == "Their promise")
         _ = d.apply(.question(question("q2", .outOfScope)), revision: d.revision, now: noon)
         #expect(d.oneMoreThing == nil)
         var locked = d; locked.lock(now: noon)
@@ -422,10 +425,10 @@ private func temporaryFolder() throws -> URL {
         _ = d.answer(FeatureAnswer(question: "q1", chosen: [], typed: "MY promise", tookRecommendation: false, at: noon), now: noon)
         _ = d.apply(.question(question("q2", .name)), revision: d.revision, now: noon)
         _ = d.answer(FeatureAnswer(question: "q2", chosen: [], typed: "My name", tookRecommendation: false, at: noon), now: noon)
-        // Without one more thing, answered lines are kept.
+        // Without one more thing, the proposal still writes the lines in full: it is what gets locked.
         var plain = d
         _ = plain.apply(.proposeLock(fullProposal(defaulted: [])), revision: plain.revision, now: noon)
-        #expect(plain.deliverable.promise == "MY promise" && plain.deliverable.name == "My name")
+        #expect(plain.deliverable.promise == "Their promise" && plain.deliverable.name == "Upload")
         // After it, the proposal's lines win where they differ; the rest stays his.
         _ = d.more("Guests too", now: noon)
         var proposal = fullProposal(defaulted: [])
@@ -433,10 +436,10 @@ private func temporaryFolder() throws -> URL {
         _ = d.apply(.proposeLock(proposal), revision: d.revision, now: noon)
         #expect(d.deliverable.promise == "Promise, guests included" && d.deliverable.name == "My name")
         #expect(d.oneMoreThing == nil && !d.deliverable.defaulted.contains(.promise))
-        // The next proposal is plain again.
+        // The next proposal is what gets locked, so it shows.
         var next = proposal; next.promise = "Something else"
         _ = d.apply(.proposeLock(next), revision: d.revision, now: noon)
-        #expect(d.deliverable.promise == "Promise, guests included")
+        #expect(d.deliverable.promise == "Something else")
     }
 
     @Test("Fix 3 the interviewer is told about one more thing, not that he answered a question") func moreTurn() {
@@ -458,5 +461,30 @@ private func temporaryFolder() throws -> URL {
         for key in ["created", "oneMoreThing", "saidEnough"] { object[key] = nil }
         let old = try JSONDecoder().decode(FeatureDraft.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(old.created.isEmpty && old.oneMoreThing == nil && !old.saidEnough)
+    }
+}
+
+@Suite struct ProposalShowsDecidedTests {
+    @Test("His short answer and the proposal's five scenarios: the panel, and the lock, get all five")
+    func shortAnswerFullProposal() {
+        var d = FeatureDraft(id: "f", project: "Orchard", description: "iPad", at: Date(timeIntervalSince1970: 0))
+        let q = FeatureQuestion(id: "q1", text: "Which scenarios?", why: "", field: .scenarios,
+                                recommended: .init(label: "Same as the Mac: move and comment"), alternatives: [])
+        _ = d.apply(.question(q), revision: d.revision, now: Date(timeIntervalSince1970: 1))
+        _ = d.answer(FeatureAnswer(question: "q1", chosen: ["Same as the Mac: move and comment"], tookRecommendation: true, at: Date(timeIntervalSince1970: 2)), now: Date(timeIntervalSince1970: 2))
+        #expect(d.deliverable.scenarios.count == 1)
+        let five = (1...5).map { AcceptanceScenario(id: "S\($0)", text: "I open X\($0), do Y, I see Z") }
+        _ = d.apply(.proposeLock(DeliverableDraft(feature: "iPad", name: "Orchard for iPad", promise: "All of it", scenarios: five, runsIn: .production, defaulted: [.scenarios])),
+                    revision: d.revision, now: Date(timeIntervalSince1970: 3))
+        #expect(d.deliverable.scenarios == five)
+        #expect(!d.deliverable.defaulted.contains(.scenarios)) // he answered it: not a default to check
+    }
+
+    @Test("Stages read plainly: no repeated environment, off stages without a made-up reason")
+    func stagesLine() {
+        let line = stagesText([StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: false, environment: "dev"),
+                               StageChoice(kind: .prod, on: true, environment: "production")])
+        #expect(line == "local, prod (production) · off: dev")
+        #expect(stagesText([StageChoice(kind: .dev, on: false, reason: "no staging yet", environment: "staging")]) == "none · off: dev (staging): no staging yet")
     }
 }

@@ -198,8 +198,11 @@ extension FeatureDraft {
         var theirs = self; theirs.deliverable = proposed
         let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {
+            // His answers are the short options he picked; the proposal is the interviewer's full wording built from them, and
+            // it is what Lock saves. So the proposal fills every line (the panel then shows exactly what will be locked), except a
+            // line he reopened, whose new answer is still on its way.
             let his = answered.contains(field) || (filled(field) && !deliverable.defaulted.contains(field))
-            guard !reopened.contains(field), afterMore || !his else { continue }
+            guard !reopened.contains(field) else { continue }
             let before = deliverable
             switch field {
             case .name: deliverable.name = proposed.name
@@ -211,7 +214,9 @@ extension FeatureDraft {
             case .link: deliverable.link = proposed.link
             }
             if his && deliverable == before { continue } // unchanged, still his
-            if proposed.defaulted.contains(field) || saidEnough { deliverable.defaulted.insert(field) } else { deliverable.defaulted.remove(field) }
+            // A line he answered is his decision in the interviewer's words: never marked as a default to check.
+            if answered.contains(field) { deliverable.defaulted.remove(field) }
+            else if proposed.defaulted.contains(field) || saidEnough { deliverable.defaulted.insert(field) } else { deliverable.defaulted.remove(field) }
         }
     }
 
