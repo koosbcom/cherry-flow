@@ -52,13 +52,13 @@ public struct FeatureIdeas: Codable, Equatable, Sendable {
 /// Makes one New feature draft per idea not imported yet, marks those ideas imported and returns their titles, oldest first.
 /// The draft is named after the title, and the idea, exactly as sent, is what he would have typed first: its description, which the
 /// interviewer starts from. A draft has the idea's id, so an idea already drafted here or in `drafted` (any board's drafts) is only marked.
-public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureDrafts, now: Date, drafted: Set<String> = []) -> [String] {
+public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureDrafts, now: Date, drafted: Set<String> = [], language: OutputLanguage? = nil) -> [String] {
     var titles: [String] = []
     for i in inbox.ideas.indices where !inbox.ideas[i].imported {
         let idea = inbox.ideas[i]
         // A draft saved before the inbox could be marked is not made twice.
         guard drafts.draft(idea.id) == nil, !drafted.contains(idea.id) else { inbox.ideas[i].imported = true; continue }
-        var d = FeatureDraft(id: idea.id, project: idea.project ?? "", description: idea.idea, at: now)
+        var d = FeatureDraft(id: idea.id, project: idea.project ?? "", description: idea.idea, at: now, language: language)
         d.deliverable.feature = idea.title
         drafts.save(d)
         inbox.ideas[i].imported = true
@@ -109,7 +109,7 @@ private let ideasDecoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingS
 public func loadFeatureIdeas(from file: URL) throws -> FeatureIdeas {
     guard FileManager.default.fileExists(atPath: file.path) else { return FeatureIdeas() }
     do { return try ideasDecoder.decode(FeatureIdeas.self, from: try Data(contentsOf: file)) }
-    catch { throw FeatureIdeaError(message: "\(file.lastPathComponent) could not be understood, so it was left as it is.") }
+    catch { throw FeatureIdeaError(message: coreText("%@ could not be understood, so it was left as it is.", table: "AppMessages", file.lastPathComponent)) }
 }
 
 /// Reads, changes and writes back the inbox under a lock on `feature-ideas.lock`, so the agent appending and the app importing
@@ -118,11 +118,11 @@ public func loadFeatureIdeas(from file: URL) throws -> FeatureIdeas {
     let folder = file.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let lockFD = open(folder.appendingPathComponent("feature-ideas.lock").path, O_CREAT | O_RDWR, 0o600)
-    guard lockFD >= 0 else { throw FeatureIdeaError(message: "Could not lock \(file.lastPathComponent).") }
+    guard lockFD >= 0 else { throw FeatureIdeaError(message: coreText("Could not lock %@.", table: "AppMessages", file.lastPathComponent)) }
     defer { _ = close(lockFD) } // closing drops the lock
     var locked = flock(lockFD, LOCK_EX)
     while locked != 0 && errno == EINTR { locked = flock(lockFD, LOCK_EX) }
-    guard locked == 0 else { throw FeatureIdeaError(message: "Could not lock \(file.lastPathComponent).") }
+    guard locked == 0 else { throw FeatureIdeaError(message: coreText("Could not lock %@.", table: "AppMessages", file.lastPathComponent)) }
 
     let before = try loadFeatureIdeas(from: file)
     var inbox = before
@@ -130,8 +130,8 @@ public func loadFeatureIdeas(from file: URL) throws -> FeatureIdeas {
     guard inbox != before else { return result }
     let temp = folder.appendingPathComponent(".feature-ideas-\(UUID().uuidString).json")
     guard FileManager.default.createFile(atPath: temp.path, contents: try ideasEncoder.encode(inbox), attributes: [.posixPermissions: 0o600]) else {
-        throw FeatureIdeaError(message: "Could not write \(temp.lastPathComponent).")
+        throw FeatureIdeaError(message: coreText("Could not write %@.", table: "AppMessages", temp.lastPathComponent))
     }
-    guard chmod(temp.path, 0o600) == 0, rename(temp.path, file.path) == 0 else { unlink(temp.path); throw FeatureIdeaError(message: "Could not replace \(file.lastPathComponent).") }
+    guard chmod(temp.path, 0o600) == 0, rename(temp.path, file.path) == 0 else { unlink(temp.path); throw FeatureIdeaError(message: coreText("Could not replace %@.", table: "AppMessages", file.lastPathComponent)) }
     return result
 }

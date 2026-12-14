@@ -61,6 +61,16 @@
         }
       }
     },
+    "%@ could not be understood, so it was left as it is.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não pôde ser entendido, então foi deixado como estava."
+          }
+        }
+      }
+    },
     "%@ deleted": {
       "localizations": {
         "pt-BR": {
@@ -465,6 +475,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Copiado"
+          }
+        }
+      }
+    },
+    "Could not lock %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível travar %@."
+          }
+        }
+      }
+    },
+    "Could not replace %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível substituir %@."
+          }
+        }
+      }
+    },
+    "Could not write %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar %@."
           }
         }
       }

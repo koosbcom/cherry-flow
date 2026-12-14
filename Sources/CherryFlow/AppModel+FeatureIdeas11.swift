@@ -20,7 +20,7 @@ extension AppModel {
                     throw FeatureIdeaError(message: String(localized: "a saved feature drafts file could not be read, so they wait until it can.", table: "AppMessages", bundle: .cherry))
                 }
                 var drafts = featureDrafts
-                let made = importIdeas(&inbox, into: &drafts, now: Date(), drafted: drafted)
+                let made = importIdeas(&inbox, into: &drafts, now: Date(), drafted: drafted, language: .app)
                 guard !made.isEmpty else { return } // marking ideas drafted elsewhere still writes the inbox
                 try commitFeatureDrafts(drafts) // throws before the inbox is written, so the ideas stay new
                 titles = made

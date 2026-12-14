@@ -925,12 +925,62 @@
         }
       }
     },
+    "Could not lock %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível travar %@."
+          }
+        }
+      }
+    },
+    "Could not make %@ private (0600).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível tornar %@ privado (0600)."
+          }
+        }
+      }
+    },
+    "Could not make %@ private (0700).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível tornar %@ privado (0700)."
+          }
+        }
+      }
+    },
     "Could not make %@: %@": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível criar %@: %@"
+          }
+        }
+      }
+    },
+    "Could not replace %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível substituir %@."
+          }
+        }
+      }
+    },
+    "Could not write %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar %@."
           }
         }
       }
@@ -1391,6 +1441,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Movendo a pasta…"
+          }
+        }
+      }
+    },
+    "Name the device in up to 60 characters, on one line.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dê ao dispositivo um nome de até 60 caracteres, em uma linha."
           }
         }
       }
@@ -2665,12 +2725,42 @@
         }
       }
     },
+    "There is already a device called %@. Remove it first to give it a new token.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já existe um dispositivo chamado %@. Remova-o antes para dar a ele um novo token."
+          }
+        }
+      }
+    },
+    "There is no device called %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não há nenhum dispositivo chamado %@."
+          }
+        }
+      }
+    },
     "This Mac's tailnet name": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Nome deste Mac na tailnet"
+          }
+        }
+      }
+    },
+    "This agent keeps no devices.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este agente não guarda dispositivos."
           }
         }
       }
@@ -3407,6 +3497,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "não foi possível iniciar o tailscale serve."
+          }
+        }
+      }
+    },
+    "tailscale serve did not set up the proxy.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o tailscale serve não configurou o proxy."
+          }
+        }
+      }
+    },
+    "tailscale serve waited for something and was stopped.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o tailscale serve ficou esperando algo e foi parado."
           }
         }
       }

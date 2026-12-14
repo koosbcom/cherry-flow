@@ -260,7 +260,7 @@ final class IPadSetup {
 
     private func problem(_ reply: (status: Int, data: Data)?) -> String {
         guard let reply else { return String(localized: "CherryAgent did not answer. Is it running?", table: "AppMessages", bundle: .cherry) }
-        if let text = (try? JSONSerialization.jsonObject(with: reply.data) as? [String: Any])?["error"] as? String { return text }
+        if let text = (try? JSONSerialization.jsonObject(with: reply.data) as? [String: Any])?["error"] as? String { return deviceErrorText(text) }
         return String(localized: "CherryAgent answered with error \(reply.status).", table: "AppMessages", bundle: .cherry)
     }
 }
