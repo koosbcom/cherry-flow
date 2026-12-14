@@ -1253,4 +1253,144 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(!FileManager.default.fileExists(atPath: proposalsURL.path))
         #expect(!FileManager.default.fileExists(atPath: oldSessionDir.path))
     }
+
+    @Test("F8 create proposal fixed with [Storefront] prefix and explicit ID resolves refusal without duplicate")
+    func createPrefixFixWithExplicitIDResolvesRefusal() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let refusedFirst = replyEnvelope([
+            "answer": "Creating a backlog card for gift wrap.",
+            "proposals": [[
+                "id": "create-1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "Add gift wrap",
+                "after": "Support gift wrap at checkout.",
+                "why": "Customer request",
+            ]],
+        ])
+        let fixedSecond = replyEnvelope([
+            "answer": "Added the [Storefront] prefix to the new card.",
+            "proposals": [[
+                "id": "create-1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Add gift wrap option",
+                "after": "Support gift wrap at checkout.",
+                "why": "Customer request",
+            ]],
+        ])
+
+        let runner = FakeChatRunner([echoReply(refusedFirst), echoReply(fixedSecond)])
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+        await session.ask("Create a gift wrap card", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+
+        let items = session.turns[0].proposals
+        #expect(items.count == 1)
+        #expect(items[0].id == "create-1")
+        #expect(items[0].state == .ready)
+        #expect(items[0].proposal.title == "[Storefront] Add gift wrap option")
+        #expect(try ChatProposalStore(support: support).load() == items)
+    }
+
+    @Test("F8 create proposal fixed with [Storefront] prefix and omitted ID resolves match while keeping unrelated create refusal")
+    func createPrefixFixWithOmittedIDResolvesMatchAndKeepsUnmatchedCreateRefusal() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let refusedFirst = replyEnvelope([
+            "answer": "Creating two new cards.",
+            "proposals": [
+                [
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "  Add   gift wrap  ",
+                    "after": "Support gift wrap at checkout.",
+                    "why": "Customer request",
+                ],
+                [
+                    "kind": "create",
+                    "list": "Done",
+                    "title": "[Storefront] Already finished card",
+                    "after": "Cannot create directly in Done.",
+                    "why": "Wrong destination",
+                ],
+            ],
+        ])
+        let fixedSecond = replyEnvelope([
+            "answer": "Fixed the gift wrap title and dropped the Done card.",
+            "proposals": [
+                [
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Support gift wrap at checkout.",
+                    "why": "Customer request",
+                ],
+            ],
+        ])
+
+        let runner = FakeChatRunner([echoReply(refusedFirst), echoReply(fixedSecond)])
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+        await session.ask("Create two cards", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+
+        let items = session.turns[0].proposals
+        #expect(items.count == 2)
+        #expect(Set(items.map(\.id)).count == 2)
+
+        let readyItems = items.filter { $0.state == .ready }
+        #expect(readyItems.count == 1)
+        #expect(readyItems[0].proposal.title == "[Storefront] Add gift wrap")
+
+        let refusedItems = items.filter { if case .refused = $0.state { true } else { false } }
+        #expect(refusedItems.count == 1)
+        #expect(refusedItems[0].proposal.title == "[Storefront] Already finished card")
+        #expect(try ChatProposalStore(support: support).load() == items)
+    }
+
+    @Test("F7 two unchanged ID-less refused moves on the same card stay two refusals, not four")
+    func twoUnchangedIDLessRefusedMovesAreNotDuplicated() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let repeatedRefusals = replyEnvelope([
+            "answer": "Trying two moves on CF-12.",
+            "proposals": [
+                ["kind": "move", "card": "CF-12", "before": "Backlog", "list": "Done", "why": "First attempt"],
+                ["kind": "move", "card": "CF-12", "before": "Backlog", "list": "Verifying", "why": "Second attempt"],
+            ],
+        ])
+
+        let runner = FakeChatRunner([echoReply(repeatedRefusals), echoReply(repeatedRefusals)])
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        await session.ask("Move CF-12", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+
+        let items = session.turns[0].proposals
+        #expect(items.count == 2)
+        #expect(items.allSatisfy { if case .refused = $0.state { true } else { false } })
+        #expect(items.map(\.proposal.list) == [.done, .verifying])
+        #expect(try ChatProposalStore(support: support).load() == items)
+    }
 }

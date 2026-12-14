@@ -573,10 +573,23 @@ private func sameProposalContent(_ a: ChatProposal, _ b: ChatProposal) -> Bool {
         && a.why == b.why
 }
 
+private func normalizedCreateTitle(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let match = text.firstMatch(of: /^\[[^\]\n]+\][ \t]+/) {
+        let rest = String(text[match.range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rest.isEmpty {
+            text = rest
+        }
+    }
+    let collapsed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    return collapsed.isEmpty ? nil : collapsed
+}
+
 private func sameExplicitTarget(_ a: ChatProposal, _ b: ChatProposal) -> Bool {
     guard a.kind == b.kind else { return false }
     if a.kind == .create {
-        guard let tA = a.title, !tA.isEmpty, let tB = b.title, !tB.isEmpty else { return false }
+        guard let tA = normalizedCreateTitle(a.title), let tB = normalizedCreateTitle(b.title) else { return false }
         return tA == tB
     }
     guard let cA = a.card, !cA.isEmpty, let cB = b.card, !cB.isEmpty else { return false }
@@ -585,7 +598,7 @@ private func sameExplicitTarget(_ a: ChatProposal, _ b: ChatProposal) -> Bool {
 
 private func proposalTargetKey(_ p: ChatProposal) -> String? {
     if p.kind == .create {
-        guard let t = p.title, !t.isEmpty else { return nil }
+        guard let t = normalizedCreateTitle(p.title) else { return nil }
         return "create:\(t)"
     }
     guard let c = p.card, !c.isEmpty else { return nil }
@@ -617,18 +630,29 @@ private func mergeUnresolvedRefusals(
         return nil
     }
 
+    var resolvedRefusalIndices: Set<Int> = []
+
+    // Pair unchanged `.refused` proposals one-to-one against unclaimed fixed items so repeated
+    // refusals (including multiple ID-less refusals on the same card) are not duplicated.
+    for (refIdx, orig) in firstRefusals {
+        if let idx = fixedItems.indices.first(where: { i in
+            !claimedFixedIndices.contains(i) && sameProposalContent(fixedItems[i].proposal, orig.proposal)
+        }) {
+            claimedFixedIndices.insert(idx)
+            resolvedRefusalIndices.insert(refIdx)
+        }
+    }
+
     var refusalCountsByTarget: [String: Int] = [:]
-    for (_, item) in firstRefusals {
+    for (refIdx, item) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
         if let key = proposalTargetKey(item.proposal) {
             refusalCountsByTarget[key, default: 0] += 1
         }
     }
 
-    var resolvedRefusalIndices: Set<Int> = []
-
     // Pass 1: Match by ID + kind + target. Positional IDs (`p1`, `p2`, ...) also require
     // an explicit target with no competing refusal on that same (kind, target).
-    for (refIdx, orig) in firstRefusals {
+    for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
         let explicitID = !isPositionalProposalID(orig.id)
         let key = proposalTargetKey(orig.proposal)
         let uniqueTarget = key.map { refusalCountsByTarget[$0] == 1 } ?? false
@@ -640,9 +664,9 @@ private func mergeUnresolvedRefusals(
             if sameExplicitTarget(cand.proposal, orig.proposal) {
                 return explicitID || uniqueTarget
             }
-            // When the original refusal had no target (e.g. missing card/title), only an explicit
-            // non-positional ID can unambiguously identify its replacement.
-            if key == nil && explicitID {
+            // For `.create`, an explicit non-positional ID identifies the proposal even when the
+            // fix rewrote its title; for other kinds, only when the original refusal lacked a target.
+            if explicitID && (orig.proposal.kind == .create || key == nil) {
                 return true
             }
             return false
