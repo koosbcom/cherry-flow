@@ -198,3 +198,18 @@ enum SampleTalk {
         return HelperTalk.Turn(question: question, answer: text, blocks: blocks)
     }
 }
+
+/// A canned chat reply for `--sample`, so the chat shows an answer and one proposal without a model. Invented and plain.
+enum SampleChat {
+    /// One answer, and one edit of the card's text when a card is given (`snapshot` from `cardSnapshot`).
+    static func turn(question: String, context: ChatScreenContext, snapshot: CardSnapshot?) -> ChatTurn {
+        let subject = snapshot.map { "\"\($0.title)\"" } ?? "this project"
+        let answer = "This is the sample board, so no agent was asked. On your own board the agent reads \(subject), its comments, the vault and the code, then answers here."
+        guard let snapshot else { return ChatTurn(question: question, context: context, answer: answer) }
+        let proposal = ChatProposal(id: "sample-edit-\(UUID().uuidString.prefix(8).lowercased())", kind: .editText, card: snapshot.card, before: snapshot.desc,
+                                    after: snapshot.desc + "\n\n## Goal\nSay in one line what the user can do when this card is done.",
+                                    why: "The card has no goal yet, so the builder can't tell when it is done.")
+        return ChatTurn(question: question, context: context, answer: answer,
+                        proposals: [ChatProposalItem(checked: CheckedProposal(proposal: proposal, snapshot: snapshot))])
+    }
+}

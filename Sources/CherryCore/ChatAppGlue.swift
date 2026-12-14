@@ -37,12 +37,13 @@ func chatCardTitle(_ task: TaskItem) -> String {
 }
 
 /// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up),
-/// but only when that line names one of the project's repos, ignoring case. Any other `Repo:` line counts as no repo.
+/// but only when that line names one of the project's repos, ignoring case, and then spelled as configured,
+/// so its clone and history are found. Any other `Repo:` line counts as no repo.
 func chatCardRepo(_ task: TaskItem, desc: String, projectRepos: Set<String>) -> String? {
     if let repo = task.repo { return repo }
     guard let line = repoLine(desc) else { return nil }
     let wanted = line.lowercased()
-    return projectRepos.contains { $0.lowercased() == wanted } ? line : nil
+    return projectRepos.sorted().first { $0.lowercased() == wanted }
 }
 
 /// What a card looks like now, to compare at Apply with what was checked. Nil without a card.
@@ -185,4 +186,61 @@ extension ChatSession {
         }
         return false
     }
+}
+
+/// The `claude` the chat runs, or why it can't: not found, or `claudeReady`'s reason.
+public enum ChatClaude: Equatable, Sendable {
+    case ready(URL)
+    case problem(String)
+}
+
+/// Checks the `claude` at `path` (from `findClaude`) by its `--version` and `--help`, as `claudeReady` needs.
+/// Runs nothing when no path was found.
+public func chatClaude(at path: String?, run: any CommandRunner, in dir: URL) -> ChatClaude {
+    guard let path else { return .problem("Claude Code was not found. Install it, then ask again.") }
+    let version = run.run([path, "--version"], in: dir)
+    let help = run.run([path, "--help"], in: dir)
+    if let reason = claudeReady(versionOutput: version.out, helpOutput: help.out) { return .problem(reason) }
+    return .ready(URL(fileURLWithPath: path))
+}
+
+/// The runner the chat hands to `ChatSession.ask`: before each launch it checks the executable being launched
+/// (`args[0]`) with `chatClaude`, so a `claude` replaced since the last turn is checked again. A refused launch
+/// fails with `claudeReady`'s reason, which `ask` shows as its problem.
+public struct ChatReadyRunner: CommandRunner {
+    public var inner: any CommandRunner
+    public init(_ inner: any CommandRunner) { self.inner = inner }
+    public func run(_ args: [String], in dir: URL) -> CommandResult {
+        guard let executable = args.first else { return inner.run(args, in: dir) }
+        if case .problem(let reason) = chatClaude(at: executable, run: inner, in: dir) {
+            return CommandResult(status: 1, out: "", err: reason)
+        }
+        return inner.run(args, in: dir)
+    }
+}
+
+/// Each config.json repo's `business`, lower-cased; repos without one are left out.
+public func configRepoBusinesses(config: Data) -> [String: String] {
+    struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
+    guard let c = try? JSONDecoder().decode(C.self, from: config) else { return [:] }
+    return (c.repos ?? [:]).compactMapValues { $0.business?.trimmingCharacters(in: .whitespaces).lowercased() }
+}
+
+/// The repos a project's cards may name: those its tracked cards or Add project… use; served repos whose configured
+/// `business` is this project's; and served repos with no business. A repo another project claims is never this one's.
+/// The project's business is resolved once among `businesses`' values and `configBusinesses` (config.json's `wip`):
+/// an exact lower-cased match wins over the plural fallback (`Shops` → `shop`), so `Shop` and `Shops` stay apart.
+public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>,
+                             businesses: [String: String] = [:], configBusinesses: Set<String> = []) -> Set<String> {
+    let own = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(added)
+    let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers).subtracting(own)
+    let allBusinesses = Set(businesses.values).union(configBusinesses.map { $0.lowercased() })
+    let n = project.trimmingCharacters(in: .whitespaces).lowercased()
+    let currentBusiness = allBusinesses.contains(n) ? n : allBusinesses.sorted().first { n == $0 + "s" }
+    let configured = served.filter { repo in
+        guard !others.contains(repo) else { return false }
+        guard let business = businesses[repo] else { return true }
+        return business == currentBusiness
+    }
+    return own.union(configured)
 }

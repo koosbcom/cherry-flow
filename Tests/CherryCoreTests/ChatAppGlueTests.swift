@@ -206,7 +206,7 @@ import Testing
         #expect(m.history["acme/stock"] == nil)
     }
 
-    @Test("A Repo: line matches the project's repos ignoring case")
+    @Test("A Repo: line matches the project's repos ignoring case, and is spelled as configured (CF-242 F9)")
     func materialRepoLineIgnoresCase() {
         let m = chatMaterial(
             project: "Storefront",
@@ -216,7 +216,7 @@ import Testing
             comments: [:], repoFolders: [:], history: [:],
             vault: nil, claude: claude, support: support, selected: nil
         )
-        #expect(m.cards[0].repo == "acme/shop")
+        #expect(m.cards[0].repo == "Acme/Shop")
     }
 
     @Test("chatMaterial keeps a selected card of this project")
@@ -381,5 +381,136 @@ import Testing
         #expect(settled)
         let saved = try #require(s.store).load()
         #expect(saved.map(\.state) == [.applied])
+    }
+}
+
+/// Answers `--version` and `--help` with fixed text and records every command.
+private final class ClaudeProbe: CommandRunner, @unchecked Sendable {
+    var version: String, help: String
+    var commands: [[String]] = []
+    init(version: String, help: String) { self.version = version; self.help = help }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        return CommandResult(status: 0, out: args.last == "--version" ? version : help, err: "")
+    }
+}
+
+@Suite struct ChatClaudeTests {
+    private let help = "Usage: claude [options]\n  --restricted   Restricted mode\n  -p, --print\n"
+    private let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+
+    @Test("no claude found names the problem and runs nothing")
+    func missing() {
+        let probe = ClaudeProbe(version: "2.1.60", help: help)
+        guard case .problem(let reason) = chatClaude(at: nil, run: probe, in: dir) else { Issue.record("expected a problem"); return }
+        #expect(reason.contains("Claude Code was not found"))
+        #expect(probe.commands.isEmpty)
+    }
+
+    @Test("an old claude is refused with claudeReady's reason")
+    func tooOld() {
+        let probe = ClaudeProbe(version: "2.1.52 (Claude Code)", help: help)
+        let result = chatClaude(at: "/opt/homebrew/bin/claude", run: probe, in: dir)
+        #expect(result == .problem(claudeReady(versionOutput: "2.1.52 (Claude Code)", helpOutput: help)!))
+        #expect(probe.commands == [["/opt/homebrew/bin/claude", "--version"], ["/opt/homebrew/bin/claude", "--help"]])
+    }
+
+    @Test("a ready claude gives its path")
+    func ready() {
+        let probe = ClaudeProbe(version: "2.1.60 (Claude Code)", help: help)
+        #expect(chatClaude(at: "/opt/homebrew/bin/claude", run: probe, in: dir) == .ready(URL(fileURLWithPath: "/opt/homebrew/bin/claude")))
+    }
+}
+
+/// Counts the real launches behind a `ChatReadyRunner`.
+private final class LaunchProbe: CommandRunner, @unchecked Sendable {
+    var version: String
+    var commands: [[String]] = []
+    init(version: String) { self.version = version }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        switch args.last {
+        case "--version": return CommandResult(status: 0, out: version, err: "")
+        case "--help": return CommandResult(status: 0, out: "Usage: claude [options]\n  --restricted   Restricted mode\n", err: "")
+        default: return CommandResult(status: 0, out: "{}", err: "")
+        }
+    }
+}
+
+@Suite struct ChatReadyRunnerTests {
+    private let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+
+    @Test("each launch checks the executable it launches, and an old one never runs the chat")
+    func refusesOld() {
+        let probe = LaunchProbe(version: "2.1.52 (Claude Code)")
+        let r = ChatReadyRunner(probe).run(["/w/bin/claude", "-p", "hi"], in: dir)
+        #expect(r.status != 0)
+        #expect(r.err == claudeReady(versionOutput: "2.1.52 (Claude Code)", helpOutput: "Usage: claude [options]\n  --restricted   Restricted mode\n"))
+        #expect(probe.commands == [["/w/bin/claude", "--version"], ["/w/bin/claude", "--help"]])
+    }
+
+    @Test("a ready executable is checked again on every launch, then runs")
+    func checksEveryLaunch() {
+        let probe = LaunchProbe(version: "2.1.60 (Claude Code)")
+        let runner = ChatReadyRunner(probe)
+        _ = runner.run(["/w/bin/claude", "-p", "one"], in: dir)
+        probe.version = "2.1.52"
+        let second = runner.run(["/w/bin/claude", "-p", "two"], in: dir)
+        #expect(probe.commands.filter { $0.last == "--version" }.count == 2)
+        #expect(probe.commands.contains(["/w/bin/claude", "-p", "one"]))
+        #expect(!probe.commands.contains(["/w/bin/claude", "-p", "two"]))
+        #expect(second.status != 0)
+    }
+}
+
+extension ChatAppGlueTests {
+    @Test("F9 a project may name its own repos and served repos no other project uses")
+    func projectRepos() {
+        let tasks = [task("1", project: "Storefront", repo: "acme/shop"), task("2", project: "Billing", repo: "acme/bills")]
+        let repos = chatProjectRepos(project: "Storefront", tasks: tasks, served: ["acme/shop", "acme/bills", "acme/new", "acme/theirs"],
+                                     added: ["acme/added"], addedByOthers: ["acme/theirs"])
+        #expect(repos == ["acme/shop", "acme/new", "acme/added"])
+    }
+
+    @Test("F9 a repo configured for another business is not the project's, even with no tracked card; its own business's is")
+    func configuredOwnership() {
+        let tasks = [task("1", project: "Storefront", repo: "acme/shop")]
+        let businesses = ["acme/bills": "billing", "acme/shop-api": "storefront"]
+        let repos = chatProjectRepos(project: "Storefront", tasks: tasks, served: ["acme/shop", "acme/bills", "acme/shop-api"],
+                                     added: [], addedByOthers: [], businesses: businesses)
+        #expect(repos == ["acme/shop", "acme/shop-api"])
+        #expect(configRepoBusinesses(config: Data(#"{"repos":{"acme/bills":{"business":" Billing "},"acme/x":{}}}"#.utf8)) == ["acme/bills": "billing"])
+    }
+
+    @Test("F12 Shop and Shops are separate businesses, and a repo a tracked Shop card claims is never Shops'")
+    func pluralBusinesses() {
+        let tasks = [task("1", project: "Shop", repo: "acme/shop"), task("2", project: "Shops", list: .backlog, repo: nil)]
+        let businesses = ["acme/shop": "shop", "acme/shop-api": "shop", "acme/shops": "shops"]
+        let served: Set<String> = ["acme/shop", "acme/shop-api", "acme/shops"]
+        let shops = chatProjectRepos(project: "Shops", tasks: tasks, served: served, added: [], addedByOthers: [],
+                                     businesses: businesses, configBusinesses: ["shop", "shops"])
+        #expect(shops == ["acme/shops"])
+        let m = chatMaterial(project: "Shops", projectRepos: shops, tasks: tasks, descs: ["2": "Repo: acme/shop"], comments: [:],
+                             repoFolders: ["acme/shop": URL(fileURLWithPath: "/w/shop", isDirectory: true)], history: ["acme/shop": "log"],
+                             vault: nil, claude: claude, support: support, selected: nil)
+        #expect(m.repoFolders.isEmpty)
+        #expect(m.history.isEmpty)
+        let shop = chatProjectRepos(project: "Shop", tasks: tasks, served: served, added: [], addedByOthers: [],
+                                    businesses: businesses, configBusinesses: ["shop", "shops"])
+        #expect(shop == ["acme/shop", "acme/shop-api"])
+        // With only `shop` configured, `Shops` still falls back to it.
+        #expect(chatProjectRepos(project: "Shops", tasks: [], served: ["acme/shop-api"], added: [], addedByOthers: [],
+                                 businesses: ["acme/shop-api": "shop"], configBusinesses: ["shop"]) == ["acme/shop-api"])
+    }
+
+    @Test("F9 a Backlog card's Repo: line in other casing gets the configured repo's clone and history")
+    func repoLineCasing() {
+        let backlog = task("CF-9", list: .backlog, repo: nil)
+        let folder = URL(fileURLWithPath: "/w/shop", isDirectory: true)
+        let m = chatMaterial(project: "Storefront", projectRepos: ["Acme/Shop"], tasks: [backlog], descs: ["CF-9": "Repo: acme/shop"], comments: [:],
+                             repoFolders: ["Acme/Shop": folder], history: ["Acme/Shop": "log"], vault: nil, claude: claude, support: support, selected: nil)
+        #expect(m.repoFolders == ["Acme/Shop": folder])
+        #expect(m.history == ["Acme/Shop": "log"])
+        #expect(m.cards.first?.repo == "Acme/Shop")
     }
 }

@@ -91,8 +91,8 @@ enum Web {
     /// Set from the dispatcher's config.json. On Cherry Flow, Trello's requests go to CherryAgent's socket instead.
     nonisolated(unsafe) static var store = CardStore.trello
 
-    /// Status is nil when nothing answered.
-    static func load(_ request: URLRequest) async -> (status: Int?, data: Data) {
+    /// Status is nil when nothing answered. `store` is read when the call is made, so a caller can pin the board it checked against.
+    static func load(_ request: URLRequest, store: CardStore = Web.store) async -> (status: Int?, data: Data) {
         if let route = agentRoute(request) {
             if case .cherry(let socket) = store {
                 let reply = await Task.detached { agentHTTP(socket: socket, method: route.method, target: route.target, headers: route.headers, body: route.body.isEmpty && route.method == "GET" ? nil : route.body, timeout: 20) }.value
