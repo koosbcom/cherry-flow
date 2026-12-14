@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "CF-1 is currently in Backlog on the Board.", "proposals": [{"id": "p1", "kind": "comment", "card": "CF-1", "after": "Checked on Board before switching screens.", "why": "Record the status check on CF-1."}]}
+=== END ===

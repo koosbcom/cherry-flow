@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "I prepared a clearer description for CF-1 covering the rounding rule from Billing Notes.md.", "proposals": [{"id": "p1", "kind": "editText", "card": "CF-1", "before": "Repo: acme/sample\nTopic: Billing\n\nSync invoice totals from the webhook.", "after": "Repo: acme/sample\nTopic: Billing\n\nSync invoice totals from the payment webhook using half-to-even rounding in minor units.", "why": "Clarify the rounding rule on CF-1."}]}
+=== END ===
