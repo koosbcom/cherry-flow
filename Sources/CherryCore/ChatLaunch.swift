@@ -28,6 +28,7 @@ public let chatDisallowedTools = [
     "Task",
     "Bash(git *)",
     "Bash(gh pr * --web*)",
+    "Bash(gh pr * -w*)",
 ]
 
 /// Minimum Claude Code version that fixes GHSA-mmgp-wc2j-qcv7 (repo `.claude/settings.json` setting mode).
@@ -63,19 +64,21 @@ public func chatArguments(
     return args
 }
 
-/// Returns a plain reason when the installed `claude` is too old (< 2.1.53) or lacks `--restricted`, or `nil` when safe to use.
+/// Returns a plain reason when the installed `claude` is too old (< 2.1.53 final release) or lacks a `--restricted` option in `--help`, or `nil` when safe to use.
 public func claudeReady(versionOutput: String, helpOutput: String) -> String? {
-    guard let match = versionOutput.firstMatch(of: /(\d+)\.(\d+)\.(\d+)/),
+    guard let match = versionOutput.firstMatch(of: /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?=$|\s)/),
           let major = Int(match.1),
           let minor = Int(match.2),
           let patch = Int(match.3)
     else {
         return "Could not read the Claude Code version (need 2.1.53 or later)."
     }
-    if (major, minor, patch) < minimumClaudeVersion {
-        return "Claude Code \(major).\(minor).\(patch) is too old for read-only chat (need 2.1.53 or later)."
+    let prerelease = match.4.map(String.init) ?? ""
+    if (major, minor, patch) < minimumClaudeVersion || ((major, minor, patch) == minimumClaudeVersion && !prerelease.isEmpty) {
+        return "Claude Code \(major).\(minor).\(patch)\(prerelease) is too old for read-only chat (need 2.1.53 or later)."
     }
-    if helpOutput.firstMatch(of: /(?:^|\s)--restricted(?=$|\s|,)/) == nil {
+    // Require an actual CLI option declaration (0-4 spaces of indentation, optional short alias, followed by EOL, flag alias, tab, or 2+ spaces).
+    if helpOutput.firstMatch(of: /(?m)^[ \t]{0,4}(?:-[A-Za-z0-9],[ \t]+)?--restricted(?:[ \t]*\r?$|[ \t]*,[ \t]+-[A-Za-z0-9-]|[ \t]{2,}|\t)/) == nil {
         return "This Claude Code build does not support --restricted, which read-only chat requires."
     }
     return nil
@@ -85,7 +88,13 @@ public func claudeReady(versionOutput: String, helpOutput: String) -> String? {
 public func findClaude(
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,
     path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
-    exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    exists: (String) -> Bool = { candidate in
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            return false
+        }
+        return FileManager.default.isExecutableFile(atPath: candidate)
+    }
 ) -> String? {
     func trimTrailingSlashes(_ dir: String) -> String {
         var result = dir
