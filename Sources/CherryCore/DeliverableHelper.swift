@@ -65,7 +65,7 @@ public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [Trell
 public func fixPrompt(_ d: Deliverable, problem: String, cards: [HelperCard]) -> String {
     prompt("The user tried this finished feature and something is wrong. Find the likely cause in the code, and write one card for an agent that will fix it.", project: d.project, feature: d.feature, answer: """
     Write the card in the same format and with the same sections as the cards below, including the Repo: line and acceptance criteria that a test can check. Add a line "Topic: \(d.feature)". Say what you confirmed in the code and what you only assume.
-    End your reply with a line CARD: followed by the title on one line, starting with [\(d.project)], then an empty line, then the description. Write nothing after it.
+    End your reply with a line that holds only CARD:, then the title on the next line, starting with [\(d.project)], then an empty line, then the description. Write nothing after it.
     """, ["=== What was promised ===\n\(d.name)\n\(d.promise)", "=== What the user found ===\n\(problem)"], cards)
 }
 
@@ -89,8 +89,10 @@ public func parseSuggestion(_ answer: String, cards: [HelperCard]) -> Deliverabl
 /// Title and description, or nil.
 public func parseFixCard(_ answer: String) -> String? {
     let lines = answer.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-    guard let start = lines.lastIndex(where: { $0.contains(/^\s*\**CARD:\**\s*$/) }) else { return nil }
-    var text = lines[(start + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    // `CARD:` alone on its line, or with the title after it on the same line (step 12d: a helper wrote it that way).
+    guard let start = lines.lastIndex(where: { $0.contains(/^\s*\**CARD:\**(\s*$|\s+\S)/) }) else { return nil }
+    let title = lines[start].replacing(/^\s*\**CARD:\**\s*/, with: "").trimmingCharacters(in: .whitespaces)
+    var text = ((title.isEmpty ? [] : [title]) + lines[(start + 1)...]).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     if text.hasPrefix("```"), text.hasSuffix("```"), let first = text.firstIndex(of: "\n") { text = String(text[first...].dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines) }
     return text.isEmpty ? nil : text
 }
