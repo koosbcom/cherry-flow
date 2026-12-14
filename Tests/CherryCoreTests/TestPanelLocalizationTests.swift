@@ -161,6 +161,12 @@ import Testing
         #expect(withCoreText(pt) { stepParts("No Terminal, rode de novo `swift build`, depois `swift test`.") }.words
             == "No Terminal, rode de novo os comandos abaixo.")
 
+        // A preposition right before the command takes it as a noun.
+        #expect(withCoreText(pt) { stepParts("Valide com `swift test`.") }.words == "Valide com o comando abaixo.")
+        // After "e", the command starts its own action, so earlier words don't count.
+        #expect(withCoreText(pt) { stepParts("Abra o Terminal com o perfil padrão e `swift test` para validar a instalação.") }.words
+            == "Abra o Terminal com o perfil padrão e execute o comando abaixo para validar a instalação.")
+
         // No verb before the command: the phrase brings its own.
         #expect(withCoreText(pt) { stepParts("No Terminal, `swift test` para validar a instalação.") }.words
             == "No Terminal, execute o comando abaixo para validar a instalação.")

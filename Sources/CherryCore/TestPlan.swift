@@ -428,11 +428,13 @@ public func isCommand(_ text: String) -> Bool {
     return commandWords.contains(first) && t.contains(" ")
 }
 
-/// Words that, just before a command, already say to run it (or take it as a noun), in English and Portuguese.
+/// Verbs that, anywhere in the clause before a command, already say to run it, in English and Portuguese.
 private let commandVerbs: Set<String> = [
     "execute", "executar", "executando", "rode", "rodar", "rodando", "digite", "digitar", "digitando", "cole", "colar", "colando",
-    "use", "usar", "usando", "com", "via", "pelo", "pela", "run", "running", "executing", "type", "typing", "paste", "pasting", "using", "with",
+    "use", "usar", "usando", "run", "running", "executing", "type", "typing", "paste", "pasting", "using",
 ]
+/// Prepositions that take the command as a noun, only right before it ("Valide com `x`").
+private let commandPrepositions: Set<String> = ["com", "via", "pelo", "pela", "with"]
 /// Punctuation that ends the words before a command, so the command needs its own verb.
 private let stepPunctuation = [":", ",", ";", ".", "—", "–", "-", "(", "["]
 
@@ -446,9 +448,12 @@ public func stepParts(_ step: String) -> StepParts {
     // "Execute (novamente) `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
     // The verb counts when it sits in the clause that leads into the command, after the last punctuation.
     let before = pieces[..<first].joined().trimmingCharacters(in: .whitespaces)
+    // After its last "e"/"and", the command starts its own action ("Abra o Terminal … e `x`"), so only the words after it count.
     let clause = before.split(omittingEmptySubsequences: false, whereSeparator: { stepPunctuation.contains(String($0)) }).last ?? ""
+    var lead = clause.split(whereSeparator: { $0.isWhitespace }).map { $0.lowercased() }
+    if let and = lead.lastIndex(where: { $0 == "e" || $0 == "and" }) { lead = Array(lead[(and + 1)...]) }
     let hasVerb = !stepPunctuation.contains(where: before.hasSuffix)
-        && clause.split(whereSeparator: { $0.isWhitespace }).contains { commandVerbs.contains($0.lowercased()) }
+        && (lead.contains { commandVerbs.contains($0) } || lead.last.map { commandPrepositions.contains($0) } == true)
     let here = hasVerb
         ? (found.count == 1 ? coreText("the command below", table: "Deliverables") : coreText("the commands below", table: "Deliverables"))
         : (found.count == 1 ? coreText("run the command below", table: "Deliverables") : coreText("run the commands below", table: "Deliverables"))
