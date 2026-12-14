@@ -67,6 +67,7 @@ private final class ChatHub: @unchecked Sendable {
     private let exited = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var homes: [String] = []
+    private var servedStarted = false
     private(set) var ready = false
 
     init() throws {
@@ -74,6 +75,10 @@ private final class ChatHub: @unchecked Sendable {
         home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-chat-\(UUID().uuidString.prefix(8))")
         dispatcher = home.appendingPathComponent("dispatcher")
         logFile = home.appendingPathComponent("fake-claude.log")
+
+        var setupComplete = false
+        defer { if !setupComplete { stop() } }
+
         try FileManager.default.createDirectory(at: dispatcher, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         try FileManager.default.copyItem(
@@ -92,6 +97,7 @@ private final class ChatHub: @unchecked Sendable {
         let exited = exited
         served.terminationHandler = { _ in exited.signal() }
         try served.run()
+        servedStarted = true
 
         let prefix = "CherryAgent on "
         let deadline = Date().addingTimeInterval(30)
@@ -111,6 +117,7 @@ private final class ChatHub: @unchecked Sendable {
             "--db", db,
         ])
         try #require(imported.0 == 0, "import failed: \(imported.1)")
+        setupComplete = true
     }
 
     private func configure(_ p: Process, _ args: [String]) throws {
@@ -122,18 +129,41 @@ private final class ChatHub: @unchecked Sendable {
         lock.unlock()
     }
 
-    func run(_ args: [String]) throws -> (Int32, String) {
+    func run(_ args: [String], timeout: Int = 10) throws -> (Int32, String) {
         let p = Process()
         try configure(p, args)
         let out = Pipe()
+        let collected = ProcessOutput()
         p.standardOutput = out
         p.standardError = out
+        let readerHandle = out.fileHandleForReading
+        readerHandle.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                collected.append(chunk)
+            }
+        }
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
         try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        _ = done.wait(timeout: .now() + .seconds(10))
-        return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+        let timedOut = done.wait(timeout: .now() + .seconds(timeout)) == .timedOut
+        if timedOut {
+            if p.isRunning { p.terminate() }
+            if done.wait(timeout: .now() + .seconds(2)) == .timedOut, p.processIdentifier > 0 {
+                kill(p.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + .seconds(2))
+            }
+        }
+        readerHandle.readabilityHandler = nil
+        if !timedOut {
+            let tail = readerHandle.readDataToEndOfFile()
+            if !tail.isEmpty { collected.append(tail) }
+        }
+        try? readerHandle.close()
+        try #require(!timedOut, "cherry-agent \(args.first ?? "") timed out after \(timeout)s: \(collected.text)")
+        return (p.terminationStatus, collected.text)
     }
 
     var processHomes: [String] { lock.lock(); defer { lock.unlock() }; return homes }
@@ -151,6 +181,33 @@ private final class ChatHub: @unchecked Sendable {
             "No response from cherry-agent socket for \(route.method) \(route.target)"
         )
         return (reply.status, reply.data)
+    }
+
+    /// Reads the dispatcher state from this hub's temporary dispatcher folder.
+    func loadDispatcherData() throws -> DispatcherData {
+        let stateData = try Data(contentsOf: dispatcher.appendingPathComponent("state.json"))
+        return DispatcherData(
+            cards: try loadState(stateData),
+            readiness: try loadReadiness(stateData)
+        )
+    }
+
+    /// Real `AnswerSender` wired to this hub's temporary socket and dispatcher folder.
+    func answerSender() -> AnswerSender {
+        AnswerSender(
+            reader: reader,
+            writer: TrelloWriter(key: "k", token: "t"),
+            dispatcher: { [self] in try? loadDispatcherData() },
+            web: { [self] request in
+                guard let route = agentRoute(request) else { return (nil, Data()) }
+                let body = route.body.isEmpty && route.method == "GET" ? nil : route.body
+                guard let reply = agentHTTP(socket: socket, method: route.method, target: route.target, headers: route.headers, body: body, timeout: 20) else {
+                    return (nil, Data())
+                }
+                return (reply.status, reply.data)
+            },
+            pause: { _ in }
+        )
     }
 
     /// Reads the board, per-card comments, list IDs, and dispatcher state from the live agent socket and temp dispatcher folder.
@@ -172,11 +229,7 @@ private final class ChatHub: @unchecked Sendable {
             comments[card.id] = try decodeComments(cData)
         }
 
-        let stateData = try Data(contentsOf: dispatcher.appendingPathComponent("state.json"))
-        let dispatcherData = DispatcherData(
-            cards: try loadState(stateData),
-            readiness: try loadReadiness(stateData)
-        )
+        let dispatcherData = try loadDispatcherData()
         let snapshot = buildSnapshot(
             trello: lists,
             dispatcher: dispatcherData,
@@ -219,11 +272,12 @@ private final class ChatHub: @unchecked Sendable {
         return cardSnapshot(task: task, desc: desc, decision: decision)
     }
 
-    /// Reads `GET /1/cards/<id>` over the socket as a JSON dictionary.
-    func cardJSON(_ cardID: String) throws -> [String: Any] {
+    /// Reads the full sorted-keys JSON response of `GET /1/cards/<id>` over the socket.
+    func cardRaw(_ cardID: String) throws -> Data {
         let (status, data) = try send(reader.card(cardID))
         try #require(status == 200, "GET card \(cardID) failed: \(status)")
-        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        _ = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return data
     }
 
     /// Reads one card's description from the live board (`GET /1/boards/.../lists`, where `Store` includes `desc`).
@@ -273,12 +327,15 @@ private final class ChatHub: @unchecked Sendable {
 
     func stop() {
         pipe.fileHandleForReading.readabilityHandler = nil
-        if served.isRunning {
-            served.terminate()
-        }
-        if exited.wait(timeout: .now() + .seconds(5)) == .timedOut, served.processIdentifier > 0 {
-            kill(served.processIdentifier, SIGKILL)
-            _ = exited.wait(timeout: .now() + .seconds(2))
+        if servedStarted {
+            if served.isRunning {
+                served.terminate()
+            }
+            if exited.wait(timeout: .now() + .seconds(5)) == .timedOut, served.processIdentifier > 0 {
+                kill(served.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + .seconds(2))
+            }
+            servedStarted = false
         }
         try? FileManager.default.removeItem(at: home)
     }
@@ -410,6 +467,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             let hub = try ChatHub()
             defer { hub.stop() }
             let changesBefore = try hub.changes().count
+            let cardBeforeAsk = try hub.cardRaw("CF-1")
+            #expect(try hub.cardDesc("CF-1") == originalCF1Desc)
 
             let board = try hub.loadBoardState()
             let context = chatContext(
@@ -436,8 +495,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             #expect(item.proposal.card == "CF-1")
             #expect(item.state == .ready)
 
-            // Before Apply: GET /1/cards/CF-1 and board desc are unchanged.
-            #expect(try hub.cardJSON("CF-1")["id"] as? String == "CF-1")
+            // Before Apply: full GET /1/cards/CF-1 response and board desc match what was read before Ask.
+            #expect(try hub.cardRaw("CF-1") == cardBeforeAsk)
             #expect(try hub.cardDesc("CF-1") == originalCF1Desc)
             #expect(try hub.changes().count == changesBefore)
 
@@ -454,8 +513,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             #expect(status == 200)
             session.finished(item.id, ok: status == 200)
 
-            // After Apply: GET /1/cards/CF-1 succeeds and CF-1 holds the new text, with one description change by user.
-            #expect(try hub.cardJSON("CF-1")["id"] as? String == "CF-1")
+            // After Apply: GET /1/cards/CF-1 still matches card metadata and board desc holds the new text, with one description change by user.
+            #expect(try hub.cardRaw("CF-1") == cardBeforeAsk)
             #expect(try hub.cardDesc("CF-1") == editedCF1Desc)
             #expect(session.proposal(id: item.id)?.state == .applied)
             let added = Array(try hub.changes().dropFirst(changesBefore))
@@ -475,6 +534,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         do {
             let hub = try ChatHub()
             defer { hub.stop() }
+            let cardBeforeAsk = try hub.cardRaw("CF-1")
             let board = try hub.loadBoardState()
             let context = chatContext(
                 screen: .board,
@@ -513,7 +573,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             }
 
             // The external socket write stays untouched.
-            #expect(try hub.cardJSON("CF-1")["id"] as? String == "CF-1")
+            #expect(try hub.cardRaw("CF-1") == cardBeforeAsk)
             #expect(try hub.cardDesc("CF-1") == externalDesc)
             #expect(try hub.changes().count == changesAfterExternal)
             #expect(hub.processHomes.allSatisfy { $0 == hub.home.path })
@@ -571,15 +631,46 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
                 return
             }
             #expect(card == "CF-2" && answerText == "Retry from where you stopped.")
+
+            // Queue through the real Outbox and settle `.queued`.
+            let ask = try #require(latestAsk(board.comments[card] ?? []))
+            var outbox = Outbox()
+            let queuedAt = Date()
+            let addedToOutbox = outbox.add(
+                card: card,
+                title: initialDecision.card?.name ?? card,
+                text: answerText,
+                typed: false,
+                ask: ask,
+                now: queuedAt
+            )
+            #expect(addedToOutbox)
             let queued = session.settle(card: card, event: .queued)
             #expect(queued)
             #expect(session.proposal(id: item.id)?.state == .applying)
 
-            // Outbox sends the answer as the user's comment over the socket, then settles `.sent`.
-            let (status, _) = try hub.send(CherryWriter().comment(card: card, text: answerText))
-            #expect(status == 200)
-            let sent = session.settle(card: card, event: .sent)
-            #expect(sent)
+            // Nothing leaves before the Outbox undo delay elapses.
+            let tooEarly = outbox.begin(card, now: queuedAt)
+            #expect(tooEarly == nil)
+            #expect(try hub.changes().count == changesBefore)
+
+            // Once due, the real AnswerSender posts the comment over the temporary socket and settles `.sent`.
+            let rawPending = outbox.begin(card, now: queuedAt.addingTimeInterval(Outbox.delay))
+            let pending = try #require(rawPending)
+            let result = await hub.answerSender().send(pending)
+            outbox.finish(card)
+            switch result {
+            case .sent:
+                let sent = session.settle(card: card, event: .sent)
+                #expect(sent)
+            case .notSent(let why):
+                _ = session.settle(card: card, event: .notSent(why))
+                Issue.record("Expected AnswerSender to send comment, got .notSent(\(why))")
+            case .unsure(let why):
+                _ = session.settle(card: card, event: .notSent(why))
+                Issue.record("Expected AnswerSender to send comment, got .unsure(\(why))")
+            }
+            #expect(outbox.items.isEmpty)
             #expect(session.proposal(id: item.id)?.state == .applied)
 
             // User comment is on CF-2 and logged as user.
@@ -587,7 +678,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             #expect(commentText(latestComment) == answerText)
             #expect(commentAuthor(latestComment) == "user")
             let added = Array(try hub.changes().dropFirst(changesBefore))
-            #expect(added.count == 1 && added[0].card == "CF-2" && added[0].kind == "comment" && added[0].author == "user")
+            try #require(added.count == 1)
+            #expect(added[0].card == "CF-2" && added[0].kind == "comment" && added[0].author == "user")
 
             // Fresh buildSnapshot no longer shows CF-2 answerable.
             let afterBoard = try hub.loadBoardState()
@@ -626,13 +718,38 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             let item = try #require(session.turns.last?.proposals.first)
             let rawWrite = session.apply(item.id, current: try hub.freshCard("CF-2"))
             let write = try #require(rawWrite)
-            guard case .outbox(let card, _) = chatDispatch(write, lists: board.listMap) else {
+            guard case .outbox(let card, let answerText) = chatDispatch(write, lists: board.listMap) else {
                 Issue.record("Expected .outbox dispatch")
                 return
             }
 
+            // Queue through the real Outbox, then undo before Outbox.delay elapses.
+            let decision = try #require(board.snapshot.decisions.first { $0.card?.id == card })
+            let ask = try #require(latestAsk(board.comments[card] ?? []))
+            var outbox = Outbox()
+            let queuedAt = Date()
+            let addedToOutbox = outbox.add(
+                card: card,
+                title: decision.card?.name ?? card,
+                text: answerText,
+                typed: false,
+                ask: ask,
+                now: queuedAt
+            )
+            #expect(addedToOutbox)
             let queued = session.settle(card: card, event: .queued)
             #expect(queued)
+
+            let takenBack = outbox.undo(card)
+            #expect(takenBack?.id == card && takenBack?.text == answerText)
+            #expect(outbox.items.isEmpty)
+
+            // Even once Outbox.delay elapses, undo leaves no sendable item for AnswerSender.
+            let dueAfterUndo = outbox.begin(card, now: queuedAt.addingTimeInterval(Outbox.delay))
+            #expect(dueAfterUndo == nil)
+            if let pending = dueAfterUndo {
+                _ = await hub.answerSender().send(pending)
+            }
             let undone = session.settle(card: card, event: .undone)
             #expect(undone)
             if case .failed(let message)? = session.proposal(id: item.id)?.state {
@@ -852,7 +969,13 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let discardedCards = after.lists.first { $0.name == "Discarded" }?.cards ?? []
         let backlogCards = after.lists.first { $0.name == "Backlog" }?.cards ?? []
 
-        #expect(toDoCards.contains { $0.name == "[Sample] Add invoice retry metrics" })
+        let createdCard = try #require(toDoCards.first { $0.name == "[Sample] Add invoice retry metrics" })
+        let expectedDesc = try #require(createItem.proposal.after)
+        #expect(!expectedDesc.isEmpty)
+        #expect(createdCard.desc == expectedDesc)
+        let knownIDs = Set(after.lists.flatMap(\.cards).flatMap { [$0.id, $0.shortLink] }.filter { !$0.isEmpty })
+        #expect(toDoProblems(title: createdCard.name, desc: createdCard.desc, cardExists: { knownIDs.contains($0) }) == nil)
+        #expect(try hub.cardDesc(createdCard.id) == expectedDesc)
         #expect(discardedCards.map(\.id).contains("CF-1"))
         #expect(!backlogCards.map(\.id).contains("CF-1"))
 
@@ -890,17 +1013,35 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
 
         // Initial launch + single fix retry, both refused.
         let launches = try hub.promptLaunches()
-        #expect(launches.count == 2)
+        try #require(launches.count == 2)
         #expect(flagValue(launches[1], "--resume") == session.id)
 
         let proposals = session.turns.last?.proposals ?? []
         try #require(proposals.count == 2)
 
         let otherProposal = try #require(proposals.first { $0.proposal.card == "CF-3" })
+        let otherSnapshot = try #require(try hub.freshCard("CF-3"))
+        let otherAfter = try #require(otherProposal.proposal.after)
+
+        // The proposed edit itself satisfies the To Do contract and would be valid inside project Other.
+        #expect(otherSnapshot.list == .toDo)
+        #expect(toDoProblems(title: otherSnapshot.title, desc: otherAfter, cardExists: { _ in true }) == nil)
+        if case .failure(let refusal) = validate(otherProposal.proposal, project: "Other", cards: [otherSnapshot], decisions: []) {
+            Issue.record("Expected CF-3 edit to be valid for project Other, got refusal: \(refusal.reason)")
+        }
+
+        // In project Sample, chatMaterial excludes Other's card and validate refuses it on project isolation.
+        #expect(!material.cards.contains { $0.id == "CF-3" })
         if case .refused(let reason) = otherProposal.state {
-            #expect(!reason.isEmpty)
+            #expect(reason == "Card CF-3 was not found on the board.")
         } else {
             Issue.record("Expected Other's card proposal to be refused, got \(otherProposal.state)")
+        }
+        switch validate(otherProposal.proposal, project: "Sample", cards: [otherSnapshot], decisions: board.snapshot.decisions) {
+        case .failure(let refusal):
+            #expect(refusal.reason == "Card CF-3 belongs to Other, not Sample.")
+        case .success:
+            Issue.record("Expected validate to refuse CF-3 on project ownership even when passed directly")
         }
 
         let buildingProposal = try #require(proposals.first { $0.proposal.kind == .move && $0.proposal.card == "CF-1" })
