@@ -605,6 +605,26 @@
         }
       }
     },
+    "Built from %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compilado a partir de %@"
+          }
+        }
+      }
+    },
+    "Built without scripts/build-app.sh: the commit is not known": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compilado sem scripts/build-app.sh: o commit não é conhecido"
+          }
+        }
+      }
+    },
     "Built-in": {
       "localizations": {
         "pt-BR": {
@@ -1041,6 +1061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Resumos de decisão"
+          }
+        }
+      }
+    },
+    "Default (On)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Padrão (Ligado)"
           }
         }
       }
@@ -1735,6 +1765,16 @@
         }
       }
     },
+    "On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ligado por padrão. Ligado: o revisor faz commit da correção para cada achado que consegue resolver, e o construtor confere só essas correções, uma vez em cada sentido; o que ele não consegue corrigir vai para o construtor como hoje. Vale para todos os repositórios. Cartões já em revisão mudam na próxima revisão."
+          }
+        }
+      }
+    },
     "Open System Settings": {
       "localizations": {
         "pt-BR": {
@@ -2091,6 +2131,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pesquisador"
+          }
+        }
+      }
+    },
+    "Reviews": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revisões"
           }
         }
       }
@@ -2685,6 +2735,16 @@
         }
       }
     },
+    "The reviewer fixes what it finds": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O revisor corrige o que encontra"
+          }
+        }
+      }
+    },
     "The vault could not be put in %@, so nothing changed: %@": {
       "localizations": {
         "pt-BR": {
@@ -2791,6 +2851,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Este agente não guarda dispositivos."
+          }
+        }
+      }
+    },
+    "This build": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta compilação"
           }
         }
       }
@@ -3365,6 +3435,16 @@
         }
       }
     },
+    "main has newer commits. Quit Cherry Flow and run bash scripts/build-app.sh --open in the cherry-flow folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A main tem commits mais recentes. Feche o Cherry Flow e rode bash scripts/build-app.sh --open na pasta cherry-flow."
+          }
+        }
+      }
+    },
     "medium": {
       "localizations": {
         "pt-BR": {
@@ -3507,6 +3587,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "pesquisador"
+          }
+        }
+      }
+    },
+    "scripts/build-app.sh writes the commit into the app. The app compares it with main every 5 minutes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O scripts/build-app.sh grava o commit no app. O app compara esse commit com a main a cada 5 minutos."
           }
         }
       }

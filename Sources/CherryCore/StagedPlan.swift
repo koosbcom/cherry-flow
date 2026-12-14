@@ -29,10 +29,11 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
 }
 
 /// R173: after a fix, fresh stage cards (and promote cards, with a local stage) for a running feature, waiting for the fix card.
-public func restartCards(_ d: Deliverable, fix: String, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
+/// Step 13: with no fix (he chose to test again from local after "pins differ"), the first stage card waits on nothing.
+public func restartCards(_ d: Deliverable, fix: String?, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
     let draft = DeliverableDraft(feature: d.feature, name: d.name, promise: d.promise, scenarios: d.scenarios,
                                  stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) })
-    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: [fix], firstRef: 1)
+    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: fix.map { [$0] } ?? [], firstRef: 1)
 }
 
 /// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
@@ -72,6 +73,7 @@ public func settingBase(_ desc: String, to branch: String?) -> String {
 
 /// `D4 {{D4}}` for a planned card, `X1 CF-20` for one that exists.
 private func dependsLine(_ deps: [String]) -> String {
+    if deps.isEmpty { return "none" }
     var n = 0
     return deps.map { d in d.wholeMatch(of: /D\d+/) != nil ? "\(d) {{\(d)}}" : { n += 1; return "X\(n) \(d)" }() }.joined(separator: ", ")
 }
@@ -99,7 +101,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
         place = "in \(environment ?? "production")"
         goal = "Ship the feature \(d.feature) to \(environment ?? "production")\(url.map { " (\($0))" } ?? "") and show that each scenario works there."
         rules = """
-        - Deploy exactly the commits in the `Approved pins:` lines of the answer that approved the dev stage, or of the local stage when there is no dev stage. If what you would deploy differs, end with `RESULT: BLOCKED decision: pins differ`.
+        - Deploy exactly the commits in the `Approved pins:` lines the dispatcher gives you: what was approved on the dev stage, or, after a local stage, the merge commits of its promote pull requests (they hold exactly what was approved locally). If what you would deploy differs, deploy nothing: write one `Would ship: <owner/repo>@<sha>` line per repo in the CARD NOTE and end with `RESULT: BLOCKED decision: pins differ`. Sergio then chooses in Cherry Flow.
         - Before deploying, write the version that runs now in a `Rollback:` line.
         - Application code only. Database migrations, Terraform apply, secrets, IAM and feature-flag changes end with `RESULT: QUESTION`.
         """
@@ -119,11 +121,12 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     ## How
     \(rules)
     - Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.
+    - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
 
     ## Acceptance criteria
-    - [ ] AC1 The note has a `Link:` line and numbered `Steps:` to try the feature \(place).
+    - [ ] AC1 The note has a `Link:` line, then one `Needs:` line for each thing to have or do before trying (the line left out when nothing is needed), then numbered `Steps:` to try the feature \(place).
     - [ ] AC2 The note has one `Pinned: <owner/repo>@<sha>` line for each repo in `Repos:`, the commits that ran.
-    - [ ] AC3 The note has one `Evidence:` line per scenario: what was done and what was seen (a log line, an HTTP response or a screenshot path).\(kind == .prod ? "\n- [ ] AC4 The note has the `Rollback:` line written before the deploy." : "")
+    - [ ] AC3 For each scenario, in order, the note has `Try: S1:`, `Expect: S1:` and `Proof: S1:` lines, then `Evidence: S1:` (what was done and what was seen). Proof is the command run with the first lines of its real output in a fenced block of at most 15 lines, screenshot followed by the expanded absolute path (starting with /Users/, no backticks or quotes, nothing after it) of a PNG under $HOME/Library/Application Support/Cherry Flow/proof/<card id>/, or none (<why>).\(kind == .prod ? "\n- [ ] AC4 The note has the `Rollback:` line written before the deploy." : "")
     """
     return CardDraft(ref: ref, title: "[\(project)] \(d.feature): \(kind.rawValue) stage", repo: main, desc: desc, dependsOn: deps, size: .small, stage: kind)
 }

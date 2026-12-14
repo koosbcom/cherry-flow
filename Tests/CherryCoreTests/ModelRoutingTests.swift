@@ -497,3 +497,21 @@ func configOwnClashDoesNotBlock() {
     let ok = ["acme/y": ["builder": ModelPick(provider: "antigravity", model: "gemini-4-neon"), "verifier": ModelPick(provider: "antigravity", model: "gemini-4-neon")]]
     #expect(!modelSettingsProblems(s, projects: [:], known: nil, configPicks: ok).isEmpty)
 }
+
+@Suite struct ReviewerFixesSettingTests {
+    @Test("Step 11: the switch reaches the overrides file only when set, and old settings files still decode")
+    func reviewerFixesKey() throws {
+        var s = AppSettings()
+        let none = dispatcherOverrides(settings: s, projects: [:], vaultFolders: [:]) { _ in nil }
+        #expect(none.reviewerFixes == nil)
+        let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
+        #expect(!(String(data: try enc.encode(none), encoding: .utf8) ?? "").contains("reviewerFixes"))
+        s.reviewerFixes = true
+        let on = dispatcherOverrides(settings: s, projects: [:], vaultFolders: [:]) { _ in nil }
+        #expect(String(data: try enc.encode(on), encoding: .utf8)?.contains("\"reviewerFixes\":true") == true)
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"repos": {}}"#.utf8))
+        #expect(old.reviewerFixes == nil)
+        let back = try JSONDecoder().decode(AppSettings.self, from: try JSONEncoder().encode(s))
+        #expect(back.reviewerFixes == true)
+    }
+}

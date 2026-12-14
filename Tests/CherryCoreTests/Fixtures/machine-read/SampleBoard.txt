@@ -109,3 +109,13 @@ This is the sample board, so no helper was started. # invented sample board data
 On your own board a helper reads the card, the code and the pull request. It answers here with a few pictures like these. # invented sample board data, shown as a card or agent would have written it
 The code, which a sample board does not have # invented sample board data, shown as a card or agent would have written it
 This is the sample board, so no agent was started. On your own board a helper reads the card, the code and the pull request, and answers here. # invented sample board data, shown as a card or agent would have written it
+I save a product for later, I see it in my wish list # invented sample board data, shown as a card or agent would have written it
+I open the shop in another browser, I see the same wish list # invented sample board data, shown as a card or agent would have written it
+Two browsers, or a browser and a private window # invented sample board data, shown as a card or agent would have written it
+The heart stays filled after a reload. # invented sample board data, shown as a card or agent would have written it
+The price is today's, not the one from when you saved it. # invented sample board data, shown as a card or agent would have written it
+I subscribe to a product, I get it again a month later # invented sample board data, shown as a card or agent would have written it
+I stop a subscription with one tap, nothing more is charged # invented sample board data, shown as a card or agent would have written it
+I buy a gift card of 10, I get a code by e-mail # invented sample board data, shown as a card or agent would have written it
+I pay an order with the code, the total goes down by 10 # invented sample board data, shown as a card or agent would have written it
+Builder | CARD NOTE: Link: http://localhost:3000/wish-list Needs: A test account that is signed in on two browsers Steps: 1. Run `npm run dev` in the storefront folder. 2. Sign in as shopper@example.com in both browsers. Pinned: acme/storefront@4d5e6f7a1b2c Try: S1: Open any product and press Save for later. Expect: S1: The heart fills in and the product is in Wish list. Proof: S1: npm test -- wish-list → 6 passed, 0 failed Evidence: S1: saved a product and found it in the list Try: S2: Open Wish list in the other browser. Expect: S2: The same product is there, with today's price. Proof: S2: GET /api/wish-list → 200 [{"sku":"TEA-01"}] Evidence: S2: the list came back from the server RESULT: STAGE READY # invented sample board data, shown as a card or agent would have written it

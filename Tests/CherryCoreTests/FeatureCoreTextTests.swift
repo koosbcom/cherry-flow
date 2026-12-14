@@ -59,9 +59,9 @@ import Testing
         let some = [StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: false, environment: "staging")]
         let shown = withCoreText(Self.pt) { [shownStagesText(none), shownStagesText(some)] }
         translated(shown)
-        #expect(shown[1] == "PT:local · off: dev (staging): PT:not chosen")
+        #expect(shown[1] == "PT:local · off: dev (staging)")
         let prompt = withCoreText(Self.pt) { stagesText(some) }
-        #expect(prompt == "local · off: dev (staging): not chosen")
+        #expect(prompt == "local · off: dev (staging)")
     }
 
     @Test("CF-224 the stage line translates what Cherry Flow wrote and keeps what he typed") func stageWords() {
@@ -72,14 +72,13 @@ import Testing
         let custom = stageChoices(from: "local", current: defaultStageChoices(ProjectSettings(stages: [.local, .prod], prodName: "production")),
                                   typedReason: "Dropped in the interview: we ship later")
         let shown = withCoreText(Self.pt) { [shownStagesText(allOn), shownStagesText(dropped), shownStagesText(localOnly), shownStagesText(custom)] }
-        #expect(shown[0] == "PT:local, dev (PT:dev), prod (PT:production)")
-        #expect(shown[1] == "PT:local · off: dev (PT:dev): PT:Dropped in the interview: local; prod (PT:production): PT:Dropped in the interview: local")
+        #expect(shown[0] == "PT:local, dev, prod (PT:production)")
+        #expect(shown[1] == "PT:local · off: dev: PT:Dropped in the interview: local; prod (PT:production): PT:Dropped in the interview: local")
         #expect(shown[2] == "PT:local")
-        #expect(shown[3] == "PT:local · off: dev (PT:dev): not chosen; prod (production): Dropped in the interview: we ship later"
-            .replacingOccurrences(of: "not chosen", with: "PT:not chosen"))
+        #expect(shown[3] == "PT:local · off: dev; prod (production): Dropped in the interview: we ship later")
         // Stored and sent to the agents in English, as before.
         #expect(dropped[2].reason == "Dropped in the interview: local")
-        #expect(withCoreText(Self.pt) { stagesText(dropped) } == "local · off: dev (dev): Dropped in the interview: local; prod (production): Dropped in the interview: local")
+        #expect(withCoreText(Self.pt) { stagesText(dropped) } == "local · off: dev: Dropped in the interview: local; prod (production): Dropped in the interview: local")
         // A typed reason on the panel is his.
         var d = FeatureDraft(project: "Shop", description: "x", at: Date())
         d.deliverable.stages = dropped
@@ -101,14 +100,14 @@ import Testing
         let reopened = try JSONDecoder().decode(FeatureDraft.self, from: Data(json.utf8))
         // dev's reason repeats his answer, so Cherry Flow wrote it; prod's matches no answer, so it is his and stays verbatim.
         let shown = withCoreText(Self.pt) { shownStagesText(reopened.shownDeliverable(settings: nil).stages!) }
-        #expect(shown == "PT:local · off: dev (PT:dev): PT:Dropped in the interview: local; prod (PT:production): Dropped in the interview: we ship later")
+        #expect(shown == "PT:local · off: dev: PT:Dropped in the interview: local; prod (PT:production): Dropped in the interview: we ship later")
         // Settings that name prod "production" make the name his.
         let named = withCoreText(Self.pt) { shownStagesText(reopened.shownDeliverable(settings: ProjectSettings(stages: [.local], prodName: "production")).stages!) }
         #expect(named.contains("prod (production)"))
         // A reason he typed that reads like the generated one stays his.
         var typed = reopened
         typed.answers = [FeatureAnswer(question: "q1", chosen: ["local"], typed: "Dropped in the interview: local", tookRecommendation: false, at: Date())]
-        #expect(withCoreText(Self.pt) { shownStagesText(typed.shownDeliverable(settings: nil).stages!) }.contains("dev (PT:dev): Dropped in the interview: local"))
+        #expect(withCoreText(Self.pt) { shownStagesText(typed.shownDeliverable(settings: nil).stages!) }.contains("dev: Dropped in the interview: local"))
         // Nothing is rewritten: the stored draft keeps its text and no flags.
         #expect(reopened.deliverable.stages == d.deliverable.stages)
     }

@@ -10,7 +10,7 @@ Rules:
 - Do not invent. If the material does not say it, write none.
 
 Write the card in the same format and with the same sections as the cards below, including the Repo: line and acceptance criteria that a test can check. Add a line "Topic: Saved carts". Say what you confirmed in the code and what you only assume.
-End your reply with a line CARD: followed by the title on one line, starting with [Shop], then an empty line, then the description. Write nothing after it.
+End your reply with a line that holds only CARD:, then the title on the next line, starting with [Shop], then an empty line, then the description. Write nothing after it.
 
 === What was promised ===
 Saved carts

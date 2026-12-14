@@ -1,0 +1,94 @@
+import CherryCore
+import Foundation
+
+// Step 13 (2026-12-14): approving, rejecting and closing a deliverable happen on its page. Passed stages keep their notes
+// (How to open it); "pins differ" is chosen on the page; every way to a waiting stage leads there; a stale app says so.
+
+extension AppModel {
+    /// Keeps the note of every passed stage that has none yet, reading the card's comments once when the app holds none.
+    /// Also reads the card of a stage asking about pins, so the page can show the question (never from a view's body).
+    func keepStageNotes() {
+        for d in book.deliverables {
+            if let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card, pinsDifferIn(cardTexts(card)) == nil, !shipped13.asked.contains(card) {
+                shipped13.asked.insert(card); loadDetails(card)
+            }
+            for card in d.stagesWithoutNote {
+                let note = stageNote(card)
+                if note.isEmpty {
+                    if details[card] == nil, !shipped13.asked.contains(card) { shipped13.asked.insert(card); loadDetails(card) }
+                    continue
+                }
+                edit { $0.keepNote(d.id, card: card, text: note) }
+            }
+        }
+    }
+
+    /// The pins question of the stage asking him about pins, from the comments the app holds. Changes nothing, so views may call it.
+    func pinsDiffer(_ d: Deliverable) -> PinsDiffer? {
+        guard let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card else { return nil }
+        return pinsDifferIn(cardTexts(card))
+    }
+
+    /// "Ship it anyway…": the reason and the commits prod would ship go to the card; the vault records both.
+    func shipAnyway(_ id: String, reason: String) {
+        let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !why.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card else { return }
+        guard let p = pinsDiffer(d), !p.would.isEmpty else { say(String(localized: "The card does not say which commits prod would ship, so there is nothing to ship. Test it again from local instead.", table: "AppMessages", bundle: .cherry)); return }
+        Task {
+            guard await postComment(card, shipAnywayAnswer(reason: why, pins: p.would)) else { return }
+            edit { $0.shipAnyway(id, reason: why, pins: p.would, now: Date()) }
+            if let after = book.deliverables.first(where: { $0.id == id }) {
+                let eid = "stage/\(id)/\(s.stage.kind.rawValue)/\(s.stage.round)/ship-anyway"
+                vaultAdd(VaultEvent(id: eid, project: after.project, message: "\(after.feature): \(s.stage.kind.rawValue) ships other commits",
+                                    changes: [.log(line: decisionLine(at: Date(), card: after.feature, what: "\(s.stage.kind.rawValue) shipped anyway",
+                                                                      text: "\(why). \(shortPins(p.would)) instead of \(shortPins(p.approved))", id: eid), id: eid)], at: Date()))
+            }
+            say(String(localized: "Sent: the stage ships \(shortPins(p.would)), then asks you to test it.", table: "AppMessages", bundle: .cherry))
+        }
+    }
+
+    /// "Test it again from local": prod goes to Backlog, then every stage starts again on fresh cards.
+    func testAgain(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }), let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card else { return }
+        Task {
+            guard await postComment(card, testAgainAnswer) else { return }
+            restartFromLocal(id)
+        }
+    }
+
+    /// The deliverable page, from a decision or a card.
+    func openDeliverable(_ id: String) {
+        pickedDeliverable = id
+        openTask = nil
+        screen = .deliverables
+    }
+
+    // MARK: A stale build
+
+    /// The commit this copy of the app was built from, written by build-app.sh.
+    var builtCommit: String? { Bundle.main.object(forInfoDictionaryKey: "CherryFlowCommit") as? String }
+    /// The repo it was built from.
+    var builtRepo: String? { Bundle.main.object(forInfoDictionaryKey: "CherryFlowRepo") as? String }
+
+    /// True when the repo's `main` has moved past the commit this app was built from.
+    var buildIsStale: Bool { CherryCore.buildIsStale(built: builtCommit, head: shipped13.mainHead) }
+
+    /// Reads `main` of the repo the app was built from, at most every 5 minutes, off the main actor.
+    func checkBuild(now: Date = Date()) {
+        guard !sample, let repo = builtRepo, builtCommit != nil, now.timeIntervalSince(shipped13.checkedAt) >= 300 else { return }
+        shipped13.checkedAt = now
+        Task.detached {
+            let r = ProcessRunner().run(["git", "rev-parse", "main"], in: URL(fileURLWithPath: repo))
+            let head = r.status == 0 ? r.out.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            await MainActor.run { self.shipped13.mainHead = head }
+        }
+    }
+}
+
+/// What step 13 keeps between looks.
+struct Shipped13State {
+    /// Stage cards whose comments were asked for once, to find a note or a pins question.
+    var asked: Set<String> = []
+    var mainHead: String?
+    var checkedAt = Date.distantPast
+}
