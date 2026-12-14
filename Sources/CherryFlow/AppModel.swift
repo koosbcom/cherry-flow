@@ -75,9 +75,9 @@ final class AppModel {
     var chat = ChatSession()
     var chatOpen = false
     var chatDraft = ""
-    @ObservationIgnored var chatClaudeURL: URL? // a `claude` that passed `chatClaude`, checked once
-    @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn still running is dropped
-    @ObservationIgnored var chatSettlesWhileAsking: [(card: String, event: ChatAnswerEvent)] = [] // replayed onto the turn's result
+    @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn or write still running belongs to no conversation
+    @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read
+    @ObservationIgnored var chatCardWrites: [String: Date] = [:] // card → when a chat write to it ended (distantFuture while on its way)
     private(set) var boardCards: [FeatureCard] = []
     private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -103,6 +103,7 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
             filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
+            newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
                 _ = outbox.undo(item.id)
@@ -155,7 +156,7 @@ final class AppModel {
     @ObservationIgnored private var filesStamp = ""
     @ObservationIgnored private var configStamp: String?
     @ObservationIgnored private var unread: Set<String> = []
-    @ObservationIgnored private var repos: Set<String>?
+    @ObservationIgnored private(set) var repos: Set<String>? // readable by step 12's chat
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -257,6 +258,7 @@ final class AppModel {
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
         if nextStore != store {
             store = nextStore; Web.store = nextStore; access = nil; lists = [:]; details = [:]
+            newChat() // its proposals name the other store's cards and lists
             commentsSeen = [:] // the cards have new ids, so read their questions again
             hurryTrello()
         }
