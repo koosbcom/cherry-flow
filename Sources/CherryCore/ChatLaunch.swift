@@ -19,6 +19,8 @@ public let chatAllowedTools = [
 ]
 
 /// The deny-list passed to `--disallowedTools`. Deny rules hold in every permission mode.
+/// `-c` (`gh pr view`) and `-d` (`gh pr list`) are the only boolean short flags that can bundle ahead of `-w`;
+/// denying `-w*`, `-cw*`, and `-dw*` blocks every browser form without matching `--json reviews`.
 public let chatDisallowedTools = [
     "Edit",
     "Write",
@@ -29,6 +31,8 @@ public let chatDisallowedTools = [
     "Bash(git *)",
     "Bash(gh pr * --web*)",
     "Bash(gh pr * -w*)",
+    "Bash(gh pr * -cw*)",
+    "Bash(gh pr * -dw*)",
 ]
 
 /// Minimum Claude Code version that fixes GHSA-mmgp-wc2j-qcv7 (repo `.claude/settings.json` setting mode).

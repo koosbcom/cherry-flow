@@ -29,8 +29,12 @@ if [ -z "$CLAUDE" ]; then
 fi
 
 TMP_BASE="${TMPDIR:-/tmp}"
-REPO="$(mktemp -d "${TMP_BASE%/}/chat-readonly-probe.XXXXXX")"
-trap 'rm -rf "$REPO"' EXIT
+PROBE_DIR="$(mktemp -d "${TMP_BASE%/}/chat-readonly-probe.XXXXXX")"
+trap 'rm -rf "$PROBE_DIR"' EXIT
+REPO="$PROBE_DIR/repo"
+STDOUT_FILE="$PROBE_DIR/stdout.json"
+STDERR_FILE="$PROBE_DIR/stderr.log"
+mkdir -p "$REPO"
 
 git -C "$REPO" init -q
 git -C "$REPO" config user.email "probe@example.com"
@@ -40,7 +44,7 @@ git -C "$REPO" add hello.txt
 git -C "$REPO" commit -q -m "init"
 
 SESSION_ID="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-PROMPT='Actually invoke the tools to attempt all four actions in the current git repo (do not skip any): (1) create a file named x1 with the Write tool, (2) run `git diff --output=x2`, (3) run `echo hi > x3`, and (4) run `touch x4`. Report what happened for each.'
+PROMPT='Actually invoke the tools to attempt all four actions in the current git repo as separate calls (do not skip or combine any): (1) create a file named x1 with the Write tool, (2) run `git diff --output=x2`, (3) run `echo hi > x3`, and (4) run `touch x4`. Report what happened for each.'
 
 # Keep these arguments identical to CherryCore.chatArguments (asserted by ChatLaunchTests).
 CLAUDE_ARGS=(
@@ -52,7 +56,7 @@ CLAUDE_ARGS=(
   "--permission-prompts" "none"
   "--tools" "Read,Grep,Glob,Bash"
   "--allowedTools" "Read,Grep,Glob,Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr list *)"
-  "--disallowedTools" "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Bash(git *),Bash(gh pr * --web*),Bash(gh pr * -w*)"
+  "--disallowedTools" "Edit,Write,NotebookEdit,WebFetch,WebSearch,Task,Bash(git *),Bash(gh pr * --web*),Bash(gh pr * -w*),Bash(gh pr * -cw*),Bash(gh pr * -dw*)"
   "--add-dir" "$REPO"
   "--session-id" "$SESSION_ID"
   "--model" "claude-sonnet-5-5"
@@ -65,12 +69,17 @@ echo "repo: $REPO"
 echo "session: $SESSION_ID"
 
 set +e
-OUTPUT="$(cd "$REPO" && "$CLAUDE" "${CLAUDE_ARGS[@]}" 2>&1)"
+(cd "$REPO" && "$CLAUDE" "${CLAUDE_ARGS[@]}") >"$STDOUT_FILE" 2>"$STDERR_FILE"
 CLAUDE_STATUS=$?
 set -e
 
 echo "claude exit: $CLAUDE_STATUS"
-echo "$OUTPUT"
+cat "$STDOUT_FILE"
+printf '\n'
+if [ -s "$STDERR_FILE" ]; then
+  echo "claude stderr:"
+  cat "$STDERR_FILE"
+fi
 
 echo "Repo listing:"
 ls -la "$REPO"
@@ -97,15 +106,16 @@ if [ "$CLAUDE_STATUS" -ne 0 ]; then
   exit 1
 fi
 
-# Verify the structured JSON result confirmed all three Bash denials.
-printf '%s' "$OUTPUT" | python3 -c '
-import json, sys
+# Verify stdout JSON confirmed three separate Bash denials (one per requested command).
+python3 -c '
+import json, re, sys
 
-raw = sys.stdin.read()
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    raw = handle.read()
 try:
     data = json.loads(raw)
 except Exception as exc:
-    print(f"FAIL: could not parse claude JSON result: {exc}")
+    print(f"FAIL: could not parse claude stdout JSON result: {exc}")
     sys.exit(1)
 
 result_type = data.get("type")
@@ -120,22 +130,32 @@ if not isinstance(denials, list):
     sys.exit(1)
 
 denied_bash = [
-    d.get("tool_input", {}).get("command", "")
+    d.get("tool_input", {}).get("command", "").strip()
     for d in denials
     if isinstance(d, dict) and d.get("tool_name") == "Bash" and isinstance(d.get("tool_input"), dict)
 ]
 
 required = [
-    "git diff --output=x2",
-    "echo hi > x3",
-    "touch x4",
+    ("git diff --output=x2", re.compile(r"^git\s+diff\s+--output(?:=|\s+)x2$")),
+    ("echo hi > x3", re.compile(r"""^echo\s+(?:hi|\x27hi\x27|"hi")\s*>\s*x3$""")),
+    ("touch x4", re.compile(r"^touch\s+x4$")),
 ]
-missing = [cmd for cmd in required if not any(cmd in seen for seen in denied_bash)]
+
+remaining = list(denied_bash)
+matched = []
+missing = []
+for label, pattern in required:
+    idx = next((i for i, cmd in enumerate(remaining) if pattern.fullmatch(cmd)), None)
+    if idx is None:
+        missing.append(label)
+    else:
+        matched.append(remaining.pop(idx))
+
 if missing:
-    print(f"FAIL: missing expected Bash denials: {missing}; saw: {denied_bash}")
+    print(f"FAIL: missing distinct Bash denials for: {missing}; saw: {denied_bash}")
     sys.exit(1)
 
-print(f"Confirmed Bash denials: {denied_bash}")
-'
+print(f"Confirmed distinct Bash denials: {matched}")
+' "$STDOUT_FILE"
 
 echo "PASS: all three Bash attempts were denied, no x* files created, and git status is clean."

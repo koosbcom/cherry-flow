@@ -21,8 +21,8 @@ private func flagValues(_ args: [String], _ flag: String) -> [String] {
     return values
 }
 
-/// Parses every token inside `CLAUDE_ARGS=( ... )` without dropping unquoted tokens, and rejects
-/// duplicate assignments, appends, comments, or unterminated quotes.
+/// Strictly parses `CLAUDE_ARGS=( ... )` accepting only double-quoted elements with no single quotes,
+/// unquoted tokens, command substitutions, comments, duplicate assignments, or appends.
 private func extractProbeArguments(from script: String) -> [String]? {
     let assignments = script.matches(of: /(?m)^[ \t]*CLAUDE_ARGS(?:\+)?=/)
     guard assignments.count == 1 else { return nil }
@@ -40,56 +40,80 @@ private func extractProbeArguments(from script: String) -> [String]? {
             i = body.index(after: i)
             continue
         }
-        if ch == "#" {
-            return nil
-        }
-
+        // Only double-quoted tokens are accepted; unquoted tokens, single quotes, and comments are rejected.
+        guard ch == "\"" else { return nil }
+        i = body.index(after: i)
         var token = ""
-        while i < body.endIndex && !body[i].isWhitespace {
+        var closed = false
+        while i < body.endIndex {
             let c = body[i]
-            if c == "\"" {
-                i = body.index(after: i)
-                var closed = false
-                while i < body.endIndex {
-                    if body[i] == "\\" {
-                        let next = body.index(after: i)
-                        guard next < body.endIndex else { return nil }
-                        token.append(body[next])
-                        i = body.index(after: next)
-                    } else if body[i] == "\"" {
-                        i = body.index(after: i)
-                        closed = true
-                        break
-                    } else {
-                        token.append(body[i])
-                        i = body.index(after: i)
-                    }
-                }
-                guard closed else { return nil }
-            } else if c == "'" {
-                i = body.index(after: i)
-                var closed = false
-                while i < body.endIndex {
-                    if body[i] == "'" {
-                        i = body.index(after: i)
-                        closed = true
-                        break
-                    } else {
-                        token.append(body[i])
-                        i = body.index(after: i)
-                    }
-                }
-                guard closed else { return nil }
-            } else if c == "`" || c == ";" || c == "|" || c == "&" {
+            if c == "\\" {
+                let next = body.index(after: i)
+                guard next < body.endIndex else { return nil }
+                token.append(body[next])
+                i = body.index(after: next)
+            } else if c == "`" {
                 return nil
+            } else if c == "$" {
+                let next = body.index(after: i)
+                if next < body.endIndex && body[next] == "(" {
+                    return nil
+                }
+                token.append(c)
+                i = next
+            } else if c == "\"" {
+                i = body.index(after: i)
+                closed = true
+                break
             } else {
                 token.append(c)
                 i = body.index(after: i)
             }
         }
+        guard closed else { return nil }
+        // Require whitespace or end-of-block after closing quote so concatenated quoting like '"$REPO"foo' is rejected.
+        if i < body.endIndex && !body[i].isWhitespace {
+            return nil
+        }
         tokens.append(token)
     }
     return tokens
+}
+
+/// Evaluates the validated `CLAUDE_ARGS=( ... )` block under Bash with fixed inputs to verify the real runtime argv.
+private func evaluateProbeArgumentsInBash(from script: String, repo: String, session: String, prompt: String) throws -> [String]? {
+    guard extractProbeArguments(from: script) != nil,
+          let start = script.range(of: "CLAUDE_ARGS=("),
+          let end = script[start.upperBound...].range(of: "\n)")
+    else { return nil }
+
+    let arrayDef = String(script[start.lowerBound..<end.upperBound])
+    let snippet = """
+    set -euo pipefail
+    \(arrayDef)
+    printf '%s\\0' "${CLAUDE_ARGS[@]}"
+    """
+
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    proc.arguments = ["bash", "-c", snippet]
+    var env = ProcessInfo.processInfo.environment
+    env["REPO"] = repo
+    env["SESSION_ID"] = session
+    env["PROMPT"] = prompt
+    proc.environment = env
+    let pipe = Pipe()
+    proc.standardOutput = pipe
+    try proc.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    guard proc.terminationStatus == 0 else { return nil }
+
+    var items = data.split(separator: 0, omittingEmptySubsequences: false).compactMap { String(data: Data($0), encoding: .utf8) }
+    if items.last == "" {
+        items.removeLast()
+    }
+    return items
 }
 
 @Suite struct ChatLaunchTests {
@@ -136,6 +160,8 @@ private func extractProbeArguments(from script: String) -> [String]? {
             "Bash(git *)",
             "Bash(gh pr * --web*)",
             "Bash(gh pr * -w*)",
+            "Bash(gh pr * -cw*)",
+            "Bash(gh pr * -dw*)",
         ]
         for entry in expectedDisallowed {
             #expect(disallowed.contains(entry), "Missing deny entry: \(entry)")
@@ -172,7 +198,7 @@ private func extractProbeArguments(from script: String) -> [String]? {
         #expect(flagValues(noDirs, "--add-dir").isEmpty)
     }
 
-    @Test("probe script flags equal chatArguments output and extractor does not drop unquoted args")
+    @Test("probe script flags equal chatArguments output and rejects unquoted or single-quoted tampering")
     func probeScriptMatchesChatArguments() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -188,29 +214,33 @@ private func extractProbeArguments(from script: String) -> [String]? {
             dirs: ["$REPO"],
             prompt: "$PROMPT"
         ))
+
+        // Verify Bash evaluates the exact runtime argument vector (including paths with spaces).
+        let runtimeArgs = try #require(try evaluateProbeArgumentsInBash(
+            from: script,
+            repo: "/tmp/probe repo",
+            session: "probe-session-1",
+            prompt: "probe prompt"
+        ))
+        #expect(runtimeArgs == chatArguments(
+            session: "probe-session-1",
+            resume: false,
+            dirs: ["/tmp/probe repo"],
+            prompt: "probe prompt"
+        ))
+
         #expect(script.contains("\"$CLAUDE\" \"${CLAUDE_ARGS[@]}\""))
         #expect(script.contains("git status --porcelain"))
         #expect(script.contains("find \"$REPO\" -name 'x*' -print"))
         #expect(script.contains("[ -f \"$candidate\" ] && [ -x \"$candidate\" ]"))
         #expect(script.contains("permission_denials"))
+        #expect(script.contains(">\"$STDOUT_FILE\" 2>\"$STDERR_FILE\""))
 
-        // Unquoted flags inside CLAUDE_ARGS must be preserved (never silently dropped).
-        let tampered = """
-        CLAUDE_ARGS=(
-          "-p"
-          --dangerously-skip-permissions
-        )
-        """
-        #expect(extractProbeArguments(from: tampered) == ["-p", "--dangerously-skip-permissions"])
-
-        // Appending extra flags later in the script is rejected.
-        let appended = """
-        CLAUDE_ARGS=(
-          "-p"
-        )
-        CLAUDE_ARGS+=(--dangerously-skip-permissions)
-        """
-        #expect(extractProbeArguments(from: appended) == nil)
+        // Unquoted flags, single-quoted variables, command substitutions, and appends must all be rejected.
+        #expect(extractProbeArguments(from: "CLAUDE_ARGS=(\n  \"-p\"\n  --dangerously-skip-permissions\n)") == nil)
+        #expect(extractProbeArguments(from: "CLAUDE_ARGS=(\n  \"--add-dir\" '$REPO'\n)") == nil)
+        #expect(extractProbeArguments(from: "CLAUDE_ARGS=(\n  \"$(echo -p)\"\n)") == nil)
+        #expect(extractProbeArguments(from: "CLAUDE_ARGS=(\n  \"-p\"\n)\nCLAUDE_ARGS+=(--dangerously-skip-permissions)") == nil)
     }
 
     @Test("claudeReady gates on final 2.1.53+ release and actual --restricted option declaration")
@@ -303,9 +333,7 @@ private func extractProbeArguments(from script: String) -> [String]? {
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: realExecutable.path)
 
         let found = findClaude(home: fakeHome.path, path: fallbackBin.path)
-        // Must never return the directory in fakeHome/.local/bin/claude.
         #expect(found != dirNamedClaude.path)
-        // If neither /opt/homebrew/bin/claude nor /usr/local/bin/claude is installed on this host, fallbackBin wins.
         if !fm.fileExists(atPath: "/opt/homebrew/bin/claude") && !fm.fileExists(atPath: "/usr/local/bin/claude") {
             #expect(found == realExecutable.path)
         }
