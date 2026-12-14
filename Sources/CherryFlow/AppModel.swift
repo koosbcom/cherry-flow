@@ -72,6 +72,16 @@ final class AppModel {
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
+    // Step 12: the chat (AppModel+Chat12.swift). Kept here, not in a view, so it lives across screens until New chat.
+    var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() // the owner lets New chat stop an old turn's writes
+    var chatOpen = false
+    var chatDraft = ""
+    var chatApplying: Set<String> = [] // proposal ids whose Apply read or write is in flight
+    @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn or write still running belongs to no conversation
+    @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read
+    @ObservationIgnored var chatBusyCards: Set<String> = [] // cards a chat Apply is reading or writing, from its check to its write
+    @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
+    @ObservationIgnored private(set) var configBusinesses: Set<String> = [] // config.json's businesses, for step 12's chat
     private(set) var boardCards: [FeatureCard] = []
     private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -98,10 +108,12 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
             filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
+            newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
                 _ = outbox.undo(item.id)
                 giveBack(item, "This answer was not sent, because the dispatcher folder was changed.")
+                chatAnswerSettled(card: item.id, event: .notSent("The dispatcher folder was changed."))
             }
             hurryTrello()
         }
@@ -112,7 +124,7 @@ final class AppModel {
     @ObservationIgnored var openMain: () -> Void = {}
     // Bookkeeping. No screen shows these, so changing them must not redraw anything.
     @ObservationIgnored private var started = false
-    @ObservationIgnored private var comments: [String: [TrelloComment]] = [:]
+    @ObservationIgnored private(set) var comments: [String: [TrelloComment]] = [:] // readable by step 12's chat
     @ObservationIgnored private var commentsSeen: [String: Date] = [:]
     @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
     @ObservationIgnored private var schedule = PollSchedule()
@@ -121,7 +133,7 @@ final class AppModel {
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
     @ObservationIgnored private var trelloBoard: String?
-    @ObservationIgnored private var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
+    @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
     @ObservationIgnored private(set) var helper: HelperSetup? // readable by step 10's Add project…
@@ -149,7 +161,7 @@ final class AppModel {
     @ObservationIgnored private var filesStamp = ""
     @ObservationIgnored private var configStamp: String?
     @ObservationIgnored private var unread: Set<String> = []
-    @ObservationIgnored private var repos: Set<String>?
+    @ObservationIgnored private(set) var repos: Set<String>? // readable by step 12's chat
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
@@ -192,6 +204,7 @@ final class AppModel {
             sent = Dictionary(old.filter { !$0.finished && Date().timeIntervalSince($0.at) < 86_400 }.map { ($0.card, $0) }, uniquingKeysWith: { a, _ in a })
         }
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
+        clearChatAtLaunch()
         startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -251,6 +264,7 @@ final class AppModel {
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
         if nextStore != store {
             store = nextStore; Web.store = nextStore; access = nil; lists = [:]; details = [:]
+            newChat() // its proposals name the other store's cards and lists
             commentsSeen = [:] // the cards have new ids, so read their questions again
             hurryTrello()
         }
@@ -268,10 +282,12 @@ final class AppModel {
         // Only the added repos the dispatcher kit will take (same rules as the overrides file).
         let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
         repos = own.map { $0.union(added.keys) }
+        repoBusinesses = data.map(configRepoBusinesses) ?? [:]
+        configBusinesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 
-    private func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
+    func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
         if let access { return access }
         struct Config: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K }
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
@@ -430,7 +446,7 @@ final class AppModel {
         guard let card = decision.card else { return nil }
         return card.repo ?? trelloCard(card.id).flatMap { repoLine($0.desc) }
     }
-    private func trelloCard(_ id: String) -> TrelloCard? { trello.value?.lazy.flatMap(\.cards).first { $0.id == id } }
+    func trelloCard(_ id: String) -> TrelloCard? { trello.value?.lazy.flatMap(\.cards).first { $0.id == id } }
 
     func canAsk(_ decision: Decision) -> Bool { decision.ask != nil && (sample || repo(of: decision).map { helper?.repos[$0] != nil } == true) }
 
@@ -948,10 +964,18 @@ final class AppModel {
     func choiceKey(_ decision: Decision) -> String { "\(decision.card?.id ?? "")@\(decision.ask?.at.timeIntervalSince1970 ?? 0)" }
 
     /// Starts the 5 seconds. Nothing leaves this Mac before they are over.
-    func answer(_ text: String, typed: Bool, to decision: Decision) {
-        guard let card = decision.card, let ask = decision.ask, case .yes(let window) = decision.answer, !answered(card.id) else { return }
-        if let problem = answerProblem(text, window) { say(problem); return }
-        guard outbox.add(card: card.id, title: card.title, text: text, typed: typed, ask: ask, now: Date()) else { return }
+    /// Returns why the answer was not queued, or nil when it was (the chat needs to know which).
+    @discardableResult
+    func answer(_ text: String, typed: Bool, to decision: Decision) -> String? {
+        guard let card = decision.card else { return "This decision has no card." }
+        guard let ask = decision.ask else { return "This card has no open question." }
+        guard case .yes(let window) = decision.answer else {
+            if case .no(let why) = decision.answer { return why }
+            return "This decision can't be answered here."
+        }
+        guard !answered(card.id) else { return "An answer for this card is already on its way." }
+        if let problem = answerProblem(text, window) { say(problem); return problem }
+        guard outbox.add(card: card.id, title: card.title, text: text, typed: typed, ask: ask, now: Date()) else { return "An answer for this card is already on its way." }
         if typed { drafts[card.id] = nil }
         settling.insert(card.id)
         Task {
@@ -963,6 +987,7 @@ final class AppModel {
                 if let due = outbox.begin(card.id, now: Date()) { await post(due) }
             }
         }
+        return nil
     }
 
     /// Brings in the next decision, unless the user already moved on.
@@ -976,6 +1001,7 @@ final class AppModel {
 
     func undo(_ id: String) {
         guard let item = outbox.undo(id) else { return }
+        chatAnswerSettled(card: id, event: .undone)
         settling.remove(id)
         if item.typed { drafts[id] = item.text }
         forward = false
@@ -1008,6 +1034,7 @@ final class AppModel {
     /// Takes back every answer of a group that is not being sent yet.
     func undoTogether(_ group: String) {
         let back = outbox.undoTogether(group)
+        for item in back { chatAnswerSettled(card: item.id, event: .undone) }
         guard let first = back.first else { return }
         forward = false
         pickedGroup = decisionGroups.contains { $0.id == first.text } ? first.text : nil
@@ -1024,6 +1051,7 @@ final class AppModel {
             sent[item.id] = FollowedAnswer(card: item.id, window: AnswerWindow(askAt: now), title: item.title, at: now)
             outbox.finish(item.id)
             say("Sample board: nothing was sent")
+            chatAnswerSettled(card: item.id, event: .notSent("Sample board: nothing was sent"))
             return .notSent("")
         }
         let from = folder
@@ -1038,8 +1066,13 @@ final class AppModel {
             }
             vaultAnswer(card: item.id, title: item.title, text: item.text)
             say("Answer sent. The dispatcher reads it within a minute.")
-        case .notSent(let why): giveBack(item, "This answer was not sent. \(why)")
-        case .unsure(let why): giveBack(item, why)
+            chatAnswerSettled(card: item.id, event: .sent)
+        case .notSent(let why):
+            giveBack(item, "This answer was not sent. \(why)")
+            chatAnswerSettled(card: item.id, event: .notSent(why))
+        case .unsure(let why):
+            giveBack(item, why)
+            chatAnswerSettled(card: item.id, event: .notSent(why)) // not known to be on the card, so never shown as applied
         }
         outbox.finish(item.id)
         if case .sent = result { return result }
@@ -1255,7 +1288,7 @@ final class AppModel {
         return true
     }
 
-    private func agentError(_ r: (status: Int?, data: Data)) -> String {
+    func agentError(_ r: (status: Int?, data: Data)) -> String {
         if let message = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["error"] as? String { return message }
         return r.status.map { "CherryAgent answered with error \($0)." } ?? "CherryAgent did not answer. Is it running?"
     }

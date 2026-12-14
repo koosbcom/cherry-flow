@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "I proposed creating the new metrics card in To Do and moving CF-1 to Discarded.", "proposals": [{"id": "p1", "kind": "create", "list": "To Do", "title": "[Sample] Add invoice retry metrics", "after": "Repo: acme/sample\nDepends on: none\n\n## Goal\nTrack webhook retry counts per invoice.\n\n## Acceptance criteria\n- Metrics unit tests pass.", "why": "Track retry metrics as a To Do card meeting the contract."}, {"id": "p2", "kind": "move", "card": "CF-1", "before": "Backlog", "list": "Discarded", "why": "Retire CF-1 now that the new card replaces it."}]}
+=== END ===

@@ -1,0 +1,12 @@
+{
+  "cards": {
+    "CF-2": {
+      "shortLink": "Chat2222",
+      "repo": "acme/sample",
+      "phase": "asking",
+      "phaseAt": 1796040000456,
+      "askAt": 1796040000123,
+      "resume": {"to": "building"}
+    }
+  }
+}

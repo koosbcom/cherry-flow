@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "CF-1 is still in Backlog because its comments note it is waiting on the billing webhook schema confirmation and currency rounding rules (Billing Notes.md in the vault specifies half-to-even rounding in minor units).", "proposals": []}
+=== END ===

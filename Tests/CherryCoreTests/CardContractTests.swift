@@ -1,0 +1,145 @@
+import Foundation
+import Testing
+import CherryCore
+
+private let validTitle = "[Storefront] Add a field"
+private let validDesc = """
+Repo: acme/storefront
+Depends on: D1 CF-10 merged
+
+## Acceptance criteria
+- tests pass
+"""
+
+@Suite struct CardContractTests {
+    @Test("passing To Do card") func passingCard() {
+        #expect(toDoProblems(title: validTitle, desc: validDesc, cardExists: { $0 == "CF-10" }) == nil)
+
+        let withNone = """
+        Repo: acme/storefront
+        Depends on: None
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(toDoProblems(title: validTitle, desc: withNone, cardExists: { _ in false }) == nil)
+
+        let withShortLink = """
+        Repo: acme/storefront
+        Depends on: D2 Aaaa1111 merged
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(toDoProblems(title: validTitle, desc: withShortLink, cardExists: { $0 == "Aaaa1111" }) == nil)
+
+        let atLimit = validDesc + String(repeating: "x", count: 8_000 - validDesc.utf16.count)
+        #expect(atLimit.utf16.count == 8_000)
+        #expect(toDoProblems(title: validTitle, desc: atLimit, cardExists: { $0 == "CF-10" }) == nil)
+    }
+
+    @Test("missing [Project] prefix in title") func missingTitlePrefix() {
+        #expect(
+            toDoProblems(title: "Add a field", desc: validDesc, cardExists: { $0 == "CF-10" })
+                == "A task in To Do needs a title that starts with [Project]."
+        )
+        #expect(
+            toDoProblems(title: "[Storefront]", desc: validDesc, cardExists: { $0 == "CF-10" })
+                == "A task in To Do needs a title that starts with [Project]."
+        )
+    }
+
+    @Test("missing Repo: line") func missingRepo() {
+        let desc = """
+        Depends on: none
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(
+            toDoProblems(title: validTitle, desc: desc, cardExists: { _ in true })
+                == "A task in To Do needs a Repo: line."
+        )
+    }
+
+    @Test("missing ## Acceptance criteria section") func missingAcceptanceCriteria() {
+        let desc = """
+        Repo: acme/storefront
+        Depends on: none
+        """
+        #expect(
+            toDoProblems(title: validTitle, desc: desc, cardExists: { _ in true })
+                == "A task in To Do needs an ## Acceptance criteria section."
+        )
+    }
+
+    @Test("missing Depends on: line") func missingDependsOn() {
+        let desc = """
+        Repo: acme/storefront
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(
+            toDoProblems(title: validTitle, desc: desc, cardExists: { _ in true })
+                == "A task in To Do needs a Depends on: line (or Depends on: none)."
+        )
+    }
+
+    @Test("dependency naming an unknown card") func unknownDependency() {
+        let desc = """
+        Repo: acme/storefront
+        Depends on: D1 Zzzz9999 merged
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(
+            toDoProblems(title: validTitle, desc: desc, cardExists: { $0 == "CF-10" })
+                == "A task in To Do needs a Depends on: line naming real cards (Zzzz9999 is not one)."
+        )
+
+        let unknownCF = """
+        Repo: acme/storefront
+        Depends on: D1 CF-99 merged
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(
+            toDoProblems(title: validTitle, desc: unknownCF, cardExists: { $0 == "CF-10" })
+                == "A task in To Do needs a Depends on: line naming real cards (CF-99 is not one)."
+        )
+
+        enum LookupFailure: Error { case unavailable }
+        #expect(throws: LookupFailure.self) {
+            _ = try toDoProblems(title: validTitle, desc: validDesc, cardExists: { _ in throw LookupFailure.unavailable })
+        }
+    }
+
+    @Test("description over 8,000 characters") func descriptionTooLong() {
+        let overLimit = validDesc + String(repeating: "x", count: 8_001 - validDesc.utf16.count)
+        #expect(overLimit.utf16.count == 8_001)
+        #expect(
+            toDoProblems(title: validTitle, desc: overLimit, cardExists: { $0 == "CF-10" })
+                == "A task in To Do needs a description of at most 8,000 characters."
+        )
+    }
+
+    @Test("multiple missing parts are reported together") func multipleProblems() {
+        #expect(
+            toDoProblems(title: "No project", desc: "", cardExists: { _ in false })
+                == "A task in To Do needs a title that starts with [Project]; a Repo: line; an ## Acceptance criteria section; a Depends on: line (or Depends on: none)."
+        )
+    }
+
+    @Test("S5 toDoContractRules names every To Do contract rule") func rulesText() {
+        #expect(toDoContractRules.contains("[Project]"))
+        #expect(toDoContractRules.contains("Repo:"))
+        #expect(toDoContractRules.contains("## Acceptance criteria"))
+        #expect(toDoContractRules.contains("Depends on:"))
+        #expect(toDoContractRules.contains("Depends on: none"))
+        #expect(toDoContractRules.contains("real cards"))
+        #expect(toDoContractRules.contains("8,000"))
+    }
+}

@@ -17,6 +17,11 @@ struct RootView: View {
                         .padding(10)
                         .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
                 }
+                if model.chatOpen {
+                    ChatPanel()
+                        .padding(10)
+                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -44,6 +49,7 @@ struct RootView: View {
         // One backdrop for the whole window; the flow has its own places for the spheres.
         .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
+        .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(Motion.a(Motion.morph, still), value: open)
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
@@ -65,6 +71,8 @@ struct RootView: View {
             ToolbarSpacer(.fixed)
             ToolbarItem { NewFeatureButton() }
         }
+        ToolbarSpacer(.fixed)
+        ToolbarItem { ChatToolbarButton() }
     }
 
     @ViewBuilder private var content: some View {
