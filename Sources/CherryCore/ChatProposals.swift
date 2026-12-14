@@ -94,8 +94,10 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     public var title: String
     public var desc: String
     public var list: ListKind
-    /// Time of the card's open ask, when it has an unanswered decision open.
+    /// Time of the card's open ask (`AnswerWindow.askAt`), when it has an unanswered decision open.
     public var openAskAt: Date?
+    /// The card's open ask comment (`Decision.ask`), when it has an unanswered decision open.
+    public var openAsk: TrelloComment?
 
     public init(
         card: String,
@@ -103,7 +105,8 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         title: String,
         desc: String,
         list: ListKind,
-        openAskAt: Date? = nil
+        openAskAt: Date? = nil,
+        openAsk: TrelloComment? = nil
     ) {
         self.card = card
         self.shortLink = (shortLink?.isEmpty == false && shortLink != card) ? shortLink : nil
@@ -111,12 +114,19 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         self.desc = desc
         self.list = list
         self.openAskAt = openAskAt
+        self.openAsk = openAsk
     }
 
     /// The open ask time for a decision (`AnswerWindow.askAt`), or nil when the decision is not open to an answer.
     public static func openAskAt(for decision: Decision?) -> Date? {
         guard let decision, case .yes(let window) = decision.answer else { return nil }
         return window.askAt
+    }
+
+    /// The open ask comment for a decision (`Decision.ask`), or nil when the decision is not open to an answer.
+    public static func openAsk(for decision: Decision?) -> TrelloComment? {
+        guard let decision, case .yes = decision.answer else { return nil }
+        return decision.ask
     }
 
     /// Captures a card from the board using its current open decision state.
@@ -127,7 +137,8 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
             title: card.name,
             desc: card.desc,
             list: list,
-            openAskAt: Self.openAskAt(for: decision)
+            openAskAt: Self.openAskAt(for: decision),
+            openAsk: Self.openAsk(for: decision)
         )
     }
 
@@ -142,7 +153,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case card, shortLink, title, desc, list, openAskAt
+        case card, shortLink, title, desc, list, openAskAt, openAsk
     }
 
     public init(from decoder: Decoder) throws {
@@ -158,6 +169,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         }
         list = parsed
         openAskAt = try c.decodeIfPresent(Date.self, forKey: .openAskAt)
+        openAsk = try c.decodeIfPresent(TrelloComment.self, forKey: .openAsk)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -168,6 +180,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         try c.encode(desc, forKey: .desc)
         try c.encode(list.rawValue, forKey: .list)
         try c.encodeIfPresent(openAskAt, forKey: .openAskAt)
+        try c.encodeIfPresent(openAsk, forKey: .openAsk)
     }
 }
 
@@ -468,6 +481,7 @@ public func validate(
         var snapshot = target
         let matchingDecision = decisions.first(where: { matches($0, target: target) })
         snapshot.openAskAt = CardSnapshot.openAskAt(for: matchingDecision)
+        snapshot.openAsk = CardSnapshot.openAsk(for: matchingDecision)
         return .success((target, snapshot))
     }
 
@@ -653,6 +667,7 @@ public func validate(
             return refuse("This decision has no recorded question.")
         }
         snapshot.openAskAt = CardSnapshot.openAskAt(for: decision)
+        snapshot.openAsk = CardSnapshot.openAsk(for: decision)
         var checked = proposal
         checked.card = target.card
         let refreshed = proposal.before != nil && proposal.before != question
@@ -691,10 +706,12 @@ public func staleness(_ saved: CardSnapshot, current: CardSnapshot?) -> String? 
     if current.list != saved.list {
         changes.append("it moved from \(saved.list.rawValue) to \(current.list.rawValue)")
     }
-    if current.openAskAt != saved.openAskAt {
-        switch (saved.openAskAt, current.openAskAt) {
-        case (.some, .none): changes.append("its open question was cleared")
-        case (.none, .some): changes.append("it now has a new open question")
+    let savedHasAsk = saved.openAskAt != nil || saved.openAsk != nil
+    let currentHasAsk = current.openAskAt != nil || current.openAsk != nil
+    if current.openAskAt != saved.openAskAt || current.openAsk != saved.openAsk {
+        switch (savedHasAsk, currentHasAsk) {
+        case (true, false): changes.append("its open question was cleared")
+        case (false, true): changes.append("it now has a new open question")
         default: changes.append("its open question changed")
         }
     }

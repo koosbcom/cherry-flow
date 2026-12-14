@@ -81,20 +81,21 @@ private func makeDecision(
         let decodedProposal = try JSONDecoder().decode(ChatProposal.self, from: encodedProposal)
         #expect(decodedProposal == proposal)
 
+        let openDecision = makeDecision(cardID: "CF-10", askAt: sampleTime)
         let snapshot = CardSnapshot(
             card: "CF-10",
             title: "[Storefront] Add receipt export",
             desc: standaloneContractDesc,
             list: .needsYou,
-            openAskAt: sampleTime
+            openAskAt: sampleTime,
+            openAsk: openDecision.ask
         )
         let encodedSnapshot = try JSONEncoder().encode(snapshot)
         let decodedSnapshot = try JSONDecoder().decode(CardSnapshot.self, from: encodedSnapshot)
         #expect(decodedSnapshot == snapshot)
 
-        // Convenience init captures AnswerWindow.askAt from the board's open decision.
+        // Convenience init captures AnswerWindow.askAt and Decision.ask from the board's open decision.
         let trelloCard = TrelloCard(id: "CF-10", shortLink: "CF-10", name: "[Storefront] Add receipt export", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let openDecision = makeDecision(cardID: "CF-10", askAt: sampleTime)
         let fromCard = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [openDecision])
         #expect(fromCard == snapshot)
     }
@@ -773,5 +774,65 @@ private func makeDecision(
         }
         #expect(checkedTitleOnly.proposal.after == "[Storefront] Title-only rename")
         #expect(checkedTitleOnly.proposal.title == nil)
+    }
+
+    @Test("F6 staleness fires when a newer or different ask comment appears while AnswerWindow.askAt stays unchanged") func stalenessDetectsChangedAskCommentWithSameWindow() {
+        let windowTime = sampleTime
+        let ask1Time = sampleTime.addingTimeInterval(30)
+        let ask2Time = sampleTime.addingTimeInterval(90)
+
+        let trelloCard = TrelloCard(id: "CF-45", shortLink: "CF-45", name: "[Storefront] Tax rounding", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let ask1 = TrelloComment(at: ask1Time, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let ask2 = TrelloComment(at: ask2Time, text: "Dispatcher | Sergio ask:\nRound per invoice instead?\nReply with a comment on this card; I pass it on and resume.")
+
+        var dispatcher = DispatcherData()
+        dispatcher.cards["CF-45"] = CardState(shortLink: "CF-45", phase: .asking, phaseAt: windowTime, askAt: windowTime, resumeTo: "building")
+
+        let firstBoard = buildSnapshot(
+            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            dispatcher: dispatcher,
+            t3: nil,
+            comments: ["CF-45": [ask1]],
+            now: ask2Time
+        )
+        let secondBoard = buildSnapshot(
+            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            dispatcher: dispatcher,
+            t3: nil,
+            comments: ["CF-45": [ask1, ask2]],
+            now: ask2Time
+        )
+
+        let savedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: firstBoard.decisions)
+        let currentSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: secondBoard.decisions)
+        #expect(savedSnap.openAskAt == windowTime)
+        #expect(currentSnap.openAskAt == windowTime)
+        #expect(savedSnap.openAsk == firstBoard.decisions.first?.ask)
+        #expect(currentSnap.openAsk == secondBoard.decisions.first?.ask)
+        #expect(savedSnap.openAsk != currentSnap.openAsk)
+
+        // CardSnapshot staleness fires even though AnswerWindow.askAt is unchanged
+        #expect(staleness(savedSnap, current: savedSnap) == nil)
+        let snapReason = staleness(savedSnap, current: currentSnap)
+        #expect(snapReason != nil)
+        #expect(snapReason?.contains("changed") == true)
+
+        // Validated CheckedProposal staleness also captures openAsk and fires on the newer ask comment
+        let answerProposal = ChatProposal(id: "f6", kind: .answerDecision, card: "CF-45", before: "Round per line?", after: "Round per line.", why: "Answer.")
+        guard case .success(let checked) = validate(answerProposal, project: "Storefront", cards: [savedSnap], decisions: firstBoard.decisions) else {
+            Issue.record("Expected answerDecision to pass")
+            return
+        }
+        #expect(checked.snapshot?.openAskAt == windowTime)
+        #expect(checked.snapshot?.openAsk == firstBoard.decisions.first?.ask)
+        #expect(staleness(checked, current: savedSnap) == nil)
+        #expect(staleness(checked, current: currentSnap) != nil)
+
+        // When the decision closes, both openAskAt and openAsk become nil and staleness reports cleared
+        let closedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [])
+        #expect(closedSnap.openAskAt == nil)
+        #expect(closedSnap.openAsk == nil)
+        let clearedReason = staleness(checked, current: closedSnap)
+        #expect(clearedReason?.contains("cleared") == true)
     }
 }
