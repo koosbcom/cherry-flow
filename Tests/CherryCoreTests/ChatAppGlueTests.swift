@@ -383,3 +383,41 @@ import Testing
         #expect(saved.map(\.state) == [.applied])
     }
 }
+
+/// Answers `--version` and `--help` with fixed text and records every command.
+private final class ClaudeProbe: CommandRunner, @unchecked Sendable {
+    var version: String, help: String
+    var commands: [[String]] = []
+    init(version: String, help: String) { self.version = version; self.help = help }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        return CommandResult(status: 0, out: args.last == "--version" ? version : help, err: "")
+    }
+}
+
+@Suite struct ChatClaudeTests {
+    private let help = "Usage: claude [options]\n  --restricted   Restricted mode\n  -p, --print\n"
+    private let dir = URL(fileURLWithPath: "/tmp", isDirectory: true)
+
+    @Test("no claude found names the problem and runs nothing")
+    func missing() {
+        let probe = ClaudeProbe(version: "2.1.60", help: help)
+        guard case .problem(let reason) = chatClaude(at: nil, run: probe, in: dir) else { Issue.record("expected a problem"); return }
+        #expect(reason.contains("Claude Code was not found"))
+        #expect(probe.commands.isEmpty)
+    }
+
+    @Test("an old claude is refused with claudeReady's reason")
+    func tooOld() {
+        let probe = ClaudeProbe(version: "2.1.52 (Claude Code)", help: help)
+        let result = chatClaude(at: "/opt/homebrew/bin/claude", run: probe, in: dir)
+        #expect(result == .problem(claudeReady(versionOutput: "2.1.52 (Claude Code)", helpOutput: help)!))
+        #expect(probe.commands == [["/opt/homebrew/bin/claude", "--version"], ["/opt/homebrew/bin/claude", "--help"]])
+    }
+
+    @Test("a ready claude gives its path")
+    func ready() {
+        let probe = ClaudeProbe(version: "2.1.60 (Claude Code)", help: help)
+        #expect(chatClaude(at: "/opt/homebrew/bin/claude", run: probe, in: dir) == .ready(URL(fileURLWithPath: "/opt/homebrew/bin/claude")))
+    }
+}

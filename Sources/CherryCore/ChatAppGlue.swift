@@ -186,3 +186,19 @@ extension ChatSession {
         return false
     }
 }
+
+/// The `claude` the chat runs, or why it can't: not found, or `claudeReady`'s reason.
+public enum ChatClaude: Equatable, Sendable {
+    case ready(URL)
+    case problem(String)
+}
+
+/// Checks the `claude` at `path` (from `findClaude`) by its `--version` and `--help`, as `claudeReady` needs.
+/// Runs nothing when no path was found.
+public func chatClaude(at path: String?, run: any CommandRunner, in dir: URL) -> ChatClaude {
+    guard let path else { return .problem("Claude Code was not found. Install it, then ask again.") }
+    let version = run.run([path, "--version"], in: dir)
+    let help = run.run([path, "--help"], in: dir)
+    if let reason = claudeReady(versionOutput: version.out, helpOutput: help.out) { return .problem(reason) }
+    return .ready(URL(fileURLWithPath: path))
+}
