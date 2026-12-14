@@ -1090,4 +1090,167 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(!FileManager.default.fileExists(atPath: proposalsURL.path))
         #expect(try ChatProposalStore(support: support).load().isEmpty)
     }
+
+    @Test("F4 dropping a refused move that shifts an unrelated comment to p1 still keeps the refused move")
+    func positionalIDShiftDoesNotDropUnresolvedRefusal() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        // Both proposals omit "id", so parser assigns p1 to the refused move and p2 to the valid comment.
+        let firstReply = replyEnvelope([
+            "answer": "Move CF-14 and comment on CF-12.",
+            "proposals": [
+                [
+                    "kind": "move",
+                    "card": "CF-14",
+                    "before": "Building",
+                    "list": "To Do",
+                    "why": "Restart build",
+                ],
+                [
+                    "kind": "comment",
+                    "card": "CF-12",
+                    "after": "Checked test data.",
+                    "why": "Record note",
+                ],
+            ],
+        ])
+
+        // Fix reply drops the refused move, so the unrelated comment shifts to p1.
+        let fixReply = replyEnvelope([
+            "answer": "Cannot move CF-14 while Building; keeping the comment on CF-12.",
+            "proposals": [
+                [
+                    "kind": "comment",
+                    "card": "CF-12",
+                    "after": "Checked test data.",
+                    "why": "Record note",
+                ],
+            ],
+        ])
+
+        let runner = FakeChatRunner([
+            echoReply(firstReply),
+            echoReply(fixReply),
+        ])
+
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(
+            support: support,
+            cards: [
+                sampleCard(id: "CF-12", list: .backlog, desc: "Old description."),
+                sampleCard(id: "CF-14", title: "[Storefront] In flight", list: .building, desc: "Busy."),
+            ]
+        )
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-14")
+
+        await session.ask("Move CF-14 and comment on CF-12", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 2)
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+
+        let items = session.turns[0].proposals
+        #expect(items.count == 2)
+        #expect(Set(items.map(\.id)).count == 2)
+        #expect(items.contains { $0.proposal.kind == .comment && $0.proposal.card == "CF-12" && $0.state == .ready })
+        let refusedMove = try #require(items.first { $0.proposal.kind == .move && $0.proposal.card == "CF-14" })
+        guard case .refused(let reason) = refusedMove.state else {
+            Issue.record("Expected refused move to stay .refused, got \(refusedMove.state)")
+            return
+        }
+        #expect(reason.contains("Building"))
+
+        let stored = try ChatProposalStore(support: support).load()
+        #expect(stored == items)
+    }
+
+    @Test("F4 ambiguous refusals on the same kind and target without explicit IDs are kept")
+    func ambiguousPositionalRefusalsAreKept() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let firstReply = replyEnvelope([
+            "answer": "Trying two moves on CF-12.",
+            "proposals": [
+                ["kind": "move", "card": "CF-12", "before": "Backlog", "list": "Done", "why": "First attempt"],
+                ["kind": "move", "card": "CF-12", "before": "Backlog", "list": "Verifying", "why": "Second attempt"],
+            ],
+        ])
+        let fixReply = replyEnvelope([
+            "answer": "Moving CF-12 to Discarded instead.",
+            "proposals": [
+                ["kind": "move", "card": "CF-12", "before": "Backlog", "list": "Discarded", "why": "Valid move"],
+            ],
+        ])
+
+        let runner = FakeChatRunner([echoReply(firstReply), echoReply(fixReply)])
+        var session = ChatSession(support: support)
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        await session.ask("Move CF-12", context: context, material: material, run: runner)
+
+        let items = session.turns[0].proposals
+        let refusedCount = items.filter { if case .refused = $0.state { true } else { false } }.count
+        #expect(items.contains { $0.state == .ready && $0.proposal.list == .discarded })
+        #expect(refusedCount == 2)
+        #expect(Set(items.map(\.id)).count == items.count)
+        #expect(try ChatProposalStore(support: support).load() == items)
+    }
+
+    @Test("F6 non-searchable chat directory (0000) surfaces clear error and succeeds on retry after permissions return")
+    func nonSearchableChatDirectorySurfacesClearFailureAndRetries() async throws {
+        let support = try makeTempSupport()
+        let chatDir = support.appendingPathComponent("chat", isDirectory: true)
+        let proposalsURL = ChatProposalStore(support: support).fileURL
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chatDir.path)
+            try? FileManager.default.removeItem(at: support)
+        }
+
+        let reply = replyEnvelope([
+            "answer": "Proposed edit.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "comment",
+                "card": "CF-12",
+                "after": "Pending comment.",
+                "why": "Keep track",
+            ]],
+        ])
+        let runner = FakeChatRunner([echoReply(reply)])
+        let material = sampleMaterial(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+        var session = ChatSession(support: support)
+        await session.ask("Turn 1", context: context, material: material, run: runner)
+        let oldSessionID = try #require(session.id)
+        let oldSessionDir = ChatSession.sessionFolder(support: support, session: oldSessionID)
+        #expect(FileManager.default.fileExists(atPath: proposalsURL.path))
+        #expect(FileManager.default.fileExists(atPath: oldSessionDir.path))
+
+        // Remove search (+x) permission so FileManager.fileExists returns false for children.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chatDir.path)
+
+        #expect(throws: Error.self) {
+            try ChatProposalStore(support: support).clear()
+        }
+
+        session.newChat()
+        #expect(session.id == nil)
+        #expect(session.turns.isEmpty)
+        #expect(session.problem != nil)
+
+        // Restore permissions: proposals.json is still on disk until retry, yet unavailable to the new conversation.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chatDir.path)
+        #expect(FileManager.default.fileExists(atPath: proposalsURL.path))
+        #expect(try (session.store?.load() ?? []).isEmpty)
+
+        // Retrying newChat() now removes proposals.json and the old session folder, and clears problem.
+        session.newChat()
+        #expect(session.problem == nil)
+        #expect(!FileManager.default.fileExists(atPath: proposalsURL.path))
+        #expect(!FileManager.default.fileExists(atPath: oldSessionDir.path))
+    }
 }

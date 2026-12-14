@@ -64,11 +64,18 @@ public struct ChatProposalStore: Equatable, Sendable {
         try data.write(to: fileURL, options: .atomic)
     }
 
-    /// Loads stored proposals, or an empty list when `proposals.json` does not exist
-    /// or belongs to a different session tag.
+    /// Loads stored proposals, or an empty list when `proposals.json` is confirmed missing
+    /// or belongs to a different session tag. Surfaces permission errors instead of masking them.
     public func load() throws -> [ChatProposalItem] {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
-        let data = try Data(contentsOf: fileURL)
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            if isConfirmedMissing(error) {
+                return []
+            }
+            throw error
+        }
         let decoder = JSONDecoder()
         if let envelope = try? decoder.decode(StoredProposalsEnvelope.self, from: data) {
             if let expectedTag = sessionTag, envelope.sessionTag != expectedTag {
@@ -88,18 +95,29 @@ public struct ChatProposalStore: Equatable, Sendable {
         try load().first { $0.id == id }
     }
 
-    /// Removes `proposals.json` when present. Surfaces deletion errors instead of swallowing them;
-    /// if directory permissions block unlink, attempts an in-place wipe so stale proposals cannot be read.
+    /// Removes `proposals.json` when present. Treats only a confirmed missing file (`ENOENT`) as cleared;
+    /// surfaces permission and other deletion errors (including a non-searchable parent directory)
+    /// and attempts an in-place wipe when unlink is blocked.
     public func clear() throws {
         let fm = FileManager.default
-        var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: fileURL.path, isDirectory: &isDir) else { return }
-        if isDir.boolValue {
-            throw ChatStorageError(message: "Expected proposals.json to be a file, not a directory.")
+        do {
+            let attrs = try fm.attributesOfItem(atPath: fileURL.path)
+            if (attrs[.type] as? FileAttributeType) == .typeDirectory {
+                throw ChatStorageError(message: "Expected proposals.json to be a file, not a directory.")
+            }
+        } catch {
+            if isConfirmedMissing(error) {
+                return
+            }
+            throw error
         }
+
         do {
             try fm.removeItem(at: fileURL)
         } catch {
+            if isConfirmedMissing(error) {
+                return
+            }
             if let empty = try? encodeEnvelope([]) {
                 try? empty.write(to: fileURL)
             }
@@ -396,10 +414,10 @@ public struct ChatSession: Equatable, Sendable {
             var remainingCleanup: [String] = []
             for oldID in sessionIDsToRemove {
                 let folder = Self.sessionFolder(support: support, session: oldID)
-                if FileManager.default.fileExists(atPath: folder.path) {
-                    do {
-                        try FileManager.default.removeItem(at: folder)
-                    } catch {
+                do {
+                    try FileManager.default.removeItem(at: folder)
+                } catch {
+                    if !isConfirmedMissing(error) {
                         remainingCleanup.append(oldID)
                     }
                 }
@@ -440,6 +458,21 @@ private struct EvaluatedReply {
     var hasContent: Bool {
         reply.answer != nil || reply.blocks != nil || !items.isEmpty
     }
+}
+
+private func isConfirmedMissing(_ error: Error) -> Bool {
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain &&
+        (ns.code == CocoaError.fileNoSuchFile.rawValue || ns.code == CocoaError.fileReadNoSuchFile.rawValue) {
+        return true
+    }
+    if ns.domain == NSPOSIXErrorDomain && ns.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+        return true
+    }
+    if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+        return isConfirmedMissing(underlying)
+    }
+    return false
 }
 
 private func execute(_ runner: any CommandRunner, args: [String], in dir: URL) async -> CommandResult {
@@ -526,26 +559,124 @@ private func withholdForShapeErrors(_ items: [ChatProposalItem], reason: String)
     }
 }
 
-/// Keeps original refused proposals that the fix reply dropped without resolving.
+private func isPositionalProposalID(_ id: String) -> Bool {
+    id.wholeMatch(of: /p[1-9][0-9]*/) != nil
+}
+
+private func sameProposalContent(_ a: ChatProposal, _ b: ChatProposal) -> Bool {
+    a.kind == b.kind
+        && a.card == b.card
+        && a.before == b.before
+        && a.after == b.after
+        && a.list == b.list
+        && a.title == b.title
+        && a.why == b.why
+}
+
+private func sameExplicitTarget(_ a: ChatProposal, _ b: ChatProposal) -> Bool {
+    guard a.kind == b.kind else { return false }
+    if a.kind == .create {
+        guard let tA = a.title, !tA.isEmpty, let tB = b.title, !tB.isEmpty else { return false }
+        return tA == tB
+    }
+    guard let cA = a.card, !cA.isEmpty, let cB = b.card, !cB.isEmpty else { return false }
+    return cA == cB
+}
+
+private func proposalTargetKey(_ p: ChatProposal) -> String? {
+    if p.kind == .create {
+        guard let t = p.title, !t.isEmpty else { return nil }
+        return "create:\(t)"
+    }
+    guard let c = p.card, !c.isEmpty else { return nil }
+    return "\(p.kind.rawValue):\(c)"
+}
+
+/// Keeps original refused proposals that the fix reply dropped or left ambiguously unmatched.
+/// Matches corrections by kind and target as well as ID so positional ID shifts (`p2` -> `p1`)
+/// never hide an unresolved refusal.
 private func mergeUnresolvedRefusals(
     from firstItems: [ChatProposalItem],
     into fixedItems: [ChatProposalItem]
 ) -> [ChatProposalItem] {
-    var result = fixedItems
-    for orig in firstItems {
-        guard case .refused = orig.state else { continue }
-        let matchedByID = fixedItems.contains { $0.id == orig.id }
-        let resolvedByReady = fixedItems.contains { candidate in
-            guard case .ready = candidate.state else { return false }
-            guard candidate.proposal.kind == orig.proposal.kind else { return false }
-            if orig.proposal.kind == .create {
-                return orig.proposal.title != nil && candidate.proposal.title == orig.proposal.title
+    var claimedFixedIndices: Set<Int> = []
+
+    // Account for unchanged `.ready` proposals carried over from the first reply first,
+    // so a shifted positional ID cannot falsely claim to resolve a dropped refusal.
+    for first in firstItems {
+        guard case .ready = first.state else { continue }
+        if let idx = fixedItems.indices.first(where: { i in
+            !claimedFixedIndices.contains(i) && sameProposalContent(fixedItems[i].proposal, first.proposal)
+        }) {
+            claimedFixedIndices.insert(idx)
+        }
+    }
+
+    let firstRefusals = firstItems.enumerated().compactMap { index, item -> (Int, ChatProposalItem)? in
+        if case .refused = item.state { return (index, item) }
+        return nil
+    }
+
+    var refusalCountsByTarget: [String: Int] = [:]
+    for (_, item) in firstRefusals {
+        if let key = proposalTargetKey(item.proposal) {
+            refusalCountsByTarget[key, default: 0] += 1
+        }
+    }
+
+    var resolvedRefusalIndices: Set<Int> = []
+
+    // Pass 1: Match by ID + kind + target. Positional IDs (`p1`, `p2`, ...) also require
+    // an explicit target with no competing refusal on that same (kind, target).
+    for (refIdx, orig) in firstRefusals {
+        let explicitID = !isPositionalProposalID(orig.id)
+        let key = proposalTargetKey(orig.proposal)
+        let uniqueTarget = key.map { refusalCountsByTarget[$0] == 1 } ?? false
+
+        let matchingIndices = fixedItems.indices.filter { i in
+            guard !claimedFixedIndices.contains(i) else { return false }
+            let cand = fixedItems[i]
+            guard cand.id == orig.id, cand.proposal.kind == orig.proposal.kind else { return false }
+            if sameExplicitTarget(cand.proposal, orig.proposal) {
+                return explicitID || uniqueTarget
             }
-            return orig.proposal.card != nil && candidate.proposal.card == orig.proposal.card
+            // When the original refusal had no target (e.g. missing card/title), only an explicit
+            // non-positional ID can unambiguously identify its replacement.
+            if key == nil && explicitID {
+                return true
+            }
+            return false
         }
-        if !matchedByID && !resolvedByReady {
-            result.append(orig)
+
+        if matchingIndices.count == 1, let match = matchingIndices.first {
+            claimedFixedIndices.insert(match)
+            resolvedRefusalIndices.insert(refIdx)
         }
+    }
+
+    // Pass 2: Match remaining refusals by unique (kind, explicit target) when the correction
+    // changed the ID. Any ambiguous refusal stays listed.
+    var remainingCountsByTarget: [String: Int] = [:]
+    for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
+        if let key = proposalTargetKey(orig.proposal) {
+            remainingCountsByTarget[key, default: 0] += 1
+        }
+    }
+
+    for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
+        guard let key = proposalTargetKey(orig.proposal), remainingCountsByTarget[key] == 1 else { continue }
+        let matchingIndices = fixedItems.indices.filter { i in
+            !claimedFixedIndices.contains(i) && sameExplicitTarget(fixedItems[i].proposal, orig.proposal)
+        }
+        if matchingIndices.count == 1, let match = matchingIndices.first {
+            claimedFixedIndices.insert(match)
+            resolvedRefusalIndices.insert(refIdx)
+        }
+    }
+
+    var result = fixedItems
+    for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
+        result.append(orig)
     }
     return result
 }
@@ -596,8 +727,12 @@ private func readDirectories(filesFolder: URL, material: ChatMaterial) -> [Strin
 
 private func writeTurnFiles(_ files: [String: String], to folder: URL) throws {
     let fm = FileManager.default
-    if fm.fileExists(atPath: folder.path) {
+    do {
         try fm.removeItem(at: folder)
+    } catch {
+        if !isConfirmedMissing(error) {
+            throw error
+        }
     }
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
