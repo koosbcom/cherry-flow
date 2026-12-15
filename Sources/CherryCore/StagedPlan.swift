@@ -62,9 +62,11 @@ func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: Proj
             before = promotes.map(\.ref)
         }
     }
+    // CF-275: in single PR mode prod waits for the local card, or the end-to-end card, never for dev.
+    let prodAfter = before
     for kind in [StageKind.dev, .prod] where on.contains(kind) {
         let url = kind == .dev ? settings?.devURL : settings?.prodURL
-        let card = stageCard(kind, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url,
+        let card = stageCard(kind, ref: ref(), deps: single && kind == .prod ? prodAfter : before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url,
                              singlePR: single && kind == .prod ? branch : nil)
         out.append(card)
         before = [card.ref]
@@ -108,16 +110,15 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     case .prod where singlePR != nil:
         let b = singlePR ?? ""
         place = "in \(environment ?? "production")"
-        goal = "Review, merge and ship the feature \(d.feature) to \(environment ?? "production")\(url.map { " (\($0))" } ?? ""): every task is on `\(b)`, in one pull request per repo. Merge only the head that was approved, deploy its merge commit and show that each scenario works there."
+        goal = "Merge the approved head of each repo's PR from `\(b)`, deploy its merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario works there."
         rules = """
-        - Before the answer, for each repo in `Repos:`: find the open PR from `\(b)` into the base branch. Merge the base branch into `\(b)` (a merge commit: no rebase, no force push), push it and wait for the checks. On a conflict, merge nothing more, write `Conflict: <repo>: <files>` in the CARD NOTE and end with `RESULT: BLOCKED decision: single PR conflict`.
-        - Read the repo's branch rules without changing anything, and write `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>` ("dismiss stale approvals" and "approval of the most recent push").
-        - In the CARD NOTE write, per repo, `Single PR: <owner/repo>#<n>@<head sha>` and `Checks: <repo>: <green|red>`, and one `Task: <card id> <title> | commits: <shas> | review: <the review agent's summary>` line per task card of the feature. End with `RESULT: BLOCKED decision: approve single PR`.
-        - When the answer is `approve <owner/repo>@<sha>, …`: for each repo run `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state`. If the head is not the approved SHA, `reviewDecision` is `CHANGES_REQUESTED` or a check failed, merge nothing and end with `RESULT: BLOCKED decision: single PR changed`. Otherwise run `gh pr ready <n>` (GitHub refuses to merge a draft PR), then `gh pr merge <n> --merge --match-head-commit <sha>`, and wait until `mergedAt` is set, up to 60 minutes (merge queue or auto-merge included); past that, end with `RESULT: BLOCKED decision: single PR not merged`. Read `mergeCommit` and write `Merged: <owner/repo>#<n>@<merge sha>`.
-        - Merge with `--merge` only: never `--admin`, `--squash` or `--rebase`. If the repo refuses merge commits or the merge fails for any other reason, merge nothing more, deploy nothing and end with `RESULT: BLOCKED decision: single PR merge failed`.
-        - Before deploying, write the version that runs now in a `Rollback:` line. Then deploy exactly the merge SHA, never the PR head, and write it as `Pinned: <owner/repo>@<merge sha>`. Then `Try:`, `Expect:` and `Proof:` for each scenario.
-        - When the answer starts with `changes:`, merge nothing and end with `RESULT: BLOCKED decision: changes requested`.
-        - Application code only. Database migrations, Terraform apply, secrets, IAM and feature-flag changes end with `RESULT: QUESTION`.
+        - First run, per repo in `Repos:`: find the open PR from `\(b)` to the base. Merge the base into it (no rebase, no force push), push, wait for checks. On a conflict write `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read branch rules, changing nothing: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. CARD NOTE: per repo `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`; per task `Task: <card id> <title> | commits: <shas> | review: <review agent's summary>`. End `RESULT: BLOCKED decision: approve single PR`.
+        - Answer `approve <owner/repo>@<sha>, …`: before any `gh pr ready` or merge, run `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest` for every repo. Any head not the approved SHA, `CHANGES_REQUESTED`, failed check, PR already queued or on auto-merge, or a merge queue that squashes or rebases: merge nothing, end `RESULT: BLOCKED decision: single PR changed`.
+        - Then per repo: `gh pr ready <n>` (a draft can't merge), `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt` (else BLOCKED). Read `mergeCommit`; its second parent must be the approved SHA, or deploy nothing and BLOCK. Write `Merged: <owner/repo>#<n>@<merge sha>`.
+        - `--merge` only, never `--admin`, `--squash` or `--rebase`. A failed or refused merge: merge nothing more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
+        - Write `Rollback:` (what runs now), deploy exactly the merge SHA, write `Pinned: <owner/repo>@<merge sha>`.
+        - Answer starting `changes:`: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
+        - Application code only; migrations, Terraform, secrets, IAM, feature flags: `RESULT: QUESTION`.
         """
     case .prod:
         place = "in \(environment ?? "production")"
@@ -143,7 +144,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
 
     ## How
     \(rules)
-    - Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.
+    \(singlePR != nil ? "- Only after the deploy, write a `CARD NOTE:` block with the lines below and end with `RESULT: STAGE READY`; other exits end with their BLOCKED line." : "- Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.")
     - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
 
     ## Acceptance criteria
