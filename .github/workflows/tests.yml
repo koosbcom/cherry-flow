@@ -28,7 +28,11 @@ jobs:
           persist-credentials: false
       - name: Install SQLite headers
         run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
+      # Build and test as non-root so SwiftPM's lock file is shared cleanly and chmod-based permission tests enforce POSIX permissions.
       - name: swift build
-        run: swift build --build-tests
+        run: |
+          mkdir -p .build
+          chown -R ubuntu:ubuntu .build
+          runuser -u ubuntu -- swift build --build-tests
       - name: swift test
-        run: swift test --skip-build
+        run: runuser -u ubuntu -- swift test --skip-build

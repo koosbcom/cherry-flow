@@ -40,9 +40,11 @@ private final class Hub: @unchecked Sendable {
     let home: URL
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var support: URL { home.appendingPathComponent("Library/Application Support/Cherry Flow") }
-    private let served = Process(), output = Output()
+    private let served = Process(), pipe = Pipe(), output = Output()
+    private let exited = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var homes: [String] = []
+    private var servedStarted = false
     private(set) var port = 0
 
     /// Starts `cherry-agent serve` on T, reads its port, imports the fixture board and pairs `e2e-ipad`.
@@ -52,12 +54,17 @@ private final class Hub: @unchecked Sendable {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try configure(served, ["serve", "--db", db, "--socket", home.appendingPathComponent("agent.sock").path,
                                "--remote-port", "0", "--dispatcher", fixtures.path])
-        let pipe = Pipe()
         served.standardOutput = pipe
         served.standardError = pipe
         let output = output
-        pipe.fileHandleForReading.readabilityHandler = { output.append($0.availableData) }
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let d = handle.availableData
+            if d.isEmpty { handle.readabilityHandler = nil } else { output.append(d) }
+        }
+        let exited = exited
+        served.terminationHandler = { _ in exited.signal() }
         try served.run()
+        servedStarted = true
         let prefix = "CherryAgent remote on 127.0.0.1:", deadline = Date().addingTimeInterval(30)
         while Date() < deadline, served.isRunning {
             if let line = output.text.split(separator: "\n").first(where: { $0.hasPrefix(prefix) }), let n = Int(line.dropFirst(prefix.count)) { port = n; break }
@@ -108,7 +115,15 @@ private final class Hub: @unchecked Sendable {
     func changes() throws -> [Change] { try Store(path: db).changes(since: .distantPast) }
 
     func stop() {
-        if served.isRunning { served.terminate(); served.waitUntilExit() }
+        pipe.fileHandleForReading.readabilityHandler = nil
+        if servedStarted {
+            servedStarted = false
+            if served.isRunning { served.terminate() }
+            if exited.wait(timeout: .now() + .seconds(5)) == .timedOut, served.processIdentifier > 0 {
+                kill(served.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + .seconds(2))
+            }
+        }
         try? FileManager.default.removeItem(at: home)
     }
 }

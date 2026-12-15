@@ -145,6 +145,8 @@ private func run(_ home: URL, _ args: [String]) throws -> (Int32, String) {
 /// A `cherry-agent serve --remote-port 0` that keeps running until stopped.
 private final class Served {
     let process = Process(), output = Output()
+    private let pipe = Pipe(), exited = DispatchSemaphore(value: 0)
+    private var started = false
     var port = 0
 
     init(home: URL, db: String) throws {
@@ -152,12 +154,17 @@ private final class Served {
         process.arguments = ["serve", "--db", db, "--socket", home.appendingPathComponent("s/agent.sock").path,
                              "--dispatcher", home.appendingPathComponent("no-dispatcher").path, "--remote-port", "0"]
         process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
-        let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
         let output = output
-        pipe.fileHandleForReading.readabilityHandler = { output.append($0.availableData) }
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let d = handle.availableData
+            if d.isEmpty { handle.readabilityHandler = nil } else { output.append(d) }
+        }
+        let exited = exited
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
+        started = true
         let deadline = Date().addingTimeInterval(30)
         let prefix = "CherryAgent remote on 127.0.0.1:"
         while Date() < deadline, process.isRunning {
@@ -166,7 +173,19 @@ private final class Served {
         }
     }
 
-    func stop() { if process.isRunning { process.terminate(); process.waitUntilExit() } }
+    /// Stops cherry-agent with SIGTERM, falling back to SIGKILL after 5 s. Returns true when SIGTERM alone stopped it.
+    @discardableResult func stop() -> Bool {
+        pipe.fileHandleForReading.readabilityHandler = nil
+        guard started else { return true }
+        started = false
+        if process.isRunning { process.terminate() }
+        if exited.wait(timeout: .now() + .seconds(5)) == .success { return true }
+        if process.processIdentifier > 0 {
+            kill(process.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + .seconds(2))
+        }
+        return false
+    }
 }
 
 private func bearer(_ token: String) -> [String: String] { ["Authorization": "Bearer \(token)"] }
@@ -184,6 +203,7 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
                                      router: Router(store: try filled(), dispatcher: { nil }, devices: Devices(folder: folder)), remotePort: 0)
         defer { server.close() }
         #expect((server.remotePort ?? 0) > 0)
+        #expect(served.stop(), "cherry-agent did not exit on SIGTERM")
     }
 
     @Test("R2 a device added by the CLI counts at once, no token is 401, a removed device is 401") func liveDevices() throws {
