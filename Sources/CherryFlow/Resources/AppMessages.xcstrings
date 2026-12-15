@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (%@) exceeds the %@ limit. Attach a smaller copy or the part that matters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@) excede o limite de %@. Anexe uma cópia menor ou só a parte que importa."
+          }
+        }
+      }
+    },
     "%@ accepted.": {
       "localizations": {
         "pt-BR": {
@@ -163,6 +173,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ não funcionam: devolva ou mude o resultado."
+          }
+        }
+      }
+    },
+    "%@ exceeds the %@ limit. Attach a smaller copy or the part that matters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ excede o limite de %@. Anexe uma cópia menor ou só a parte que importa."
           }
         }
       }
@@ -489,6 +509,26 @@
         }
       }
     },
+    "And %lld more files could not be attached.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E mais %lld arquivos não puderam ser anexados."
+          }
+        }
+      }
+    },
+    "And 1 more file could not be attached.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E mais 1 arquivo não pôde ser anexado."
+          }
+        }
+      }
+    },
     "Answer sent. The dispatcher reads it within a minute.": {
       "localizations": {
         "pt-BR": {
@@ -679,12 +719,42 @@
         }
       }
     },
+    "Could not find an unused file name.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível encontrar um nome de arquivo livre."
+          }
+        }
+      }
+    },
     "Could not lock %@.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível travar %@."
+          }
+        }
+      }
+    },
+    "Could not prepare chat files: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível preparar os arquivos do chat: %@"
+          }
+        }
+      }
+    },
+    "Could not remove %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível remover %@."
           }
         }
       }
@@ -787,6 +857,26 @@
         }
       }
     },
+    "Destination is not a real directory.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O destino não é uma pasta real."
+          }
+        }
+      }
+    },
+    "Destination parent is not a real directory.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta pai de destino não é uma pasta real."
+          }
+        }
+      }
+    },
     "Discarded": {
       "localizations": {
         "pt-BR": {
@@ -843,6 +933,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Estimando a partir de cartões anteriores"
+          }
+        }
+      }
+    },
+    "Expected a folder at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Era esperada uma pasta em %@."
           }
         }
       }
@@ -1253,6 +1353,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prontas"
+          }
+        }
+      }
+    },
+    "Refusing to use symbolic link at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recusando usar link simbólico em %@."
           }
         }
       }
@@ -2207,6 +2317,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Escrevendo os cartões"
+          }
+        }
+      }
+    },
+    "You can attach up to %lld files per message.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você pode anexar até %lld arquivos por mensagem."
           }
         }
       }
