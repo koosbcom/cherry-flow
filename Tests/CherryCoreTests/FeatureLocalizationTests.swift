@@ -155,7 +155,7 @@ import Testing
         }
 
         let forbidden: Set<String> = ["creatingCards", "sample", "groupBusy"]
-        let condKeywords: Set<String> = ["if", "guard", "while", "switch", "where"]
+        let condKeywords: Set<String> = ["if", "guard", "while", "switch", "where", "case"]
         let boolOps: Set<String> = ["==", "!=", "&&", "||"]
         var findings: [String] = []
 
@@ -171,7 +171,8 @@ import Testing
                 else if tok == .op("[") { bracket += 1 }
                 else if tok == .op("]") { bracket = max(0, bracket - 1) }
                 else if paren == 0 && bracket == 0 {
-                    if kw == "guard", tok == .ident("else") { break }
+                    if kw == "guard" || kw == "case", tok == .ident("else") { break }
+                    if kw == "case", tok == .op(":") || tok == .op("}") || tok == .op(";") { break }
                     if tok == .op("{") { break }
                     if kw == "where", tok == .op(",") { break }
                 }
@@ -221,6 +222,7 @@ import Testing
         #expect(!Self.forbiddenConditions(in: ["if ready,", "    ctx.sample {"]).isEmpty)
         #expect(!Self.forbiddenConditions(in: ["guard", "    !groupBusy", "else { return nil }"]).isEmpty)
         #expect(!Self.forbiddenConditions(in: ["let creating = work", "    == Self.creatingCards"]).isEmpty)
+        #expect(!Self.forbiddenConditions(in: ["switch work {", "case Self.creatingCards:", "    return nil", "}"]).isEmpty)
         #expect(Self.forbiddenConditions(in: glue) == [], "AppModel delete-draft glue must leave creatingCards/sample/groupBusy decisions to CherryCore")
     }
 

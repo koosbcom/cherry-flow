@@ -136,6 +136,7 @@ final class AppModel {
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
     @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private var trelloStore: CardStore?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
@@ -305,24 +306,25 @@ final class AppModel {
 
     private func readTrello() async {
         var status = 0
-        let from = folder, begun = Date()
+        let from = folder, fromStore = store, begun = Date()
         trelloBegun = begun
         do {
             let found = try await trelloAccess(), reader = found.reader
-            guard folder == from else { return } // changed while we waited: the next tick starts over
+            guard folder == from, store == fromStore else { return } // changed while we waited: the next tick starts over
             access = found
-            let board = await Web.load(reader.board())
-            guard folder == from else { return }
+            let board = await Web.load(reader.board(), store: fromStore)
+            guard folder == from, store == fromStore else { return }
             status = board.status ?? 0
             if status == 401 { access = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
             let lists = try decodeLists(board.data)
-            if case .cherry = store { self.lists = listIDs(board.data) }
+            if case .cherry = fromStore { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
             trelloBoard = reader.boardID
+            trelloStore = fromStore
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
-            guard folder == from else { return }
+            guard folder == from, store == fromStore else { return }
             if !unread.isEmpty { trello.problem = String(localized: "\(unread.count) questions could not be read", table: "AppMessages", bundle: .cherry) }
         } catch {
             guard folder == from else { return }
@@ -683,7 +685,7 @@ final class AppModel {
     }
 
     /// The board, the dispatcher's files and the saved deliverables are all read, and belong together.
-    var canEditDeliverables: Bool { trello.value != nil && files.value != nil && (sample || (files.problem == nil && bookBoard != nil && trelloBoard == bookBoard)) }
+    var canEditDeliverables: Bool { trello.value != nil && files.value != nil && (sample || (files.problem == nil && bookBoard != nil && trelloBoard == bookBoard && trelloStore == store)) }
 
     /// The board as deliverables see it, or nil if it can't be trusted right now.
     private var trustedBoard: [FeatureCard]? {
@@ -1484,8 +1486,9 @@ final class AppModel {
     @ObservationIgnored private var featureSaveFailed = false
     @ObservationIgnored private var calibration = Calibration()
     @ObservationIgnored private var sampleReopened: [String: DeliverableField] = [:]
-    @ObservationIgnored private var createdDeliverables: [String: String] = [:]
-    @ObservationIgnored private var deletingDrafts: Set<String> = []
+    private enum FeatureTask { @TaskLocal static var id: UUID? }
+    @ObservationIgnored private var activeFeatureTaskIDs: [String: Set<UUID>] = [:]
+    @ObservationIgnored private var deletionCancelledTasks: Set<UUID> = []
     /// Files a helper said it could not open, by draft: ids of the files, for the amber line with Try again.
     private(set) var featureUnread: [String: [String]] = [:]
     /// Why a file was not attached, by draft id (the start screen's id too). Cleared by the next attach.
@@ -1583,10 +1586,11 @@ final class AppModel {
     }
 
     private func draftDeletionContext(_ id: String) -> DraftDeletionContext {
-        DraftDeletionContext(
+        let working = featureWork[id] ?? (featureDrafts.draft(id)?.threads.isEmpty == false ? "" : nil)
+        return DraftDeletionContext(
             drafts: featureDrafts,
             id: id,
-            working: featureWork[id],
+            working: working,
             creatingCards: Self.creatingCards,
             busy: groupBusy,
             board: trustedBoard,
@@ -1596,45 +1600,30 @@ final class AppModel {
     }
 
     private struct BoardOrigin: Equatable {
+        let folder: String
+        let store: CardStore
+        let trelloStore: CardStore?
         let trello: String?
         let book: String?
         let feature: String?
     }
 
     private var currentBoardOrigin: BoardOrigin {
-        BoardOrigin(trello: trelloBoard, book: bookBoard, feature: featureBoard)
+        BoardOrigin(folder: folder, store: store, trelloStore: trelloStore, trello: trelloBoard, book: bookBoard, feature: featureBoard)
     }
 
     private func isOnBoard(_ origin: BoardOrigin) -> Bool {
         currentBoardOrigin == origin
     }
 
-    /// Finds the deliverable linked to `draft` (never a homonymous deliverable from another feature, and including an accepted one).
+    private func cancelledForDeletion(_ id: String) -> Bool {
+        featureDraft(id) == nil || FeatureTask.id.map(deletionCancelledTasks.contains) == true
+    }
+
+    /// Finds the deliverable persisted as linked to `draft` (never guessing by feature name or topic cards).
     private func deliverableForDraft(_ draft: FeatureDraft) -> Deliverable? {
-        guard draft.phase == .created else { return nil }
-        if let savedID = createdDeliverables[draft.id],
-           let found = book.deliverables.first(where: { $0.id == savedID }) {
-            return found
-        }
-        let createdIDs = Set(draft.created.values)
-        if !createdIDs.isEmpty, let byCard = book.deliverables.first(where: { del in
-            if let rollout = del.rollout, createdIDs.contains(rollout) { return true }
-            if del.stages.contains(where: { $0.card.map(createdIDs.contains) == true }) { return true }
-            return !Set(del.cards.keys).isDisjoint(with: createdIDs)
-        }) {
-            return byCard
-        }
-        return book.deliverables.first { del in
-            guard sameName(del.project, draft.project),
-                  sameName(del.feature, draft.deliverable.feature),
-                  del.plannedAt != nil else { return false }
-            let hasOwnCards = del.rollout != nil || del.stages.contains(where: { $0.card != nil }) || !del.cards.isEmpty
-            guard !hasOwnCards else { return false }
-            return del.name == draft.deliverable.name
-                && del.promise == draft.deliverable.promise
-                && del.scenarios == draft.deliverable.scenarios
-                && (del.plannedAt ?? .distantPast) >= draft.createdAt
-        }
+        guard let savedID = draft.deliverableID else { return nil }
+        return book.deliverables.first { $0.id == savedID }
     }
 
     /// Deletes a draft for good through CherryCore's ordered steps, discarding any open cards it created.
@@ -1645,17 +1634,12 @@ final class AppModel {
         if case .allowed(let cards, _) = draftDeletionCheck(ctx) { count = cards.count } else { count = 0 }
         let wasBusy = ctx.busy
         groupBusy = true
-        deletingDrafts.insert(id)
-        defer {
-            deletingDrafts.remove(id)
-            groupBusy = wasBusy
-        }
+        defer { groupBusy = wasBusy }
         let effects = LiveDraftDeletionEffects(
             model: self,
             id: id,
             draft: ctx.drafts.draft(id),
-            origin: currentBoardOrigin,
-            store: Web.store
+            origin: currentBoardOrigin
         )
         if let problem = await runDraftDeletion(ctx, effects: effects) { return problem }
         say(draftDeletedText(title: title, cards: count, sample: ctx.sample))
@@ -1667,11 +1651,13 @@ final class AppModel {
         let id: String
         let draft: FeatureDraft?
         let origin: BoardOrigin
-        let store: CardStore
 
         var currentDrafts: FeatureDrafts { model.featureDrafts }
 
         func cancelHelper() {
+            if let runs = model.activeFeatureTaskIDs.removeValue(forKey: id) {
+                model.deletionCancelledTasks.formUnion(runs)
+            }
             model.featureTasks[id]?.cancel()
             model.featureTasks[id] = nil
             model.featureWork[id] = nil
@@ -1681,7 +1667,7 @@ final class AppModel {
         }
 
         func discard(_ cards: [String]) async -> String? {
-            let r = await Web.load(CherryWriter().discard(cards: cards), store: store)
+            let r = await Web.load(CherryWriter().discard(cards: cards), store: origin.store)
             guard r.status == 200 else {
                 return String(localized: "Not deleted. \(model.agentError(r))", table: "AppMessages", bundle: .cherry)
             }
@@ -1721,7 +1707,6 @@ final class AppModel {
             model.featureUnread[id] = nil
             model.featureFileProblems[id] = nil
             model.sampleReopened[id] = nil
-            model.createdDeliverables[id] = nil
             if model.draftToDelete == id { model.draftToDelete = nil }
             if draft?.phase == .created { model.followDeliverables() }
         }
@@ -1738,7 +1723,7 @@ final class AppModel {
     private func featureFile(_ board: String) -> URL { featureDraftsFile(folder: AppModel.support, board: board) }
 
     private func openFeatureDrafts(_ board: String) {
-        featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]; createdDeliverables = [:]
+        featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]
         guard !sample else { return }
         do {
             let found = try loadFeatureDrafts(from: featureFile(board), now: Date())
@@ -2121,8 +2106,7 @@ final class AppModel {
     /// While the flow shows it, the draft is put away only after the cards flew out (`showCreatedFeature`) or the flow closed.
     private func saveCreatedFeature(_ id: String) {
         guard let d = featureDraft(id), d.phase == .created else { return }
-        let saved = book.deliverables.contains { $0.project == d.project && $0.feature == d.deliverable.feature }
-        if !saved {
+        if d.deliverableID == nil {
             let rolloutCard = d.plan?.cards.first(where: \.isRollout)
             let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
             let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
@@ -2132,7 +2116,7 @@ final class AppModel {
                 featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
                 return
             }
-            createdDeliverables[id] = deliverable.id
+            changeFeature(id) { $0.deliverableID = deliverable.id }
             let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
             vaultAdd(featureCreatedEvent(deliverable, cards: made, index: vaultIndex(d.project), at: Date()))
         }
@@ -2250,10 +2234,17 @@ final class AppModel {
     /// Runs one piece of helper work on a draft. On failure it says why and leaves the draft as it was, to try again.
     private func work(_ id: String, _ doing: String, _ job: @escaping @MainActor () async throws -> Void) {
         guard featureWork[id] == nil else { return }
+        let runID = UUID()
         featureWork[id] = doing
         featureProblems[id] = nil
+        activeFeatureTaskIDs[id, default: []].insert(runID)
         featureTasks[id] = Task {
-            do { try await job() } catch is CancellationError {} catch { if !Task.isCancelled { featureProblems[id] = "\(error)" } }
+            await FeatureTask.$id.withValue(runID) {
+                do { try await job() } catch is CancellationError {} catch { if !Task.isCancelled { featureProblems[id] = "\(error)" } }
+            }
+            activeFeatureTaskIDs[id]?.remove(runID)
+            if activeFeatureTaskIDs[id]?.isEmpty == true { activeFeatureTaskIDs[id] = nil }
+            deletionCancelledTasks.remove(runID)
             guard !Task.isCancelled else { return } // cancelled: `cancelFeatureWork` cleared it, and newer work may be running
             featureWork[id] = nil
             featureTasks[id] = nil
@@ -2326,11 +2317,11 @@ final class AppModel {
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
             guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.displayName)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
+            if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             try Task.checkCancellation()
-            guard featureDraft(id) != nil else { throw CancellationError() }
             turn = talk.turns.count + 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
-            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(t); throw CancellationError() }
+            if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             try Task.checkCancellation()
             thread = t
         } else {
@@ -2338,13 +2329,14 @@ final class AppModel {
             guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
             let said = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0, pick: pick) ?? [] } }
             guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-            if Task.isCancelled || featureDraft(id) == nil { settleHelper(t); throw CancellationError() }
+            if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             if let old = draft.threads[role] { settleHelper(old) }
             changeFeature(id) { $0.threads[role] = t }
+            try Task.checkCancellation()
             thread = t; turn = 1
         }
         let answer = try await featureAnswer(in: thread, turn: turn)
-        if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
+        if cancelledForDeletion(id) { settleHelper(thread); throw CancellationError() }
         try Task.checkCancellation()
         switch parseFeatureReply(answer, expecting: expecting) {
         case .success(let reply):
@@ -2352,10 +2344,10 @@ final class AppModel {
             return reply
         case .failure(let problem):
             _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
-            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
+            if cancelledForDeletion(id) { settleHelper(thread); throw CancellationError() }
             try Task.checkCancellation()
             let second = try await featureAnswer(in: thread, turn: turn + 1)
-            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
+            if cancelledForDeletion(id) { settleHelper(thread); throw CancellationError() }
             try Task.checkCancellation()
             switch parseFeatureReply(second, expecting: expecting) {
             case .success(let reply):
