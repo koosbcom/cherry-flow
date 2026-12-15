@@ -308,6 +308,40 @@ private let yes: @Sendable () async -> Bool = { true }
         #expect(worktreeNext(.uncommitted(path: "/x", files: ["?? a"])) == .note(worktreeKeptNote(path: "/x", files: ["?? a"])))
     }
 
+    @Test("CF-288 F9 a worktree that moves on and loses its folder while the board answers is tried again, then cleaned") func changedThenDeleted() async throws {
+        let (root, clone) = try makeClone(worktrees: ["CF-929", "CF-930"])
+        for (card, change) in [("CF-929", ["commit", "-q", "--allow-empty", "-m", "more"]), ("CF-930", ["lock-it"])] {
+            let mine = root.appendingPathComponent("storefront-dsp-\(card)")
+            let moveOn: @Sendable () async -> Bool = {
+                if change == ["lock-it"] { git("worktree", "lock", "../storefront-dsp-\(card)", in: clone) }
+                else { ProcessRunner().run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"] + change, in: mine) }
+                try? FileManager.default.removeItem(at: mine)
+                return true
+            }
+            let first = await removeCardWorktree(clone: clone.path, card: card, pr: pr, runner: Recorder(), confirm: moveOn)
+            guard case .failed = first else { Issue.record("\(card): \(first)"); continue }
+            #expect(worktreeNext(first) == .retry)
+            // The next look finds only git's entry for a folder that is gone, and removes it.
+            #expect(await removeCardWorktree(clone: clone.path, card: card, pr: pr, runner: Recorder(), confirm: yes) == .absent(path: mine.path))
+            #expect(!listed(clone).contains("storefront-dsp-\(card)"))
+        }
+    }
+
+    @Test("CF-288 F11 a board named by its shortLink in config.json is matched by the id the board read gives") func boardByShortLink() async {
+        // config.json names the board "Ab12Cd34"; the lists and the card both carry its canonical id.
+        let canonical = "5f1e0c0ffee0000000000001"
+        let lists = Data(#"[{"name":"Ready","idBoard":"\#(canonical)","cards":[]},{"name":"Done","idBoard":"\#(canonical)","cards":[]}]"#.utf8)
+        #expect(boardIdOfLists(lists) == canonical)
+        let card = Data(#"{"closed":false,"idBoard":"\#(canonical)","list":{"id":"l1","name":"Done"}}"#.utf8)
+        #expect(cardStillDone(status: 200, data: card, board: boardIdOfLists(lists) ?? ""))
+        #expect(!cardStillDone(status: 200, data: card, board: "Ab12Cd34"))
+        // No lists, lists without the id, or lists that disagree: no board id, so nothing is confirmed.
+        #expect(boardIdOfLists(Data("[]".utf8)) == nil)
+        #expect(boardIdOfLists(Data(#"[{"name":"Done"}]"#.utf8)) == nil)
+        #expect(boardIdOfLists(Data(#"[{"name":"A","idBoard":"x"},{"name":"B","idBoard":"y"}]"#.utf8)) == nil)
+        #expect(TrelloReader(boardID: "Ab12Cd34", key: "", token: "").board().url?.absoluteString.contains("idBoard") == true)
+    }
+
     @Test("CF-288 the card note's English text is listed as machine-read") func machineRead() async throws {
         let found = untranslatedSentences(in: try sourceLines("Sources/CherryCore/WorktreeCleanup.swift"), allow: "WorktreeCleanup")
         #expect(found == [], "\(found.joined(separator: "\n"))")

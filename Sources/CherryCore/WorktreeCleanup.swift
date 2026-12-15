@@ -162,6 +162,9 @@ public func removeCardWorktree(clone: String, card: String, pr: String, runner: 
     switch lookUp() {
     case .stop(let r): return r
     case .entry(let e?) where e == checked: break
+    case .entry(let e?) where e.branch == checked.branch && !present():
+        // Still the card's branch, but it moved on (new commit, a lock) and then its folder went: try again on a later look.
+        return .failed(path: path, error: "the worktree changed and its folder went while the board answered")
     case .entry(let e): return .otherBranch(path: path, branch: e?.branch)
     }
 

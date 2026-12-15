@@ -141,6 +141,7 @@ final class AppModel {
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
     @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private(set) var trelloBoardCanonical: String? // CF-288: the board's own id from the last board read
     @ObservationIgnored private var trelloStore: CardStore?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
@@ -327,6 +328,7 @@ final class AppModel {
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
             trelloBoard = reader.boardID
+            trelloBoardCanonical = boardIdOfLists(board.data)
             trelloStore = fromStore
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
