@@ -76,6 +76,8 @@ final class AppModel {
     var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() // the owner lets New chat stop an old turn's writes
     var chatOpen = false
     var chatDraft = ""
+    var chatAttachments: [ChatAttachment] = [] // staged files attached before sending
+    var chatAttachmentProblem: String? // clear refusal when a picked or dropped file exceeds limits
     var chatApplying: Set<String> = [] // proposal ids whose Apply read or write is in flight
     @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn or write still running belongs to no conversation
     @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read
@@ -1189,15 +1191,17 @@ final class AppModel {
     // MARK: Cherry Flow only: moving, comments, new tasks
 
     /// The card's text and latest comments, read again each time its panel opens.
-    func loadDetails(_ card: String) {
-        guard onCherry else { return }
+    func loadDetails(_ card: String, after: (@MainActor (Bool) -> Void)? = nil) {
+        guard onCherry else { after?(false); return }
         let desc = trelloCard(card)?.desc ?? ""
-        if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); return }
+        if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); after?(true); return }
         Task {
-            guard let reader = try? await trelloAccess().reader else { return }
+            guard let reader = try? await trelloAccess().reader else { after?(false); return }
             let r = await Web.load(reader.comments(card: card))
             let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
             details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
+            if let found { comments[card] = found }
+            after?(found != nil)
         }
     }
 
@@ -2679,15 +2683,39 @@ extension AppModel {
     /// The stage agent's note on the stage waiting for him: link, steps, pins, evidence.
     func stageEvidence(_ d: Deliverable) -> String? { d.awaiting?.card.map { stageNote($0).replacingOccurrences(of: "Builder | ", with: "") } }
 
+    /// Every comment of a card that the app holds, oldest first, without exact duplicates.
+    func cardComments(_ card: String) -> [TrelloComment] {
+        mergedCardComments(comments[card] ?? [], details[card]?.comments ?? [])
+    }
+
     /// Step 13: every comment text of a card that the app holds, oldest first.
     func cardTexts(_ card: String) -> [String] {
-        ((comments[card] ?? []) + (details[card]?.comments ?? [])).sorted { $0.at < $1.at }.map(\.text)
+        cardComments(card).map(\.text)
     }
 
     /// The note the stage agent left on its card, which the dispatcher posts as `Builder | …`.
     func stageNote(_ card: String) -> String {
-        let all = (comments[card] ?? []) + (details[card]?.comments ?? [])
+        let all = cardComments(card)
         return all.filter { $0.text.contains("Pinned:") || $0.text.contains("Link:") }.max { $0.at < $1.at }?.text ?? ""
+    }
+
+    /// Records a rollout answer confirmed by `AnswerSender` so it is followed, cached, and logged in the vault.
+    func recordRolloutAnswer(card: String, title: String, text: String, window: AnswerWindow, from: String) {
+        if folder == from {
+            let entry = TrelloComment(at: Date(), text: text)
+            sent[card] = FollowedAnswer(card: card, window: window, title: title, at: entry.at)
+            comments[card, default: []].append(entry)
+            if details[card] != nil { details[card]?.comments.append(entry) }
+        }
+        vaultAnswer(card: card, title: title, text: text)
+        hurryTrello()
+    }
+
+    /// Replaces cached comments for a card after a fresh read (e.g. when a rollout note changed before sending).
+    func refreshCardComments(_ card: String, comments fresh: [TrelloComment], from: String) {
+        guard folder == from else { return }
+        comments[card] = fresh
+        details[card] = CardDetails(desc: trelloCard(card)?.desc ?? "", comments: fresh)
     }
 
     func postComment(_ card: String, _ text: String) async -> Bool {
@@ -2706,7 +2734,8 @@ extension AppModel {
     /// Step 12: the test panel passes the pins and link its plan showed, and his results line, written first in the vault event.
     func approveStage(_ id: String, results: String? = nil, pins planPins: [String]? = nil, link planLink: String? = nil) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
-        let note = stageNote(card), pins = planPins ?? pinsIn(note), link = planPins != nil ? planLink : stageLinkIn(note)
+        let rawNote = stageNote(card), pins = planPins ?? pinsIn(rawNote), link = planPins != nil ? planLink : stageLinkIn(rawNote)
+        let note = stage.kind == .prod && d.isSinglePR ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
         // Step 13: the record always says which code went to production.
         if let problem = prodApprovalProblem(stage.kind, pins: pins) { say(problem); return }
         Task {
@@ -2726,18 +2755,27 @@ extension AppModel {
 
     /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
     /// `results` and `pins` (step 12): his results line and the pins he tested, written before his text in the vault event.
-    func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = []) {
+    func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = [], stage explicit: Stage? = nil, answer explicitAnswer: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
-        Task {
-            guard await postComment(card, stageRejectAnswer(text)) else { copy(text); return }
-            var saved = false
-            edit { saved = $0.rejectStage(id, text: text, now: Date()) }
-            guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
-            notifier?.remove(["deliverable-\(id)"])
-            vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", pins.isEmpty ? "" : shortPins(pins), text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
-            askForFix(id)
+        guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = explicit ?? d.awaiting, let card = stage.card else { return }
+        if d.hasActiveFix {
+            say(String(localized: "A fix is already under way for this deliverable. Wait for it before asking for more changes.", table: "SinglePRRollout", bundle: .cherry))
+            return
         }
+        Task {
+            guard await postComment(card, explicitAnswer ?? stageRejectAnswer(text)) else { copy(text); return }
+            finishStageRejection(id, text: text, stage: stage, results: results, pins: pins)
+        }
+    }
+
+    /// Records a confirmed stage rejection in the book and vault, then asks the fix-card helper to write the fix.
+    func finishStageRejection(_ id: String, text: String, stage: Stage, results: String? = nil, pins: [String] = []) {
+        var saved = false
+        edit { saved = $0.rejectStage(id, text: text, stage: stage.kind, now: Date()) }
+        guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
+        notifier?.remove(["deliverable-\(id)"])
+        vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", pins.isEmpty ? "" : shortPins(pins), text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
+        askForFix(id)
     }
 
     /// On Cherry Flow the fix card is created at once in To Do, on the feature branch when there is a local stage or a single PR.
@@ -2747,7 +2785,7 @@ extension AppModel {
         guard let title = lines.first?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { return }
         var desc = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if desc.range(of: "(?m)^Topic:", options: .regularExpression) == nil { desc = "Topic: \(d.feature)\n" + desc }
-        if let branch = stageFixBranch(d) { desc = settingBase(desc, to: branch) }
+        desc = settingBase(desc, to: stageFixBranch(d))
         Task { _ = await createTask(title: title, desc: desc, in: .toDo) }
     }
 

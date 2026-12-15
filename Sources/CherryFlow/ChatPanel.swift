@@ -1,5 +1,6 @@
 import CherryCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 // Step 12: trailing floating chat panel and its toolbar toggle.
 // Holds no local view state: all conversation, draft and open state lives on AppModel so switching screens keeps the chat.
@@ -26,6 +27,8 @@ struct ChatPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @Environment(\.colorSchemeContrast) private var contrast
+    @State private var importingFiles = false
+    @State private var droppingFiles = false
 
     private var draftBinding: Binding<String> {
         Binding(get: { model.chatDraft }, set: { model.chatDraft = $0 })
@@ -35,12 +38,18 @@ struct ChatPanel: View {
         model.chatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var canSend: Bool {
+        (!trimmedDraft.isEmpty || !model.chatAttachments.isEmpty) && !model.chat.working
+    }
+
     private var canStartNewChat: Bool {
         !model.chat.turns.isEmpty
             || model.chat.working
             || model.chat.problem != nil
             || model.chat.id != nil
             || !model.chatDraft.isEmpty
+            || !model.chatAttachments.isEmpty
+            || model.chatAttachmentProblem != nil
     }
 
     private var contextLine: String {
@@ -63,6 +72,9 @@ struct ChatPanel: View {
             header
             divider
             conversation
+            if let problem = model.chatAttachmentProblem, !problem.isEmpty {
+                problemBanner(problem, dismiss: { model.clearChatAttachmentProblem() })
+            }
             if let problem = model.chat.problem, !problem.isEmpty {
                 problemBanner(problem)
             }
@@ -74,6 +86,17 @@ struct ChatPanel: View {
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.68), in: .rect(cornerRadius: 20))
         .pane(20)
+        .dropDestination(for: URL.self) { urls, _ in
+            droppingFiles = false
+            guard !model.chat.working else { return }
+            withAccess(urls) { model.attachChatFiles($0) }
+        }
+        .onDropSessionUpdated { session in
+            switch session.phase {
+            case .entering, .active: droppingFiles = !model.chat.working
+            default: droppingFiles = false
+            }
+        }
         .dismissOnOutsideClick(
             id: "chat-panel",
             isPresented: { model.chatOpen && !model.featureOpen && !model.addingProject },
@@ -192,55 +215,129 @@ struct ChatPanel: View {
         }
     }
 
-    private func problemBanner(_ text: String) -> some View {
+    private func problemBanner(_ text: String, dismiss: (() -> Void)? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.amber)
                 .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(Color.amber)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            ViewThatFits(in: .vertical) {
+                problemBannerText(text)
+                ScrollView {
+                    problemBannerText(text)
+                }
+            }
+            .frame(maxHeight: 120)
             Spacer(minLength: 0)
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.amber)
+                }
+                .buttonStyle(IconButton(size: 22))
+                .accessibilityLabel(String(localized: "Close", table: "Common", bundle: .cherry))
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Color.amber.opacity(0.12))
         .overlay(alignment: .top) { divider }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: dismiss == nil ? .combine : .contain)
         .accessibilityLabel(String(localized: "Problem: \(text)", table: "Shell", bundle: .cherry))
     }
 
-    private var composer: some View {
-        HStack(spacing: 8) {
-            TextField(
-                model.chat.turns.isEmpty ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry) : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry),
-                text: draftBinding
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 13.5))
-            .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(Color.black.opacity(0.45), in: .capsule)
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.white.opacity(contrast == .increased ? 0.55 : 0.24), lineWidth: 1)
-            }
-            .onSubmit(send)
+    private func problemBannerText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+    }
 
-            Button(action: send) {
-                Text(String(localized: "Send", table: "Shell", bundle: .cherry))
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.chatAttachments.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(model.chatAttachments) { attachment in
+                        ChatAttachmentChip(attachment: attachment) {
+                            model.removeChatAttachment(attachment.id)
+                        }
+                    }
+                }
             }
-            .buttonStyle(SolidCherry())
-            .disabled(trimmedDraft.isEmpty || model.chat.working)
+            if droppingFiles {
+                HStack(spacing: 6) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 11, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(String(localized: "Drop files to attach", table: "Shell", bundle: .cherry))
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(Color.cherryLight)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    importingFiles = true
+                } label: {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(model.chatAttachments.isEmpty ? Color.soft : Color.white)
+                }
+                .buttonStyle(IconButton(size: 36))
+                .disabled(model.chat.working)
+                .opacity(model.chat.working ? 0.45 : 1)
+                .help(String(
+                    localized: "Attach files (up to \(Int64(ChatAttachmentLimits.maxFilesPerMessage)) files, \(fileSize(ChatAttachmentLimits.maxFileBytes)) each)",
+                    table: "Shell",
+                    bundle: .cherry
+                ))
+                .accessibilityLabel(String(localized: "Attach files", table: "Shell", bundle: .cherry))
+                .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result {
+                        withAccess(urls) { model.attachChatFiles($0) }
+                    }
+                }
+
+                TextField(
+                    model.chat.turns.isEmpty ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry) : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry),
+                    text: draftBinding
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(Color.black.opacity(0.45), in: .capsule)
+                .overlay {
+                    Capsule()
+                        .strokeBorder(
+                            droppingFiles
+                                ? Color.cherryLight
+                                : Color.white.opacity(contrast == .increased ? 0.55 : 0.24),
+                            lineWidth: droppingFiles ? 1.5 : 1
+                        )
+                }
+                .onSubmit(send)
+                .dropDestination(for: URL.self) { urls, _ in
+                    droppingFiles = false
+                    guard !model.chat.working else { return }
+                    withAccess(urls) { model.attachChatFiles($0) }
+                }
+
+                Button(action: send) {
+                    Text(String(localized: "Send", table: "Shell", bundle: .cherry))
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .frame(height: 36)
+                }
+                .buttonStyle(SolidCherry())
+                .disabled(!canSend)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
+        .background(droppingFiles ? Color.cherry.opacity(0.12) : Color.clear)
     }
 
     private var divider: some View {
@@ -250,8 +347,8 @@ struct ChatPanel: View {
     }
 
     private func send() {
+        guard canSend else { return }
         let text = trimmedDraft
-        guard !text.isEmpty, !model.chat.working else { return }
         Task { await model.askChat(text) }
     }
 }
@@ -276,12 +373,33 @@ private struct ChatTurnView: View {
         answerBlocks.flatMap(\.texts).joined(separator: ". ")
     }
 
+    private var spokenQuestion: String {
+        var parts: [String] = []
+        if !turn.question.isEmpty { parts.append(turn.question) }
+        if !turn.attachments.isEmpty {
+            let names = turn.attachments.map(\.name).joined(separator: ", ")
+            parts.append(String(localized: "Attached: \(names)", table: "Shell", bundle: .cherry))
+        }
+        return parts.joined(separator: ". ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MessageRow(speaker: .you, detail: turn.context.screen, spoken: turn.question) {
-                Text(turn.question)
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
+            MessageRow(speaker: .you, detail: turn.context.screen, spoken: spokenQuestion) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !turn.question.isEmpty {
+                        Text(turn.question)
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !turn.attachments.isEmpty {
+                        FlowLayout(spacing: 6) {
+                            ForEach(turn.attachments) { attachment in
+                                ChatAttachmentChip(attachment: attachment, remove: nil)
+                            }
+                        }
+                    }
+                }
             }
             if let problem = turn.problem, !problem.isEmpty {
                 // CF-272: a reply that reported a problem is a failed turn, not an ordinary answer; its question is back in the field.
@@ -304,6 +422,57 @@ private struct ChatTurnView: View {
                 ChatProposalBox(item: item)
             }
         }
+    }
+}
+
+/// One attached file chip: filename, size, and an optional remove button before sending.
+private struct ChatAttachmentChip: View {
+    let attachment: ChatAttachment
+    let remove: (() -> Void)?
+
+    private var iconName: String {
+        let ext = (attachment.name as NSString).pathExtension
+        if let type = UTType(filenameExtension: ext) {
+            if type.conforms(to: .image) { return "photo" }
+            if type.conforms(to: .pdf) || type.conforms(to: .text) { return "doc.text" }
+        }
+        return "doc"
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: iconName)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.soft)
+                .accessibilityHidden(true)
+            Text(attachment.name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 190, alignment: .leading)
+                .help(attachment.name)
+            Text(fileSize(attachment.bytes))
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(Color.soft)
+                .fixedSize()
+            if let remove {
+                Button(action: remove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(Color.soft)
+                }
+                .buttonStyle(IconButton(size: 20))
+                .help(String(localized: "Remove \(attachment.name)", table: "Shell", bundle: .cherry))
+                .accessibilityLabel(String(localized: "Remove \(attachment.name)", table: "Shell", bundle: .cherry))
+            }
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, remove == nil ? 9 : 3)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.09), in: .capsule)
+        .accessibilityElement(children: remove == nil ? .combine : .contain)
     }
 }
 
