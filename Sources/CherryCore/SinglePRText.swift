@@ -26,3 +26,10 @@ public func applySinglePRDefault(_ d: inout FeatureDraft) {
 public func singlePRToggleState(_ d: FeatureDraft) -> Bool? {
     d.deliverable.singlePR ?? (d.locked ? nil : false)
 }
+
+// CF-294: the locked strip shows the mode in words, not a mini switch.
+
+/// The strip's mode text: "Single PR: on" or "Single PR: off", or nil when the switch is hidden (locked without the field).
+public func singlePRStripText(_ d: FeatureDraft) -> String? {
+    singlePRToggleState(d).map(singlePRModeShown)
+}
