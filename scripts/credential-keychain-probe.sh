@@ -304,14 +304,30 @@ if (cd "$PKG" && swift build --build-tests >"$WORK/spm-build.log" 2>&1); then
   spm_test run 300 >"$WORK/spm-test.log"; E_RC=$TIMED_RC
   grep -E '^(EROW|ETIMEOUT)' "$WORK/spm-test.log" | sed 's/^/  /' >&2
   echo "  swift test exit code: $E_RC" >&2
+  # swiftpm-testing-helper and the test bundle can outlive `swift test` after being reparented. Every process whose
+  # command line names the temporary package is killed, for up to 10 s, before any cleanup delete or check.
+  E_HELPER_ALIVE=0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    left_pids="$(pgrep -f "$PKG")"
+    [ -n "$left_pids" ] || break
+    kill -9 $left_pids 2>/dev/null
+    sleep 0.5
+  done
+  if [ -n "$(pgrep -f "$PKG")" ]; then
+    E_HELPER_ALIVE=1; DIRTY=1
+    echo "  WARNING: processes of $PKG still running after 10 s; (e) cleanup skipped" >&2
+  fi
   : >"$WORK/spm-clean.log"
-  if [ "$E_RC" != 0 ]; then
+  if [ "$E_HELPER_ALIVE" = 1 ]; then
+    for v in $E_VARIANTS; do TABLE+=("e ($v attrs) | - | - | - | - | - | not checked | fails (helper still running)"); done
+  elif [ "$E_RC" != 0 ]; then
     # `timed` reaped the whole test process tree, so no call is pending; a fresh run of the same test binary
     # deletes and checks, each call capped at 20 s.
     spm_test cleanup 120 >"$WORK/spm-clean.log"
     grep -E '^(ECLEAN|ECLEANTIMEOUT)' "$WORK/spm-clean.log" | sed 's/^/  /' >&2
   fi
   for v in $E_VARIANTS; do
+    [ "$E_HELPER_ALIVE" = 1 ] && break
     line="$(grep "^EROW $v " "$WORK/spm-test.log" | head -1)"
     clean="$(grep "^ECLEAN $v " "$WORK/spm-clean.log" | awk '{print $3}')"
     if [ -n "$line" ] && [ "$E_RC" = 0 ]; then
