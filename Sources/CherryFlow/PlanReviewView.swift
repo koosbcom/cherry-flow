@@ -208,7 +208,15 @@ private struct PinnedDeliverable: View {
                 Spacer(minLength: 8)
                 if let stages = d.stages { Text(shownStagesText(stages)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 else if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
-                if let on = d.singlePR { Text(singlePRModeShown(on)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                // CF-289: after the lock the switch stays, disabled, when the field was set; hidden when it is nil.
+                if let on = singlePRToggleState(draft) {
+                    Toggle(isOn: .constant(on)) {
+                        Text("Single PR", tableName: "SinglePR", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    .toggleStyle(.switch).controlSize(.mini).fixedSize()
+                    .disabled(true)
+                    .accessibilityValue(singlePRModeShown(on))
+                }
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             .padding(.horizontal, 18).frame(height: 46)
