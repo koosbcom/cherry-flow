@@ -78,42 +78,67 @@ struct TestPanel: View {
     var body: some View {
         let plan = self.plan ?? model.testPlan(deliverable)
         let run = currentRun(deliverable.testRun, plan)
-        switch plan.phase {
-        case .testing:
-            if open {
-                TestingPanel(
-                    deliverable: deliverable,
-                    plan: plan,
-                    run: run,
-                    outcome: CherryCore.testOutcome(run, plan: plan),
-                    edits: $edits,
-                    without: $without,
-                    reason: $reason,
-                    scrollTo: scrollTo
-                )
-                .dismissOnOutsideClick(
-                    id: "test-panel-\(deliverable.id)",
-                    isPresented: { open && !model.featureOpen && !model.addingProject },
-                    kind: .overlay,
-                    zOrder: PanelLayer.inlinePanel
-                ) {
-                    open = false
-                }
-            } else {
-                Button { open = true } label: {
-                    HStack(alignment: .center, spacing: 12) {
-                        PanelHeader(plan: plan, checked: checkedCount(run, plan))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.soft)
-                    }
-                    .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(SoftButton(radius: 18, base: 0.05))
+        if let pending = model.singlePRRolloutPending(deliverable) {
+            VStack(alignment: .leading, spacing: 16) {
+                SinglePRRolloutPanel(deliverable: deliverable, pending: pending)
+                if plan.phase == .testing, plan.stage != .prod { testing(plan, run) }
             }
-        case .preview(let place):
-            if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
+        } else if model.singlePRRolloutLoading(deliverable) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading the single PR rollout card", tableName: "SinglePRRollout", bundle: .cherry)
+                        .font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 16))
+                if plan.phase == .testing, plan.stage != .prod { testing(plan, run) }
+            }
+        } else {
+            switch plan.phase {
+            case .testing:
+                testing(plan, run)
+            case .preview(let place):
+                if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
+            }
+        }
+    }
+
+    /// The testing panel, or its collapsed header once dismissed; shared by the rollout and plain paths.
+    @ViewBuilder
+    private func testing(_ plan: TestPlan, _ run: TestRun?) -> some View {
+        if open {
+            TestingPanel(
+                deliverable: deliverable,
+                plan: plan,
+                run: run,
+                outcome: CherryCore.testOutcome(run, plan: plan),
+                edits: $edits,
+                without: $without,
+                reason: $reason,
+                scrollTo: scrollTo
+            )
+            .dismissOnOutsideClick(
+                id: "test-panel-\(deliverable.id)",
+                isPresented: { open && !model.featureOpen && !model.addingProject },
+                kind: .overlay,
+                zOrder: PanelLayer.inlinePanel
+            ) {
+                open = false
+            }
+        } else {
+            Button { open = true } label: {
+                HStack(alignment: .center, spacing: 12) {
+                    PanelHeader(plan: plan, checked: checkedCount(run, plan))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.soft)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(SoftButton(radius: 18, base: 0.05))
         }
     }
 }
@@ -806,5 +831,175 @@ private struct TestPreview: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 16))
+    }
+}
+
+
+// MARK: Single PR Rollout (CF-279)
+
+/// Production rollout card asking to approve the single PR: shows PR links, checks, conflicts, optional GitHub review,
+/// rules, per-task summaries, Approve PR (disabled without `canApprove`) and Request changes (requires text).
+private struct SinglePRRolloutPanel: View {
+    let deliverable: Deliverable
+    let pending: PendingSinglePRRollout
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var askingChanges = false
+    @State private var changesText = ""
+
+    private var choice: SinglePRRolloutView { pending.choice }
+
+    var body: some View {
+        let sending = model.singlePRRolloutSending(deliverable)
+        let sent = model.singlePRRolloutSent(deliverable)
+        let changesProblem = askingChanges ? model.singlePRChangesValidationProblem(deliverable, text: changesText) : nil
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Single PR", tableName: "SinglePRRollout", bundle: .cherry)
+                    .font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.cherry.opacity(0.4), in: .capsule)
+                Text("Approve single PR", tableName: "SinglePRRollout", bundle: .cherry)
+                    .font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            }
+
+            if !choice.prs.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(choice.prs.enumerated()), id: \.offset) { _, pr in
+                        let label = "\(pr.repo)#\(pr.number)@\(String(pr.sha.prefix(7)))"
+                        if let url = choice.link(for: pr) {
+                            Link(destination: url) { Text(verbatim: label) }
+                                .font(.system(size: 14, design: .monospaced))
+                        } else {
+                            Text(verbatim: label).font(.system(size: 14, design: .monospaced)).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+
+            rolloutLines(choice.invalid, okColor: Color.amber)
+            rolloutLines(choice.checks, okColor: goodGreen)
+            rolloutLines(choice.conflicts, okColor: Color.amber)
+            rolloutLines(choice.reviews, okColor: Color.soft)
+            rolloutLines(choice.rules, okColor: Color.soft)
+
+            if !choice.tasks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Tasks", tableName: "SinglePRRollout", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                    ForEach(Array(choice.tasks.enumerated()), id: \.offset) { _, line in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: line.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
+                            Text(verbatim: line.value).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+
+            if deliverable.hasActiveFix {
+                Text("A fix is already under way for this deliverable. Wait for it before asking for more changes.", tableName: "SinglePRRollout", bundle: .cherry)
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !choice.canApprove {
+                Text("Resolve failing checks, conflicts, or requested changes before approving.", tableName: "SinglePRRollout", bundle: .cherry)
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            if sent {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("PR approval sent. Waiting for merge and deploy.", tableName: "SinglePRRollout", bundle: .cherry)
+                        .font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+            } else if sending {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Sending to the rollout card...", tableName: "SinglePRRollout", bundle: .cherry)
+                        .font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    Button { model.approveSinglePRRollout(deliverable.id, expected: pending) } label: {
+                        Text("Approve PR", tableName: "SinglePRRollout", bundle: .cherry)
+                    }
+                    .buttonStyle(.borderedProminent).tint(Color.cherry)
+                    .disabled(!choice.canApprove || sending)
+
+                    if !askingChanges {
+                        Button { askingChanges = true } label: {
+                            Text("Request changes", tableName: "SinglePRRollout", bundle: .cherry)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(sending || deliverable.hasActiveFix)
+                    }
+                }
+                .controlSize(.large)
+
+                if askingChanges {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
+                            TextField(String(localized: "What should change in this PR?", table: "SinglePRRollout", bundle: .cherry), text: $changesText, axis: .vertical)
+                                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...4)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
+                                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
+                            Button {
+                                let text = trimmed(changesText)
+                                guard !text.isEmpty else { return }
+                                model.requestSinglePRChanges(deliverable.id, text: text, expected: pending) { ok in
+                                    if ok {
+                                        changesText = ""
+                                        askingChanges = false
+                                    }
+                                }
+                            } label: {
+                                Text("Send change request", tableName: "SinglePRRollout", bundle: .cherry)
+                            }
+                            .buttonStyle(.borderedProminent).tint(Color.cherry)
+                            .disabled(trimmed(changesText).isEmpty || changesProblem != nil || sending || deliverable.hasActiveFix)
+                            Button { askingChanges = false } label: {
+                                Text("Cancel", tableName: "Common", bundle: .cherry)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .controlSize(.large)
+                        if let changesProblem {
+                            Text(verbatim: changesProblem)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 18))
+        .animation(Motion.a(Motion.morph, still), value: askingChanges)
+        .onChange(of: deliverable.id) { _, _ in askingChanges = false; changesText = "" }
+    }
+
+    @ViewBuilder
+    private func rolloutLines(_ lines: [SinglePRRolloutLine], okColor: Color) -> some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: line.label)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(line.isProblem ? Color.amber : Color.soft)
+                        Text(verbatim: line.value)
+                            .font(.system(size: 13))
+                            .foregroundStyle(line.isProblem ? Color.amber : okColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
     }
 }

@@ -79,12 +79,15 @@ public func answerReach(_ window: AnswerWindow) -> String? {
     }
 }
 
+/// Bare retry-type answers the dispatcher accepts on their own, lowercased.
+public let retryAnswers = ["retry", "re-run", "rerun", "check again"]
+
 /// For a typed answer on a question that resumes to the checks: the override that carries its text to the builder, since the
 /// dispatcher passes such an answer's text to nobody. Nil for a button, a bare retry, or a question whose answer already reaches one.
 public func overrideAfter(_ text: String, typed: Bool, window: AnswerWindow) -> String? {
     let said = trimmed(text)
     guard typed, window.resumeTo == "ci", window.questions == 0, !said.isEmpty,
-          !["retry", "re-run", "rerun", "check again", "go"].contains(said.lowercased()) else { return nil }
+          !(retryAnswers + ["go"]).contains(said.lowercased()) else { return nil }
     return "override: " + said
 }
 

@@ -40,7 +40,8 @@ public struct AnswerSender: Sendable {
         self.reader = reader; self.writer = writer; self.dispatcher = dispatcher; self.web = web; self.pause = pause
     }
 
-    public func send(_ answer: PendingAnswer) async -> SendResult {
+    /// `check` sees the comments read right before posting and returns why the answer must not go, or nil to send it.
+    public func send(_ answer: PendingAnswer, check: (@Sendable ([TrelloComment]) -> String?)? = nil) async -> SendResult {
         struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var list: L }
         let card = await web(reader.card(answer.id))
         if card.status == 429 { return .notSent(trelloBusy) }
@@ -59,6 +60,7 @@ public struct AnswerSender: Sendable {
         }
         guard latestAsk(before) == answer.ask else { return .notSent(coreText("The question on the card changed.", table: "Decisions")) }
         if let problem = answerProblem(answer.text, window) { return .notSent(problem) }
+        if let check, let why = check(before) { return .notSent(why) }
 
         let status = await web(writer.comment(card: answer.id, text: answer.text)).status
         switch status {
