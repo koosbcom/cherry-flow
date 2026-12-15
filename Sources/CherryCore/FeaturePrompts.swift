@@ -593,6 +593,9 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Lists the scenarios it serves in `scenarios`, a size (small, medium or large), and up to 5 look-alike past card ids from the history below in `lookAlikes`, most similar first. The estimate draws on how long those cards took, so choose by the kind of work, the repo and the size rather than by topic. Leave it empty when nothing is similar.
     - Has acceptance criteria an agent can check: each one is a test, log, PR state or diff. Nobody is there to give a sign-off or an approval, so a criterion that needs a person makes the card wait forever. So the lines under `## Acceptance criteria` describe checks, never people: they do not name Sergio or anyone else, do not say that someone reviews, approves, confirms or checks something, and do not say "reviewed by", sign-off, manual QA or verify manually. Write a PR state as "PR merged" or "required checks green". Cherry Flow refuses a plan with such a line.
     - Turns a question the code cannot settle into an open question with your default: `- [NEEDS CLARIFICATION: <question> — default: <answer> — owner: Sergio]`. Always give the default, so the agent can go on without him.
+    - \(needsAccessRule)
+    - \(credentialCommandRule)
+    - \(credentialRunRule)
     - Uses the research notes where they apply, cited in its Context. Return the notes you relied on in `research`.\(files.isEmpty ? "" : "\n    - Its `## Context` names the attached documents it relies on and summarises the relevant part in your own words, never a path: the agents who build the cards cannot open the copies, so a card that only points at a document leaves them without it.")
 
     Card contract (the `desc` of every card)
