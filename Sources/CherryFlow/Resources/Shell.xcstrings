@@ -688,6 +688,36 @@
         }
       }
     },
+    "Attach files": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anexar arquivos"
+          }
+        }
+      }
+    },
+    "Attach files (up to %lld files, %@ each)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anexar arquivos (até %lld arquivos, %@ cada)"
+          }
+        }
+      }
+    },
+    "Attached: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anexos: %@"
+          }
+        }
+      }
+    },
     "Backlog": {
       "localizations": {
         "pt-BR": {
@@ -1104,6 +1134,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Concluídas, 7 dias"
+          }
+        }
+      }
+    },
+    "Drop files to attach": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solte arquivos para anexar"
           }
         }
       }
@@ -1828,6 +1868,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recusada"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover %@"
           }
         }
       }

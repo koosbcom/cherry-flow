@@ -2211,6 +2211,16 @@
         }
       }
     },
+    "You can attach up to %lld files per message.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você pode anexar até %lld arquivos por mensagem."
+          }
+        }
+      }
+    },
     "Your changes could not be saved: %@": {
       "localizations": {
         "pt-BR": {

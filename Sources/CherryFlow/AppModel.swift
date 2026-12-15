@@ -76,6 +76,8 @@ final class AppModel {
     var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() // the owner lets New chat stop an old turn's writes
     var chatOpen = false
     var chatDraft = ""
+    var chatAttachments: [ChatAttachment] = [] // staged files attached before sending
+    var chatAttachmentProblem: String? // clear refusal when a picked or dropped file exceeds limits
     var chatApplying: Set<String> = [] // proposal ids whose Apply read or write is in flight
     @ObservationIgnored var chatEpoch = 0 // bumped by New chat, so a turn or write still running belongs to no conversation
     @ObservationIgnored var chatProjectAsked: String? // the one project this conversation's Claude session has read

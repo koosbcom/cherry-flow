@@ -11,13 +11,35 @@ import CherryCore
 extension AppModel {
     // MARK: Asking
 
-    /// Sends the question with the screen on view. In `--sample` it answers with a canned reply and starts nothing.
+    // MARK: Attachments
+
+    /// Validates and stages files picked or dropped in the chat composer without blocking the conversation on refusals.
+    func attachChatFiles(_ urls: [URL]) {
+        guard !urls.isEmpty, !chat.working else { return }
+        let staged = stageChatAttachments(urls: urls, existing: chatAttachments)
+        chatAttachments = staged.attachments
+        chatAttachmentProblem = staged.problem
+    }
+
+    /// Removes one staged attachment before sending.
+    func removeChatAttachment(_ id: String) {
+        chatAttachments.removeAll { $0.id == id }
+        chatAttachmentProblem = nil
+    }
+
+    /// Dismisses the composer's attachment error banner.
+    func clearChatAttachmentProblem() {
+        chatAttachmentProblem = nil
+    }
+
+    /// Sends the question with the screen on view and any staged files. In `--sample` it answers with a canned reply and starts nothing.
     func askChat(_ question: String) async {
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !chat.working else { return }
+        let pendingAttachments = chatAttachments
+        guard (!text.isEmpty || !pendingAttachments.isEmpty), !chat.working else { return }
         let shown = chatShown
         if sample {
-            await askSampleChat(text, shown: shown)
+            await askSampleChat(text, attachments: pendingAttachments, shown: shown)
             return
         }
         guard let project = shown.project else {
@@ -31,14 +53,17 @@ extension AppModel {
         }
         guard let claude = findClaude() else {
             chat.problem = String(localized: "Claude Code was not found. Install it, then ask again.", table: "AppMessages", bundle: .cherry)
+            if !pendingAttachments.isEmpty { chatAttachments = pendingAttachments }
             return
         }
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
         let epoch = chatEpoch
         // The question shows at once as a pending turn and the field empties (CF-272); `ask` answers that same turn.
         let before = chat.turns.count
-        chat.begin(text, context: context)
+        chat.begin(text, context: context, attachments: pendingAttachments)
         chatDraft = ""
+        chatAttachments = []
+        chatAttachmentProblem = nil
 
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
         let reader = try? await trelloAccess().reader
@@ -47,7 +72,14 @@ extension AppModel {
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
         var session = chat
-        let outcome = await session.ask(text, context: context, material: material, decisions: snapshot.decisions, run: ChatReadyRunner(ProcessRunner()))
+        let outcome = await session.ask(
+            text,
+            context: context,
+            material: material,
+            decisions: snapshot.decisions,
+            attachments: pendingAttachments,
+            run: ChatReadyRunner(ProcessRunner())
+        )
         guard epoch == chatEpoch else { return } // New chat revoked its owner, so it wrote nothing
         // Proposals applied or settled while the turn ran keep their live state, not the copy's.
         let live = Dictionary(chat.turns.flatMap(\.proposals).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -67,19 +99,26 @@ extension AppModel {
         chat = session
         if chat.id != nil { chatProjectAsked = project }
         chatDraft = CherryCore.chatDraft(after: outcome, current: chatDraft)
+        if case .failed = outcome, !pendingAttachments.isEmpty {
+            let currentIDs = Set(chatAttachments.map(\.id))
+            let restored = pendingAttachments.filter { !currentIDs.contains($0.id) }
+            chatAttachments = restored + chatAttachments
+        }
     }
 
     /// The canned reply of `--sample`: no runner, no files. It edits the card on screen, else the first sample card.
-    private func askSampleChat(_ text: String, shown: ChatShown) async {
+    private func askSampleChat(_ text: String, attachments: [ChatAttachment], shown: ChatShown) async {
         let target = chatTask(shown.card ?? shown.decision) ?? snapshot.tasks.first { $0.project == shown.project } ?? snapshot.tasks.first
         let project = shown.project ?? target?.project
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
         let epoch = chatEpoch
-        chat.begin(text, context: context)
+        chat.begin(text, context: context, attachments: attachments)
         chatDraft = ""
+        chatAttachments = []
+        chatAttachmentProblem = nil
         try? await Task.sleep(for: .seconds(1))
         guard epoch == chatEpoch else { return }
-        chat.finish(SampleChat.turn(question: text, context: context, snapshot: chatCardSnapshot(target)))
+        chat.finish(SampleChat.turn(question: text, context: context, attachments: attachments, snapshot: chatCardSnapshot(target)))
         chat.working = false
     }
 
@@ -233,6 +272,8 @@ extension AppModel {
         chatApplying.removeAll()
         chat.newChat()
         chatDraft = ""
+        chatAttachments = []
+        chatAttachmentProblem = nil
     }
 
     /// Proposals left by the last run of the app can't be applied any more.

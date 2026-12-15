@@ -184,6 +184,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
     public var id: String
     public var question: String
     public var context: ChatScreenContext
+    public var attachments: [ChatAttachment]
     public var answer: String?
     public var blocks: [ExplainBlock]?
     public var proposals: [ChatProposalItem]
@@ -195,6 +196,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         id: String = UUID().uuidString,
         question: String,
         context: ChatScreenContext,
+        attachments: [ChatAttachment] = [],
         answer: String? = nil,
         blocks: [ExplainBlock]? = nil,
         proposals: [ChatProposalItem] = [],
@@ -204,6 +206,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         self.id = id
         self.question = question
         self.context = context
+        self.attachments = attachments
         self.answer = answer
         self.blocks = blocks
         self.proposals = proposals
@@ -229,6 +232,7 @@ public func chatDraft(after outcome: ChatTurnOutcome, current: String) -> String
     case .answeredWithProblem(let q), .failed(let q): question = q
     }
     let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    if question.isEmpty { return typed }
     if typed.isEmpty || typed == question { return question }
     return question + " " + typed
 }
@@ -302,6 +306,12 @@ public struct ChatSession: Equatable, Sendable {
             .appendingPathComponent("files", isDirectory: true)
     }
 
+    /// `<support>/chat/<session>/files/attachments`
+    public static func attachmentsFolder(support: URL, session: String) -> URL {
+        filesFolder(support: support, session: session)
+            .appendingPathComponent("attachments", isDirectory: true)
+    }
+
     /// Sends one question with the current screen context, reusing the session id after turn 1,
     /// running at most one fix request on a bad shape or refused proposal, and saving all proposals
     /// to `<support>/chat/proposals.json` before returning.
@@ -313,14 +323,28 @@ public struct ChatSession: Equatable, Sendable {
         context: ChatScreenContext,
         material: ChatMaterial,
         decisions: [Decision] = [],
+        attachments: [ChatAttachment] = [],
+        maxFileBytes: Int64 = ChatAttachmentLimits.maxFileBytes,
+        maxFilesPerMessage: Int = ChatAttachmentLimits.maxFilesPerMessage,
         run: any CommandRunner
     ) async -> ChatTurnOutcome {
         // The pending bubble must be the question asked: one that does not match is replaced, so no answer lands on another question.
-        if pendingTurn?.question != question || pendingTurn?.context != context { begin(question, context: context) }
+        if pendingTurn?.question != question || pendingTurn?.context != context || pendingTurn?.attachments != attachments {
+            begin(question, context: context, attachments: attachments)
+        }
         working = true
         problem = nil
         defer { working = false }
-        guard let reply = await answer(question, context: context, material: material, decisions: decisions, run: run) else {
+        guard let reply = await answer(
+            question,
+            context: context,
+            material: material,
+            decisions: decisions,
+            attachments: attachments,
+            maxFileBytes: maxFileBytes,
+            maxFilesPerMessage: maxFilesPerMessage,
+            run: run
+        ) else {
             return .failed(question: dropPending() ?? question)
         }
         finish(reply)
@@ -332,9 +356,13 @@ public struct ChatSession: Equatable, Sendable {
 
     /// Shows the question as a pending turn before the agent is asked. Returns the turn's id.
     @discardableResult
-    public mutating func begin(_ question: String, context: ChatScreenContext) -> String {
+    public mutating func begin(
+        _ question: String,
+        context: ChatScreenContext,
+        attachments: [ChatAttachment] = []
+    ) -> String {
         _ = dropPending()
-        let turn = ChatTurn(question: question, context: context, pending: true)
+        let turn = ChatTurn(question: question, context: context, attachments: attachments, pending: true)
         turns.append(turn)
         working = true
         problem = nil
@@ -348,6 +376,9 @@ public struct ChatSession: Equatable, Sendable {
             turn.pending = false
             turns.append(turn)
             return
+        }
+        if !reply.attachments.isEmpty {
+            turns[index].attachments = reply.attachments
         }
         turns[index].answer = reply.answer
         turns[index].blocks = reply.blocks
@@ -368,6 +399,9 @@ public struct ChatSession: Equatable, Sendable {
         context: ChatScreenContext,
         material: ChatMaterial,
         decisions: [Decision],
+        attachments: [ChatAttachment],
+        maxFileBytes: Int64,
+        maxFilesPerMessage: Int,
         run: any CommandRunner
     ) async -> ChatTurn? {
         let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
@@ -388,10 +422,22 @@ public struct ChatSession: Equatable, Sendable {
             }
         }
 
+        if !attachments.isEmpty {
+            if case .failure(let error) = validateChatAttachments(
+                attachments,
+                maxFileBytes: maxFileBytes,
+                maxFilesPerMessage: maxFilesPerMessage
+            ) {
+                problem = error.message
+                return nil
+            }
+        }
+
         let isResume = sessionStarted && (id != nil)
         let activeSessionID = id ?? UUID().uuidString.lowercased()
         let sessionDir = Self.sessionFolder(support: material.support, session: activeSessionID)
         let filesDir = Self.filesFolder(support: material.support, session: activeSessionID)
+        let attachmentsDir = Self.attachmentsFolder(support: material.support, session: activeSessionID)
 
         func cleanupUnusedSessionFolder() {
             if !isResume {
@@ -407,8 +453,39 @@ public struct ChatSession: Equatable, Sendable {
             return nil
         }
 
+        let copiedAttachments: [ChatAttachment]
+        switch copyChatAttachments(
+            attachments,
+            to: attachmentsDir,
+            maxFileBytes: maxFileBytes,
+            maxFilesPerMessage: maxFilesPerMessage
+        ) {
+        case .success(let copied):
+            copiedAttachments = copied
+        case .failure(let error):
+            problem = error.message
+            cleanupUnusedSessionFolder()
+            return nil
+        }
+
+        func cleanupFailedTurnCopies() {
+            if isResume {
+                for copied in copiedAttachments {
+                    try? FileManager.default.removeItem(atPath: copied.path)
+                }
+            } else {
+                cleanupUnusedSessionFolder()
+            }
+        }
+
         let dirs = readDirectories(filesFolder: filesDir, material: material)
-        let prompt = chatPrompt(material: material, context: context, filesFolder: filesDir, question: question)
+        let prompt = chatPrompt(
+            material: material,
+            context: context,
+            filesFolder: filesDir,
+            question: question,
+            attachments: copiedAttachments
+        )
         let args = [material.claude.path] + chatArguments(
             session: activeSessionID,
             resume: isResume,
@@ -424,7 +501,7 @@ public struct ChatSession: Equatable, Sendable {
             firstDecoded = decoded
         case .failure(let failure):
             problem = failure.message
-            cleanupUnusedSessionFolder()
+            cleanupFailedTurnCopies()
             return nil
         }
 
@@ -519,6 +596,7 @@ public struct ChatSession: Equatable, Sendable {
         return ChatTurn(
             question: question,
             context: context,
+            attachments: copiedAttachments,
             answer: chosenReply.answer,
             blocks: chosenReply.blocks,
             proposals: turnItems,
@@ -884,19 +962,17 @@ private func readDirectories(filesFolder: URL, material: ChatMaterial) -> [Strin
 
 private func writeTurnFiles(_ files: [String: String], to folder: URL) throws {
     let fm = FileManager.default
-    do {
-        try fm.removeItem(at: folder)
-    } catch {
-        if !isConfirmedMissing(error) {
-            throw error
-        }
-    }
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let existing = try fm.contentsOfDirectory(atPath: folder.path)
+    for entry in existing where entry != "attachments" {
+        try fm.removeItem(at: folder.appendingPathComponent(entry))
+    }
 
     for name in files.keys.sorted() {
         guard !name.isEmpty,
               name != ".",
               name != "..",
+              name != "attachments",
               !name.contains("/"),
               !name.contains("\\"),
               let content = files[name]
