@@ -83,7 +83,7 @@ final class AppModel {
     @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
     @ObservationIgnored private(set) var configBusinesses: Set<String> = [] // config.json's businesses, for step 12's chat
     private(set) var boardCards: [FeatureCard] = []
-    private(set) var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable
+    var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable (set by AppModel+SinglePR14.swift too)
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
     var pickedGroup: String? // shown instead of a decision: a group's reply, or `AppModel.noChecks`
     static let noChecks = "\u{0}no checks"
@@ -103,6 +103,8 @@ final class AppModel {
     var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
+    @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
+    var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -713,6 +715,7 @@ final class AppModel {
             else if d.status == .ready, !d.finishTried, d.url == nil || d.steps.isEmpty { askToFinish(d.id) }
         }
         followTests() // step 12: results follow the pins, wording and suggested scenarios start in the background
+        followSinglePRs() // CF-277: a done task opens or updates its repo's single PR
     }
 
     var deliverables: [Deliverable] {
@@ -2498,7 +2501,7 @@ extension AppModel {
     private var projectsFile: URL { AppModel.support.appendingPathComponent("projects.json") }
 
     /// GUI apps get a short PATH; git and gh live in Homebrew's folders.
-    private static var toolRunner: ProcessRunner {
+    static var toolRunner: ProcessRunner { // also used by AppModel+SinglePR14.swift
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         return ProcessRunner(environment: env)

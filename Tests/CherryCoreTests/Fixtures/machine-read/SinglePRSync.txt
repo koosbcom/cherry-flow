@@ -1,0 +1,5 @@
+# CF-277: text the single PR glue writes to GitHub (PR body). It stays English whatever the app's language. Each line: <string> # <reason>.
+1 finding fixed # review verdict detail in the single PR's body on GitHub
+\() findings fixed # review verdict detail in the single PR's body on GitHub
+1 finding left open # review verdict detail in the single PR's body on GitHub
+\() findings left open # review verdict detail in the single PR's body on GitHub

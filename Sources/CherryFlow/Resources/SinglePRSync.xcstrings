@@ -1,0 +1,56 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "The comments of card %@ could not be read, so the review verdict is not known." : {
+      "comment" : "Inside the single PR error: a task card's Trello comments could not be read. Card id.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler os comentários do card %@, então o veredito da revisão não é conhecido."
+          }
+        }
+      }
+    },
+    "The single PR for %@ could not be opened or updated: %@" : {
+      "comment" : "Shown on the deliverable when gh fails on the single PR. Repo owner/name, then gh's message.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível abrir ou atualizar o PR único de %@: %@"
+          }
+        }
+      }
+    },
+    "Trello could not be reached to read the review verdicts." : {
+      "comment" : "Inside the single PR error: no Trello access to read the task cards' comments.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível acessar o Trello para ler os vereditos da revisão."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
