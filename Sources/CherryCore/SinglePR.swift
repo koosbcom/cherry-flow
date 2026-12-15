@@ -101,22 +101,15 @@ let singlePRViewCommitLimit = 100
 
 /// The commits of one task PR, oldest first, each with the whole first line of its message as the subject.
 public func singlePRTaskCommits(repo: String, pr: Int, runner: any CommandRunner) throws -> [SinglePRCommit] {
-    struct View: Decodable {
-        struct C: Decodable { var oid: String; var messageHeadline: String; var messageBody: String? }
-        var commits: [C]
-    }
+    struct View: Decodable { struct C: Decodable { var oid: String; var messageHeadline: String }; var commits: [C] }
     let args = ["pr", "view", String(pr), "--repo", repo, "--json", "commits"]
     let commits = try decode(View.self, try gh(args, runner), args).commits
-    // A full batch may hide more commits; read them all, page by page.
-    if commits.count >= singlePRViewCommitLimit { return try allTaskCommits(repo: repo, pr: pr, runner: runner) }
-    return commits.map { SinglePRCommit(sha: $0.oid, subject: fullSubject(headline: $0.messageHeadline, body: $0.messageBody ?? "")) }
-}
-
-/// GitHub cuts a long headline with "…" and starts the body with "…" and the rest of the first line; join them back.
-func fullSubject(headline: String, body: String) -> String {
-    guard headline.hasSuffix("…"), body.hasPrefix("…") else { return headline }
-    let rest = body.dropFirst().split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
-    return String(headline.dropLast()) + rest
+    // A full batch may hide more commits, and GitHub cuts a long headline with "…" (a real "…" looks the same), so in
+    // either case read every whole message, page by page.
+    if commits.count >= singlePRViewCommitLimit || commits.contains(where: { $0.messageHeadline.hasSuffix("…") }) {
+        return try allTaskCommits(repo: repo, pr: pr, runner: runner)
+    }
+    return commits.map { SinglePRCommit(sha: $0.oid, subject: $0.messageHeadline) }
 }
 
 private func firstLine(_ message: String) -> String {
@@ -140,7 +133,8 @@ private func allTaskCommits(repo: String, pr: Int, runner: any CommandRunner) th
     let query = "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{commit{oid message}}}}}}"
     var out: [SinglePRCommit] = [], after: String? = nil
     repeat {
-        var args = ["api", "graphql", "-f", "query=\(query)", "-F", "owner=\(parts[0])", "-F", "name=\(parts[1])", "-F", "number=\(pr)"]
+        var args = ["api", "graphql", "-f", "query=\(query)", "-f", "owner=\(parts[0])", "-f", "name=\(parts[1])", "-F", "number=\(pr)"]
+        // -f keeps owner and name strings (a repo named `123` stays a String!); -F makes the number an Int.
         if let after { args += ["-f", "after=\(after)"] }
         let commits = try decode(Page.self, try gh(args, runner), args).data.repository.pullRequest.commits
         out += commits.nodes.map { SinglePRCommit(sha: $0.commit.oid, subject: firstLine($0.commit.message)) }

@@ -86,15 +86,42 @@ private func tasks() -> [SinglePRTask] {
         #expect(gh.bodies == ["new body"])
     }
 
+    /// One GraphQL page of commits with whole messages.
+    private static func graphqlPage(_ commits: [(String, String)]) -> String {
+        let nodes = commits.map { sha, message in
+            let text = String(decoding: try! JSONEncoder().encode(message), as: UTF8.self)
+            return #"{"commit":{"oid":"\#(sha)","message":\#(text)}}"#
+        }
+        return #"{"data":{"repository":{"pullRequest":{"commits":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[\#(nodes.joined(separator: ","))]}}}}}"#
+    }
+
     @Test("CF-274 a long commit subject is read whole") func longSubject() throws {
         let subject = "feat: single PR per repo, opened as a draft and updated with a section per task, never merged (GA-1)"
-        let json = #"{"commits":[{"oid":"1111111aaaaaaa","messageHeadline":"feat: single PR per repo, opened as a draft and updated with a sectio…","messageBody":"…n per task, never merged (GA-1)\n\nCo-Authored-By: Someone"}]}"#
-        let gh = FakeGh([(["gh", "pr", "view"], ok(json))])
+        let view = #"{"commits":[{"oid":"1111111aaaaaaa","messageHeadline":"feat: single PR per repo, opened as a draft and updated with a sectio…","messageBody":"…n per task, never merged (GA-1)\n\nCo-Authored-By: Someone"}]}"#
+        let gh = FakeGh([(["gh", "pr", "view"], ok(view)),
+                         (["gh", "api", "graphql"], ok(Self.graphqlPage([("1111111aaaaaaa", subject + "\n\nCo-Authored-By: Someone")])))])
         let commits = try singlePRTaskCommits(repo: repo, pr: 7, runner: gh)
         #expect(commits == [SinglePRCommit(sha: "1111111aaaaaaa", subject: subject)])
         let body = singlePRBody(feature: "Saved cart", branch: branch,
                                 tasks: [SinglePRTask(card: "GA-1", title: "t", pr: nil, commits: commits, reviews: nil, verdict: nil)])
         #expect(body.contains("`1111111` \(subject)"))
+    }
+
+    @Test("CF-274 a subject that really ends in an ellipsis stays as written") func realEllipsis() throws {
+        let view = #"{"commits":[{"oid":"2222222bbbbbbb","messageHeadline":"Update the cart…","messageBody":"…and explain the design below."}]}"#
+        let gh = FakeGh([(["gh", "pr", "view"], ok(view)),
+                         (["gh", "api", "graphql"], ok(Self.graphqlPage([("2222222bbbbbbb", "Update the cart…\n\n…and explain the design below.")])))])
+        #expect(try singlePRTaskCommits(repo: repo, pr: 7, runner: gh) == [SinglePRCommit(sha: "2222222bbbbbbb", subject: "Update the cart…")])
+    }
+
+    @Test("CF-274 owner and name stay strings in the GraphQL call") func numericRepoName() throws {
+        let view = #"{"commits":[{"oid":"3333333ccccccc","messageHeadline":"fix: cart…","messageBody":""}]}"#
+        let gh = FakeGh([(["gh", "pr", "view"], ok(view)),
+                         (["gh", "api", "graphql"], ok(Self.graphqlPage([("3333333ccccccc", "fix: cart…")])))])
+        _ = try singlePRTaskCommits(repo: "456/123", pr: 7, runner: gh)
+        let call = try #require(gh.commands.first { $0.starts(with: ["gh", "api", "graphql"]) })
+        func flag(_ value: String) -> String? { call.firstIndex(of: value).map { call[$0 - 1] } }
+        #expect(flag("owner=456") == "-f" && flag("name=123") == "-f" && flag("number=7") == "-F")
     }
 
     @Test("CF-274 a task PR with more than 100 commits lists them all") func manyCommits() throws {
