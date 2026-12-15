@@ -91,12 +91,46 @@ import Testing
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let a = try fakeBinary(in: home, name: "cherry-flow-a", prints: "a")
-        let results = try await withThrowingTaskGroup(of: Bool.self) { group in
-            for _ in 0..<16 { group.addTask { try installCLILink(bundleBinary: a, home: home) } }
-            return try await group.reduce(into: [Bool]()) { $0.append($1) }
+        let link = cherryFlowCLIURL(home: home)
+        for _ in 0..<200 {
+            try? FileManager.default.removeItem(at: link)
+            let results = try await withThrowingTaskGroup(of: Bool.self) { group in
+                for _ in 0..<16 { group.addTask { try installCLILink(bundleBinary: a, home: home) } }
+                return try await group.reduce(into: [Bool]()) { $0.append($1) }
+            }
+            #expect(results == Array(repeating: true, count: 16))
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == a.path)
         }
-        #expect(results == Array(repeating: true, count: 16))
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: cherryFlowCLIURL(home: home).path) == a.path)
+    }
+
+    @Test("CF-302 F3 um arquivo comum criado durante a instalação fica intacto") func regularFileRace() async throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let a = try fakeBinary(in: home, name: "cherry-flow-a", prints: "a")
+        let link = cherryFlowCLIURL(home: home)
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for _ in 0..<300 {
+            try? FileManager.default.removeItem(at: link)
+            let path = link.path
+            // Someone writes their own file at the path, created only if nothing is there, while the app installs.
+            let writer = Task.detached { () -> Bool in
+                let fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+                guard fd >= 0 else { return false }
+                _ = "mine".withCString { write(fd, $0, 4) }
+                close(fd)
+                return true
+            }
+            let installed = try await Task.detached { try installCLILink(bundleBinary: a, home: home) }.value
+            let wrote = await writer.value
+            if wrote {
+                #expect(installed == false)
+                #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: path)) == nil)
+                #expect(try String(contentsOf: link, encoding: .utf8) == "mine")
+            } else {
+                #expect(installed)
+                #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path) == a.path)
+            }
+        }
     }
 
     static let appFile = "Sources/CherryFlow/AppModel+CLILink16.swift"
