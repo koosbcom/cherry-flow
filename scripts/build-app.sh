@@ -17,7 +17,8 @@ cd "$(dirname "$0")/.."
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."
-if ! swift build -c release --product CherryFlow > "$LOG" 2>&1; then
+# The cherry-flow CLI too: it ships inside the app, and the app links it at a fixed path for agents (CF-302).
+if ! { swift build -c release --product CherryFlow && swift build -c release --product cherry-flow; } > "$LOG" 2>&1; then
   grep -E '^/.*error:' "$LOG" | sort -u | head -20 || true
   echo "Build failed. Full log: $LOG"
   exit 1
@@ -28,6 +29,7 @@ APP="$WORK/Cherry Flow.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 BIN="$(swift build -c release --show-bin-path)"
 cp "$BIN/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
+cp "$BIN/cherry-flow" "$APP/Contents/MacOS/cherry-flow"
 # The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
@@ -57,6 +59,8 @@ if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
   plutil -insert CherryFlowRepo -string "$PWD" "$APP/Contents/Info.plist"
 fi
+# The CLI gets the same ad hoc signature as the app, signed first so the app's seal covers it.
+codesign --force --sign - "$APP/Contents/MacOS/cherry-flow"
 codesign --force --sign - "$APP"
 mkdir -p "$DEST"
 rm -rf "$DEST/Cherry Flow.app"

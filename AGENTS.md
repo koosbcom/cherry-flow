@@ -26,6 +26,7 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 | One suite | `swift test --filter StuckTests` | Use while you work on one area |
 | Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
 | App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications` (`--dest <dir>` builds elsewhere). Only when a card asks for the app; `swift build` is enough to prove a change compiles |
+| CLI | `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow"` | `scripts/build-app.sh` puts the CLI in `Cherry Flow.app/Contents/MacOS/cherry-flow`; the app, when it opens, links it at that absolute path. Agents call the CLI by the absolute path, not by PATH. No link is made in `/usr/local/bin` or `~/.local/bin` |
 
 ## Layout
 
