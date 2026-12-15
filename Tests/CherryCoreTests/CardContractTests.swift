@@ -148,6 +148,11 @@ Depends on: D1 CF-10 merged
         #expect(toDoContractRules.contains(#""$NAME""#))
         #expect(toDoContractRules.contains("never pasted, echoed or written to the card"))
         #expect(toDoContractRules.contains("••••"))
+        // F1: the variable is read by the wrapped command, not expanded by the outer shell.
+        #expect(toDoContractRules.contains(#"-- sh -c 'curl -H "Authorization: Bearer $NAME" https://example.com'"#))
+        #expect(toDoContractRules.contains("which your own shell expands to nothing before the wrapper runs"))
+        // F2: the bare-name rule is in the short contract too.
+        #expect(toDoContractRules.contains("`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`)"))
     }
 
     @Test("T3 card válido continua válido: a card with Needs access: API_TESTE passes") func needsAccessName() {
