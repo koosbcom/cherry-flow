@@ -10,6 +10,7 @@ import Testing
 
     private let chatFrame = PanelRect(x: 970, y: 10, width: 460, height: 880)
     private let taskFrame = PanelRect(x: 1020, y: 10, width: 410, height: 880)
+    private let inlineFrame = PanelRect(x: 560, y: 200, width: 580, height: 420)
     private let menuFrame = PanelRect(x: 0, y: 0, width: 380, height: 420)
 
     @Test("Click outside a single overlay panel closes it and consumes the click")
@@ -44,18 +45,39 @@ import Testing
         #expect(stack.panels.isEmpty)
     }
 
-    @Test("Two open overlay panels: outside click closes only the top panel, second click closes the next")
+    @Test("Two open overlay panels: outside click closes only the top panel and consumes the click, second click closes the next")
     func twoOverlaysCloseOneAtATime() {
         var stack = PanelDismissStack()
         stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
         stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
 
-        let first = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200)))
+        // Clicking on the sidebar (x: 80) must close only ChatPanel and consume the click so Sidebar does not also clear openTask.
+        let first = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 80, y: 200)))
         #expect(first == .dismiss(panelID: "chat-panel", consumeEvent: true))
         #expect(stack.panels.map(\.id) == ["task-detail"])
 
-        let second = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200)))
+        let second = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 80, y: 200)))
         #expect(second == .dismiss(panelID: "task-detail", consumeEvent: true))
+        #expect(stack.panels.isEmpty)
+    }
+
+    @Test("Inline panels (TestPanel / HelperPanel) sit below ChatPanel and TaskDetail and close one at a time")
+    func inlinePanelsCloseAfterUpperOverlays() {
+        var stack = PanelDismissStack()
+        stack.open(id: "test-panel-d1", windowID: mainWindow, zOrder: 5, frame: inlineFrame)
+        stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
+
+        // Clicking inside TestPanel while ChatPanel is above it closes only ChatPanel.
+        let first = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 600, y: 300)))
+        #expect(first == .dismiss(panelID: "chat-panel", consumeEvent: true))
+        #expect(stack.panels.map(\.id) == ["test-panel-d1"])
+
+        // Clicking inside TestPanel now keeps TestPanel open.
+        #expect(stack.decide(.localClick(windowID: mainWindow, location: PanelPoint(x: 600, y: 300))) == .ignore)
+
+        // Clicking outside TestPanel closes it.
+        let second = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 100, y: 300)))
+        #expect(second == .dismiss(panelID: "test-panel-d1", consumeEvent: true))
         #expect(stack.panels.isEmpty)
     }
 
@@ -120,7 +142,7 @@ import Testing
         #expect(stack.decide(.localClick(windowID: sheetWindow, location: PanelPoint(x: 120, y: 80))) == .ignore)
 
         // Clicking on a dropdown menu window opened from the sheet keeps it open.
-        #expect(stack.decide(.localClick(windowID: popupMenuWindow, location: PanelPoint(x: 10, y: 10))) == .ignore)
+        #expect(stack.decide(.localClick(windowID: popupMenuWindow, location: PanelPoint(x: 10, y: 10), isAuxPopupWindow: true)) == .ignore)
 
         // Clicking outside the sheet on the parent window closes only the sheet.
         let first = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200)))
@@ -141,18 +163,52 @@ import Testing
         stack.open(id: "group-edit-sheet", windowID: sheetWindow, zOrder: 25, presentation: .sheet(parentWindowID: mainWindow), canDismiss: false)
 
         #expect(stack.decide(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200))) == .ignore)
+        #expect(stack.decide(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50))) == .ignore)
+        #expect(stack.decide(.outsideAppClick) == .ignore)
         #expect(stack.decide(.escape(windowID: sheetWindow)) == .ignore)
         #expect(stack.decide(.escape(windowID: mainWindow)) == .ignore)
         #expect(stack.panels.count == 2)
     }
 
-    @Test("Transient window (MenuPanel) closes on clicks in another window or outside the app, leaving main window panels open")
+    @Test("Click in another Cherry Flow window (Settings) closes only the topmost open panel")
+    func clickInAnotherAppWindowClosesTopmostPanel() {
+        var stack = PanelDismissStack()
+        stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
+        stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
+
+        let first = stack.apply(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50)))
+        #expect(first == .dismiss(panelID: "chat-panel", consumeEvent: false))
+        #expect(stack.panels.map(\.id) == ["task-detail"])
+
+        let second = stack.apply(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50)))
+        #expect(second == .dismiss(panelID: "task-detail", consumeEvent: false))
+        #expect(stack.panels.isEmpty)
+    }
+
+    @Test("Click outside the app closes any open panel one at a time (MenuPanel, sheet, ChatPanel, TaskDetail)")
+    func outsideAppClickClosesOnePanelAtATime() {
+        var stack = PanelDismissStack()
+        stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
+        stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
+        stack.open(id: "menu-panel", windowID: menuWindow, zOrder: 30, presentation: .transientWindow, frame: menuFrame)
+
+        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "menu-panel", consumeEvent: false))
+        #expect(stack.panels.map(\.id) == ["task-detail", "chat-panel"])
+
+        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "chat-panel", consumeEvent: false))
+        #expect(stack.panels.map(\.id) == ["task-detail"])
+
+        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "task-detail", consumeEvent: false))
+        #expect(stack.panels.isEmpty)
+    }
+
+    @Test("Transient window (MenuPanel) stays open on inside clicks and status bar clicks, closes on clicks in main window")
     func transientWindowDismissRules() {
         var stack = PanelDismissStack()
         stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
         stack.open(id: "menu-panel", windowID: menuWindow, zOrder: 30, presentation: .transientWindow, frame: menuFrame)
 
-        // Inside MenuPanel: stays open.
+        // Inside MenuPanel (including its buttons): stays open.
         #expect(stack.decide(.localClick(windowID: menuWindow, location: PanelPoint(x: 100, y: 100))) == .ignore)
 
         // Clicking the macOS status bar item itself is ignored so MenuBarExtra handles its own toggle.
@@ -162,24 +218,14 @@ import Testing
         let clickMain = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200)))
         #expect(clickMain == .dismiss(panelID: "menu-panel", consumeEvent: true))
         #expect(stack.panels.map(\.id) == ["chat-panel"])
-
-        // Outside-app click does NOT close in-window overlays.
-        #expect(stack.decide(.outsideAppClick) == .ignore)
-
-        // Reopen MenuPanel: outside-app click closes MenuPanel without consuming the event.
-        stack.open(id: "menu-panel", windowID: menuWindow, zOrder: 30, presentation: .transientWindow, frame: menuFrame)
-        let outside = stack.apply(.outsideAppClick)
-        #expect(outside == .dismiss(panelID: "menu-panel", consumeEvent: false))
-        #expect(stack.panels.map(\.id) == ["chat-panel"])
     }
 
-    @Test("Click in another app window or popup menu does not close an in-window overlay")
-    func unrelatedWindowDoesNotCloseOverlay() {
+    @Test("Click inside an auxiliary popup menu or popover does not close an open panel")
+    func auxPopupMenuDoesNotClosePanel() {
         var stack = PanelDismissStack()
         stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
 
-        #expect(stack.decide(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50))) == .ignore)
-        #expect(stack.decide(.localClick(windowID: popupMenuWindow, location: PanelPoint(x: 10, y: 10))) == .ignore)
+        #expect(stack.decide(.localClick(windowID: popupMenuWindow, location: PanelPoint(x: 10, y: 10), isAuxPopupWindow: true)) == .ignore)
         #expect(stack.panels.count == 1)
     }
 
@@ -198,6 +244,7 @@ import Testing
         stack.open(id: "card-editor", windowID: mainWindow, zOrder: 15, frame: chatFrame, hasModalChild: true)
 
         #expect(stack.decide(.localClick(windowID: mainWindow, location: PanelPoint(x: 200, y: 200))) == .ignore)
+        #expect(stack.decide(.outsideAppClick) == .ignore)
         #expect(stack.decide(.escape(windowID: mainWindow)) == .ignore)
 
         stack.setHasModalChild(id: "card-editor", false)

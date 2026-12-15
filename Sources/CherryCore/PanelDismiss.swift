@@ -35,7 +35,7 @@ public struct PanelRect: Equatable, Sendable {
 
 /// How an open panel relates to its window for outside-click and stacking rules.
 public enum PanelPresentation: Equatable, Sendable {
-    /// Drawn inside a host window (e.g. ChatPanel, TaskDetail, CardEditor inspector).
+    /// Drawn inside a host window (e.g. ChatPanel, TaskDetail, TestPanel, HelperPanel, CardEditor).
     case overlay
     /// Presented as an attached modal sheet on top of a parent window.
     case sheet(parentWindowID: Int)
@@ -96,7 +96,8 @@ public enum PanelDismissInput: Equatable, Sendable {
         windowID: Int,
         location: PanelPoint,
         isStandardWindowButton: Bool = false,
-        isStatusBarWindow: Bool = false
+        isStatusBarWindow: Bool = false,
+        isAuxPopupWindow: Bool = false
     )
     /// A mouse-down outside the app (desktop or another application).
     case outsideAppClick
@@ -134,48 +135,49 @@ public func decidePanelDismiss(panels: [OpenPanel], input: PanelDismissInput) ->
 
     switch input {
     case .outsideAppClick:
-        guard let top = ordered.first(where: { $0.presentation == .transientWindow }) else {
-            return .ignore
-        }
+        guard let top = ordered.first else { return .ignore }
         guard !top.hasModalChild, top.canDismiss else { return .ignore }
         return .dismiss(panelID: top.id, consumeEvent: false)
 
-    case .localClick(let windowID, let location, let isStandardWindowButton, let isStatusBarWindow):
-        if isStandardWindowButton || isStatusBarWindow {
+    case .localClick(let windowID, let location, let isStandardWindowButton, let isStatusBarWindow, let isAuxPopupWindow):
+        if isStandardWindowButton || isStatusBarWindow || isAuxPopupWindow {
             return .ignore
         }
-        for panel in ordered {
-            switch panel.presentation {
-            case .transientWindow:
-                if windowID == panel.windowID {
-                    if panel.hasModalChild { return .ignore }
-                    guard let frame = panel.frame else { return .ignore }
-                    if frame.contains(location) { return .ignore }
-                    return panel.canDismiss ? .dismiss(panelID: panel.id, consumeEvent: true) : .ignore
-                } else {
-                    if panel.hasModalChild { return .ignore }
-                    return panel.canDismiss ? .dismiss(panelID: panel.id, consumeEvent: true) : .ignore
-                }
+        // Only the single topmost open panel handles the click so at most one panel closes per click.
+        guard let top = ordered.first else { return .ignore }
+        if top.hasModalChild { return .ignore }
 
-            case .sheet(let parentWindowID):
-                if windowID == panel.windowID {
-                    // Any click inside the sheet window itself stays inside the sheet and blocks overlays below.
-                    return .ignore
-                }
-                if windowID == parentWindowID {
-                    if panel.hasModalChild || !panel.canDismiss { return .ignore }
-                    return .dismiss(panelID: panel.id, consumeEvent: true)
-                }
-
-            case .overlay:
-                guard windowID == panel.windowID else { continue }
-                if panel.hasModalChild { return .ignore }
-                guard let frame = panel.frame else { return .ignore }
+        switch top.presentation {
+        case .transientWindow:
+            if windowID == top.windowID {
+                guard let frame = top.frame else { return .ignore }
                 if frame.contains(location) { return .ignore }
-                return panel.canDismiss ? .dismiss(panelID: panel.id, consumeEvent: true) : .ignore
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
+            } else {
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
+            }
+
+        case .sheet(let parentWindowID):
+            if windowID == top.windowID {
+                // Any click inside the sheet window stays inside the sheet and blocks overlays below.
+                return .ignore
+            }
+            if windowID == parentWindowID {
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
+            }
+            // Click in another app window (e.g. Settings) outside the sheet.
+            return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: false) : .ignore
+
+        case .overlay:
+            if windowID == top.windowID {
+                guard let frame = top.frame else { return .ignore }
+                if frame.contains(location) { return .ignore }
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
+            } else {
+                // Click in another app window (e.g. Settings) outside this panel's window.
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: false) : .ignore
             }
         }
-        return .ignore
 
     case .escape(let windowID, let hasModifiers):
         if hasModifiers { return .ignore }

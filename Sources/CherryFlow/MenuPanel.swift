@@ -60,8 +60,5 @@ struct MenuPanel: View {
 
     private func row(_ name: String, _ value: String) -> some View { HStack { Text(name); Spacer(); Text(value).fontWeight(.semibold).monospacedDigit() } }
 
-    private func show() {
-        dismiss()
-        model.showWindow()
-    }
+    private func show() { model.showWindow() }
 }

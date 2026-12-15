@@ -66,6 +66,11 @@ struct TestPanel: View {
     /// Brings a scenario's row into view, in the scroll view around the panel.
     var scrollTo: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
+    @State private var open = true
+    /// Kept above `TestingPanel` so closing and reopening preserves edited suggestions and the "approve without" draft.
+    @State private var edits: [String: String] = [:]
+    @State private var without = false
+    @State private var reason = ""
 
     /// The id a scenario's row carries, for `scrollTo`.
     static func rowID(_ scenario: String) -> String { "test-scenario-" + scenario }
@@ -75,7 +80,38 @@ struct TestPanel: View {
         let run = currentRun(deliverable.testRun, plan)
         switch plan.phase {
         case .testing:
-            TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
+            if open {
+                TestingPanel(
+                    deliverable: deliverable,
+                    plan: plan,
+                    run: run,
+                    outcome: CherryCore.testOutcome(run, plan: plan),
+                    edits: $edits,
+                    without: $without,
+                    reason: $reason,
+                    scrollTo: scrollTo
+                )
+                .dismissOnOutsideClick(
+                    id: "test-panel-\(deliverable.id)",
+                    isPresented: { open && !model.featureOpen && !model.addingProject },
+                    kind: .overlay,
+                    zOrder: PanelLayer.inlinePanel
+                ) {
+                    open = false
+                }
+            } else {
+                Button { open = true } label: {
+                    HStack(alignment: .center, spacing: 12) {
+                        PanelHeader(plan: plan, checked: checkedCount(run, plan))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.soft)
+                    }
+                    .padding(18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(SoftButton(radius: 18, base: 0.05))
+            }
         case .preview(let place):
             if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
         }
@@ -89,11 +125,12 @@ private struct TestingPanel: View {
     let plan: TestPlan
     let run: TestRun?
     let outcome: TestOutcome
+    @Binding var edits: [String: String]
+    @Binding var without: Bool
+    @Binding var reason: String
     let scrollTo: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
-    /// The suggested sentences as he edits them, by scenario id.
-    @State private var edits: [String: String] = [:]
 
     private var id: String { deliverable.id }
 
@@ -143,7 +180,7 @@ private struct TestingPanel: View {
             }
             TechnicalDetails(plan: plan)
             // While scenarios are only suggested, Keep these is the one action.
-            if !plan.items.isEmpty && !suggested { DecisionBar(deliverable: deliverable, plan: plan, run: run, outcome: outcome, scrollTo: scrollTo) }
+            if !plan.items.isEmpty && !suggested { DecisionBar(deliverable: deliverable, plan: plan, run: run, outcome: outcome, without: $without, reason: $reason, scrollTo: scrollTo) }
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -673,11 +710,11 @@ private struct DecisionBar: View {
     let plan: TestPlan
     let run: TestRun?
     let outcome: TestOutcome
+    @Binding var without: Bool
+    @Binding var reason: String
     let scrollTo: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var without = false
-    @State private var reason = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

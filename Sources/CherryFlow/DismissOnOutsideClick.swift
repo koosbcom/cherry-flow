@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Visual stacking levels for dismissible panels so a higher panel always closes before one behind it.
 enum PanelLayer {
+    static let inlinePanel = 5
     static let taskDetail = 10
     static let inspector = 15
     static let chat = 20
@@ -13,7 +14,7 @@ enum PanelLayer {
 
 /// How a SwiftUI panel is hosted on screen for outside-click detection.
 enum PanelKind {
-    /// Drawn inside its host window (e.g. ChatPanel, TaskDetail, CardEditor inspector).
+    /// Drawn inside its host window (e.g. ChatPanel, TaskDetail, TestPanel, HelperPanel, CardEditor).
     case overlay
     /// Presented via `.sheet(...)` as an attached modal sheet window.
     case sheet
@@ -219,23 +220,24 @@ final class PanelDismissCoordinator {
     }
 
     private func syncMonitors() {
-        let needsLocal = !entries.isEmpty
-        let needsGlobal = entries.values.contains { $0.kind == .transientWindow }
+        let needsMonitors = !entries.isEmpty
 
-        if needsLocal, localMonitor == nil {
+        if needsMonitors, localMonitor == nil {
             localMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
             ) { [weak self] event in
                 MainActor.assumeIsolated {
-                    self?.handleLocalEvent(event) ?? event
+                    // Never coalesce nil back to `event`: nil tells AppKit to consume the click/Escape.
+                    guard let self else { return event }
+                    return self.handleLocalEvent(event)
                 }
             }
-        } else if !needsLocal, let monitor = localMonitor {
+        } else if !needsMonitors, let monitor = localMonitor {
             NSEvent.removeMonitor(monitor)
             localMonitor = nil
         }
 
-        if needsGlobal, globalMonitor == nil {
+        if needsMonitors, globalMonitor == nil {
             globalMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
             ) { [weak self] _ in
@@ -243,7 +245,7 @@ final class PanelDismissCoordinator {
                     self?.handleOutsideAppClick()
                 }
             }
-        } else if !needsGlobal, let monitor = globalMonitor {
+        } else if !needsMonitors, let monitor = globalMonitor {
             NSEvent.removeMonitor(monitor)
             globalMonitor = nil
         }
@@ -274,6 +276,16 @@ final class PanelDismissCoordinator {
     private func isStatusBarWindow(_ window: NSWindow, excluding ownWindowIDs: Set<Int>) -> Bool {
         guard !ownWindowIDs.contains(windowID(window)) else { return false }
         return window.level == .statusBar || NSStringFromClass(type(of: window)).contains("StatusBar")
+    }
+
+    /// True for popup menus, context menus, popovers, or auxiliary floating popups that belong to a control.
+    private func isAuxPopupWindow(_ window: NSWindow, excluding ownWindowIDs: Set<Int>) -> Bool {
+        guard !ownWindowIDs.contains(windowID(window)) else { return false }
+        let name = NSStringFromClass(type(of: window))
+        if (name.contains("Menu") && !name.contains("MenuBarExtra")) || name.contains("Popover") {
+            return true
+        }
+        return window.level.rawValue >= Int(CGWindowLevelForKey(.popUpMenuWindow))
     }
 
     /// Builds a live snapshot of all visible open panels, deduplicated by logical panel id (newest wins).
@@ -367,7 +379,8 @@ final class PanelDismissCoordinator {
                 windowID: windowID(window),
                 location: pt,
                 isStandardWindowButton: isStandardWindowButtonClick(window: window, locationInWindow: event.locationInWindow),
-                isStatusBarWindow: isStatusBarWindow(window, excluding: ownWindowIDs)
+                isStatusBarWindow: isStatusBarWindow(window, excluding: ownWindowIDs),
+                isAuxPopupWindow: isAuxPopupWindow(window, excluding: ownWindowIDs)
             )
         case .keyDown:
             // Virtual key code 53 is Escape across macOS keyboard layouts.
