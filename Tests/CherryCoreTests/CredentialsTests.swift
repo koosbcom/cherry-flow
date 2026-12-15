@@ -55,6 +55,9 @@ import Testing
     @Test("T2 F3 a comma inside a backticked legacy item does not split it") func backtickedComma() {
         #expect(credentialNeeds(desc: desc("Keychain `a, HIDDEN, b`, aws profile `p, OTHER, q`, API_TESTE")) == ["API_TESTE"])
         #expect(credentialNeeds(desc: desc("aws profile `hml`,OUTRA")) == ["OUTRA"])
+        // A combining mark right after the opening backtick joins it into one Character; the split works on scalars.
+        #expect(credentialNeeds(desc: desc("Keychain `\u{301}a, HIDDEN, b`, API_TESTE")) == ["API_TESTE"])
+        #expect(credentialNeeds(desc: desc("aws profile `\u{301}p`, OUTRA")) == ["OUTRA"])
     }
 
     @Test("T3 card que não pediu não recebe") func notAsked() throws {

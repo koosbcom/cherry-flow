@@ -38,20 +38,21 @@ public func credentialNeeds(desc: String) -> [String] {
     var names: [String] = []
     for raw in needsItems(String(m.1)) {
         let item = raw.trimmingCharacters(in: .whitespaces)
-        if item == "none" || item.wholeMatch(of: /(?i:aws profile|keychain)[ \t]+`[^`]*`/) != nil { continue }
+        if item == "none" || item.wholeMatch(of: /(?i:aws profile|keychain)[ \t]+`[^`]*`/.matchingSemantics(.unicodeScalar)) != nil { continue }
         if credentialNameProblem(item) == nil, !names.contains(item) { names.append(item) }
     }
     return names
 }
 
-/// Splits the `Needs access:` line on the commas outside backticks.
+/// Splits the `Needs access:` line on the commas outside backticks. Walks Unicode scalars, not Characters, so a combining
+/// mark after a backtick or comma cannot hide it.
 private func needsItems(_ line: String) -> [String] {
-    var items: [String] = [], current = "", quoted = false
-    for ch in line {
-        if ch == "`" { quoted.toggle() }
-        if ch == ",", !quoted { items.append(current); current = "" } else { current.append(ch) }
+    var items: [String] = [], current = String.UnicodeScalarView(), quoted = false
+    for scalar in line.unicodeScalars {
+        if scalar == "`" { quoted.toggle() }
+        if scalar == ",", !quoted { items.append(String(current)); current = String.UnicodeScalarView() } else { current.append(scalar) }
     }
-    items.append(current)
+    items.append(String(current))
     return items
 }
 
