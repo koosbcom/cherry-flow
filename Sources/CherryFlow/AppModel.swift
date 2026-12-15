@@ -1615,6 +1615,11 @@ final class AppModel {
         }
     }
 
+    /// The single PR toggle on the deliverable panel (CF-276): no reason asked, refused once locked.
+    func setFeatureSinglePR(_ id: String, _ on: Bool) {
+        changeFeature(id) { $0.setSinglePR(on, now: Date()) }
+    }
+
     private func changeFeature(_ id: String, _ edit: (inout FeatureDraft) -> Void) {
         guard var d = featureDrafts.draft(id) else { return }
         edit(&d)
@@ -1659,6 +1664,7 @@ final class AppModel {
         var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date(), language: .app)
         d.files = files
         d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
+        d.deliverable.singlePR = singlePRByDefault
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
         let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage)
@@ -2061,7 +2067,7 @@ final class AppModel {
     /// one started here, and the interview starts.
     func pickFeatureProject(_ id: String, project: String) {
         guard let d = featureDraft(id), !d.interviewStarted, let project = knownProject(project) else { return }
-        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) }
+        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]); $0.deliverable.singlePR = singlePRByDefault }
         retryFeature(id)
     }
 

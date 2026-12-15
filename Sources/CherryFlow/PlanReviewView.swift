@@ -208,6 +208,7 @@ private struct PinnedDeliverable: View {
                 Spacer(minLength: 8)
                 if let stages = d.stages { Text(shownStagesText(stages)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 else if let runs = d.runsIn { Text(deliverableLine(DeliverableDraft(runsIn: runs), .runsIn)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
+                if let on = d.singlePR { Text(singlePRModeShown(on)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize() }
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             .padding(.horizontal, 18).frame(height: 46)
@@ -238,6 +239,10 @@ private struct PinnedDeliverable: View {
                             Text(value).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
                     }
+                }
+                // CF-276: the mode, and each repo's single PR once the created deliverable has one.
+                if let on = d.singlePR {
+                    SinglePRMode(on: on, links: model.deliverables.first { $0.project == draft.project && $0.feature == d.feature }?.singlePRs ?? [:])
                 }
             }
             .padding(20)

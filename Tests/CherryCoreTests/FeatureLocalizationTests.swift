@@ -69,7 +69,8 @@ import Testing
     }
 
     @Test("CF-224 every key the sources use is in the catalog") func keysExist() throws {
-        let keys = Set(try Self.feature().keys)
+        // CF-276: the single PR toggle on the deliverable panel reads its label from SinglePR.xcstrings.
+        let keys = Set(try Self.feature().keys).union(try catalogStrings()["SinglePR"]?.keys.map { $0 } ?? [])
         var used: [String] = []
         for file in Self.files {
             for literal in sourceLiterals(try sourceLines(file)) where literal.argument == 0 && literal.label == nil || literal.label == "localized" {
