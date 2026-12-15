@@ -220,6 +220,14 @@ struct TaskDetail: View {
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
         .pane()
+        .dismissOnOutsideClick(
+            id: "task-detail",
+            isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
+            kind: .overlay,
+            zOrder: PanelLayer.taskDetail
+        ) {
+            model.openTask = nil
+        }
         .onAppear { model.loadDetails(task.id) }
         .onChange(of: task.id) { _, id in model.loadDetails(id) }
     }

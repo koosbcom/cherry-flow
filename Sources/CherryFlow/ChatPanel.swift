@@ -74,6 +74,14 @@ struct ChatPanel: View {
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.68), in: .rect(cornerRadius: 20))
         .pane(20)
+        .dismissOnOutsideClick(
+            id: "chat-panel",
+            isPresented: { model.chatOpen && !model.featureOpen && !model.addingProject },
+            kind: .overlay,
+            zOrder: PanelLayer.chat
+        ) {
+            model.chatOpen = false
+        }
     }
 
     private var header: some View {

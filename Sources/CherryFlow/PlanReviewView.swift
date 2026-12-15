@@ -557,6 +557,14 @@ private struct CardEditor: View {
             }
         }
         .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .dismissOnOutsideClick(
+            id: "card-editor",
+            isPresented: { ui.editing == card.ref && model.featureOpen },
+            kind: .overlay,
+            zOrder: PanelLayer.inspector,
+            dismiss: close
+        )
         .onAppear { text = card.desc }
         .onChange(of: text) { _, now in ui.unsaved = now != card.desc }
         .onExitCommand(perform: close)
