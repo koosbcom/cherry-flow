@@ -1167,5 +1167,10 @@
   "probe": {
    "-": "English"
   }
+ },
+ "SinglePRSync": {
+  "probe": {
+   "-": "English"
+  }
  }
 }
