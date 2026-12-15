@@ -55,6 +55,19 @@ The app ships in English and Brazilian Portuguese (pt-BR). The language follows 
 - **Tests.** `LocalizationCatalogTests` checks every catalog (pt-BR present, state `translated`, same `%lld`/`%@`). A screen card also runs `unlocalizedLiterals(in:)` and `untranslatedSentences(in:allow:)` from that file on its source lines and expects both empty.
 - **Probe.** `scripts/build-app.sh --dest "$TMPDIR/cf"` then `"$TMPDIR/cf/Cherry Flow.app/Contents/MacOS/CherryFlow" --l10n-probe -AppleLanguages '(pt-BR)'` prints the language, each table's `probe` value and `coreText`, and exits without opening a window or reading data.
 
+## Credentials Keychain
+
+Project credentials (the secure-credentials feature) use the Security framework (`SecItemAdd`, `SecItemUpdate`, `SecItemDelete`, `SecItemCopyMatching`), not the `enum Keychain` in `Sources/CherryFlow/Services.swift`: that one shells out to `/usr/bin/security` and refuses spaces, quotes, backslashes and non-ASCII.
+
+- **Owner.** The `cherry-flow` CLI (`Cherry Flow.app/Contents/MacOS/cherry-flow`) is the only binary that calls the Keychain. The app saves through it with the value on stdin; `cherry-flow run` reads it directly.
+- **Chosen variant: (c), the login keychain.** Generic password items (`kSecClassGenericPassword`) with `kSecAttrService`, `kSecAttrAccount` and `kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly` (accepted on write). No `kSecUseDataProtectionKeychain`. The spike used the service `Cherry Flow credentials probe`; the real service name is set by later cards.
+- **Why not (b), the data protection keychain.** An ad hoc signed binary has no `keychain-access-groups` entitlement, so every write returns `-34018` (`errSecMissingEntitlement`).
+- **Rebuilds prompt once.** The item's ACL trusts the creating binary's cdhash. After a rebuild, reading the value (`SecItemCopyMatching` with `kSecReturnData`) waits on a macOS permission prompt until someone allows it. Update, delete and attribute-only lookups do not prompt. Cards that rebuild the app should expect this and never treat a hanging read as a failure of their own code.
+- **`swift test` can use it (variant e passed).** A SwiftPM test process writes, reads, updates and deletes with the (c) attributes without a prompt or `-34018`, because the test binary created the item itself. Give each test its own account name and delete the item at the end of the test.
+- **Check.** `scripts/credential-keychain-probe.sh` builds a throwaway CLI under `$TMPDIR`, runs every variant with a 20 s cap per call and prints the table; `sobra` must be `-25300`. The probe deletes its own items and verifies that with `SecItemCopyMatching`, because the `security` CLI cannot see the data protection keychain. It can raise a permission dialog on screen; dismiss it, the probe moves on after 20 s.
+- **New worktree.** Nothing to set up: the Keychain is per user, not per checkout, and the probe and tests create their own items. Never copy, export or read other Keychain items into a worktree.
+- Any status other than `0` and `-25300` (for example `-25293` `errSecAuthFailed`, seen on some Macs after macOS 26.4) is a real error: report it, don't retry in a loop.
+
 ## Pitfalls
 
 - **New worktrees have no `.private-words`.** The file is gitignored, so `scripts/check-private.sh` exits 2 in a fresh worktree. Copy it from the main clone (`cp ../cherry-flow/.private-words .`) without printing it. Never commit it, edit it or show its words.
