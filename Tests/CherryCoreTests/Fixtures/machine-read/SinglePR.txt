@@ -1,0 +1,12 @@
+# CF-274: text of the single PR per repo. It goes to GitHub (PR body) and stays English whatever the delivery language. Each line: <string> # <reason>.
+Single PR for `\()`. One section per task, in the order the tasks finished. # intro line of the single PR's body on GitHub
+No task has finished yet. # single PR body before any task section, read on GitHub
+- Task PR: # label in each task section of the single PR's body
+- Commits: # label in each task section of the single PR's body
+- Agent review: # label in each task section of the single PR's body
+not recorded # review line when the task has no review count
+none # task PR or commit list when the task has none
+1 round # review count in the single PR's body
+\() rounds # review count in the single PR's body
+, verdict \() # review verdict in the single PR's body
+Merge only at the production rollout. # closing line of the single PR's body; the rollout card (D2) is the only merge
