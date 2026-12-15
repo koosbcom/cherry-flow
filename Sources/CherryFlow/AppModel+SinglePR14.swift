@@ -15,6 +15,8 @@ struct SinglePRState {
     var running: [String: Set<String>] = [:]
     /// "deliverable|repo" to the last time `gh` failed there, so a failing repo is tried again after a pause, not every look.
     var failedAt: [String: Date] = [:]
+    /// Each "deliverable|repo"'s jobs, numbered, so a queued job that a newer one covers skips its turn.
+    var jobs = SinglePRJobs()
 }
 
 /// How long a repo whose `gh` call failed waits before the app tries it again.
@@ -60,15 +62,22 @@ extension AppModel {
     private func key(_ id: String, _ repo: String) -> String { "\(id)|\(repo)" }
 
     private func syncSinglePR(_ d: Deliverable, repo: String, branch: String, cards: Set<String>, dispatcher: DispatcherData, titles: [String: String]) {
-        let id = d.id, sync = singlePR14.sync
+        let id = d.id, sync = singlePR14.sync, job = key(id, repo)
+        let number = singlePR14.jobs.start(job)
         Task {
-            let comments = await latestComments(cards)
             let result: Result<URL, Error>
             do {
-                result = .success(try await sync.run(repo: repo) {
-                    try await singlePRSyncRepo(d, repo: repo, branch: branch, dispatcher: dispatcher, titles: titles,
-                                               comments: comments, runner: AppModel.toolRunner)
-                })
+                // The comment read and the gh calls wait in the same per-repo queue.
+                let url = try await sync.run(repo: repo) { () async throws -> URL? in
+                    if await self.singlePR14.jobs.isStale(job, number) { return nil }
+                    // No verdict read, no body: a failed read fails the job before any gh call.
+                    let comments = try await self.latestComments(cards)
+                    return try await singlePRSyncRepo(d, repo: repo, branch: branch, dispatcher: dispatcher, titles: titles,
+                                                      comments: comments, runner: AppModel.toolRunner)
+                }
+                // A newer job for this deliverable and repo holds these cards too: it marks them, this one records nothing.
+                guard let url else { singlePR14.running[id]?.subtract(cards); return }
+                result = .success(url)
             } catch { result = .failure(error) }
             singlePR14.running[id]?.subtract(cards)
             // The board changed while gh ran: this deliverable is not in the open book now. Nothing is marked seen,
@@ -92,14 +101,15 @@ extension AppModel {
         }
     }
 
-    /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. A card
-    /// whose comments cannot be read keeps what the app already holds.
-    private func latestComments(_ cards: Set<String>) async -> [String: [TrelloComment]] {
-        var out = comments.filter { cards.contains($0.key) }
-        guard let reader = try? await trelloAccess().reader else { return out }
+    /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. Throws
+    /// when Trello cannot be reached or any card's comments cannot be read; the app's cached comments are never used.
+    private func latestComments(_ cards: Set<String>) async throws -> [String: [TrelloComment]] {
+        guard let reader = try? await trelloAccess().reader else { throw SinglePRCommentsError(card: nil) }
+        var out: [String: [TrelloComment]] = [:]
         for card in cards.sorted() {
             let r = await Web.load(reader.comments(card: card))
-            if r.status == 200, let found = try? decodeComments(r.data) { out[card] = found }
+            guard r.status == 200, let found = try? decodeComments(r.data) else { throw SinglePRCommentsError(card: card) }
+            out[card] = found
         }
         return out
     }

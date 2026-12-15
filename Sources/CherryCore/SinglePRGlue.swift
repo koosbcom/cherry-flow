@@ -92,6 +92,32 @@ private func singlePRTaskStates(for d: Deliverable, repo: String, dispatcher: Di
     }
 }
 
+/// The jobs asked for each "deliverable|repo", numbered in order. A queued job that is no longer the newest one does
+/// nothing when its turn comes: the newer job holds the same cards and more.
+public struct SinglePRJobs: Sendable {
+    private var newest: [String: Int] = [:]
+    public init() {}
+    /// Numbers a new job for `key` and returns its number.
+    public mutating func start(_ key: String) -> Int {
+        let n = (newest[key] ?? 0) + 1
+        newest[key] = n
+        return n
+    }
+    /// True when a job newer than `number` was asked for `key`.
+    public func isStale(_ key: String, _ number: Int) -> Bool { (newest[key] ?? 0) > number }
+}
+
+/// The task cards' comments could not be read, so no verdict is known and no body is written. `card` is nil when
+/// Trello could not be reached at all.
+public struct SinglePRCommentsError: Error, CustomStringConvertible {
+    public var card: String?
+    public init(card: String?) { self.card = card }
+    public var description: String {
+        card.map { coreText("The comments of card %@ could not be read, so the review verdict is not known.", table: "SinglePRSync", $0) }
+            ?? coreText("Trello could not be reached to read the review verdicts.", table: "SinglePRSync")
+    }
+}
+
 /// The repo's work runs one at a time, in the order asked; different repos run side by side.
 public actor SinglePRSync {
     private var tails: [String: Task<Void, Never>] = [:]

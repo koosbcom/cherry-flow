@@ -134,6 +134,20 @@ private actor Overlap {
         #expect(try await sync.run(repo: app) { 7 } == 7)
     }
 
+    @Test("S2 job na fila coberto por um mais novo não roda") func staleJobSkips() {
+        var jobs = SinglePRJobs()
+        let key = "d1|\(app)", other = "d1|\(api)"
+        let first = jobs.start(key)
+        #expect(!jobs.isStale(key, first))
+        let second = jobs.start(key)
+        #expect(jobs.isStale(key, first))
+        #expect(!jobs.isStale(key, second))
+        // Another repo, or another deliverable, has its own count.
+        let elsewhere = jobs.start(other)
+        #expect(!jobs.isStale(other, elsewhere))
+        #expect(!jobs.isStale("d2|\(app)", 1))
+    }
+
     @Test("S2 link do PR único guardado na entrega") func recordsLink() {
         var d = garden()
         let url = URL(string: "https://github.com/acme/garden-app/pull/42")!
