@@ -32,4 +32,34 @@ import Testing
         #expect(singlePRModeShown(false) == "Single PR: off")
         #expect(withCoreText(try catalogHook("pt-BR")) { singlePRModeShown(false) } == "PR único: desligado")
     }
+
+    // CF-289: the switch shows on every unlocked draft; after the lock only when the field was set.
+    @Test("S1 interruptor PR único aparece em todo rascunho destravado") func toggleOnEveryUnlockedDraft() {
+        var d = FeatureDraft(id: "d1", project: "Storefront", description: "x", at: noon)
+        #expect(singlePRToggleState(d) == false)
+        d.deliverable.singlePR = true
+        #expect(singlePRToggleState(d) == true)
+        d.deliverable.singlePR = false
+        #expect(singlePRToggleState(d) == false)
+        var started = FeatureDraft(id: "d2", project: "Storefront", description: "x", at: noon)
+        started.apply(.started(feature: "Carts", size: .medium), revision: started.revision, now: noon)
+        #expect(singlePRToggleState(started) == false)
+        started.lock(now: noon)
+        #expect(singlePRToggleState(started) == nil)
+        d.lock(now: noon)
+        #expect(singlePRToggleState(d) == false)
+    }
+
+    @Test("S5 desligar antes do lock grava desligado") func offBeforeLock() {
+        var on = FeatureDraft(id: "d1", project: "Storefront", description: "x", at: noon)
+        applySinglePRDefault(&on)
+        on.lock(now: noon)
+        #expect(on.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).isSinglePR == true)
+        var off = FeatureDraft(id: "d2", project: "Storefront", description: "x", at: noon)
+        applySinglePRDefault(&off)
+        #expect(off.setSinglePR(false, now: noon))
+        off.lock(now: noon)
+        let made = off.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon)
+        #expect(made.isSinglePR == false && made.singlePR == false)
+    }
 }
