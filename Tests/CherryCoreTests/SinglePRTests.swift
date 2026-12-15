@@ -7,9 +7,11 @@ private final class FakeGh: CommandRunner, @unchecked Sendable {
     var rules: [([String], CommandResult)]
     var commands: [[String]] = []
     var bodies: [String] = []
-    init(_ rules: [([String], CommandResult)]) { self.rules = rules }
+    var handler: (([String]) -> CommandResult?)?
+    init(_ rules: [([String], CommandResult)], handler: (([String]) -> CommandResult?)? = nil) { self.rules = rules; self.handler = handler }
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
+        if let answer = handler?(args) { return answer }
         if let i = args.firstIndex(of: "--body-file"), i + 1 < args.count,
            let text = try? String(contentsOfFile: args[i + 1], encoding: .utf8) { bodies.append(text) }
         return rules.first { args.starts(with: $0.0) }?.1 ?? CommandResult(status: 0, out: "", err: "")
@@ -82,6 +84,46 @@ private func tasks() -> [SinglePRTask] {
         try singlePRUpdateBody(repo: repo, number: 42, body: "new body", runner: gh)
         #expect(gh.ran(["gh", "pr", "edit", "42", "--repo", repo, "--body-file"]))
         #expect(gh.bodies == ["new body"])
+    }
+
+    @Test("CF-274 a long commit subject is read whole") func longSubject() throws {
+        let subject = "feat: single PR per repo, opened as a draft and updated with a section per task, never merged (GA-1)"
+        let json = #"{"commits":[{"oid":"1111111aaaaaaa","messageHeadline":"feat: single PR per repo, opened as a draft and updated with a sectio…","messageBody":"…n per task, never merged (GA-1)\n\nCo-Authored-By: Someone"}]}"#
+        let gh = FakeGh([(["gh", "pr", "view"], ok(json))])
+        let commits = try singlePRTaskCommits(repo: repo, pr: 7, runner: gh)
+        #expect(commits == [SinglePRCommit(sha: "1111111aaaaaaa", subject: subject)])
+        let body = singlePRBody(feature: "Saved cart", branch: branch,
+                                tasks: [SinglePRTask(card: "GA-1", title: "t", pr: nil, commits: commits, reviews: nil, verdict: nil)])
+        #expect(body.contains("`1111111` \(subject)"))
+    }
+
+    @Test("CF-274 a task PR with more than 100 commits lists them all") func manyCommits() throws {
+        func node(_ i: Int) -> String { #"{"commit":{"oid":"\#(String(format: "%040x", i))","message":"feat: step \#(i)\nbody"}}"# }
+        func page(_ range: Range<Int>, next: String?) -> String {
+            let info = next.map { #"{"hasNextPage":true,"endCursor":"\#($0)"}"# } ?? #"{"hasNextPage":false,"endCursor":null}"#
+            return #"{"data":{"repository":{"pullRequest":{"commits":{"pageInfo":\#(info),"nodes":[\#(range.map(node).joined(separator: ","))]}}}}}"#
+        }
+        let view = #"{"commits":["# + (0..<100).map { #"{"oid":"\#(String(format: "%040x", $0))","messageHeadline":"feat: step \#($0)","messageBody":""}"# }.joined(separator: ",") + "]}"
+        let gh = FakeGh([(["gh", "pr", "view"], ok(view))]) { args in
+            guard args.starts(with: ["gh", "api", "graphql"]) else { return nil }
+            if args.contains("after=c2") { return ok(page(200..<230, next: nil)) }
+            if args.contains("after=c1") { return ok(page(100..<200, next: "c2")) }
+            return ok(page(0..<100, next: "c1"))
+        }
+        let commits = try singlePRTaskCommits(repo: repo, pr: 7, runner: gh)
+        #expect(commits.count == 230)
+        #expect(commits.first == SinglePRCommit(sha: String(format: "%040x", 0), subject: "feat: step 0"))
+        #expect(commits.last == SinglePRCommit(sha: String(format: "%040x", 229), subject: "feat: step 229"))
+        let graphql = gh.commands.filter { $0.starts(with: ["gh", "api", "graphql"]) }
+        #expect(graphql.count == 3)
+        #expect(graphql.allSatisfy { $0.contains("owner=acme") && $0.contains("name=garden-app") && $0.contains("number=7") })
+    }
+
+    @Test("CF-274 a task with no commits says so") func noCommits() {
+        let body = singlePRBody(feature: "Saved cart", branch: branch,
+                                tasks: [SinglePRTask(card: "GA-3", title: "Docs", pr: nil, commits: [], reviews: nil, verdict: nil)])
+        #expect(body.contains("- Commits: none") && body.contains("- Task PR: none") && body.contains("- Agent review: not recorded"))
+        #expect(machineReadStrings("SinglePR").contains("- Commits: none"))
     }
 
     @Test("S2 nenhum merge antes do rollout") func noMerge() throws {

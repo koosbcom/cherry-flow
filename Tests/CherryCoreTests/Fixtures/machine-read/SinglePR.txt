@@ -2,6 +2,7 @@
 Single PR for `\()`. One section per task, in the order the tasks finished. # intro line of the single PR's body on GitHub
 No task has finished yet. # single PR body before any task section, read on GitHub
 - Task PR: # label in each task section of the single PR's body
+- Commits: none # task section line when the task PR has no commits
 - Commits: # label in each task section of the single PR's body
 - Agent review: # label in each task section of the single PR's body
 not recorded # review line when the task has no review count
