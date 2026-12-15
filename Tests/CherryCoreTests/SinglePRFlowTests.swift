@@ -9,6 +9,8 @@ import Testing
 /// Answers like `gh`, remembering which repos already have their single PR open.
 private final class FakeRunner: CommandRunner, @unchecked Sendable {
     var commands: [[String]] = []
+    /// Each `gh pr edit`: the repo, the PR number and the body file's text, read while the file still exists.
+    var edits: [(repo: String, number: String, body: String)] = []
     private var opened: Set<String> = []
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -24,6 +26,10 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
             let repo = value("--repo") ?? ""
             opened.insert(repo)
             return ok("Creating draft pull request\nhttps://github.com/\(repo)/pull/42\n")
+        case ["gh", "pr", "edit"]:
+            let body = value("--body-file").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+            edits.append((value("--repo") ?? "", args[3], body))
+            return ok("https://github.com/\(value("--repo") ?? "")/pull/\(args[3])\n")
         case ["gh", "pr", "view"]:
             // The task PR's own commits, named after its number so a mix-up shows.
             let n = args[3]
@@ -36,7 +42,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 }
 private func ok(_ out: String) -> CommandResult { CommandResult(status: 0, out: out, err: "") }
 
-private let web = "koosbcom/exemplo", api = "koosbcom/exemplo-api"
+private let web = "acme/loja-web", api = "acme/loja-api"
 private let feature = "Carrinho salvo"
 private let branch = featureBranch(feature)
 private let head = "c0ffee1234567890abcdef1234567890abcdef12"
@@ -133,20 +139,26 @@ private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher 
         let done = Set(state.cards.filter { $0.value.phase == .done }.keys)
         let actions = singlePRStep(for: d, doneCards: done, seen: [], repos: repos)
         // Repos in name order; the stage cards never count as tasks.
-        #expect(actions == [.ensure(repo: web), .updateBody(repo: web), .ensure(repo: api), .updateBody(repo: api)])
+        #expect(actions == [.ensure(repo: api), .updateBody(repo: api), .ensure(repo: web), .updateBody(repo: web)])
 
         let runner = FakeRunner()
-        var bodies: [String: String] = [:]
-        for case .ensure(let repo) in actions {
-            let tasks = try await singlePRTasks(for: d, repo: repo, dispatcher: state, titles: [:], comments: verdicts, runner: runner)
-            let body = singlePRBody(feature: d.feature, branch: branch, tasks: tasks)
-            bodies[repo] = body
-            // Asked twice, as two finished tasks would: the second finds the open PR.
-            let first = try singlePREnsure(repo: repo, branch: branch, feature: d.feature, body: body, runner: runner)
-            let second = try singlePREnsure(repo: repo, branch: branch, feature: d.feature, body: body, runner: runner)
-            #expect(first == second)
-            let problem = recordSinglePR(&d, repo: repo, result: .success(first))
-            #expect(problem == nil)
+        let sync = SinglePRSync()
+        for case .updateBody(let repo) in actions {
+            // Two tasks finishing one after the other: each syncs the repo through the app's queue. The first opens the
+            // draft PR, the second uses the saved link; both rewrite its body.
+            for _ in 0..<2 {
+                let snapshot = d
+                let url = try await sync.run(repo: repo) {
+                    try await singlePRSyncRepo(snapshot, repo: repo, branch: branch, dispatcher: state, titles: [:], comments: verdicts, runner: runner)
+                }
+                for result in singlePRResults(.success(url)) {
+                    let problem = recordSinglePR(&d, repo: repo, result: result)
+                    #expect(problem == nil)
+                }
+            }
+            // Asked to ensure again, it finds the open PR and creates nothing.
+            let again = try singlePREnsure(repo: repo, branch: branch, feature: d.feature, body: "", runner: runner)
+            #expect(again == d.singlePRs[repo])
         }
 
         for repo in [web, api] {
@@ -154,13 +166,16 @@ private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher 
             #expect(creates.count == 1, "\(repo)")
             #expect(creates.allSatisfy { $0.contains("--draft") && $0.contains(branch) })
             #expect(d.singlePRs[repo] == URL(string: "https://github.com/\(repo)/pull/42"))
+            // Both syncs wrote the body to that same PR.
+            #expect(runner.edits.filter { $0.repo == repo }.map(\.number) == ["42", "42"], "\(repo)")
         }
         #expect(runner.count(["gh", "pr", "create"]) == 2)
         #expect(!runner.commands.contains { $0.contains { $0.lowercased().contains("merge") } })
         #expect(!runner.commands.contains { $0.contains("ready") })
 
-        // The web body, built by singlePRTasks, lists both tasks in the order they finished, each with its own commits and review.
-        let body = try #require(bodies[web])
+        // The body sent to the web PR, built by singlePRTasks, lists both tasks in the order they finished, each with its own
+        // commits and review.
+        let body = try #require(runner.edits.last { $0.repo == web }?.body)
         let first = try #require(body.range(of: "## CF-902: Tela do carrinho")), second = try #require(body.range(of: "## CF-901: Tabela do carrinho"))
         #expect(first.lowerBound < second.lowerBound)
         let s902 = String(body[first.lowerBound..<second.lowerBound]), s901 = String(body[second.lowerBound...])
@@ -171,7 +186,9 @@ private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher 
         #expect(!s902.contains("tarefa 7") && !s901.contains("tarefa 9"))
         #expect(!body.contains("CF-903") && !body.contains("CF-910") && !body.contains("CF-911"))
         #expect(body.hasSuffix("Merge only at the production rollout.\n"))
-        #expect(try #require(bodies[api]).contains("## CF-903: Rota do carrinho"))
+        let apiBody = try #require(runner.edits.last { $0.repo == api }?.body)
+        #expect(apiBody.contains("## CF-903: Rota do carrinho") && apiBody.contains("`300aaaa` test: tarefa 3 (red)"))
+        #expect(!apiBody.contains("CF-901") && !apiBody.contains("CF-902"))
     }
 
     @Test("S3 aprovar mergeia o head aprovado e faz deploy do merge commit") func approveMergesTheApprovedHead() throws {
@@ -180,12 +197,15 @@ private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher 
         let text = prod.desc
         #expect(text.contains("Single PR: on"))
         #expect(text.contains("approve single PR"))
-        let ready = try #require(text.range(of: "gh pr ready")), merge = try #require(text.range(of: "gh pr merge"))
-        #expect(ready.lowerBound < merge.lowerBound)
-        #expect(text.contains("--match-head-commit <sha>"))
-        #expect(text.contains("mergedAt"))
-        #expect(text.contains("mergeCommit"))
-        #expect(text.contains("deploy exactly the merge SHA"))
+        // In order: ready, merge only the approved head, wait for the merge, check the merge commit, deploy that SHA.
+        let steps = ["RESULT: BLOCKED decision: approve single PR", "`gh pr ready <n>`", "`gh pr merge <n> --merge --match-head-commit <sha>`",
+                     "wait up to 60 min for `mergedAt`", "`mergeCommit`'s second parent must be the approved SHA",
+                     "Write `Merged: <owner/repo>#<n>@<merge sha>`", "deploy exactly the merge SHA", "`Pinned: <owner/repo>@<merge sha>`"]
+        var from = text.startIndex
+        for step in steps {
+            let found = try #require(text.range(of: step, range: from..<text.endIndex), "missing or out of order: \(step)")
+            from = found.upperBound
+        }
         // Prod waits for the local stage, never for a promote.
         let local = try #require(plan(single: true).cards.first { $0.stage == .local })
         #expect(prod.dependsOn == [local.ref])
@@ -262,7 +282,7 @@ private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher 
         #expect(prod.dependsOn == ["CF-920"])
         #expect(prod.desc.contains("Depends on: X1 CF-920"))
         #expect(prod.desc.contains("Single PR: on"))
-        #expect(prod.desc.contains("approve single PR"))
+        #expect(prod.desc.contains("End `RESULT: BLOCKED decision: approve single PR`."))
         #expect(!restarted.contains { $0.promotes != nil })
     }
 
