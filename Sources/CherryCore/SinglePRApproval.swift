@@ -23,6 +23,8 @@ public struct SinglePRAsk: Equatable, Sendable {
     public var rules: [String: String] = [:]
     /// One `Task:` line each, without the label.
     public var tasks: [String] = []
+    /// `Single PR:` values that are not a whole `owner/repo#n@sha`: the ask cannot be approved while any is here.
+    public var invalid: [String] = []
     public init() {}
 }
 
@@ -37,17 +39,21 @@ private func noteLines(_ note: String) -> [(label: String, value: String)] {
     }
 }
 
-/// `owner/repo#12@abc1234` (backticks allowed), or nil.
+/// The value without markdown bold or backticks around it.
+private func bare(_ value: some StringProtocol) -> String {
+    value.trimmingCharacters(in: CharacterSet(charactersIn: "`* ").union(.whitespaces))
+}
+
+/// The whole value as `owner/repo#12@abc1234` (backticks or bold around it allowed), or nil: a cut-off SHA is not read.
 private func ref(_ value: String) -> SinglePRRef? {
-    guard let m = value.firstMatch(of: /([\w.-]+\/[\w.-]+)#(\d+)@([0-9a-fA-F]{7,40})/), let n = Int(m.2) else { return nil }
+    guard let m = bare(value).wholeMatch(of: /([\w.-]+\/[\w.-]+)#(\d+)@([0-9a-fA-F]{7,40})/), let n = Int(m.2) else { return nil }
     return SinglePRRef(repo: String(m.1), number: n, sha: String(m.3))
 }
 
 /// `owner/repo: rest` as (repo, rest), or nil.
 private func repoValue(_ value: String) -> (repo: String, rest: String)? {
-    let v = value.trimmingCharacters(in: CharacterSet(charactersIn: "` "))
-    guard let m = v.firstMatch(of: /^`?([\w.-]+\/[\w.-]+)`?\s*:\s*(.*)$/) else { return nil }
-    return (String(m.1), String(m.2).trimmingCharacters(in: CharacterSet(charactersIn: "` ")))
+    guard let m = bare(value).wholeMatch(of: /[`*]*([\w.-]+\/[\w.-]+)[`*]*\s*:\s*(.*)/) else { return nil }
+    return (String(m.1), bare(m.2))
 }
 
 /// The approval ask of a single PR prod card, or nil when the note has no `Single PR: <owner/repo>#<n>@<sha>` line.
@@ -56,9 +62,12 @@ public func parseSinglePRAsk(_ note: String) -> SinglePRAsk? {
     for (label, value) in noteLines(note) {
         switch label {
         case "single pr":
-            if let r = ref(value) { ask.prs.append(r) }
+            // "Single PR: on" is the mode line of other cards, not a PR.
+            if ["on", "off"].contains(bare(value).lowercased()) { continue }
+            if let r = ref(value) { ask.prs.append(r) } else { ask.invalid.append(bare(value)) }
         case "checks":
-            if let (repo, rest) = repoValue(value) { ask.checks[repo] = rest.lowercased().hasPrefix("green") }
+            // Only a whole "green" passes, and a red seen once for a repo stays red.
+            if let (repo, rest) = repoValue(value) { ask.checks[repo] = (ask.checks[repo] ?? true) && rest.lowercased() == "green" }
         case "conflict":
             if let (repo, rest) = repoValue(value) { ask.conflicts[repo] = rest }
         case "rules":
@@ -68,12 +77,13 @@ public func parseSinglePRAsk(_ note: String) -> SinglePRAsk? {
         default: continue
         }
     }
-    return ask.prs.isEmpty ? nil : ask
+    return ask.prs.isEmpty && ask.invalid.isEmpty ? nil : ask
 }
 
-/// False while any repo's checks are not green or a repo conflicts with its base: GitHub's "Request changes" only blocks with a rule on.
+/// False while any repo's checks are not green, a repo conflicts with its base or a `Single PR:` line is not a whole ref:
+/// GitHub's "Request changes" only blocks with a rule on.
 public func canApprove(_ ask: SinglePRAsk) -> Bool {
-    !ask.prs.isEmpty && ask.conflicts.isEmpty && !ask.checks.values.contains(false)
+    !ask.prs.isEmpty && ask.invalid.isEmpty && ask.conflicts.isEmpty && !ask.checks.values.contains(false)
 }
 
 /// The answer that approves each PR at the head he saw: `approve owner/repo@sha, owner/repo2@sha2`.
@@ -81,10 +91,10 @@ public func singlePRApproveAnswer(_ ask: SinglePRAsk) -> String {
     "approve " + ask.prs.map { "\($0.repo)@\($0.sha)" }.joined(separator: ", ")
 }
 
-/// `changes: ` and his text on one line, or nil when he wrote nothing.
+/// `changes: ` and his text on one line, or nil when he wrote nothing. Line breaks become one space; spaces inside a line stay.
 public func singlePRChangesAnswer(_ text: String) -> String? {
-    let words = text.split(whereSeparator: { $0.isWhitespace })
-    return words.isEmpty ? nil : "changes: " + words.joined(separator: " ")
+    let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    return lines.isEmpty ? nil : "changes: " + lines.joined(separator: " ")
 }
 
 /// The `Merged: <owner/repo>#<n>@<merge sha>` lines the prod card writes after merging.
