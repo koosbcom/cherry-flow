@@ -1,0 +1,43 @@
+{
+  "id": "b-draft-delete-e2e",
+  "lists": [
+    {"id": "l-back", "name": "Backlog", "pos": 0},
+    {"id": "l-todo", "name": "To Do", "pos": 1},
+    {"id": "l-done", "name": "Done", "pos": 6},
+    {"id": "l-disc", "name": "Discarded", "pos": 8}
+  ],
+  "cards": [
+    {
+      "id": "6d000d10aaaaaaaaaaaaaaaa",
+      "shortLink": "Drop1111",
+      "name": "[Pantry] Shelf labels: data model",
+      "desc": "Repo: acme/pantry\nTopic: Shelf labels\n\nStore one label per shelf.",
+      "idList": "l-back",
+      "pos": 1
+    },
+    {
+      "id": "6d000d20bbbbbbbbbbbbbbbb",
+      "shortLink": "Drop2222",
+      "name": "[Pantry] Shelf labels: print sheet",
+      "desc": "Repo: acme/pantry\nTopic: Shelf labels\n\nPrint a sheet of labels.",
+      "idList": "l-done",
+      "pos": 1
+    },
+    {
+      "id": "6d000d30cccccccccccccccc",
+      "shortLink": "Drop3333",
+      "name": "[Pantry] Shelf labels: colour picker",
+      "desc": "Repo: acme/pantry\nTopic: Shelf labels\n\nPick a colour per label.",
+      "idList": "l-disc",
+      "pos": 1
+    },
+    {
+      "id": "6d000d40dddddddddddddddd",
+      "shortLink": "Drop4444",
+      "name": "[Pantry] Expiry reminders",
+      "desc": "Repo: acme/pantry\nTopic: Expiry\n\nRemind a day before food expires.",
+      "idList": "l-todo",
+      "pos": 1
+    }
+  ]
+}
