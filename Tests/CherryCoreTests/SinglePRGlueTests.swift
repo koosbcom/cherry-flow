@@ -154,9 +154,16 @@ private actor Overlap {
         let result: Result<URL, Error>
         do { result = .success(try await singlePRSyncRepo(d, repo: app, branch: "feature/saved-cart", dispatcher: dispatcher(), titles: [:], runner: gh)) }
         catch { result = .failure(error) }
-        let message = recordSinglePR(&d, repo: app, result: result)
+        // recordSinglePR itself never touches the link on a failure, this one included.
+        var untouched = d
+        #expect(recordSinglePR(&untouched, repo: app, result: result)?.contains("HTTP 502") == true)
+        #expect(untouched.singlePRs.isEmpty)
+        // Split into the opening (a success) and the body's failure, the link is kept and the error still reported.
+        let steps = singlePRResults(result)
+        #expect(steps.count == 2)
+        #expect(recordSinglePR(&d, repo: app, result: steps[0]) == nil)
+        #expect(recordSinglePR(&d, repo: app, result: steps[1])?.contains("HTTP 502") == true)
         #expect(d.singlePRs[app] == URL(string: "https://github.com/acme/garden-app/pull/42"))
-        #expect(message?.contains("HTTP 502") == true)
     }
 
     @Test("S2 PR salvo é reusado e a primeira abertura usa a branch planejada") func savedPRAndPlannedBranch() async throws {
@@ -180,6 +187,9 @@ private actor Overlap {
         #expect(singlePRStep(for: d, doneCards: ["GA-2"], seen: [], repos: repos).isEmpty)
         let tasks = try await singlePRTasks(for: d, repo: app, dispatcher: dispatcher(), titles: [:], runner: commitsByPR())
         #expect(tasks.map(\.card) == ["GA-1"])
+        // Only the cards in the body count as sent, so a discarded card brought back and finished still moves the PR.
+        #expect(singlePRTaskCards(for: d, repo: app, dispatcher: dispatcher()) == ["GA-1"])
+        #expect(singlePRTaskCards(for: garden(), repo: app, dispatcher: dispatcher()) == ["GA-2", "GA-1"])
     }
 
     @Test("S2 erro do gh vira problema sem perder o link") func errorKeepsLink() {

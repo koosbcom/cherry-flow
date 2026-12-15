@@ -15,8 +15,6 @@ struct SinglePRState {
     var running: [String: Set<String>] = [:]
     /// "deliverable|repo" to the last time `gh` failed there, so a failing repo is tried again after a pause, not every look.
     var failedAt: [String: Date] = [:]
-    /// The message each deliverable shows in `jobProblems`, so a later success clears only that one.
-    var shown: [String: String] = [:]
 }
 
 /// How long a repo whose `gh` call failed waits before the app tries it again.
@@ -39,27 +37,32 @@ extension AppModel {
             // The planned branch from the cards' Base line; the feature's name only when no card has one yet.
             let branch = singlePRPlannedBranch(d.cardOrder.compactMap { descs[$0] }) ?? featureBranch(d.feature)
             for repo in due.sorted() {
-                let cards = done.filter { repos[$0] == repo }
+                // Only the cards the body will hold: a discarded or stage card is never marked as sent.
+                let cards = Set(singlePRTaskCards(for: d, repo: repo, dispatcher: data))
                 singlePR14.running[d.id, default: []].formUnion(cards)
                 syncSinglePR(d, repo: repo, branch: branch, cards: cards, dispatcher: data, titles: titles)
             }
         }
     }
 
-    /// The single PR's failure for this deliverable, shown beside its single PR links.
+    /// The single PR failures of this deliverable, one line per repo still failing, shown beside its single PR links.
     func singlePRProblem(_ id: String) -> String? {
-        guard let shown = singlePR14.shown[id], jobProblems[id] == shown else { return nil }
-        return shown
+        guard let errors = singlePRErrors[id], !errors.isEmpty else { return nil }
+        return errors.keys.sorted().compactMap { errors[$0] }.joined(separator: "\n")
     }
 
-    /// What a helper could not do, without the single PR's failure, which has its own line.
-    func helperProblem(_ id: String) -> String? { singlePRProblem(id) == nil ? jobProblems[id] : nil }
+    /// What a helper could not do, without a single PR failure, which has its own line.
+    func helperProblem(_ id: String) -> String? {
+        guard let problem = jobProblems[id], !(singlePRErrors[id]?.values.contains(problem) ?? false) else { return nil }
+        return problem
+    }
 
     private func key(_ id: String, _ repo: String) -> String { "\(id)|\(repo)" }
 
     private func syncSinglePR(_ d: Deliverable, repo: String, branch: String, cards: Set<String>, dispatcher: DispatcherData, titles: [String: String]) {
-        let id = d.id, sync = singlePR14.sync, comments = comments.filter { cards.contains($0.key) }
+        let id = d.id, sync = singlePR14.sync
         Task {
+            let comments = await latestComments(cards)
             let result: Result<URL, Error>
             do {
                 result = .success(try await sync.run(repo: repo) {
@@ -71,19 +74,33 @@ extension AppModel {
             // The board changed while gh ran: this deliverable is not in the open book now. Nothing is marked seen,
             // so the cards are sent again when it comes back.
             guard book.deliverables.contains(where: { $0.id == id }) else { return }
+            // An open PR whose body failed records its link first, then the failure.
             var message: String?
-            edit { $0.change(id) { message = recordSinglePR(&$0, repo: repo, result: result) } }
+            edit { book in book.change(id) { d in for step in singlePRResults(result) { message = recordSinglePR(&d, repo: repo, result: step) ?? message } } }
             if let message {
                 jobProblems[id] = message
-                singlePR14.shown[id] = message
+                singlePRErrors[id, default: [:]][repo] = message
                 singlePR14.failedAt[key(id, repo)] = Date()
             } else {
                 singlePR14.seen[id, default: []].formUnion(cards)
                 singlePR14.failedAt[key(id, repo)] = nil
-                if singlePRProblem(id) != nil, !singlePR14.failedAt.keys.contains(where: { $0.hasPrefix("\(id)|") }) {
-                    jobProblems[id] = nil; singlePR14.shown[id] = nil
+                if let old = singlePRErrors[id]?.removeValue(forKey: repo), jobProblems[id] == old {
+                    jobProblems[id] = singlePRErrors[id]?.values.sorted().first
                 }
+                if singlePRErrors[id]?.isEmpty == true { singlePRErrors[id] = nil }
             }
         }
+    }
+
+    /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. A card
+    /// whose comments cannot be read keeps what the app already holds.
+    private func latestComments(_ cards: Set<String>) async -> [String: [TrelloComment]] {
+        var out = comments.filter { cards.contains($0.key) }
+        guard let reader = try? await trelloAccess().reader else { return out }
+        for card in cards.sorted() {
+            let r = await Web.load(reader.comments(card: card))
+            if r.status == 200, let found = try? decodeComments(r.data) { out[card] = found }
+        }
+        return out
     }
 }

@@ -62,8 +62,23 @@ func singlePRVerdict(_ state: CardState, recorded: String?) -> String? {
 /// `comments` (card id to its Trello comments) give each task's recorded verdict.
 public func singlePRTasks(for d: Deliverable, repo: String, dispatcher: DispatcherData, titles: [String: String],
                           comments: [String: [TrelloComment]] = [:], runner: any CommandRunner) async throws -> [SinglePRTask] {
+    let done = singlePRTaskStates(for: d, repo: repo, dispatcher: dispatcher)
+    return try done.map { id, s in
+        let number = s.pr.flatMap { Int($0.lastPathComponent) }
+        let commits = try number.map { try singlePRTaskCommits(repo: repo, pr: $0, runner: runner) } ?? []
+        return SinglePRTask(card: id, title: titles[id] ?? d.cards[id]?.title ?? id, pr: s.pr, commits: commits,
+                            reviews: s.reviews, verdict: singlePRVerdict(s, recorded: recordedVerdict(comments[id] ?? [])))
+    }
+}
+
+/// The cards `singlePRTasks` puts in the body of `repo`'s PR, in the order they finished.
+public func singlePRTaskCards(for d: Deliverable, repo: String, dispatcher: DispatcherData) -> [String] {
+    singlePRTaskStates(for: d, repo: repo, dispatcher: dispatcher).map(\.0)
+}
+
+private func singlePRTaskStates(for d: Deliverable, repo: String, dispatcher: DispatcherData) -> [(String, CardState)] {
     let stages = stageCards(d)
-    let done = d.cards.keys.compactMap { id -> (String, CardState)? in
+    return d.cards.keys.compactMap { id -> (String, CardState)? in
         guard isTask(id, of: d, stages: stages), let s = dispatcher.cards[id], s.phase == .done, s.repo == repo else { return nil }
         return (id, s)
     }.sorted { a, b in
@@ -74,12 +89,6 @@ public func singlePRTasks(for d: Deliverable, repo: String, dispatcher: Dispatch
         case (nil, _?): return false
         default: return a.0.localizedStandardCompare(b.0) == .orderedAscending
         }
-    }
-    return try done.map { id, s in
-        let number = s.pr.flatMap { Int($0.lastPathComponent) }
-        let commits = try number.map { try singlePRTaskCommits(repo: repo, pr: $0, runner: runner) } ?? []
-        return SinglePRTask(card: id, title: titles[id] ?? d.cards[id]?.title ?? id, pr: s.pr, commits: commits,
-                            reviews: s.reviews, verdict: singlePRVerdict(s, recorded: recordedVerdict(comments[id] ?? [])))
     }
 }
 
@@ -107,9 +116,6 @@ public func recordSinglePR(_ d: inout Deliverable, repo: String, result: Result<
         d.singlePRs[repo] = url
         return nil
     case .failure(let error):
-        var error = error
-        // The PR is open but its body could not be written: keep the link, still report the failure.
-        if case let SinglePRSyncError.bodyNotUpdated(url, cause) = error { d.singlePRs[repo] = url; error = cause }
         let detail: String = switch error as? SinglePRError {
         case .gh(_, _, let message)?: message
         case .unreadable(_, let output)?: output
@@ -126,6 +132,13 @@ public func singlePRNumber(_ url: URL) -> Int? { Int(url.lastPathComponent) }
 /// The PR is open (its URL is known) but writing its body failed with `cause`.
 public enum SinglePRSyncError: Error {
     case bodyNotUpdated(URL, cause: Error)
+}
+
+/// A sync result as the steps `recordSinglePR` records: an open PR whose body failed is a success (its link) followed by
+/// the failure, so the link is kept and the error still shows.
+public func singlePRResults(_ result: Result<URL, Error>) -> [Result<URL, Error>] {
+    if case .failure(SinglePRSyncError.bodyNotUpdated(let url, let cause)) = result { return [.success(url), .failure(cause)] }
+    return [result]
 }
 
 /// The branch the feature's cards were planned on: the first `Base: feature/…` line in their descriptions. The feature
