@@ -33,17 +33,39 @@ public typealias CoreTextHook = @Sendable (_ key: String, _ table: String) -> St
 /// Tests must not call `install`: Swift Testing runs suites in parallel and the installed hook is app-wide.
 /// Tests use `withCoreText(_:_:)`, whose hook lives only in the calling task and ends with the scope.
 public enum CoreText {
-    private static let installed = Mutex<CoreTextHook?>(nil)
-    @TaskLocal static var override: CoreTextHook?
+    /// Boxes `CoreTextHook` in a nominal type so generic containers (`Mutex`, `TaskLocal`) store the
+    /// concrete closure value instead of wrapping it in reabstraction thunks on every read/writeback.
+    struct Hook: Sendable {
+        let call: CoreTextHook
+    }
+
+    /// Install-once hook storage behind a `Mutex`. Factored out so tests can exercise the same `Mutex`
+    /// read path as `installed` without mutating the process-wide hook.
+    struct Slot: ~Copyable, Sendable {
+        private let stored = Mutex<Hook?>(nil)
+
+        init() {}
+
+        func install(_ hook: @escaping CoreTextHook) {
+            stored.withLock { if $0 == nil { $0 = Hook(call: hook) } }
+        }
+
+        var current: CoreTextHook? {
+            stored.withLock { $0 }?.call
+        }
+    }
+
+    private static let installed = Slot()
+    @TaskLocal static var override: Hook?
 
     /// Sets the app-wide hook. Call once at launch, from the app only; later calls are ignored so the first hook stays.
     public static func install(_ hook: @escaping CoreTextHook) {
-        installed.withLock { if $0 == nil { $0 = hook } }
+        installed.install(hook)
     }
 
     /// The hook in effect: a `withCoreText` scope wins over the installed one.
     static var current: CoreTextHook? {
-        override ?? installed.withLock { $0 }
+        override?.call ?? installed.current
     }
 }
 
@@ -56,7 +78,7 @@ public func coreText(_ key: String, table: String, _ args: CVarArg...) -> String
 
 /// Runs `body` with `hook` translating `coreText` in this task and its child tasks only. For tests.
 public func withCoreText<T>(_ hook: @escaping CoreTextHook, _ body: () throws -> T) rethrows -> T {
-    try CoreText.$override.withValue(hook, operation: body)
+    try CoreText.$override.withValue(CoreText.Hook(call: hook), operation: body)
 }
 
 /// Async form of `withCoreText(_:_:)`.
@@ -65,5 +87,5 @@ public func withCoreText<T>(
     isolation: isolated (any Actor)? = #isolation,
     _ body: () async throws -> T
 ) async rethrows -> T {
-    try await CoreText.$override.withValue(hook, operation: body)
+    try await CoreText.$override.withValue(CoreText.Hook(call: hook), operation: body)
 }

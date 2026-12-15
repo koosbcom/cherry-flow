@@ -136,4 +136,31 @@ import Testing
         }
         #expect(afterHops == baseline)
     }
+
+    @Test("CF-271 Mutex-backed installed hook slot keeps constant stack depth across repeated reads") func installedSlotNoStackGrowth() {
+        let slot = CoreText.Slot()
+        let lastDepth = Mutex(0)
+        slot.install { key, table in
+            lastDepth.withLock { $0 = Thread.callStackReturnAddresses.count }
+            return "\(table):\(key)"
+        }
+        // Second install is ignored, matching CoreText.install semantics.
+        slot.install { key, _ in "IGNORED:" + key }
+
+        func callOnce() -> (String, Int) {
+            let caller = Thread.callStackReturnAddresses.count
+            let value = slot.current?("Open the card", "Decisions") ?? ""
+            return (value, lastDepth.withLock { $0 } - caller)
+        }
+
+        let (firstValue, firstExtra) = callOnce()
+        #expect(firstValue == "Decisions:Open the card")
+        var lastValue = firstValue
+        var lastExtra = firstExtra
+        for _ in 0..<2_000 {
+            (lastValue, lastExtra) = callOnce()
+        }
+        #expect(lastValue == "Decisions:Open the card")
+        #expect(lastExtra == firstExtra)
+    }
 }
