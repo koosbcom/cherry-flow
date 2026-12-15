@@ -302,7 +302,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
         #expect(glue.contains("func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }"))
         // Every move is conditional on the column the app expects.
-        #expect(glue.contains("move(card: id, toList: building, ifIn: needs)") && glue.contains("move(card: id, toList: needs, ifIn: building)"))
+        #expect(glue.contains("move(card: id, toList: building, ifIn: needs, since: since)") && glue.contains("move(card: id, toList: needs, ifIn: building, since: "))
         #expect(!glue.contains("CherryWriter().move(card: id, toList: building)") && !glue.contains("CherryWriter().move(card: id, toList: needs)"))
         // The follow-up is saved, and a failed state read is retried.
         #expect(glue.contains("sendBackLedgerFile(folder: AppModel.support)") && glue.contains("bringBackStep(read: read, head: head)"))
@@ -402,5 +402,30 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
         #expect(glue.contains("sendBack15.posting.insert(id)") && !glue.contains("for (id, text) in sendBack15.ledger.owed where due(id, now)"))
         #expect(glue.contains("updateLedger { $0.posted(id, text) }"))
+    }
+
+    @Test("CF-287 F4 the app side of a 409: the dispatcher moved on, so the move step ends without a move or a success") func movedOn() async throws {
+        #expect(sendBackMove(status: 200) == .moved)
+        #expect(sendBackMove(status: 409) == .dispatcherMovedOn)
+        #expect(sendBackMove(status: 500) == .failed && sendBackMove(status: nil) == .failed)
+        // The move names the clicked approval's comment.
+        let req = CherryWriter().move(card: "CF-9", toList: "l-build", ifIn: "l-need", since: "c12")
+        #expect(req.url?.absoluteString.contains("ifNoNewerThan=c12") == true && req.url?.absoluteString.contains("ifList=l-need") == true)
+        #expect(CherryWriter().move(card: "CF-9", toList: "l-build", ifIn: "l-need").url?.absoluteString.contains("ifNoNewerThan") == false)
+        // Comments read from CherryAgent keep their id; the id does not change which comment it is.
+        let read = try decodeComments(Data(#"[{"id":"c12","date":"2026-12-15T12:00:00.000Z","data":{"text":"approve to ship."}}]"#.utf8))
+        #expect(read.first?.id == "c12" && read.first == TrelloComment(at: read[0].at, text: "approve to ship."))
+        // A 409 at the move: the builder had its turn, the step ends (never retried over the dispatcher's column), no warning.
+        let w = World(waiting())
+        let s = SendBackSteps(readPR: { .success(clean) }, readState: { await w.state },
+                              tellBuilder: { _, _ in nil }, comment: { _ in nil },
+                              moveToBuilding: { await w.add("move refused 409"); return sendBackMove(status: 409) == .failed ? SendBackProblem(message: "x") : nil })
+        let out = try await performSendBack(ask: ask, note: "", steps: s).get()
+        let log = await w.log
+        #expect(log == ["move refused 409"] && out.progress.complete && out.warnings.isEmpty)
+        // The app passes the approval's id on both moves, and says "back in Needs you" only on a real move.
+        let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        #expect(glue.contains("move(card: id, toList: building, ifIn: needs, since: since)") && glue.contains("steps(card: id, pr: pr, since: ask.id)"))
+        #expect(glue.contains("move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id)") && glue.contains("if move == .moved { say("))
     }
 }

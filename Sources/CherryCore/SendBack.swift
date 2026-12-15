@@ -273,6 +273,18 @@ public func followHeld(_ h: HeldSendBack, state: CardState?, latestAsk: TrelloCo
     }
 }
 
+/// What a send-back's conditional move answered. A 409 means the card was no longer where the send-back expected it, or
+/// the dispatcher commented after the approval it was made for: it moved on, so that step ends without a move.
+public enum SendBackMove: Equatable, Sendable {
+    case moved
+    case dispatcherMovedOn
+    case failed
+}
+
+public func sendBackMove(status: Int?) -> SendBackMove {
+    switch status { case 200: .moved; case 409: .dispatcherMovedOn; default: .failed }
+}
+
 /// A dropped note goes into the card's comment box without losing what the user was already writing there.
 public func draftWithNote(existing: String?, note: String) -> String {
     let e = (existing ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

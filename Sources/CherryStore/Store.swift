@@ -187,11 +187,17 @@ public final class Store {
 
     /// Applies name, desc and idList in that order in one transaction, so a bad list or title leaves the card untouched.
     /// With `ifList`, nothing changes unless the card is in that list at the moment of the write (CF-287: the app never moves
-    /// a card over a column the dispatcher just gave it).
-    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, by: Author) throws {
+    /// a card over a column the dispatcher just gave it). With `ifNoNewerThan` (a comment id, "c12"), nothing changes if the
+    /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, by: Author) throws {
         try db.transaction {
             let c = try need(idOrAlias)
             if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
+            if let ifNoNewerThan {
+                guard ifNoNewerThan.hasPrefix("c"), let since = Int64(ifNoNewerThan.dropFirst()) else { throw StoreError.notAllowed("ifNoNewerThan takes a comment id.") }
+                let newer = try db.query("SELECT 1 FROM comments WHERE card = ? AND author = ? AND id > ? LIMIT 1", [.int(c.seq), .text(Author.dispatcher.raw), .int(since)])
+                if !newer.isEmpty { throw StoreError.moved(c.cf) }
+            }
             let cleaned = try name.map(checkedName)
             let listName = try list.map(needList)
             if let cleaned { try applyName(c, cleaned, by: by) }

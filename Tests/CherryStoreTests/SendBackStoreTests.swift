@@ -80,4 +80,31 @@ private func list(_ s: Store) throws -> String? {
         try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
         #expect(try decisions().isEmpty)
     }
+
+    @Test("CF-287 F4 a send-back's move depends on the clicked approval: a newer dispatcher ask refuses it and stays in Needs you") func moveDependsOnApproval() throws {
+        let s = try board()
+        let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: head)
+        let router = Router(store: s, dispatcher: { DispatcherData(cards: ["CF-1": state]) }, now: { noon })
+        let clicked = try #require(latestAsk(try decodeComments(s.comments("CF-1"))))
+        let clickedID = try #require(clicked.id)
+        // The dispatcher asks again (a new head passed review) before the old send-back's move lands.
+        let newerText = "approve to ship. Verifier PASS on 0a1b2c3; all checks: pass. Level B."
+        try s.comment("CF-1", "Dispatcher | Sergio ask: \(newerText)\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-60))
+        let late = try route(router, CherryWriter().move(card: "CF-1", toList: "l-build", ifIn: "l-need", since: clickedID))
+        let afterLate = try list(s)
+        #expect(late.status == 409 && afterLate == "l-need")
+        // The new decision is the one showing.
+        let now = try #require(latestAsk(try decodeComments(s.comments("CF-1"))))
+        #expect(now.text.hasPrefix(newerText) && now.id != clickedID)
+        let snap = router.handle(HTTPRequest(method: "GET", path: "/remote/snapshot"))
+        let decisions = (try JSONSerialization.jsonObject(with: snap.body) as? [String: Any])?["decisions"] as? [[String: Any]] ?? []
+        #expect(decisions.count == 1 && decisions[0]["card"] as? String == "CF-1")
+        // A user's comment after the ask (the send-back's own note) does not count; the current ask's id lets it move.
+        try s.comment("CF-1", "Sent back to the builder from approval (on 0a1b2c3). This is not a review send-back.", by: .user)
+        let ok = try route(router, CherryWriter().move(card: "CF-1", toList: "l-build", ifIn: "l-need", since: now.id))
+        let afterOK = try list(s)
+        #expect(ok.status == 200 && afterOK == "l-build")
+        // A malformed id is refused, never ignored.
+        #expect(try route(router, CherryWriter().move(card: "CF-1", toList: "l-need", ifIn: "l-build", since: "x")).status != 200)
+    }
 }

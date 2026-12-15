@@ -25,7 +25,11 @@ public struct TrelloList: Equatable, Sendable {
 public struct TrelloComment: Codable, Equatable, Sendable {
     public var at: Date
     public var text: String
-    public init(at: Date, text: String) { self.at = at; self.text = text }
+    /// The comment's id where the reader gave one (CherryAgent's "c12"). CF-287 conditions a send-back's moves on it.
+    /// Not part of equality: the same comment read with or without its id is the same comment.
+    public var id: String?
+    public init(at: Date, text: String, id: String? = nil) { self.at = at; self.text = text; self.id = id }
+    public static func == (a: TrelloComment, b: TrelloComment) -> Bool { a.at == b.at && a.text == b.text }
 }
 
 /// Builds read requests. It has no way to write.
@@ -72,8 +76,8 @@ public func decodeLists(_ data: Data) throws -> [TrelloList] {
 }
 
 public func decodeComments(_ data: Data) throws -> [TrelloComment] {
-    struct A: Decodable { struct D: Decodable { var text: String? }; var date: String; var data: D }
-    return try JSONDecoder().decode([A].self, from: data).compactMap { a in try a.data.text.map { TrelloComment(at: try date(a.date), text: $0) } }
+    struct A: Decodable { struct D: Decodable { var text: String? }; var id: String?; var date: String; var data: D }
+    return try JSONDecoder().decode([A].self, from: data).compactMap { a in try a.data.text.map { TrelloComment(at: try date(a.date), text: $0, id: a.id) } }
 }
 
 /// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.

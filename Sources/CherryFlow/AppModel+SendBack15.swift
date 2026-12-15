@@ -156,7 +156,8 @@ extension AppModel {
         Task { await sendBack(card: card.id, title: card.title, pr: pr, ask: ask, note: note) }
     }
 
-    private func steps(card id: String, pr: URL) -> SendBackSteps {
+    /// `since` is the id of the approval-ask comment the send-back was made for: every move depends on it.
+    private func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
         let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
@@ -172,10 +173,10 @@ extension AppModel {
             },
             moveToBuilding: {
                 guard let building, let needs else { return SendBackProblem(message: String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)) }
-                // Only while the card is still in Needs you: CherryAgent checks it in the same write. A 409 means the
-                // dispatcher already gave it a newer column, which stays.
-                let r = await Web.load(CherryWriter().move(card: id, toList: building, ifIn: needs))
-                return r.status == 200 || r.status == 409 ? nil : SendBackProblem(message: await self.agentError(r))
+                // Only while the card is still in Needs you and the dispatcher has not commented since the clicked approval:
+                // CherryAgent checks both in the same write. A 409 means the dispatcher moved on; its column stays.
+                let r = await Web.load(CherryWriter().move(card: id, toList: building, ifIn: needs, since: since))
+                return sendBackMove(status: r.status) == .failed ? SendBackProblem(message: await self.agentError(r)) : nil
             })
     }
 
@@ -185,7 +186,7 @@ extension AppModel {
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         let wasHeld = sendBack15.ledger.held[id] != nil
-        var steps = steps(card: id, pr: pr)
+        var steps = steps(card: id, pr: pr, since: ask.id)
         // The follow-up is saved before the card leaves Needs you.
         steps.record = { plan, progress in
             await MainActor.run {
@@ -231,7 +232,7 @@ extension AppModel {
         guard !sendBack15.sending.contains(id) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
-        var steps = steps(card: id, pr: pr)
+        var steps = steps(card: id, pr: pr, since: sendBack15.ledger.handled[id]?.id)
         steps.record = { _, _ in await MainActor.run { self.saveLedger() } }
         guard case .success(let outcome) = await performSendBack(ask: nil, note: "", steps: steps, progress: sent.progress, earlier: sent.plan),
               sendBack15.ledger.followed[id] != nil else { return }
@@ -260,15 +261,17 @@ extension AppModel {
                 sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
                 say(String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)); return
             }
-            // Only from Building, where the send-back put it, in the same write.
-            let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building))
-            guard r.status == 200 || r.status == 409 else {
+            // Only from Building, where the send-back put it, and only while the approval being restored is still the
+            // dispatcher's latest word, in the same write.
+            let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
+            let move = sendBackMove(status: r.status)
+            guard move != .failed else {
                 sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
                 say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
                 return
             }
             updateLedger { $0.finish(id); $0.handled[id] = nil }
-            if r.status == 200 { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
+            if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
             hurryTrello()
         }
     }

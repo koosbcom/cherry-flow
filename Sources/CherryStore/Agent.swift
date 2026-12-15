@@ -149,7 +149,7 @@ public final class Router: @unchecked Sendable {
         if let id = route("PUT", "1/cards/*")?.first {
             let a = try author(), list = field("idList"), name = form["name"] ?? r.query["name"], desc = form["desc"] ?? r.query["desc"]
             guard list != nil || name != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList, name or desc.") }
-            try store.updateCard(id, name: name, desc: desc, toList: list, ifList: field("ifList"), by: a)
+            try store.updateCard(id, name: name, desc: desc, toList: list, ifList: field("ifList"), ifNoNewerThan: field("ifNoNewerThan"), by: a)
             return HTTPResponse(status: 200, body: try store.card(id, shown: app))
         }
         if let id = route("POST", "1/cards/*/actions/comments")?.first {

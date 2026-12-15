@@ -53,7 +53,7 @@ private let closingLine = "Reply with a comment on this card; I pass it on and r
 public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
     guard let c = comments.filter({ $0.text.hasPrefix(askPrefix) }).max(by: { $0.at < $1.at }) else { return nil }
     let text = c.text.dropFirst(askPrefix.count).split(separator: "\n", omittingEmptySubsequences: false).filter { $0 != closingLine }.joined(separator: "\n")
-    return TrelloComment(at: c.at, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    return TrelloComment(at: c.at, text: text.trimmingCharacters(in: .whitespacesAndNewlines), id: c.id) // CF-287: the id conditions a send-back
 }
 
 /// Turns the dispatcher's free text into a question with options.
