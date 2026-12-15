@@ -208,15 +208,22 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
     }
 }
 
-/// How one `ask` ended: the pending turn got its answer, or it was dropped and its question goes back to the draft.
+/// How one `ask` ended: the pending turn got its answer; got an answer but the turn reported a problem (a proposal withheld
+/// for a bad shape), so the turn stays and its question also goes back to the draft; or it was dropped and its question goes back.
 public enum ChatTurnOutcome: Equatable, Sendable {
     case answered
+    case answeredWithProblem(question: String)
     case failed(question: String)
 }
 
-/// The text field after a turn ends (CF-272): a failed question comes back so it is not lost, ahead of anything typed since.
+/// The text field after a turn ends (CF-272): a question whose turn reported a problem comes back so it is not lost,
+/// ahead of anything typed since.
 public func chatDraft(after outcome: ChatTurnOutcome, current: String) -> String {
-    guard case .failed(let question) = outcome else { return current }
+    let question: String
+    switch outcome {
+    case .answered: return current
+    case .answeredWithProblem(let q), .failed(let q): question = q
+    }
     let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
     if typed.isEmpty || typed == question { return question }
     return question + " " + typed
@@ -304,7 +311,8 @@ public struct ChatSession: Equatable, Sendable {
         decisions: [Decision] = [],
         run: any CommandRunner
     ) async -> ChatTurnOutcome {
-        if pendingTurn == nil { begin(question, context: context) }
+        // The pending bubble must be the question asked: one that does not match is replaced, so no answer lands on another question.
+        if pendingTurn?.question != question || pendingTurn?.context != context { begin(question, context: context) }
         working = true
         problem = nil
         defer { working = false }
@@ -312,7 +320,7 @@ public struct ChatSession: Equatable, Sendable {
             return .failed(question: dropPending() ?? question)
         }
         finish(reply)
-        return .answered
+        return problem == nil ? .answered : .answeredWithProblem(question: question)
     }
 
     /// The turn still waiting for its answer, if any.

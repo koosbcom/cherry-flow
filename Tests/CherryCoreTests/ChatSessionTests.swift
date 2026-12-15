@@ -1560,6 +1560,52 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(!FileManager.default.fileExists(atPath: ChatProposalStore(support: support).fileURL.path))
     }
 
+    @Test("CF-272 F1 an answer with a malformed proposal keeps the answered turn and its withheld proposal, and restores the draft")
+    func answerWithProblemRestoresDraft() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let malformed = replyEnvelope([
+            "answer": "Here is an edit for CF-12.",
+            "proposals": [["id": "p1", "kind": "editText", "card": "CF-12", "before": "Old description.", "after": "Updated description.",
+                           "why": "Clarify", "unknownField": "should be rejected"]],
+        ])
+        var live = ChatSession(support: support)
+        live.begin("Edit CF-12", context: board)
+        var copy = live
+        let outcome = await copy.ask("Edit CF-12", context: board, material: sampleMaterial(support: support),
+                                     run: FakeChatRunner([echoReply(malformed), echoReply(malformed)]))
+        #expect(outcome == .answeredWithProblem(question: "Edit CF-12"))
+        #expect(copy.problem?.contains("unknownField") == true)
+        #expect(copy.turns.count == 1)
+        #expect(!copy.turns[0].pending)
+        #expect(copy.turns[0].answer == "Here is an edit for CF-12.")
+        guard case .refused = copy.turns[0].proposals.first?.state else {
+            Issue.record("Expected the malformed proposal to stay withheld as .refused")
+            return
+        }
+        #expect(chatDraft(after: outcome, current: "") == "Edit CF-12")
+    }
+
+    @Test("CF-272 F2 ask with another question than the pending one replaces the pending bubble instead of answering it")
+    func mismatchedPendingQuestionIsReplaced() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope(["answer": "Answer to B.", "proposals": []])
+        var session = ChatSession(support: support)
+        session.begin("Question A", context: board)
+        let deliverables = ChatScreenContext(screen: "Deliverables", project: "Storefront", deliverable: "Checkout refresh")
+        await session.ask("Question B", context: deliverables, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].question == "Question B")
+        #expect(session.turns[0].context == deliverables)
+        #expect(session.turns[0].answer == "Answer to B.")
+        // Same question on another screen also gets its own bubble with the right context.
+        session.begin("Question C", context: board)
+        await session.ask("Question C", context: deliverables, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        #expect(session.turns.map(\.question) == ["Question B", "Question C"])
+        #expect(session.turns[1].context == deliverables)
+    }
+
     @Test("CF-272 finish fills the pending turn, as the sample reply does")
     func finishFillsPendingTurn() {
         var session = ChatSession()
