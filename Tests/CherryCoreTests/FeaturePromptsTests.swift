@@ -313,6 +313,8 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
             #expect(p.contains(#"read it as `"$NAME"`"#))
             // F3: the planned card carries the command where it is used.
             #expect(p.contains("writes the full `cherry-flow run` command in the section where it is used"))
+            // F5: the planned card keeps <card id>; the builder fills in its own.
+            #expect(p.contains("keeping `<card id>` as written; the agent who builds it puts its own card id there and runs it"))
         }
     }
 }

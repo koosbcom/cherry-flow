@@ -149,7 +149,10 @@ Depends on: D1 CF-10 merged
         #expect(toDoContractRules.contains("never pasted, echoed or written to the card"))
         #expect(toDoContractRules.contains("••••"))
         // F1: the variable is read by the wrapped command, not expanded by the outer shell.
-        #expect(toDoContractRules.contains(#"-- sh -c 'curl -H "Authorization: Bearer $NAME" https://example.com'"#))
+        #expect(toDoContractRules.contains(#"-- sh -c 'printf "Authorization: Bearer %s" "$NAME" | curl -H @- https://example.com'"#))
+        #expect(toDoContractRules.contains("Never put the expanded value in a command's arguments, where `ps` shows it"))
+        // F5: the agent puts its own card id in place of <card id>.
+        #expect(toDoContractRules.contains("replace `<card id>` with the id of the card you are working on"))
         #expect(toDoContractRules.contains("which your own shell expands to nothing before the wrapper runs"))
         // F2: the bare-name rule is in the short contract too.
         #expect(toDoContractRules.contains("`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`)"))
