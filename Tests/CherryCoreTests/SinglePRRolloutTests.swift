@@ -660,6 +660,60 @@ import Testing
         #expect(book.deliverables[0].complaint?.text == "Dev breaks the footer")
         #expect(book.deliverables[0].stages[1].decided == nil)
     }
+
+    // Round 3 (decider).
+
+    @Test("F5 rodada 3: Review em comentário próprio entre a resposta e a nova pergunta continua na rodada") func reviewCommentAfterAnswerStaysInRound() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let ask = "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"
+        let comments = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(10), text: ask),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            TrelloComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#12 CHANGES_REQUESTED"),
+            TrelloComment(at: t0.addingTimeInterval(40), text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(50), text: ask),
+        ]
+        let pending = try #require(pendingRollout(comments: comments))
+        #expect(pending.choice.reviews == [SinglePRRolloutLine(label: "Review", value: "owner/repo#12 CHANGES_REQUESTED", isProblem: true)])
+        #expect(pending.choice.approveAnswer == nil)
+        #expect(!pending.choice.canApprove)
+
+        // The same review on a PR number not listed for approval does not block.
+        var other = comments
+        other[3] = TrelloComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#99 CHANGES_REQUESTED")
+        let unblocked = try #require(pendingRollout(comments: other))
+        #expect(unblocked.choice.reviews.count == 1)
+        #expect(unblocked.choice.approveAnswer == "approve owner/repo@abc1234")
+    }
+
+    @Test("F2 rodada 3: Checks vermelho depois da pergunta ativa tira a resposta de aprovação") func redChecksAfterAskWin() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let comments = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Checks: owner/repo: red"),
+        ]
+        let pending = try #require(pendingRollout(comments: comments))
+        #expect(pending.choice.approveAnswer == nil)
+        #expect(!pending.choice.canApprove)
+        #expect(pending.choice.checks == [SinglePRRolloutLine(label: "Checks", value: "owner/repo: red", isProblem: true)])
+
+        // A conflict posted after the question also wins over the older clean note.
+        let conflict = Array(comments.dropLast()) + [TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Conflict: owner/repo: Footer.swift")]
+        #expect(pendingRollout(comments: conflict)?.choice.approveAnswer == nil)
+    }
+
+    @Test("F10 nota CRLF mantém Link e Steps ao reescrever Merged e Pinned") func crlfNoteKeepsOtherLines() throws {
+        let note = "Builder | Link: https://app.example.com\r\nSteps: open the footer\r\nPinned: owner/repo@def5678"
+        let kept = try #require(mergedProdNote(stageNote: note, comments: ["Builder | Merged: owner/repo#12@def5678", note]))
+        #expect(kept.contains("Builder | Link: https://app.example.com"))
+        #expect(kept.contains("Steps: open the footer"))
+        let view = try #require(rolloutMerged(note: kept))
+        #expect(view.merged == [SinglePRRef(repo: "owner/repo", number: 12, sha: "def5678")])
+        #expect(view.pinned == ["owner/repo@def5678"])
+        #expect(kept.components(separatedBy: "Pinned:").count == 2)
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {
