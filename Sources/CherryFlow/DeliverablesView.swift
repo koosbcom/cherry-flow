@@ -394,6 +394,13 @@ private struct DeliverableForm: View {
             .padding(16)
         }
         .frame(width: 620, height: 680)
+        .dismissOnOutsideClick(
+            id: "deliverable-form-sheet",
+            kind: .sheet,
+            zOrder: PanelLayer.sheet
+        ) {
+            dismiss()
+        }
     }
 
     /// A field's name in "Suggested by a helper: …". The stored names stay English.

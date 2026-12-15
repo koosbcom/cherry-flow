@@ -244,11 +244,18 @@ private struct RepoOfferSheet: View {
             }
             HStack {
                 Spacer()
-                Button(String(localized: "Not now", table: "Shell", bundle: .cherry)) { model.answerRepoOffer(create: false, owner: owner) }
+                Button(String(localized: "Not now", table: "Shell", bundle: .cherry)) { model.answerRepoOffer(create: false, owner: owner) }.keyboardShortcut(.cancelAction)
                 Button(String(localized: "Create private repo", table: "Shell", bundle: .cherry)) { model.answerRepoOffer(create: true, owner: owner) }.keyboardShortcut(.defaultAction).disabled(owner.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(24).frame(width: 440)
+        .dismissOnOutsideClick(
+            id: "repo-offer-sheet",
+            kind: .sheet,
+            zOrder: PanelLayer.sheet
+        ) {
+            model.answerRepoOffer(create: false, owner: owner)
+        }
         .onAppear { owner = offer.owner }
     }
 }

@@ -232,6 +232,7 @@ private struct HelperPanel: View {
     let decision: Decision
     @Environment(AppModel.self) private var model
     @State private var open = false
+    @State private var dismissed = false
 
     /// Shown in the app's language; the helper always gets the same English question.
     private let ready: [(shown: String, sent: String)] = [
@@ -250,11 +251,32 @@ private struct HelperPanel: View {
 
     var body: some View {
         Group {
-            if open || !talk.turns.isEmpty || talk.problem != nil { chat } else {
-                Button(String(localized: "Ask about this", table: "Decisions", bundle: .cherry)) { open = true }.buttonStyle(.glass).controlSize(.large)
+            if open {
+                chat
+                    .dismissOnOutsideClick(
+                        id: "helper-panel-\(key)",
+                        isPresented: { open && !model.featureOpen && !model.addingProject },
+                        kind: .overlay,
+                        zOrder: PanelLayer.inlinePanel
+                    ) {
+                        dismissed = true
+                        open = false
+                    }
+            } else {
+                Button(String(localized: "Ask about this", table: "Decisions", bundle: .cherry)) {
+                    dismissed = false
+                    open = true
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
             }
         }
-        .task { await model.openTalk(decision) }
+        .task {
+            await model.openTalk(decision)
+            if !dismissed && (!talk.turns.isEmpty || talk.problem != nil) {
+                open = true
+            }
+        }
     }
 
     private var chat: some View {

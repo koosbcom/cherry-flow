@@ -59,6 +59,14 @@ struct GroupEditSheet: View {
         .padding(22)
         .frame(width: 440)
         .interactiveDismissDisabled(model.groupBusy)
+        .dismissOnOutsideClick(
+            id: "group-edit-sheet",
+            kind: .sheet,
+            zOrder: PanelLayer.sheet,
+            canDismiss: { !model.groupBusy }
+        ) {
+            dismiss()
+        }
         .onAppear { focused = renaming }
     }
 
