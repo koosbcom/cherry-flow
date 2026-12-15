@@ -17,7 +17,7 @@ struct SinglePRState {
     var failedAt: [String: Date] = [:]
     /// Each "deliverable|repo"'s jobs, numbered, so a queued job that a newer one covers skips its turn.
     var jobs = SinglePRJobs()
-    /// Prod rollout cards currently posting a single-PR approval answer, so Approve PR cannot double-send.
+    /// Prod rollout cards currently posting a single-PR approval or change request, preventing concurrent sends.
     var rolloutSending: Set<String> = []
 }
 
@@ -63,61 +63,190 @@ extension AppModel {
 
     // MARK: CF-279 single-PR production rollout
 
-    /// The undecided prod stage card waiting in Needs you, when it is the next stage not passed.
+    /// The undecided prod stage card waiting in Needs you for a single-PR deliverable, even while an earlier stage is still pending.
     func singlePRRolloutStage(_ d: Deliverable) -> Stage? {
-        guard let next = d.stages.first(where: { !d.passed($0) }),
-              next.kind == .prod, next.decided == nil,
-              let card = next.card, d.cards[card]?.stage == .needsYou else { return nil }
-        return next
+        CherryCore.singlePRRolloutStage(for: d)
     }
 
-    /// The pending single-PR rollout ask on this deliverable's prod card, if any. Changes nothing, so views may call it.
-    func singlePRRolloutChoice(_ d: Deliverable) -> SinglePRRolloutView? {
+    /// The active single-PR rollout ask bound to the prod card's latest `Dispatcher | Sergio ask:` comment.
+    func singlePRRolloutPending(_ d: Deliverable) -> PendingSinglePRRollout? {
         guard let card = singlePRRolloutStage(d)?.card else { return nil }
-        return pendingRolloutChoice(comments: cardTexts(card))
+        return pendingRollout(comments: cardComments(card))
+    }
+
+    /// The pending single-PR rollout summary on this deliverable's prod card, if any. Changes nothing, so views may call it.
+    func singlePRRolloutChoice(_ d: Deliverable) -> SinglePRRolloutView? {
+        singlePRRolloutPending(d)?.choice
     }
 
     /// True while the single-PR prod card is in Needs you and its comments have not been read yet.
     func singlePRRolloutLoading(_ d: Deliverable) -> Bool {
-        guard d.isSinglePR, let card = singlePRRolloutStage(d)?.card else { return false }
-        return pendingRolloutChoice(comments: cardTexts(card)) == nil && details[card] == nil && stageNote(card).isEmpty
+        guard let card = singlePRRolloutStage(d)?.card else { return false }
+        return pendingRollout(comments: cardComments(card)) == nil && details[card] == nil && comments[card] == nil
     }
 
-    /// True while the PR approval answer is being posted or already sits on the prod card.
+    /// True while an approval or change request is currently being sent to this deliverable's prod rollout card.
+    func singlePRRolloutSending(_ d: Deliverable) -> Bool {
+        guard let card = singlePRRolloutStage(d)?.card else { return false }
+        return singlePR14.rolloutSending.contains(card) || outbox.items.contains(where: { $0.id == card })
+    }
+
+    /// True when the shown PR approval answer already sits on the prod card after the active dispatcher ask.
     func singlePRRolloutSent(_ d: Deliverable) -> Bool {
         guard let card = singlePRRolloutStage(d)?.card,
-              let choice = singlePRRolloutChoice(d),
-              let answer = choice.approveAnswer else { return false }
-        return singlePR14.rolloutSending.contains(card) || rolloutApprovalSent(comments: cardTexts(card), answer: answer)
+              let pending = singlePRRolloutPending(d),
+              let answer = pending.choice.approveAnswer else { return false }
+        return rolloutApprovalSent(comments: cardComments(card), for: pending.ask, answer: answer)
     }
 
-    /// The `Merged:` and deploy `Pinned:` summary of this deliverable's prod stage, once available.
+    /// The `Merged:` and deploy `Pinned:` summary of this single-PR deliverable's prod stage, once available.
     func singlePRMerged(_ d: Deliverable) -> SinglePRMergedView? {
-        guard let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }) else { return nil }
+        guard d.isSinglePR, let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }) else { return nil }
         return rolloutMerged(comments: prod.card.map { cardTexts($0) } ?? [], stageNote: prod.note)
     }
 
-    /// Sends `approve owner/repo@sha, …` to the prod rollout card (D2 performs the actual merge and deploy).
-    func approveSinglePRRollout(_ id: String) {
+    /// Why the typed change request would be rejected or misread by the dispatcher on this active ask, or nil.
+    func singlePRChangesValidationProblem(_ d: Deliverable, text: String) -> String? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let card = singlePRRolloutStage(d)?.card,
+              let pending = singlePRRolloutPending(d) else { return nil }
+        if let data = files.value {
+            switch answerable(card: card, dispatcher: data, comments: cardComments(card)) {
+            case .yes(let window): return singlePRChangesProblem(clean, window: window)
+            case .no(let why): return why
+            }
+        }
+        return singlePRChangesProblem(clean, window: AnswerWindow(askAt: pending.ask.at))
+    }
+
+    /// Sends the rendered `approve owner/repo@sha, …` via `AnswerSender` after verifying the shown SHA and ask did not change.
+    func approveSinglePRRollout(_ id: String, expected: PendingSinglePRRollout) {
         guard let d = book.deliverables.first(where: { $0.id == id }),
               let card = singlePRRolloutStage(d)?.card,
-              let choice = singlePRRolloutChoice(d), choice.canApprove, let answer = choice.approveAnswer,
-              !singlePR14.rolloutSending.contains(card) else { return }
+              !singlePR14.rolloutSending.contains(card),
+              !outbox.items.contains(where: { $0.id == card }) else { return }
+        guard let current = singlePRRolloutPending(d),
+              current.ask == expected.ask,
+              current.choice.canApprove,
+              let answer = expected.choice.approveAnswer,
+              current.choice.approveAnswer == answer else {
+            say(String(localized: "The single PR rollout note or question changed. Review it and confirm again.", table: "SinglePRRollout", bundle: .cherry))
+            loadDetails(card)
+            return
+        }
+        if sample {
+            say(String(localized: "Sample board: nothing was sent", table: "SinglePRRollout", bundle: .cherry))
+            return
+        }
+        let from = folder
+        let title = d.cards[card]?.title ?? d.name
         singlePR14.rolloutSending.insert(card)
         Task {
             defer { singlePR14.rolloutSending.remove(card) }
-            guard await postComment(card, answer) else { return }
-            say(String(localized: "PR approval sent. Production rollout will continue now.", table: "SinglePRRollout", bundle: .cherry))
+            let result: SinglePRRolloutSendResult
+            do {
+                let t = try await trelloAccess()
+                guard self.folder == from else {
+                    say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
+                    return
+                }
+                let sender = SinglePRRolloutSender(
+                    reader: t.reader,
+                    writer: t.writer,
+                    dispatcher: { try? readDispatcherState(from) },
+                    web: { await Web.load($0) },
+                    pause: { try? await Task.sleep(for: .seconds($0)) }
+                )
+                result = await sender.sendApproval(card: card, title: title, expected: expected)
+            } catch {
+                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                return
+            }
+            switch result {
+            case .sent(let window):
+                recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
+                say(String(localized: "PR approval sent. Production rollout will continue now.", table: "SinglePRRollout", bundle: .cherry))
+            case .changed(let why, let fresh):
+                refreshCardComments(card, comments: fresh, from: from)
+                say(why)
+            case .notSent(let why), .unsure(let why):
+                say(why)
+                if !why.contains(trelloBusy) { hurryTrello(); loadDetails(card) }
+            }
         }
     }
 
-    /// Sends `changes: <text>` to the prod rollout card and follows `rejectStage` → `askForFix` on the feature branch.
-    func requestSinglePRChanges(_ id: String, text: String) {
-        guard let answer = singlePRChangesAnswer(text),
+    /// Validates and sends `changes: <text>` via `AnswerSender`, and only on confirmation runs `rejectStage` → `askForFix`.
+    func requestSinglePRChanges(_ id: String, text: String, expected: PendingSinglePRRollout, onSent: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty,
+              let answer = singlePRChangesAnswer(clean),
               let d = book.deliverables.first(where: { $0.id == id }),
               let stage = singlePRRolloutStage(d),
-              singlePRRolloutChoice(d) != nil else { return }
-        rejectStage(id, text, stage: stage, answer: answer)
+              let card = stage.card,
+              !singlePR14.rolloutSending.contains(card),
+              !outbox.items.contains(where: { $0.id == card }) else {
+            onSent(false)
+            return
+        }
+        guard let current = singlePRRolloutPending(d), current.ask == expected.ask else {
+            say(String(localized: "The single PR rollout note or question changed. Review it and confirm again.", table: "SinglePRRollout", bundle: .cherry))
+            loadDetails(card)
+            onSent(false)
+            return
+        }
+        if let problem = singlePRChangesValidationProblem(d, text: clean) {
+            say(problem)
+            onSent(false)
+            return
+        }
+        if sample {
+            say(String(localized: "Sample board: nothing was sent", table: "SinglePRRollout", bundle: .cherry))
+            onSent(false)
+            return
+        }
+        let from = folder
+        let title = d.cards[card]?.title ?? d.name
+        singlePR14.rolloutSending.insert(card)
+        Task {
+            defer { singlePR14.rolloutSending.remove(card) }
+            let result: SinglePRRolloutSendResult
+            do {
+                let t = try await trelloAccess()
+                guard self.folder == from else {
+                    say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
+                    onSent(false)
+                    return
+                }
+                let sender = SinglePRRolloutSender(
+                    reader: t.reader,
+                    writer: t.writer,
+                    dispatcher: { try? readDispatcherState(from) },
+                    web: { await Web.load($0) },
+                    pause: { try? await Task.sleep(for: .seconds($0)) }
+                )
+                result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
+            } catch {
+                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                onSent(false)
+                return
+            }
+            switch result {
+            case .sent(let window):
+                recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
+                finishStageRejection(id, text: clean, stage: stage)
+                onSent(true)
+            case .changed(let why, let fresh):
+                refreshCardComments(card, comments: fresh, from: from)
+                say(why)
+                onSent(false)
+            case .notSent(let why), .unsure(let why):
+                say(why)
+                if !why.contains(trelloBusy) { hurryTrello(); loadDetails(card) }
+                onSent(false)
+            }
+        }
     }
 
     private func key(_ id: String, _ repo: String) -> String { "\(id)|\(repo)" }

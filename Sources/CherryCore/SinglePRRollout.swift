@@ -1,41 +1,45 @@
 import Foundation
 
-// CF-279: turns a single-PR prod rollout card's note into the structured summary shown in TestPanel and Deliverables
-// (PRs, checks, conflicts, optional GitHub review state, rules, per-task summaries, ready approve answer), and reads
-// the post-merge `Merged:` + `Pinned:` summary. Labels go through `coreText(…, table: "SinglePRRollout")`.
+// CF-279: turns a single-PR production rollout card's note into a structured summary for TestPanel and DeliverablesView
+// (PR links, checks, conflicts, optional GitHub review status, branch rules, task summaries, and approve answer),
+// binds rollout actions to the active `Dispatcher | Sergio ask:` round, validates replies via `AnswerSender`,
+// and reads the post-merge `Merged:` + deploy `Pinned:` lines.
 
-/// One labeled line shown on the single-PR rollout card or after merge.
+/// One labeled row displayed on the single-PR rollout approval or merged card.
 public struct SinglePRRolloutLine: Equatable, Sendable {
     public var label: String
     public var value: String
     public var isProblem: Bool
+
     public init(label: String, value: String, isProblem: Bool = false) {
-        self.label = label; self.value = value; self.isProblem = isProblem
+        self.label = label
+        self.value = value
+        self.isProblem = isProblem
     }
 }
 
-/// What the rollout card shows when asking to approve the single PR (or reporting a conflict).
+/// Everything the production rollout card needs to show an `approve single PR` decision.
 public struct SinglePRRolloutView: Equatable, Sendable {
     public var prs: [SinglePRRef]
-    /// Explicit `PR link:` URLs keyed by `owner/repo#n`, when the note provided them.
+    /// Keyed by `<owner/repo>#<n>` when the note supplied a validated GitHub `PR link:`.
     public var prLinks: [String: URL]
-    /// True only when `canApprove` passes on the ask and no GitHub review line says `CHANGES_REQUESTED`.
     public var canApprove: Bool
-    /// `approve owner/repo@sha, …` when `canApprove`, else `nil`.
+    /// Ready-to-send `approve owner/repo@sha, …` answer, or nil whenever approval is blocked.
     public var approveAnswer: String?
     public var checks: [SinglePRRolloutLine]
     public var conflicts: [SinglePRRolloutLine]
-    /// Optional GitHub review info lines, present only when the note contains `Review:` line(s).
+    /// Optional GitHub review state lines (`Review: owner/repo#12 APPROVED|CHANGES_REQUESTED`), info-only for APPROVED;
+    /// CHANGES_REQUESTED on a PR listed in `prs` blocks approval.
     public var reviews: [SinglePRRolloutLine]
     public var rules: [SinglePRRolloutLine]
     public var tasks: [SinglePRRolloutLine]
     public var invalid: [SinglePRRolloutLine]
 
     public init(
-        prs: [SinglePRRef],
+        prs: [SinglePRRef] = [],
         prLinks: [String: URL] = [:],
-        canApprove: Bool,
-        approveAnswer: String?,
+        canApprove: Bool = false,
+        approveAnswer: String? = nil,
         checks: [SinglePRRolloutLine] = [],
         conflicts: [SinglePRRolloutLine] = [],
         reviews: [SinglePRRolloutLine] = [],
@@ -55,13 +59,26 @@ public struct SinglePRRolloutView: Equatable, Sendable {
         self.invalid = invalid
     }
 
-    /// URL of one PR: the note's `PR link:` if it matches, else the standard GitHub pull request URL.
     public func link(for pr: SinglePRRef) -> URL? {
-        prLinks["\(pr.repo)#\(pr.number)"] ?? URL(string: "https://github.com/\(pr.repo)/pull/\(pr.number)")
+        guard pr.number > 0 else { return nil }
+        return prLinks["\(pr.repo.lowercased())#\(pr.number)"]
+            ?? prLinks["\(pr.repo)#\(pr.number)"]
+            ?? canonicalGitHubPRURL(repo: pr.repo, number: pr.number)
     }
 
     /// Raw task summary strings (`Task:` lines without the label).
     public var taskSummaries: [String] { tasks.map(\.value) }
+}
+
+/// An active single-PR rollout ask bound to its `Dispatcher | Sergio ask:` comment.
+public struct PendingSinglePRRollout: Equatable, Sendable {
+    public var ask: TrelloComment
+    public var choice: SinglePRRolloutView
+
+    public init(ask: TrelloComment, choice: SinglePRRolloutView) {
+        self.ask = ask
+        self.choice = choice
+    }
 }
 
 /// What the deliverable shows after the single PR is merged and deployed: `Merged:` PRs and `Pinned:` deploy commits.
@@ -87,11 +104,29 @@ public struct SinglePRMergedView: Equatable, Sendable {
     }
 
     public func link(for pr: SinglePRRef) -> URL? {
-        URL(string: "https://github.com/\(pr.repo)/pull/\(pr.number)")
+        canonicalGitHubPRURL(repo: pr.repo, number: pr.number)
     }
 }
 
+/// Result of sending a single-PR rollout answer (approval or change request) through `AnswerSender`.
+public enum SinglePRRolloutSendResult: Equatable, Sendable {
+    case sent(AnswerWindow)
+    /// The rollout note or dispatcher ask changed before sending; fresh comments are returned so the UI can refresh.
+    case changed(String, comments: [TrelloComment])
+    case notSent(String)
+    case unsure(String)
+}
+
 private let rolloutTable = "SinglePRRollout"
+
+private func canonicalGitHubPRURL(repo: String, number: Int) -> URL? {
+    guard number > 0, repo.wholeMatch(of: /[\w.-]+\/[\w.-]+/) != nil else { return nil }
+    var c = URLComponents()
+    c.scheme = "https"
+    c.host = "github.com"
+    c.path = "/\(repo)/pull/\(number)"
+    return c.url
+}
 
 private func unwrapRolloutBold(_ value: some StringProtocol) -> String {
     var s = value.trimmingCharacters(in: .whitespaces)
@@ -139,7 +174,9 @@ private func rolloutRepoValue(_ value: String) -> (repo: String, rest: String)? 
     return (String(repo.0), bareRolloutValue(m.2))
 }
 
-private struct ParsedReview {
+private struct ParsedReview: Equatable {
+    var repo: String
+    var number: Int?
     var target: String
     var state: String
     var changesRequested: Bool
@@ -152,16 +189,41 @@ private func parseReviewLine(_ value: String) -> ParsedReview? {
     guard let m = s.wholeMatch(of: /([^\s:]+)(?:\s*:\s*|\s+)(.+)/) else { return nil }
     let targetRaw = bareRolloutValue(m.1)
     let stateRaw = bareRolloutValue(m.2)
-    guard targetRaw.wholeMatch(of: /[\w.-]+\/[\w.-]+(?:#\d+)?/) != nil, !stateRaw.isEmpty else { return nil }
+    guard let tm = targetRaw.wholeMatch(of: /([\w.-]+\/[\w.-]+)(?:#(\d+))?/), !stateRaw.isEmpty else { return nil }
+    let repo = String(tm.1)
+    let number = tm.2.flatMap { Int($0) }
+    if tm.2 != nil && number == nil { return nil }
     let firstToken = stateRaw.split(whereSeparator: { !$0.isLetter && $0 != "_" }).first.map { String($0).uppercased() } ?? ""
-    return ParsedReview(target: targetRaw, state: stateRaw, changesRequested: firstToken == "CHANGES_REQUESTED")
+    return ParsedReview(repo: repo, number: number, target: targetRaw, state: stateRaw, changesRequested: firstToken == "CHANGES_REQUESTED")
 }
 
+/// True when a `Review:` line targets one of the PRs listed for approval in this rollout ask.
+private func reviewApplies(_ review: ParsedReview, to prs: [SinglePRRef]) -> Bool {
+    let repoLower = review.repo.lowercased()
+    return prs.contains { pr in
+        guard pr.repo.lowercased() == repoLower else { return false }
+        if let n = review.number { return pr.number == n }
+        return true
+    }
+}
+
+/// Validates a `PR link:` strictly as `https://github.com/<owner>/<repo>/pull/<number>` and returns a canonical URL.
 private func parsePRLink(_ value: String) -> (key: String, url: URL)? {
     let raw = bareRolloutValue(value).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-    guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-          let m = raw.firstMatch(of: /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/) else { return nil }
-    return ("\(m.1)#\(m.2)", url)
+    guard let components = URLComponents(string: raw),
+          components.scheme?.lowercased() == "https",
+          components.host?.lowercased() == "github.com",
+          components.user == nil,
+          components.password == nil,
+          components.port == nil,
+          components.query == nil,
+          components.fragment == nil,
+          let m = components.path.wholeMatch(of: /\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?/),
+          let number = Int(m.2), number > 0,
+          let canonical = canonicalGitHubPRURL(repo: String(m.1), number: number) else {
+        return nil
+    }
+    return ("\(String(m.1).lowercased())#\(number)", canonical)
 }
 
 private func parseRolloutPins(_ lines: [(label: String, value: String)]) -> [String] {
@@ -189,6 +251,10 @@ private func orderedRepos(prs: [SinglePRRef], extras: [String]) -> [String] {
 
 /// Builds the rollout approval view from a prod card note, or nil when the note has no single-PR ask or conflict.
 public func rolloutChoice(note: String) -> SinglePRRolloutView? {
+    buildRolloutChoice(note: note, extraNotes: [])
+}
+
+private func buildRolloutChoice(note: String, extraNotes: [String]) -> SinglePRRolloutView? {
     let lines = rolloutNoteLines(note)
     var ask = parseSinglePRAsk(note)
     if ask == nil {
@@ -216,18 +282,23 @@ public func rolloutChoice(note: String) -> SinglePRRolloutView? {
 
     var prLinks: [String: URL] = [:]
     var parsedReviews: [ParsedReview] = []
-    for (label, value) in lines {
-        switch label {
-        case "pr link":
-            if let (key, url) = parsePRLink(value) { prLinks[key] = url }
-        case "review":
-            if let review = parseReviewLine(value) { parsedReviews.append(review) }
-        default: break
+    let linkAndReviewNotes = extraNotes.isEmpty ? [note] : extraNotes
+    for source in linkAndReviewNotes {
+        for (label, value) in rolloutNoteLines(source) {
+            switch label {
+            case "pr link":
+                if let (key, url) = parsePRLink(value) { prLinks[key] = url }
+            case "review":
+                if let review = parseReviewLine(value), !parsedReviews.contains(review) {
+                    parsedReviews.append(review)
+                }
+            default: break
+            }
         }
     }
 
-    let hasChangesRequested = parsedReviews.contains(where: \.changesRequested)
-    let approvable = CherryCore.canApprove(ask) && !hasChangesRequested
+    let hasBlockingReview = parsedReviews.contains { $0.changesRequested && reviewApplies($0, to: ask.prs) }
+    let approvable = CherryCore.canApprove(ask) && !hasBlockingReview
     let answer = approvable ? singlePRApproveAnswer(ask) : nil
 
     let checkLabel = coreText("Checks", table: rolloutTable)
@@ -248,7 +319,11 @@ public func rolloutChoice(note: String) -> SinglePRRolloutView? {
         return SinglePRRolloutLine(label: conflictLabel, value: "\(repo): \(files)", isProblem: true)
     }
     let reviewLines = parsedReviews.map { r in
-        SinglePRRolloutLine(label: reviewLabel, value: "\(r.target) \(r.state)", isProblem: r.changesRequested)
+        SinglePRRolloutLine(
+            label: reviewLabel,
+            value: "\(r.target) \(r.state)",
+            isProblem: r.changesRequested && reviewApplies(r, to: ask.prs)
+        )
     }
     let ruleLines = orderedRepos(prs: ask.prs, extras: Array(ask.rules.keys)).compactMap { repo -> SinglePRRolloutLine? in
         guard let text = ask.rules[repo] else { return nil }
@@ -279,6 +354,10 @@ public func rolloutMerged(note: String) -> SinglePRMergedView? {
     }
     guard !merged.isEmpty else { return nil }
     let pinned = parseRolloutPins(rolloutNoteLines(note))
+    return buildMergedView(merged: merged, pinned: pinned)
+}
+
+private func buildMergedView(merged: [SinglePRRef], pinned: [String]) -> SinglePRMergedView {
     let mergedLabel = coreText("Merged", table: rolloutTable)
     let deployLabel = coreText("Deploy commit", table: rolloutTable)
     return SinglePRMergedView(
@@ -289,10 +368,29 @@ public func rolloutMerged(note: String) -> SinglePRMergedView? {
     )
 }
 
-/// Reads `Merged:` and `Pinned:` across a prod card's comments and its kept stage note.
+/// Reads `Merged:` and `Pinned:` across a prod card's comments (oldest first) and its kept stage note.
+/// Prefers `Pinned:` from the latest deploy comments at or after `Merged:`, using `stageNote` only as fallback.
 public func rolloutMerged(comments: [String], stageNote: String? = nil) -> SinglePRMergedView? {
-    let combined = (comments + [stageNote].compactMap { $0 }).joined(separator: "\n")
-    return rolloutMerged(note: combined)
+    let firstMergeIdx = comments.indices.first(where: { !parseMerged(comments[$0]).isEmpty })
+    let sourcesForMerged: [String] = firstMergeIdx.map { Array(comments[$0...]) } ?? []
+    var merged: [SinglePRRef] = []
+    for text in ([stageNote].compactMap { $0 } + sourcesForMerged) {
+        for ref in parseMerged(text) where !merged.contains(ref) {
+            merged.append(ref)
+        }
+    }
+    guard !merged.isEmpty else { return nil }
+
+    // Fallback to saved stageNote first, then let comments from the deploy round override per repo so newer deploys win.
+    // When comments have no `Merged:` yet (e.g. stale pre-merge cache after restart), do not let pre-merge comments clobber stageNote.
+    let pinSources: [String]
+    if let idx = firstMergeIdx {
+        pinSources = [stageNote].compactMap { $0 } + Array(comments[idx...])
+    } else {
+        pinSources = [stageNote].compactMap { $0 }
+    }
+    let pinned = parseRolloutPins(rolloutNoteLines(pinSources.joined(separator: "\n")))
+    return buildMergedView(merged: merged, pinned: pinned)
 }
 
 /// Keeps any `Merged:` lines from earlier comments alongside a prod stage note so they survive app restarts.
@@ -307,30 +405,213 @@ public func withMergedLines(note: String, comments: [String]) -> String {
     return prefix + "\n" + note
 }
 
-/// True when a dispatcher ask comment is asking to approve the single PR or reporting a single PR conflict.
-public func isSinglePRRolloutAsk(_ text: String) -> Bool {
-    let lower = text.lowercased()
-    return lower.contains("approve single pr") || lower.contains("single pr conflict")
+/// Builds the persistable prod stage note carrying both `Merged:` and the latest deploy note / `Pinned:` lines.
+public func mergedProdNote(stageNote rawNote: String, comments: [String]) -> String? {
+    let trimmed = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !trimmed.isEmpty {
+        return withMergedLines(note: trimmed, comments: comments)
+    }
+    guard let merged = rolloutMerged(comments: comments, stageNote: nil) else { return nil }
+    let lines = merged.merged.map { "Merged: \($0.repo)#\($0.number)@\($0.sha)" }
+        + merged.pinned.map { "Pinned: \($0)" }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
 }
 
-/// The active single-PR rollout ask among a prod card's comments (oldest first), or nil once merged or asking something else.
-public func pendingRolloutChoice(comments: [String]) -> SinglePRRolloutView? {
-    if let lastAsk = comments.last(where: { $0.lowercased().hasPrefix("dispatcher | needs you:") }),
-       !isSinglePRRolloutAsk(lastAsk) {
+/// Combines cached comment lists for one card in chronological order, dropping exact `(at, text)` duplicates.
+public func mergedCardComments(_ first: [TrelloComment], _ second: [TrelloComment]) -> [TrelloComment] {
+    let combined = (first + second).enumerated().sorted {
+        $0.element.at != $1.element.at ? $0.element.at < $1.element.at : $0.offset < $1.offset
+    }.map(\.element)
+    var out: [TrelloComment] = []
+    for c in combined where !out.contains(c) {
+        out.append(c)
+    }
+    return out
+}
+
+/// True when a dispatcher ask is asking to approve the single PR or reporting a single PR conflict
+/// (and not a different decision such as `single PR changed`).
+private func isDispatcherAskComment(_ comment: TrelloComment) -> Bool {
+    latestAsk([comment]) != nil
+}
+
+public func isSinglePRRolloutAsk(_ text: String) -> Bool {
+    let body = (latestAsk([TrelloComment(at: .distantPast, text: text)])?.text ?? text)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let firstLine = body.split(whereSeparator: \.isNewline).first.map { String($0).lowercased() } ?? ""
+    if firstLine.contains("single pr changed") { return false }
+    return firstLine.contains("approve single pr") || firstLine.contains("single pr conflict")
+}
+
+/// The active single-PR rollout ask bound to the card's latest `Dispatcher | Sergio ask:` comment,
+/// or nil when there is no active rollout ask, the latest ask is something else (e.g. `single PR changed`),
+/// the active round has no rollout note, or the card has already merged/deployed after that ask.
+public func pendingRollout(comments: [TrelloComment]) -> PendingSinglePRRollout? {
+    let ordered = mergedCardComments(comments, [])
+    guard let askIdx = ordered.indices.last(where: { isDispatcherAskComment(ordered[$0]) }),
+          let ask = latestAsk(ordered),
+          isSinglePRRolloutAsk(ask.text) else {
         return nil
     }
-    let candidate = comments.indices.last(where: { !comments[$0].lowercased().hasPrefix("dispatcher |") && rolloutChoice(note: comments[$0]) != nil })
-        ?? comments.indices.last(where: { rolloutChoice(note: comments[$0]) != nil })
-    guard let idx = candidate else { return nil }
-    // Once a comment at or after the ask records a merge, or a later comment pins the deploy, PR approval is over.
-    if comments[idx...].contains(where: { !parseMerged($0).isEmpty }) { return nil }
-    if comments[(idx + 1)...].contains(where: { !parseRolloutPins(rolloutNoteLines($0)).isEmpty }) { return nil }
-    return rolloutChoice(note: comments[idx])
+
+    // Once a comment after the active ask records a merge or deploy pin, PR approval for this ask is over.
+    let afterAsk = ordered[(askIdx + 1)...]
+    if afterAsk.contains(where: { !parseMerged($0.text).isEmpty }) { return nil }
+    if afterAsk.contains(where: { !parseRolloutPins(rolloutNoteLines($0.text)).isEmpty }) { return nil }
+
+    // Isolate the active round: strictly after any earlier `Dispatcher | Sergio ask:` and any user reply to that earlier ask.
+    let prevAskIdx = ordered[..<askIdx].indices.last(where: { isDispatcherAskComment(ordered[$0]) })
+    var roundStart = prevAskIdx.map { $0 + 1 } ?? 0
+    if prevAskIdx != nil,
+       let lastReply = ordered[roundStart..<askIdx].indices.last(where: { !looksSigned(ordered[$0].text) && rolloutChoice(note: ordered[$0].text) == nil }) {
+        roundStart = lastReply + 1
+    }
+    let roundComments = Array(ordered[roundStart...askIdx])
+    let roundTexts = roundComments.map(\.text)
+
+    // Pick the rollout note in the active round (preferring non-Dispatcher comments, falling back to the ask comment itself).
+    let noteIdx = roundTexts.indices.last(where: { !roundTexts[$0].hasPrefix("Dispatcher |") && rolloutChoice(note: roundTexts[$0]) != nil })
+        ?? roundTexts.indices.last(where: { rolloutChoice(note: roundTexts[$0]) != nil })
+    guard let idx = noteIdx else { return nil }
+
+    guard let choice = buildRolloutChoice(note: roundTexts[idx], extraNotes: roundTexts) else { return nil }
+    return PendingSinglePRRollout(ask: ask, choice: choice)
 }
 
-/// True when the approval answer has already been posted after the latest single-PR ask note.
-public func rolloutApprovalSent(comments: [String], answer: String) -> Bool {
-    guard let idx = comments.indices.last(where: { rolloutChoice(note: comments[$0]) != nil }) else { return false }
+/// Convenience wrapper for callers holding comment strings in chronological order (oldest first).
+public func pendingRolloutChoice(comments: [String]) -> SinglePRRolloutView? {
+    let wrapped = comments.enumerated().map { TrelloComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
+    return pendingRollout(comments: wrapped)?.choice
+}
+
+/// True when the approval answer has already been posted after the active `Dispatcher | Sergio ask:` comment.
+public func rolloutApprovalSent(comments: [TrelloComment], for ask: TrelloComment, answer: String) -> Bool {
+    let ordered = mergedCardComments(comments, [])
+    guard let askIdx = ordered.indices.last(where: { isDispatcherAskComment(ordered[$0]) && ordered[$0].at == ask.at }) else {
+        return false
+    }
     let target = answer.trimmingCharacters(in: .whitespacesAndNewlines)
-    return comments[(idx + 1)...].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == target }
+    return ordered[(askIdx + 1)...].contains { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == target }
+}
+
+/// Convenience wrapper checking whether `answer` was posted after the active `Dispatcher | Sergio ask:` comment.
+public func rolloutApprovalSent(comments: [String], answer: String) -> Bool {
+    let wrapped = comments.enumerated().map { TrelloComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
+    guard let pending = pendingRollout(comments: wrapped) else { return false }
+    return rolloutApprovalSent(comments: wrapped, for: pending.ask, answer: answer)
+}
+
+/// The undecided prod stage card waiting in Needs you for a single-PR deliverable,
+/// even if an earlier stage (such as dev) is still pending. Returns nil when single-PR mode is off.
+public func singlePRRolloutStage(for d: Deliverable) -> Stage? {
+    guard d.isSinglePR,
+          let prod = d.stages.last(where: { $0.kind == .prod && $0.decided == nil }),
+          let card = prod.card,
+          d.cards[card]?.stage == .needsYou else { return nil }
+    return prod
+}
+
+/// Why a change request text would be rejected or misread by the dispatcher, or nil when valid.
+public func singlePRChangesProblem(_ text: String, window: AnswerWindow) -> String? {
+    guard let answer = singlePRChangesAnswer(text) else {
+        return coreText("The answer is empty.", table: rolloutTable)
+    }
+    return answerProblem(answer, window)
+}
+
+/// Sends a single-PR rollout approval or change request using `AnswerSender`, first confirming on fresh comments
+/// that the rendered ask and (for approvals) approved head SHA have not changed.
+public struct SinglePRRolloutSender: Sendable {
+    let reader: TrelloReader
+    let writer: TrelloWriter
+    let dispatcher: @Sendable () async -> DispatcherData?
+    let web: AnswerSender.Web
+    let pause: @Sendable (TimeInterval) async -> Void
+
+    public init(
+        reader: TrelloReader,
+        writer: TrelloWriter,
+        dispatcher: @escaping @Sendable () async -> DispatcherData?,
+        web: @escaping AnswerSender.Web,
+        pause: @escaping @Sendable (TimeInterval) async -> Void
+    ) {
+        self.reader = reader
+        self.writer = writer
+        self.dispatcher = dispatcher
+        self.web = web
+        self.pause = pause
+    }
+
+    /// Re-verifies the shown approval SHA and active ask on fresh Trello comments, then posts via `AnswerSender`.
+    public func sendApproval(card: String, title: String, expected: PendingSinglePRRollout, now: Date = Date()) async -> SinglePRRolloutSendResult {
+        guard expected.choice.canApprove, let answer = expected.choice.approveAnswer else {
+            return .notSent(coreText("The single PR cannot be approved yet.", table: rolloutTable))
+        }
+        switch await verifyFresh(card: card, expected: expected, requireApproveAnswer: answer) {
+        case .ok: break
+        case .failed(let result): return result
+        }
+        let item = PendingAnswer(id: card, title: title, text: answer, typed: false, ask: expected.ask, sendAt: now)
+        return mapResult(await AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause).send(item))
+    }
+
+    /// Validates `changes: <text>` against `answerProblem`, verifies the active ask on fresh comments, then posts via `AnswerSender`.
+    public func sendChanges(card: String, title: String, text: String, expected: PendingSinglePRRollout, now: Date = Date()) async -> SinglePRRolloutSendResult {
+        guard let answer = singlePRChangesAnswer(text) else {
+            return .notSent(coreText("The answer is empty.", table: rolloutTable))
+        }
+        if let problem = answerProblem(answer, AnswerWindow(askAt: expected.ask.at)) {
+            return .notSent(problem)
+        }
+        switch await verifyFresh(card: card, expected: expected, requireApproveAnswer: nil) {
+        case .ok: break
+        case .failed(let result): return result
+        }
+        let item = PendingAnswer(id: card, title: title, text: answer, typed: true, ask: expected.ask, sendAt: now)
+        return mapResult(await AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause).send(item))
+    }
+
+    private enum FreshCheck { case ok, failed(SinglePRRolloutSendResult) }
+
+    private func verifyFresh(card: String, expected: PendingSinglePRRollout, requireApproveAnswer: String?) async -> FreshCheck {
+        let read = await web(reader.comments(card: card))
+        if read.status == 429 { return .failed(.notSent(trelloBusy)) }
+        guard read.status == 200, let fresh = try? decodeComments(read.data) else {
+            return .failed(.notSent(coreText("Trello did not show the comments on the card.", table: rolloutTable)))
+        }
+        guard let current = pendingRollout(comments: fresh), current.ask == expected.ask else {
+            return .failed(.changed(coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable), comments: fresh))
+        }
+        if let expectedAnswer = requireApproveAnswer {
+            guard current.choice.canApprove, current.choice.approveAnswer == expectedAnswer else {
+                return .failed(.changed(coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable), comments: fresh))
+            }
+        }
+        return .ok
+    }
+
+    private func mapResult(_ result: SendResult) -> SinglePRRolloutSendResult {
+        switch result {
+        case .sent(let window): .sent(window)
+        case .notSent(let why): .notSent(why)
+        case .unsure(let why): .unsure(why)
+        }
+    }
+}
+
+extension DeliverableBook {
+    /// Persists or refreshes a passed single-PR prod stage's note so `Merged:` and the latest deploy `Pinned:` survive restarts.
+    public mutating func keepSinglePRProdNote(_ id: String, card: String, comments: [String], stageNote rawNote: String) {
+        guard let summary = mergedProdNote(stageNote: rawNote, comments: comments) else { return }
+        change(id) { d in
+            guard d.isSinglePR,
+                  let i = d.stages.firstIndex(where: { $0.kind == .prod && $0.card == card }),
+                  d.passed(d.stages[i]) else { return }
+            let existing = d.stages[i].note
+            if existing == summary { return }
+            if existing == nil || rolloutMerged(note: existing ?? "") != rolloutMerged(note: summary) {
+                d.stages[i].note = summary
+            }
+        }
+    }
 }

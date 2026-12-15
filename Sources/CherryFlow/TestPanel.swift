@@ -73,17 +73,27 @@ struct TestPanel: View {
     var body: some View {
         let plan = self.plan ?? model.testPlan(deliverable)
         let run = currentRun(deliverable.testRun, plan)
-        if let choice = model.singlePRRolloutChoice(deliverable) {
-            SinglePRRolloutPanel(deliverable: deliverable, choice: choice)
-        } else if model.singlePRRolloutLoading(deliverable) {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Reading the single PR rollout card", tableName: "SinglePRRollout", bundle: .cherry)
-                    .font(.system(size: 13)).foregroundStyle(Color.soft)
+        if let pending = model.singlePRRolloutPending(deliverable) {
+            VStack(alignment: .leading, spacing: 16) {
+                SinglePRRolloutPanel(deliverable: deliverable, pending: pending)
+                if plan.phase == .testing, plan.stage != .prod {
+                    TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
+                }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 16))
+        } else if model.singlePRRolloutLoading(deliverable) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading the single PR rollout card", tableName: "SinglePRRollout", bundle: .cherry)
+                        .font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 16))
+                if plan.phase == .testing, plan.stage != .prod {
+                    TestingPanel(deliverable: deliverable, plan: plan, run: run, outcome: CherryCore.testOutcome(run, plan: plan), scrollTo: scrollTo)
+                }
+            }
         } else {
             switch plan.phase {
             case .testing:
@@ -792,14 +802,18 @@ private struct TestPreview: View {
 /// rules, per-task summaries, Approve PR (disabled without `canApprove`) and Request changes (requires text).
 private struct SinglePRRolloutPanel: View {
     let deliverable: Deliverable
-    let choice: SinglePRRolloutView
+    let pending: PendingSinglePRRollout
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var askingChanges = false
     @State private var changesText = ""
 
+    private var choice: SinglePRRolloutView { pending.choice }
+
     var body: some View {
+        let sending = model.singlePRRolloutSending(deliverable)
         let sent = model.singlePRRolloutSent(deliverable)
+        let changesProblem = askingChanges ? model.singlePRChangesValidationProblem(deliverable, text: changesText) : nil
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Single PR", tableName: "SinglePRRollout", bundle: .cherry)
@@ -855,47 +869,65 @@ private struct SinglePRRolloutPanel: View {
                     Text("PR approval sent. Waiting for merge and deploy.", tableName: "SinglePRRollout", bundle: .cherry)
                         .font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
+            } else if sending {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Sending to the rollout card...", tableName: "SinglePRRollout", bundle: .cherry)
+                        .font(.system(size: 13)).foregroundStyle(Color.soft)
+                }
             } else {
                 HStack(spacing: 10) {
-                    Button { model.approveSinglePRRollout(deliverable.id) } label: {
+                    Button { model.approveSinglePRRollout(deliverable.id, expected: pending) } label: {
                         Text("Approve PR", tableName: "SinglePRRollout", bundle: .cherry)
                     }
                     .buttonStyle(.borderedProminent).tint(Color.cherry)
-                    .disabled(!choice.canApprove)
+                    .disabled(!choice.canApprove || sending)
 
                     if !askingChanges {
                         Button { askingChanges = true } label: {
                             Text("Request changes", tableName: "SinglePRRollout", bundle: .cherry)
                         }
                         .buttonStyle(.bordered)
+                        .disabled(sending)
                     }
                 }
                 .controlSize(.large)
 
                 if askingChanges {
-                    HStack(alignment: .top, spacing: 8) {
-                        TextField(String(localized: "What should change in this PR?", table: "SinglePRRollout", bundle: .cherry), text: $changesText, axis: .vertical)
-                            .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...4)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
-                            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
-                        Button {
-                            let text = trimmed(changesText)
-                            guard !text.isEmpty else { return }
-                            model.requestSinglePRChanges(deliverable.id, text: text)
-                            changesText = ""
-                            askingChanges = false
-                        } label: {
-                            Text("Send change request", tableName: "SinglePRRollout", bundle: .cherry)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
+                            TextField(String(localized: "What should change in this PR?", table: "SinglePRRollout", bundle: .cherry), text: $changesText, axis: .vertical)
+                                .textFieldStyle(.plain).font(.system(size: 14)).lineLimit(1...4)
+                                .padding(.horizontal, 12).padding(.vertical, 8)
+                                .background(Color.black.opacity(0.35), in: .rect(cornerRadius: 10))
+                                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.25)) }
+                            Button {
+                                let text = trimmed(changesText)
+                                guard !text.isEmpty else { return }
+                                model.requestSinglePRChanges(deliverable.id, text: text, expected: pending) { ok in
+                                    if ok {
+                                        changesText = ""
+                                        askingChanges = false
+                                    }
+                                }
+                            } label: {
+                                Text("Send change request", tableName: "SinglePRRollout", bundle: .cherry)
+                            }
+                            .buttonStyle(.borderedProminent).tint(Color.cherry)
+                            .disabled(trimmed(changesText).isEmpty || changesProblem != nil || sending)
+                            Button { askingChanges = false } label: {
+                                Text("Cancel", tableName: "Common", bundle: .cherry)
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.borderedProminent).tint(Color.cherry)
-                        .disabled(trimmed(changesText).isEmpty)
-                        Button { askingChanges = false } label: {
-                            Text("Cancel", tableName: "Common", bundle: .cherry)
+                        .controlSize(.large)
+                        if let changesProblem {
+                            Text(verbatim: changesProblem)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.amber)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .buttonStyle(.bordered)
                     }
-                    .controlSize(.large)
                     .transition(.opacity)
                 }
             }

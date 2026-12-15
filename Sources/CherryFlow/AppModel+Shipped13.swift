@@ -13,16 +13,45 @@ extension AppModel {
                 shipped13.asked.insert(card); loadDetails(card)
             }
             if d.isSinglePR, let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }), let card = prod.card {
-                let needsAsk = prod.decided == nil && d.cards[card]?.stage == .needsYou && pendingRolloutChoice(comments: cardTexts(card)) == nil
-                let needsMerged = d.passed(prod) && rolloutMerged(comments: cardTexts(card), stageNote: prod.note) == nil
-                if (needsAsk || needsMerged), details[card] == nil, !shipped13.asked.contains(card) {
-                    shipped13.asked.insert(card); loadDetails(card)
+                let needsAsk = prod.decided == nil && d.cards[card]?.stage == .needsYou && pendingRollout(comments: cardComments(card)) == nil
+                if needsAsk, details[card] == nil, !shipped13.asked.contains(card) {
+                    shipped13.asked.insert(card)
+                    loadDetails(card) { ok in
+                        if !ok { self.shipped13.asked.remove(card) }
+                    }
+                }
+                if d.passed(prod) {
+                    let texts = cardTexts(card)
+                    let raw = stageNote(card)
+                    if let summary = mergedProdNote(stageNote: raw, comments: texts),
+                       prod.note != summary,
+                       prod.note == nil || rolloutMerged(note: prod.note ?? "") != rolloutMerged(note: summary) {
+                        edit { $0.keepSinglePRProdNote(d.id, card: card, comments: texts, stageNote: raw) }
+                    }
+                    let currentNote = book.deliverables.first(where: { $0.id == d.id })?.stages.last(where: { $0.kind == .prod && $0.card == card })?.note ?? prod.note
+                    let persisted = rolloutMerged(note: currentNote ?? "")
+                    let needsMergedRefresh = persisted == nil || persisted?.pinned.isEmpty == true
+                    if needsMergedRefresh, !shipped13.askedRolloutMerged.contains(card) {
+                        shipped13.askedRolloutMerged.insert(card)
+                        loadDetails(card) { ok in
+                            if !ok {
+                                self.shipped13.askedRolloutMerged.remove(card)
+                            } else {
+                                self.keepStageNotes()
+                            }
+                        }
+                    }
                 }
             }
             for card in d.stagesWithoutNote {
                 let rawNote = stageNote(card)
                 if rawNote.isEmpty {
-                    if details[card] == nil, !shipped13.asked.contains(card) { shipped13.asked.insert(card); loadDetails(card) }
+                    if details[card] == nil, !shipped13.asked.contains(card) {
+                        shipped13.asked.insert(card)
+                        loadDetails(card) { ok in
+                            if ok { self.keepStageNotes() }
+                        }
+                    }
                     continue
                 }
                 let isSingleProd = d.isSinglePR && d.stages.contains(where: { $0.kind == .prod && $0.card == card })
@@ -98,6 +127,8 @@ extension AppModel {
 struct Shipped13State {
     /// Stage cards whose comments were asked for once, to find a note or a pins question.
     var asked: Set<String> = []
+    /// Completed single-PR prod cards whose final comments were refreshed to persist `Merged:` and deploy `Pinned:`.
+    var askedRolloutMerged: Set<String> = []
     var mainHead: String?
     var checkedAt = Date.distantPast
 }

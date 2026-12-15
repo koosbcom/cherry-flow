@@ -112,7 +112,7 @@ import Testing
         // Combined across separate comments and a kept stage note.
         let comments = [
             greenNote,
-            "Dispatcher | Needs you: Builder is blocked (decision): approve single PR",
+            "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR",
             "approve owner/repo@abc1234",
             "Builder | Merged: owner/repo#12@def5678",
             "Builder | Link: https://app.example.com\nPinned: owner/repo@def5678",
@@ -133,7 +133,7 @@ import Testing
         #expect(rolloutMerged(note: "Link: https://app.example.com\nPinned: owner/repo@def5678") == nil)
 
         // Pending rollout choice detects an open ask and knows once approval was sent.
-        let asking = [greenNote, "Dispatcher | Needs you: Builder is blocked (decision): approve single PR"]
+        let asking = [greenNote, "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"]
         #expect(pendingRolloutChoice(comments: asking)?.approveAnswer == "approve owner/repo@abc1234")
         #expect(!rolloutApprovalSent(comments: asking, answer: "approve owner/repo@abc1234"))
         #expect(rolloutApprovalSent(comments: asking + ["approve owner/repo@abc1234"], answer: "approve owner/repo@abc1234"))
@@ -263,4 +263,276 @@ import Testing
             #expect(!text.contains("gh pr merge"), "\(url.lastPathComponent) must not run gh pr merge")
         }
     }
+
+    // MARK: Regression tests for verifier findings F1–F8
+
+    @Test("F1 pergunta ativa do dispatcher descarta rodadas anteriores e single PR changed") func activeAskAndRoundIsolation() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // Note alone without a `Dispatcher | Sergio ask:` is not actionable yet.
+        #expect(pendingRollout(comments: [TrelloComment(at: t0, text: greenNote)]) == nil)
+
+        // New ask `single PR changed` clears the approval panel even when an earlier round asked `approve single PR`.
+        let changedAsk = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            TrelloComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): single PR changed"),
+        ]
+        #expect(pendingRollout(comments: changedAsk) == nil)
+
+        // Round 2 asking `approve single PR` without a fresh note discards Round 1's stale note.
+        let staleRound2 = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            TrelloComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+        ]
+        #expect(pendingRollout(comments: staleRound2) == nil)
+
+        // Round 2 with a fresh SHA is bound to Round 2's ask; Round 1's approval does not count as sent for Round 2.
+        let note2 = greenNote.replacingOccurrences(of: "abc1234", with: "def5678")
+        let round2 = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@def5678"),
+            TrelloComment(at: t0.addingTimeInterval(30), text: note2),
+            TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+        ]
+        let pending = try #require(pendingRollout(comments: round2))
+        #expect(pending.ask.at == t0.addingTimeInterval(40))
+        #expect(pending.choice.approveAnswer == "approve owner/repo@def5678")
+        #expect(!rolloutApprovalSent(comments: round2, for: pending.ask, answer: "approve owner/repo@def5678"))
+
+        // Duplicate cached comments from comments[card] + details[card] do not break active round detection.
+        let duplicated = mergedCardComments(round2, round2)
+        let pendingDedup = try #require(pendingRollout(comments: duplicated))
+        #expect(pendingDedup == pending)
+    }
+
+    @Test("F2 e F3 envio valida SHA exibido, janela ativa e rejeita barra de assinatura") func senderValidatesSHAWindowAndSignatureBar() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let askAt = t0.addingTimeInterval(10)
+        let askComment = TrelloComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let initialComments = [TrelloComment(at: t0, text: greenNote), askComment]
+        let rendered = try #require(pendingRollout(comments: initialComments))
+        #expect(rendered.choice.approveAnswer == "approve owner/repo@abc1234")
+
+        // F3: `changes: Ajustar A | B` is rejected by answerProblem (looksSigned) before posting.
+        let barProblem = singlePRChangesProblem("Ajustar A | B", window: AnswerWindow(askAt: askAt))
+        #expect(barProblem != nil)
+
+        func encodeComments(_ list: [TrelloComment]) throws -> Data {
+            struct Action: Encodable {
+                struct D: Encodable { var text: String }
+                var date: String
+                var data: D
+            }
+            let fmt = ISO8601DateFormatter()
+            let actions = list.map { Action(date: fmt.string(from: $0.at), data: .init(text: $0.text)) }
+            return try JSONEncoder().encode(actions)
+        }
+        let openCardJSON = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
+        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
+        let writer = TrelloWriter(key: "k", token: "t")
+        let activeDispatcher = DispatcherData(cards: [
+            "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
+        ])
+
+        // F3: sendChanges with `Ajustar A | B` never posts to Trello.
+        let postedForBar = LockedBox(false)
+        let barSender = SinglePRRolloutSender(
+            reader: reader,
+            writer: writer,
+            dispatcher: { activeDispatcher },
+            web: { req in
+                if req.httpMethod == "POST" { postedForBar.set(true) }
+                return (200, Data())
+            },
+            pause: { _ in }
+        )
+        let barResult = await barSender.sendChanges(card: "CF-50", title: "Prod", text: "Ajustar A | B", expected: rendered, now: askAt)
+        guard case .notSent = barResult else { Issue.record("Expected .notSent for signed-looking changes text, got \(barResult)"); return }
+        #expect(!postedForBar.get())
+
+        // F2: if comments changed to a new SHA before clicking Approve PR, do NOT post stale or new SHA — return .changed.
+        let updatedComments = [
+            TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")),
+            askComment,
+        ]
+        let updatedData = try encodeComments(updatedComments)
+        let postedForStale = LockedBox(false)
+        let staleSender = SinglePRRolloutSender(
+            reader: reader,
+            writer: writer,
+            dispatcher: { activeDispatcher },
+            web: { req in
+                if req.httpMethod == "POST" { postedForStale.set(true); return (200, Data()) }
+                if req.url?.path.contains("/actions") == true { return (200, updatedData) }
+                return (200, openCardJSON)
+            },
+            pause: { _ in }
+        )
+        let staleResult = await staleSender.sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
+        guard case .changed(_, let fresh) = staleResult else { Issue.record("Expected .changed when SHA changed, got \(staleResult)"); return }
+        #expect(!postedForStale.get())
+        #expect(pendingRollout(comments: fresh)?.choice.approveAnswer == "approve owner/repo@9999999")
+
+        // F2 + F3 happy path: matching SHA and active dispatcher window posts the exact shown approval via AnswerSender.
+        let initialData = try encodeComments(initialComments)
+        let postedBody = LockedBox<String?>(nil)
+        let okSender = SinglePRRolloutSender(
+            reader: reader,
+            writer: writer,
+            dispatcher: { activeDispatcher },
+            web: { req in
+                if req.httpMethod == "POST" {
+                    let body = req.httpBody.flatMap { String(data: $0, encoding: .utf8) }
+                    postedBody.set(body)
+                    return (200, Data())
+                }
+                if req.url?.path.contains("/actions") == true { return (200, initialData) }
+                return (200, openCardJSON)
+            },
+            pause: { _ in }
+        )
+        let okResult = await okSender.sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
+        guard case .sent(let window) = okResult else { Issue.record("Expected .sent, got \(okResult)"); return }
+        #expect(window.askAt == askAt)
+        let decodedPost = postedBody.get()?.removingPercentEncoding ?? ""
+        #expect(decodedPost == "text=approve owner/repo@abc1234")
+    }
+
+    @Test("F4 prod ativo mesmo com dev pendente e restrito ao modo PR único") func prodStageSelectionAndSinglePRModeOnly() {
+        var d = Deliverable(id: "d-dev-prod", project: "Shop", feature: "Checkout", name: "Checkout")
+        d.singlePR = true
+        d.stages = [
+            Stage(kind: .dev, environment: "dev", card: "CF-dev"),
+            Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: "CF-prod"),
+        ]
+        d.cards = [
+            "CF-dev": SeenCard(title: "Dev stage", shortLink: "d1", stage: .moving, started: true),
+            "CF-prod": SeenCard(title: "Prod stage", shortLink: "p1", stage: .needsYou, started: true),
+        ]
+        // Even while dev is still undecided/pending, prod asking in Needs you is selected.
+        #expect(singlePRRolloutStage(for: d)?.card == "CF-prod")
+
+        // When single-PR mode is off, prod is NOT selected (so a Conflict: note cannot trigger the panel).
+        d.singlePR = false
+        #expect(singlePRRolloutStage(for: d) == nil)
+        d.singlePR = nil
+        #expect(singlePRRolloutStage(for: d) == nil)
+    }
+
+    @Test("F5 revisões em outro comentário da rodada e bloqueio só nos PRs listados") func reviewsAcrossRoundAndListedPRsOnly() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        // Review in a separate comment of the active round is read and blocks approval for listed PR #12.
+        let separateReview = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+        ]
+        let blocked = try #require(pendingRollout(comments: separateReview))
+        #expect(!blocked.choice.canApprove)
+        #expect(blocked.choice.approveAnswer == nil)
+        #expect(blocked.choice.reviews == [SinglePRRolloutLine(label: "Review", value: "owner/repo#12 CHANGES_REQUESTED", isProblem: true)])
+
+        // CHANGES_REQUESTED on a different PR number (#99) or another unlisted repo does NOT block approval of #12.
+        let otherPR = try #require(rolloutChoice(note: greenNote + "\nReview: owner/repo#99 CHANGES_REQUESTED\nReview: other/repo#12 CHANGES_REQUESTED"))
+        #expect(otherPR.canApprove)
+        #expect(otherPR.approveAnswer == "approve owner/repo@abc1234")
+        #expect(otherPR.reviews.count == 2)
+        #expect(otherPR.reviews.allSatisfy { !$0.isProblem })
+
+        // Stale CHANGES_REQUESTED from Round 1 is discarded in Round 2.
+        let round2Clean = [
+            TrelloComment(at: t0, text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "retry"),
+            TrelloComment(at: t0.addingTimeInterval(30), text: greenNote),
+            TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+        ]
+        let clean = try #require(pendingRollout(comments: round2Clean))
+        #expect(clean.choice.canApprove)
+        #expect(clean.choice.reviews.isEmpty)
+    }
+
+    @Test("F6 e F7 nota de deploy mais recente vence Pinned antigo e persiste após concluir") func mergedDeployPrecedenceAndPersistence() throws {
+        // F7: latest deploy comment Pinned (def5678) wins over older saved stageNote (abc1234).
+        let freshDeploy = try #require(rolloutMerged(
+            comments: [
+                "Builder | Pinned: owner/repo@abc1234",
+                "Builder | Merged: owner/repo#12@def5678",
+                "Builder | Link: https://app.example.com\nPinned: owner/repo@def5678",
+            ],
+            stageNote: "Pinned: owner/repo@abc1234"
+        ))
+        #expect(freshDeploy.merged == [SinglePRRef(repo: "owner/repo", number: 12, sha: "def5678")])
+        #expect(freshDeploy.pinned == ["owner/repo@def5678"])
+
+        // F7 fallback: saved stageNote is used when comments are empty or have no Merged: yet.
+        let fallback = try #require(rolloutMerged(
+            comments: ["Builder | Pinned: owner/repo@abc1234"],
+            stageNote: "Merged: owner/repo#12@def5678\nPinned: owner/repo@def5678"
+        ))
+        #expect(fallback.pinned == ["owner/repo@def5678"])
+
+        // F6: keepSinglePRProdNote upgrades a passed single-PR prod stage's note with Merged: and latest deploy Pinned:.
+        var d = Deliverable(id: "d-merged", project: "Shop", feature: "Checkout", name: "Checkout")
+        d.singlePR = true
+        var prodStage = Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: "CF-prod")
+        prodStage.decided = .approved
+        prodStage.note = "Pinned: owner/repo@abc1234"
+        d.stages = [prodStage]
+        var book = DeliverableBook()
+        let saved = book.save(d, board: [], dispatcher: DispatcherData())
+        #expect(saved)
+        book.keepSinglePRProdNote(
+            "d-merged",
+            card: "CF-prod",
+            comments: ["Builder | Merged: owner/repo#12@def5678", "Builder | Link: https://app.example.com\nPinned: owner/repo@def5678"],
+            stageNote: "Builder | Link: https://app.example.com\nPinned: owner/repo@def5678"
+        )
+        let savedNote = try #require(book.deliverables[0].stages[0].note)
+        let reloaded = try #require(rolloutMerged(note: savedNote))
+        #expect(reloaded.merged == [SinglePRRef(repo: "owner/repo", number: 12, sha: "def5678")])
+        #expect(reloaded.pinned == ["owner/repo@def5678"])
+    }
+
+    @Test("F8 PR link valida host github.com e caminho canônico do PR") func prLinkHostAndPathValidation() throws {
+        let spoofed = """
+        Single PR: owner/repo#12@abc1234
+        PR link: https://notgithub.com/owner/repo/pull/12
+        Checks: owner/repo: green
+        """
+        let choice1 = try #require(rolloutChoice(note: spoofed))
+        #expect(choice1.prLinks.isEmpty)
+        #expect(choice1.link(for: choice1.prs[0]) == URL(string: "https://github.com/owner/repo/pull/12"))
+
+        let queryInjected = """
+        Single PR: owner/repo#12@abc1234
+        PR link: https://evil.com/r?to=github.com/owner/repo/pull/12
+        Checks: owner/repo: green
+        """
+        let choice2 = try #require(rolloutChoice(note: queryInjected))
+        #expect(choice2.prLinks.isEmpty)
+        #expect(choice2.link(for: choice2.prs[0]) == URL(string: "https://github.com/owner/repo/pull/12"))
+
+        let userInfoSpoof = """
+        Single PR: owner/repo#12@abc1234
+        PR link: https://github.com@evil.com/owner/repo/pull/12
+        Checks: owner/repo: green
+        """
+        let choice3 = try #require(rolloutChoice(note: userInfoSpoof))
+        #expect(choice3.prLinks.isEmpty)
+        #expect(choice3.link(for: choice3.prs[0]) == URL(string: "https://github.com/owner/repo/pull/12"))
+    }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.withLock { value } }
+    func set(_ next: T) { lock.withLock { value = next } }
 }
