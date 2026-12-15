@@ -17,6 +17,8 @@ struct SinglePRState {
     var failedAt: [String: Date] = [:]
     /// Each "deliverable|repo"'s jobs, numbered, so a queued job that a newer one covers skips its turn.
     var jobs = SinglePRJobs()
+    /// Prod rollout cards currently posting a single-PR approval answer, so Approve PR cannot double-send.
+    var rolloutSending: Set<String> = []
 }
 
 /// How long a repo whose `gh` call failed waits before the app tries it again.
@@ -57,6 +59,65 @@ extension AppModel {
     func helperProblem(_ id: String) -> String? {
         guard let problem = jobProblems[id], !(singlePRErrors[id]?.values.contains(problem) ?? false) else { return nil }
         return problem
+    }
+
+    // MARK: CF-279 single-PR production rollout
+
+    /// The undecided prod stage card waiting in Needs you, when it is the next stage not passed.
+    func singlePRRolloutStage(_ d: Deliverable) -> Stage? {
+        guard let next = d.stages.first(where: { !d.passed($0) }),
+              next.kind == .prod, next.decided == nil,
+              let card = next.card, d.cards[card]?.stage == .needsYou else { return nil }
+        return next
+    }
+
+    /// The pending single-PR rollout ask on this deliverable's prod card, if any. Changes nothing, so views may call it.
+    func singlePRRolloutChoice(_ d: Deliverable) -> SinglePRRolloutView? {
+        guard let card = singlePRRolloutStage(d)?.card else { return nil }
+        return pendingRolloutChoice(comments: cardTexts(card))
+    }
+
+    /// True while the single-PR prod card is in Needs you and its comments have not been read yet.
+    func singlePRRolloutLoading(_ d: Deliverable) -> Bool {
+        guard d.isSinglePR, let card = singlePRRolloutStage(d)?.card else { return false }
+        return pendingRolloutChoice(comments: cardTexts(card)) == nil && details[card] == nil && stageNote(card).isEmpty
+    }
+
+    /// True while the PR approval answer is being posted or already sits on the prod card.
+    func singlePRRolloutSent(_ d: Deliverable) -> Bool {
+        guard let card = singlePRRolloutStage(d)?.card,
+              let choice = singlePRRolloutChoice(d),
+              let answer = choice.approveAnswer else { return false }
+        return singlePR14.rolloutSending.contains(card) || rolloutApprovalSent(comments: cardTexts(card), answer: answer)
+    }
+
+    /// The `Merged:` and deploy `Pinned:` summary of this deliverable's prod stage, once available.
+    func singlePRMerged(_ d: Deliverable) -> SinglePRMergedView? {
+        guard let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }) else { return nil }
+        return rolloutMerged(comments: prod.card.map { cardTexts($0) } ?? [], stageNote: prod.note)
+    }
+
+    /// Sends `approve owner/repo@sha, …` to the prod rollout card (D2 performs the actual merge and deploy).
+    func approveSinglePRRollout(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }),
+              let card = singlePRRolloutStage(d)?.card,
+              let choice = singlePRRolloutChoice(d), choice.canApprove, let answer = choice.approveAnswer,
+              !singlePR14.rolloutSending.contains(card) else { return }
+        singlePR14.rolloutSending.insert(card)
+        Task {
+            defer { singlePR14.rolloutSending.remove(card) }
+            guard await postComment(card, answer) else { return }
+            say(String(localized: "PR approval sent. Production rollout will continue now.", table: "SinglePRRollout", bundle: .cherry))
+        }
+    }
+
+    /// Sends `changes: <text>` to the prod rollout card and follows `rejectStage` → `askForFix` on the feature branch.
+    func requestSinglePRChanges(_ id: String, text: String) {
+        guard let answer = singlePRChangesAnswer(text),
+              let d = book.deliverables.first(where: { $0.id == id }),
+              let stage = singlePRRolloutStage(d),
+              singlePRRolloutChoice(d) != nil else { return }
+        rejectStage(id, text, stage: stage, answer: answer)
     }
 
     private func key(_ id: String, _ repo: String) -> String { "\(id)|\(repo)" }

@@ -1,0 +1,254 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Approve PR" : {
+      "comment" : "Button on the single-PR production rollout card that sends the approval answer.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar PR"
+          }
+        }
+      }
+    },
+    "Approve single PR" : {
+      "comment" : "Title of the single-PR production rollout approval card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar PR único"
+          }
+        }
+      }
+    },
+    "Checks" : {
+      "comment" : "Label for the checks status line on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks"
+          }
+        }
+      }
+    },
+    "Conflict" : {
+      "comment" : "Label for a conflict line on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conflito"
+          }
+        }
+      }
+    },
+    "Deploy commit" : {
+      "comment" : "Label for the deployed Pinned commit shown on the deliverable after merge.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commit do deploy"
+          }
+        }
+      }
+    },
+    "Merged" : {
+      "comment" : "Label for each merged single PR shown on the deliverable after merge.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mergeado"
+          }
+        }
+      }
+    },
+    "PR approval sent. Production rollout will continue now." : {
+      "comment" : "Status message shown after sending the single-PR approval answer.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovação do PR enviada. O rollout de produção vai continuar agora."
+          }
+        }
+      }
+    },
+    "PR approval sent. Waiting for merge and deploy." : {
+      "comment" : "Shown in the rollout panel while waiting for the card to pick up the sent PR approval.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovação do PR enviada. Aguardando merge e deploy."
+          }
+        }
+      }
+    },
+    "Reading the single PR rollout card" : {
+      "comment" : "Progress text while the rollout card comments are loading.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lendo o card de rollout do PR único"
+          }
+        }
+      }
+    },
+    "Request changes" : {
+      "comment" : "Button on the single-PR production rollout card to ask for changes.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedir mudanças"
+          }
+        }
+      }
+    },
+    "Resolve failing checks, conflicts, or requested changes before approving." : {
+      "comment" : "Shown when Approve PR is disabled on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resolva checks vermelhos, conflitos ou pedidos de mudança antes de aprovar."
+          }
+        }
+      }
+    },
+    "Review" : {
+      "comment" : "Label for an optional GitHub review state line on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisão"
+          }
+        }
+      }
+    },
+    "Rules" : {
+      "comment" : "Label for the branch review rules line on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras"
+          }
+        }
+      }
+    },
+    "Send change request" : {
+      "comment" : "Submit button after typing requested changes on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar pedido de mudanças"
+          }
+        }
+      }
+    },
+    "Single PR" : {
+      "comment" : "Badge on the single-PR production rollout approval card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR único"
+          }
+        }
+      }
+    },
+    "Task" : {
+      "comment" : "Label for a task summary line on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarefa"
+          }
+        }
+      }
+    },
+    "Tasks" : {
+      "comment" : "Section heading for task summaries on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarefas"
+          }
+        }
+      }
+    },
+    "Unreadable PR" : {
+      "comment" : "Label for a malformed Single PR line on the rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PR ilegível"
+          }
+        }
+      }
+    },
+    "What should change in this PR?" : {
+      "comment" : "Placeholder for the required text field when requesting changes on a single PR.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que deve mudar neste PR?"
+          }
+        }
+      }
+    },
+    "green" : {
+      "comment" : "Word shown for passing checks on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "verde"
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "red" : {
+      "comment" : "Word shown for failing checks on the single-PR rollout card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vermelho"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

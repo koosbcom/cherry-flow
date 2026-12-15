@@ -121,8 +121,9 @@ private struct DeliverableDetail: View {
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
-                    if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
+                    if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel && model.singlePRRolloutChoice(d) == nil) }
                     if let on = d.singlePR { SinglePRMode(on: on, links: d.singlePRs) }
+                    if let merged = model.singlePRMerged(d) { SinglePRMergedBox(merged: merged) }
                     // CF-277: gh failed on the single PR. Shown here whatever the panel or the complaint shows.
                     if let problem = model.singlePRProblem(d.id) { Text(verbatim: problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
@@ -649,5 +650,36 @@ struct SinglePRMode: View {
                 if let url = links[repo] { Link(destination: url) { Text(verbatim: repo) }.font(.system(size: 13)) }
             }
         }
+    }
+}
+
+
+/// CF-279: shown on the deliverable after the single PR is merged and deployed (`Merged:` and `Pinned:` deploy commit).
+private struct SinglePRMergedBox: View {
+    let merged: SinglePRMergedView
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(merged.merged.enumerated()), id: \.offset) { idx, pr in
+                let line = merged.mergedLines[idx]
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: line.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
+                    if let url = merged.link(for: pr) {
+                        Link(destination: url) { Text(verbatim: line.value) }.font(.system(size: 13, design: .monospaced))
+                    } else {
+                        Text(verbatim: line.value).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+                    }
+                }
+            }
+            ForEach(Array(merged.pinnedLines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: line.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
+                    Text(verbatim: line.value).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.soft).textSelection(.enabled)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 14))
     }
 }

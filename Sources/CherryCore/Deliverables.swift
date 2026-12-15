@@ -595,12 +595,13 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         }
     }
 
-    /// He rejects the stage waiting for him. Its words become the complaint the fix-card helper works from.
-    @discardableResult public mutating func rejectStage(_ id: String, text: String, now: Date) -> Bool {
+    /// He rejects the stage waiting for him (or an explicit undecided stage, such as a single-PR prod rollout).
+    /// Its words become the complaint the fix-card helper works from.
+    @discardableResult public mutating func rejectStage(_ id: String, text: String, stage: StageKind? = nil, now: Date) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var saved = false
         change(id) { d in
-            guard !text.isEmpty, let kind = d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }) else { return }
+            guard !text.isEmpty, let kind = stage ?? d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }), d.stages[i].decided == nil else { return }
             d.stages[i].decided = .rejected; d.stages[i].reason = text; d.stages[i].at = now
             d.complaint = .init(text: text, cards: Set(d.cards.filter { $0.value.stage != .dropped }.keys))
             d.announced = false; d.acceptedAt = nil

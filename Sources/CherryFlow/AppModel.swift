@@ -2697,7 +2697,8 @@ extension AppModel {
     /// Step 12: the test panel passes the pins and link its plan showed, and his results line, written first in the vault event.
     func approveStage(_ id: String, results: String? = nil, pins planPins: [String]? = nil, link planLink: String? = nil) {
         guard let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
-        let note = stageNote(card), pins = planPins ?? pinsIn(note), link = planPins != nil ? planLink : stageLinkIn(note)
+        let rawNote = stageNote(card), pins = planPins ?? pinsIn(rawNote), link = planPins != nil ? planLink : stageLinkIn(rawNote)
+        let note = stage.kind == .prod && d.isSinglePR ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
         // Step 13: the record always says which code went to production.
         if let problem = prodApprovalProblem(stage.kind, pins: pins) { say(problem); return }
         Task {
@@ -2717,13 +2718,13 @@ extension AppModel {
 
     /// "Something's wrong" on a stage: his words go to its card as a rejection, and a helper writes the fix card.
     /// `results` and `pins` (step 12): his results line and the pins he tested, written before his text in the vault event.
-    func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = []) {
+    func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = [], stage explicit: Stage? = nil, answer explicitAnswer: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = d.awaiting, let card = stage.card else { return }
+        guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = explicit ?? d.awaiting, let card = stage.card else { return }
         Task {
-            guard await postComment(card, stageRejectAnswer(text)) else { copy(text); return }
+            guard await postComment(card, explicitAnswer ?? stageRejectAnswer(text)) else { copy(text); return }
             var saved = false
-            edit { saved = $0.rejectStage(id, text: text, now: Date()) }
+            edit { saved = $0.rejectStage(id, text: text, stage: stage.kind, now: Date()) }
             guard saved, let after = book.deliverables.first(where: { $0.id == id }) else { return }
             notifier?.remove(["deliverable-\(id)"])
             vaultAdd(stageEvent(after, kind: stage.kind, approved: false, text: [results ?? "", pins.isEmpty ? "" : shortPins(pins), text].filter { !$0.isEmpty }.joined(separator: ". "), round: stage.round, at: Date(), cards: after.cardOrder))
@@ -2738,7 +2739,7 @@ extension AppModel {
         guard let title = lines.first?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { return }
         var desc = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if desc.range(of: "(?m)^Topic:", options: .regularExpression) == nil { desc = "Topic: \(d.feature)\n" + desc }
-        if let branch = stageFixBranch(d) { desc = settingBase(desc, to: branch) }
+        desc = settingBase(desc, to: stageFixBranch(d))
         Task { _ = await createTask(title: title, desc: desc, in: .toDo) }
     }
 

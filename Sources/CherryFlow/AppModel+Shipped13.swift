@@ -12,12 +12,21 @@ extension AppModel {
             if let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card, pinsDifferIn(cardTexts(card)) == nil, !shipped13.asked.contains(card) {
                 shipped13.asked.insert(card); loadDetails(card)
             }
+            if d.isSinglePR, let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }), let card = prod.card {
+                let needsAsk = prod.decided == nil && d.cards[card]?.stage == .needsYou && pendingRolloutChoice(comments: cardTexts(card)) == nil
+                let needsMerged = d.passed(prod) && rolloutMerged(comments: cardTexts(card), stageNote: prod.note) == nil
+                if (needsAsk || needsMerged), details[card] == nil, !shipped13.asked.contains(card) {
+                    shipped13.asked.insert(card); loadDetails(card)
+                }
+            }
             for card in d.stagesWithoutNote {
-                let note = stageNote(card)
-                if note.isEmpty {
+                let rawNote = stageNote(card)
+                if rawNote.isEmpty {
                     if details[card] == nil, !shipped13.asked.contains(card) { shipped13.asked.insert(card); loadDetails(card) }
                     continue
                 }
+                let isSingleProd = d.isSinglePR && d.stages.contains(where: { $0.kind == .prod && $0.card == card })
+                let note = isSingleProd ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
                 edit { $0.keepNote(d.id, card: card, text: note) }
             }
         }
