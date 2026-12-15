@@ -105,6 +105,7 @@ final class AppModel {
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
+    var sendBack15 = SendBackState() // CF-287: approvals read with gh before they show, and cards sent back to the builder
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -431,7 +432,10 @@ final class AppModel {
     func topicColor(_ project: String, _ topic: String) -> Int { colorIndex[project + "\n" + topic] ?? 0 }
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
-    var allDecisions: [Decision] { snapshot.decisions.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) } }
+    var allDecisions: [Decision] {
+        let shown = gatesApprovals ? gatedDecisions(snapshot.decisions, gates: approvalGates()) : snapshot.decisions // CF-287
+        return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
+    }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }
     /// An answer for this card is on its way, or with the dispatcher.
@@ -716,6 +720,7 @@ final class AppModel {
         }
         followTests() // step 12: results follow the pins, wording and suggested scenarios start in the background
         followSinglePRs() // CF-277: a done task opens or updates its repo's single PR
+        followApprovals() // CF-287: an approval's PR is read first; a conflict goes back to the builder
     }
 
     var deliverables: [Deliverable] {

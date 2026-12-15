@@ -569,6 +569,17 @@
         }
       }
     },
+    "For a conflict or anything else to fix. The builder continues in its thread and the reviewer checks the new commit. Review rounds are not used up." : {
+      "comment" : "Explains the send-back section.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para um conflito ou qualquer outra coisa a corrigir. O builder continua na thread dele e o revisor confere o novo commit. As rodadas de revisão não são gastas."
+          }
+        }
+      }
+    },
     "Goes back to the checks. If the repo has none, it will ask again." : {
       "localizations" : {
         "pt-BR" : {
@@ -799,6 +810,17 @@
         }
       }
     },
+    "Note for the builder (optional)" : {
+      "comment" : "Placeholder of the send-back note field.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nota para o builder (opcional)"
+          }
+        }
+      }
+    },
     "Nothing needs you" : {
       "localizations" : {
         "pt-BR" : {
@@ -945,6 +967,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enviar"
+          }
+        }
+      }
+    },
+    "Send back" : {
+      "comment" : "Button that sends the card back to its builder.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver"
+          }
+        }
+      }
+    },
+    "Send back to the builder" : {
+      "comment" : "Heading of the send-back section on an approve-to-ship decision.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devolver ao builder"
           }
         }
       }

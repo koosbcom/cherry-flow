@@ -137,6 +137,7 @@ private struct DecisionCard: View {
                     }
                 }
                 if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
+                if decision.canSendBack { sendBackField }
                 }
             }
             .padding(.horizontal, 34).padding(.vertical, 30)
@@ -208,6 +209,26 @@ private struct DecisionCard: View {
             }
             if !text.isEmpty {
                 if let problem { notes([problem]) } else { notes([answerReach(window)].compactMap { $0 } + answerNotes(text, window, kind: decision.kind)) }
+            }
+        }
+    }
+
+    /// CF-287: "approve to ship" can go back to the builder, with a note it gets as material.
+    private var sendBackField: some View {
+        let note = Binding(get: { model.sendBack15.notes[id] ?? "" }, set: { model.sendBack15.notes[id] = $0 })
+        let sending = model.sendBack15.sending.contains(id)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Send back to the builder", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            Text("For a conflict or anything else to fix. The builder continues in its thread and the reviewer checks the new commit. Review rounds are not used up.", tableName: "Decisions", bundle: .cherry)
+                .font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                TextField(String(localized: "Note for the builder (optional)", table: "Decisions", bundle: .cherry), text: note, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...4)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 21))
+                    .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
+                Button(String(localized: "Send back", table: "Decisions", bundle: .cherry)) { model.sendBack(decision) }
+                    .buttonStyle(.glass).controlSize(.large).disabled(sending)
             }
         }
     }

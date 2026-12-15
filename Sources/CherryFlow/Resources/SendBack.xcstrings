@@ -1,0 +1,177 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ conflicts with main, so it went back to the builder." : {
+      "comment" : "Notice after an automatic send-back. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tem conflito com a main, então voltou ao builder."
+          }
+        }
+      }
+    },
+    "%@ went back to the builder." : {
+      "comment" : "Notice after a manual send-back. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ voltou ao builder."
+          }
+        }
+      }
+    },
+    "Building is not on the board." : {
+      "comment" : "Send-back warning: the Building list is missing, so the card could not move there.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A lista Building não está no quadro."
+          }
+        }
+      }
+    },
+    "Not sent back. %@" : {
+      "comment" : "Notice when a manual send-back failed. The reason.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi devolvido. %@"
+          }
+        }
+      }
+    },
+    "Only a card with a pull request on Cherry Flow can go back to the builder." : {
+      "comment" : "Send-back refused: no PR, or the cards are on Trello.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só um card com pull request no Cherry Flow pode voltar ao builder."
+          }
+        }
+      }
+    },
+    "The card is no longer waiting for approval." : {
+      "comment" : "Send-back refused: the card moved on to another phase.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O card não está mais esperando aprovação."
+          }
+        }
+      }
+    },
+    "The dispatcher does not follow this card." : {
+      "comment" : "Send-back refused: the dispatcher has no state for the card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher não acompanha este card."
+          }
+        }
+      }
+    },
+    "The pull request could not be read: %@" : {
+      "comment" : "Send-back failed: gh could not read the PR. gh's message.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler o pull request: %@"
+          }
+        }
+      }
+    },
+    "The pull request is no longer open." : {
+      "comment" : "Send-back refused: the PR was merged or closed.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O pull request não está mais aberto."
+          }
+        }
+      }
+    },
+    "The pull request no longer conflicts with main." : {
+      "comment" : "Automatic send-back skipped: the conflict is gone.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O pull request não tem mais conflito com a main."
+          }
+        }
+      }
+    },
+    "The pull request's head moved; the dispatcher verifies it again." : {
+      "comment" : "Automatic send-back skipped: a new commit arrived, which the dispatcher re-verifies.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O head do pull request mudou; o dispatcher verifica de novo."
+          }
+        }
+      }
+    },
+    "This card has no builder thread to go back to." : {
+      "comment" : "Send-back refused: the dispatcher recorded no builder thread for the card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este card não tem uma thread de builder para onde voltar."
+          }
+        }
+      }
+    },
+    "gh gave an answer Cherry Flow cannot read." : {
+      "comment" : "Send-back: gh pr view returned text that is not the expected JSON.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O gh deu uma resposta que o Cherry Flow não consegue ler."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "t3ctl or node was not found, so the builder could not be told." : {
+      "comment" : "Send-back failed: the tools that reach the builder's T3 thread are missing.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O t3ctl ou o node não foram encontrados, então o builder não foi avisado."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
