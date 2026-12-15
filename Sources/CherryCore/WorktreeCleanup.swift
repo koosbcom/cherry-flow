@@ -1,8 +1,9 @@
 import Foundation
 
 // CF-288: once a card's PR is merged and the card is in Done, the builder's worktree `<clone>-dsp-<card>` goes, through
-// `git worktree remove` so git keeps no dead entry. A worktree with uncommitted or untracked files stays, and the card gets a note.
-// Only that one folder is ever touched: never the clone itself, another card's worktree, or a folder git does not list.
+// `git worktree remove` so git keeps no dead entry. A worktree with uncommitted or untracked files, or one whose state git
+// could hide (assume-unchanged, skip-worktree), stays, and the card gets a note. Only that one folder is ever touched: never
+// the clone itself, a folder git does not list, or a worktree on another card's branch.
 
 /// What happened to one card's worktree.
 public enum WorktreeCleanup: Equatable, Sendable {
@@ -10,14 +11,38 @@ public enum WorktreeCleanup: Equatable, Sendable {
     case removed(path: String)
     /// The folder was already gone (git's entry for it, if any, removed too).
     case absent(path: String)
-    /// Uncommitted or untracked files: nothing was deleted. `files` are `git status --porcelain` lines.
+    /// Changes git reports, or files whose changes git is told to hide: nothing was deleted.
     case uncommitted(path: String, files: [String])
     /// A folder is there but git does not list it as a worktree of this clone, so it is left alone.
     case notAWorktree(path: String)
+    /// The worktree at that path is on a branch that is not this card's (or on no branch): left alone.
+    case otherBranch(path: String, branch: String?)
+    /// Someone locked this worktree: the lock is kept, and so is the folder.
+    case locked(path: String)
+    /// GitHub does not say the card's PR is merged (yet).
+    case notMerged(path: String, state: String)
     /// Nothing tried: the card id or the clone path is not one to build a folder from.
     case refused(String)
-    /// git failed; the folder may still be there.
+    /// git or gh failed; the folder may still be there.
     case failed(path: String, error: String)
+}
+
+/// What the app does after one try.
+public enum WorktreeNext: Equatable, Sendable {
+    /// Nothing more to do for this card.
+    case finished
+    /// Post this note on the card; once it is posted the card is finished.
+    case note(String)
+    /// Try again later.
+    case retry
+}
+
+public func worktreeNext(_ result: WorktreeCleanup) -> WorktreeNext {
+    switch result {
+    case .removed, .absent, .notAWorktree, .otherBranch, .locked, .refused: .finished
+    case .uncommitted(let path, let files): .note(worktreeKeptNote(path: path, files: files))
+    case .notMerged, .failed: .retry
+    }
 }
 
 /// One Done card whose worktree is due for cleanup.
@@ -28,7 +53,9 @@ public struct WorktreeJob: Equatable, Sendable {
     public var folderId: String
     /// The repo's `localPath` from the dispatcher's config.json.
     public var clone: String
-    public init(card: String, folderId: String, clone: String) { self.card = card; self.folderId = folderId; self.clone = clone }
+    /// The card's PR, checked as merged on GitHub before anything is removed.
+    public var pr: String
+    public init(card: String, folderId: String, clone: String, pr: String) { self.card = card; self.folderId = folderId; self.clone = clone; self.pr = pr }
 }
 
 /// One card as the board and the dispatcher see it.
@@ -39,13 +66,13 @@ public struct WorktreeCard: Equatable, Sendable {
     public init(card: String, list: ListKind?, state: CardState?) { self.card = card; self.list = list; self.state = state }
 }
 
-/// Cards whose worktree should go: in Done on the board, `done` in the dispatcher (it marks that only after the merge), with a PR,
-/// and a repo whose clone config.json names. Cards in `handled` were already tried.
-public func worktreeJobs(_ cards: [WorktreeCard], clones: [String: String], handled: Set<String>) -> [WorktreeJob] {
+/// Cards whose worktree may go: in Done on the board, `done` in the dispatcher, with a PR, and a repo whose clone config.json
+/// names. The merge itself is confirmed on GitHub by `removeCardWorktree`. Cards in `skip` are finished or wait for a retry.
+public func worktreeJobs(_ cards: [WorktreeCard], clones: [String: String], skip: Set<String>) -> [WorktreeJob] {
     cards.compactMap { c in
-        guard c.list == .done, let s = c.state, s.phase == .done, s.pr != nil, !handled.contains(c.card),
+        guard c.list == .done, let s = c.state, s.phase == .done, let pr = s.pr, !skip.contains(c.card),
               let repo = s.repo, let clone = clones[repo], !clone.isEmpty else { return nil }
-        return WorktreeJob(card: c.card, folderId: s.shortLink, clone: clone)
+        return WorktreeJob(card: c.card, folderId: s.shortLink, clone: clone, pr: pr.absoluteString)
     }
 }
 
@@ -57,17 +84,18 @@ public func cardWorktreeFolder(clone: String, card: String, home: URL = defaultH
     return base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + "-dsp-" + card, isDirectory: true)
 }
 
-/// config.json's `localPath` as a folder: `~/` expanded, absolute only, never `/`.
+/// config.json's `localPath` as a folder, exactly as written (spaces kept): `~/` expanded, absolute only, never `/`.
 func cloneFolder(_ clone: String, home: URL) -> URL? {
-    var path = clone.trimmingCharacters(in: .whitespaces)
+    var path = clone
     if path.hasPrefix("~/") { path = home.appendingPathComponent(String(path.dropFirst(2))).path }
     guard path.hasPrefix("/") else { return nil }
     let base = URL(fileURLWithPath: path).standardizedFileURL
     return base.path == "/" || base.lastPathComponent.isEmpty ? nil : base
 }
 
-/// Removes one card's worktree. Never forces: git itself refuses a folder with changes, and this checks first so the card can be told.
-public func removeCardWorktree(clone: String, card: String, runner: CommandRunner, home: URL = defaultHome) -> WorktreeCleanup {
+/// Removes one card's worktree. Never forces: it checks the PR is merged, the worktree is this card's, and nothing is left
+/// uncommitted, and git itself still refuses a folder with changes.
+public func removeCardWorktree(clone: String, card: String, pr: String, runner: CommandRunner, home: URL = defaultHome) -> WorktreeCleanup {
     guard let folder = cardWorktreeFolder(clone: clone, card: card, home: home), let cloneURL = cloneFolder(clone, home: home) else {
         return .refused("card \(card), clone \(clone)")
     }
@@ -77,23 +105,49 @@ public func removeCardWorktree(clone: String, card: String, runner: CommandRunne
         // No clone, so git has no entry to clean; a folder left there is not provably a worktree.
         return files.fileExists(atPath: path) ? .notAWorktree(path: path) : .absent(path: path)
     }
-    let list = runner.run(["git", "worktree", "list", "--porcelain"], in: cloneURL)
+    let list = runner.run(["git", "worktree", "list", "--porcelain", "-z"], in: cloneURL)
     guard list.status == 0 else { return .failed(path: path, error: trimmed(list)) }
-    let listed = worktreePaths(list.out)
-    let target = comparable(folder)
+    let entries = worktreeEntries(list.out), target = comparable(folder)
     // The main worktree (the first entry) is the clone itself; it is never removed.
-    guard listed.first.map(comparable) != target, comparable(cloneURL) != target else { return .refused("the clone itself") }
-    let known = listed.dropFirst().contains { comparable($0) == target }
-    guard files.fileExists(atPath: path) else {
-        guard known else { return .absent(path: path) }
-        // Folder deleted by hand: only git's entry for it is left, and `worktree remove` drops just that one.
+    guard entries.first.map({ comparable($0.path) }) != target, comparable(cloneURL) != target else { return .refused("the clone itself") }
+    let exists = files.fileExists(atPath: path)
+    guard let entry = entries.dropFirst().first(where: { comparable($0.path) == target }) else {
+        return exists ? .notAWorktree(path: path) : .absent(path: path)
+    }
+
+    // The merge, as GitHub sees it now, and the branch the card's PR came from.
+    let view = runner.run(["gh", "pr", "view", pr, "--json", "state,headRefName"], in: cloneURL)
+    struct PR: Decodable { var state: String; var headRefName: String? }
+    guard view.status == 0, let found = try? JSONDecoder().decode(PR.self, from: Data(view.out.utf8)) else {
+        return .failed(path: path, error: view.status == 0 ? "unreadable gh pr view answer" : trimmed(view))
+    }
+    guard found.state == "MERGED" else { return .notMerged(path: path, state: found.state) }
+    // The worktree must be on this card's branch: `dsp/<card>`, or the PR's own branch when the card continued an existing PR.
+    let mine = Set(["refs/heads/dsp/\(card)"] + (found.headRefName.map { ["refs/heads/\($0)"] } ?? []))
+    guard let branch = entry.branch, mine.contains(branch) else { return .otherBranch(path: path, branch: entry.branch) }
+
+    guard exists else {
+        // Folder deleted by hand: only git's entry for it is left. A lock on it guards nothing now, so it goes with the entry.
+        if entry.locked {
+            let u = runner.run(["git", "worktree", "unlock", path], in: cloneURL)
+            guard u.status == 0 else { return .failed(path: path, error: trimmed(u)) }
+        }
         let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
         return r.status == 0 ? .absent(path: path) : .failed(path: path, error: trimmed(r))
     }
-    guard known else { return .notAWorktree(path: path) }
-    let status = runner.run(["git", "status", "--porcelain"], in: folder)
+    guard !entry.locked else { return .locked(path: path) }
+
+    // Every change git can see, whatever the repo's config says about untracked files or the fs monitor.
+    let status = runner.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"], in: folder)
     guard status.status == 0 else { return .failed(path: path, error: trimmed(status)) }
-    let changed = status.out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    var changed = status.out.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
+    // Files git is told not to look at could hold edits it will not report: those are kept as changes too.
+    let flags = runner.run(["git", "ls-files", "-v", "-z"], in: folder)
+    guard flags.status == 0 else { return .failed(path: path, error: trimmed(flags)) }
+    for line in flags.out.split(separator: "\0") where line.count > 2 {
+        let tag = line.first!, name = String(line.dropFirst(2))
+        if tag == "S" { changed.append("skip-worktree \(name)") } else if tag.isLowercase { changed.append("assume-unchanged \(name)") }
+    }
     guard changed.isEmpty else { return .uncommitted(path: path, files: changed) }
     let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
     guard r.status == 0 else { return .failed(path: path, error: trimmed(r)) }
@@ -107,11 +161,24 @@ public func worktreeKeptNote(path: String, files: [String]) -> String {
             + ["Commit or discard them, then run `git worktree remove \(path)`."]).joined(separator: "\n")
 }
 
-/// The `worktree <path>` lines of `git worktree list --porcelain`, in order.
-func worktreePaths(_ porcelain: String) -> [URL] {
-    porcelain.split(whereSeparator: \.isNewline).compactMap { line in
-        line.hasPrefix("worktree ") ? URL(fileURLWithPath: String(line.dropFirst("worktree ".count))) : nil
+/// One record of `git worktree list --porcelain -z`.
+struct WorktreeEntry: Equatable {
+    var path: URL
+    var branch: String?
+    var locked = false
+}
+
+/// The records of `git worktree list --porcelain -z`, in order. Fields end with NUL, records with an empty field, so a path
+/// may hold any character, newlines included.
+func worktreeEntries(_ porcelain: String) -> [WorktreeEntry] {
+    var out: [WorktreeEntry] = []
+    for field in porcelain.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) {
+        if field.hasPrefix("worktree ") { out.append(WorktreeEntry(path: URL(fileURLWithPath: String(field.dropFirst("worktree ".count))))); continue }
+        guard !out.isEmpty else { continue }
+        if field.hasPrefix("branch ") { out[out.count - 1].branch = String(field.dropFirst("branch ".count)) }
+        if field == "locked" || field.hasPrefix("locked ") { out[out.count - 1].locked = true }
     }
+    return out
 }
 
 /// A path to compare: its parent with links resolved (`/var` and `/private/var` are one folder on macOS), then its own name.
