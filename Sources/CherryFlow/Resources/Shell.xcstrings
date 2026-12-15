@@ -1522,6 +1522,16 @@
         }
       }
     },
+    "Not fully answered: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi respondida por completo: %@"
+          }
+        }
+      }
+    },
     "Not now": {
       "localizations": {
         "pt-BR": {

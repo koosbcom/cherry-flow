@@ -188,6 +188,8 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
     public var blocks: [ExplainBlock]?
     public var proposals: [ChatProposalItem]
     public var pending: Bool
+    /// Set when the turn got a reply but reported a problem (a proposal withheld for a bad shape): the turn shows as failed.
+    public var problem: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -196,7 +198,8 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         answer: String? = nil,
         blocks: [ExplainBlock]? = nil,
         proposals: [ChatProposalItem] = [],
-        pending: Bool = false
+        pending: Bool = false,
+        problem: String? = nil
     ) {
         self.id = id
         self.question = question
@@ -205,6 +208,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         self.blocks = blocks
         self.proposals = proposals
         self.pending = pending
+        self.problem = problem
     }
 }
 
@@ -348,6 +352,7 @@ public struct ChatSession: Equatable, Sendable {
         turns[index].answer = reply.answer
         turns[index].blocks = reply.blocks
         turns[index].proposals = reply.proposals
+        turns[index].problem = reply.problem
         turns[index].pending = false
     }
 
@@ -516,7 +521,8 @@ public struct ChatSession: Equatable, Sendable {
             context: context,
             answer: chosenReply.answer,
             blocks: chosenReply.blocks,
-            proposals: turnItems
+            proposals: turnItems,
+            problem: remainingShapeProblem
         )
     }
 

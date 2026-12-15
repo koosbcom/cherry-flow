@@ -275,6 +275,18 @@ private struct ChatTurnView: View {
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let problem = turn.problem, !problem.isEmpty {
+                // CF-272: a reply that reported a problem is a failed turn, not an ordinary answer; its question is back in the field.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityHidden(true)
+                    Text(String(localized: "Not fully answered: \(problem)", table: "Shell", bundle: .cherry))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.amber)
+                .accessibilityElement(children: .combine)
+            }
             if !answerBlocks.isEmpty {
                 MessageRow(speaker: .helper, spoken: spokenAnswer) {
                     ExplainBlocksView(blocks: answerBlocks)

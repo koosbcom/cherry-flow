@@ -1489,6 +1489,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(!copy.turns[0].pending)
         #expect(copy.turns[0].answer == "CF-12 waits on test data.")
         #expect(copy.turns[0].proposals.map(\.id) == ["p1"])
+        #expect(copy.turns[0].problem == nil)
         #expect(copy.pendingTurn == nil)
         #expect(!copy.working)
         // The saved proposals file still holds the turn's proposals.
@@ -1584,6 +1585,8 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             return
         }
         #expect(chatDraft(after: outcome, current: "") == "Edit CF-12")
+        // The turn records the problem, so it shows as failed rather than as an ordinary answer.
+        #expect(copy.turns[0].problem?.contains("unknownField") == true)
     }
 
     @Test("CF-272 F2 ask with another question than the pending one replaces the pending bubble instead of answering it")
