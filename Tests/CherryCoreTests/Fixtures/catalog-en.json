@@ -1089,6 +1089,15 @@
    "plural.one": "%lld problems",
    "plural.other": "%lld problems"
   },
+  "Delete": {
+   "-": "Delete"
+  },
+  "Delete draft": {
+   "-": "Delete draft"
+  },
+  "Delete this draft?": {
+   "-": "Delete this draft?"
+  },
   "Plan a new feature (⌘N). Its menu has the %lld drafts in progress.": {
    "plural.one": "Plan a new feature (⌘N). Its menu has the draft in progress.",
    "plural.other": "Plan a new feature (⌘N). Its menu has the %lld drafts in progress."
@@ -1100,6 +1109,9 @@
   "Take the %lld chosen": {
    "plural.one": "Take the one chosen",
    "plural.other": "Take the %lld chosen"
+  },
+  "Wait until the cards are created": {
+   "-": "Wait until the cards are created"
   },
   "from %lld past cards": {
    "plural.one": "from %lld past card",

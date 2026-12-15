@@ -238,6 +238,9 @@ import Testing
             let entry = try #require(strings[key] as? [String: Any], "Missing key in Feature.xcstrings: \(key)")
             let pt = ((entry["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any]
             #expect(pt?["state"] as? String == "translated", "\(key) pt-BR should be translated")
+            let en = ((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            #expect(en?["state"] as? String == "translated", "\(key) en should be translated")
+            #expect(en?["value"] as? String == key, "\(key) en value should be the English text")
             let value = try #require(pt?["value"] as? String, "\(key) pt-BR value missing")
             #expect(!value.isEmpty, "\(key) pt-BR value should be non-empty")
             if let expected { #expect(value == expected) }
