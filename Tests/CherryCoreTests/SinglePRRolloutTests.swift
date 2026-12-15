@@ -448,7 +448,7 @@ import Testing
             TrelloComment(at: t0, text: greenNote),
             TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
             TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "retry"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "changes: retry"),
             TrelloComment(at: t0.addingTimeInterval(30), text: greenNote),
             TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]

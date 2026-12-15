@@ -254,7 +254,13 @@ public func rolloutChoice(note: String) -> SinglePRRolloutView? {
     buildRolloutChoice(note: note, extraNotes: [])
 }
 
-private func buildRolloutChoice(note: String, extraNotes: [String]) -> SinglePRRolloutView? {
+/// True for a reply to the dispatcher's rollout question: `approve …` or `changes: …`.
+private func isRolloutAnswerLine(_ text: String) -> Bool {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return t.hasPrefix("approve ") || t.hasPrefix("changes:")
+}
+
+private func buildRolloutChoice(note: String, extraNotes: [String], later: [String] = []) -> SinglePRRolloutView? {
     let lines = rolloutNoteLines(note)
     var ask = parseSinglePRAsk(note)
     if ask == nil {
@@ -278,7 +284,20 @@ private func buildRolloutChoice(note: String, extraNotes: [String]) -> SinglePRR
         guard !fallback.conflicts.isEmpty else { return nil }
         ask = fallback
     }
-    guard let ask else { return nil }
+    guard var ask else { return nil }
+    for text in later {
+        var checks: [String: Bool] = [:]
+        for (label, value) in rolloutNoteLines(text) {
+            switch label {
+            case "checks":
+                if let (repo, rest) = rolloutRepoValue(value) { checks[repo] = (checks[repo] ?? true) && rest.lowercased() == "green" }
+            case "conflict":
+                if let (repo, rest) = rolloutRepoValue(value) { ask.conflicts[repo] = rest }
+            default: break
+            }
+        }
+        for (repo, ok) in checks { ask.checks[repo] = ok }
+    }
 
     var prLinks: [String: URL] = [:]
     var parsedReviews: [ParsedReview] = []
@@ -413,9 +432,9 @@ public func mergedProdNote(stageNote rawNote: String, comments: [String]) -> Str
         return trimmed.isEmpty ? nil : trimmed
     }
     // The note keeps its other lines; its own `Pinned:` lines are replaced by the full, newest set.
-    let body = trimmed.split(separator: "\n", omittingEmptySubsequences: false).filter { raw in
-        let lines = rolloutNoteLines(String(raw))
-        return !lines.contains { $0.label == "pinned" || $0.label == "merged" }
+    let body = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).filter { raw in
+        guard let line = rolloutNoteLines(String(raw)).first else { return true }
+        return line.label != "pinned" && line.label != "merged"
     }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     let lines = merged.merged.map { "Merged: \($0.repo)#\($0.number)@\($0.sha)" }
         + (body.isEmpty ? [] : [body])
@@ -472,24 +491,20 @@ public func pendingRollout(comments: [TrelloComment]) -> PendingSinglePRRollout?
     if afterAsk.contains(where: { !parseMerged($0.text).isEmpty }) { return nil }
     if afterAsk.contains(where: { !parseRolloutPins(rolloutNoteLines($0.text)).isEmpty }) { return nil }
 
-    // Isolate the active round: strictly after any earlier `Dispatcher | Sergio ask:` and any user reply to that earlier ask.
-    let prevAskIdx = ordered[..<askIdx].indices.last(where: { isDispatcherAskComment(ordered[$0]) })
-    var roundStart = prevAskIdx.map { $0 + 1 } ?? 0
-    if prevAskIdx != nil,
-       let lastReply = ordered[roundStart..<askIdx].indices.last(where: { !looksSigned(ordered[$0].text) && rolloutChoice(note: ordered[$0].text) == nil }) {
-        roundStart = lastReply + 1
-    }
-    let roundComments = Array(ordered[roundStart...askIdx])
-    let roundTexts = roundComments.map(\.text)
-    // `Review:` and `PR link:` lines count from the whole active round, including comments posted after the ask.
+    // The active round starts after the last answer (`approve …` or `changes: …`) before the ask. Review, Checks and
+    // other note comments never end a round.
+    let lastAnswer = ordered[..<askIdx].indices.last(where: { isRolloutAnswerLine(ordered[$0].text) })
+    let roundStart = lastAnswer.map { $0 + 1 } ?? 0
     let wholeRound = ordered[roundStart...].map(\.text)
 
-    // Pick the rollout note in the active round (preferring non-Dispatcher comments, falling back to the ask comment itself).
-    let noteIdx = roundTexts.indices.last(where: { !roundTexts[$0].hasPrefix("Dispatcher |") && rolloutChoice(note: roundTexts[$0]) != nil })
-        ?? roundTexts.indices.last(where: { rolloutChoice(note: roundTexts[$0]) != nil })
+    // The latest rollout note in the round, also after the ask (preferring non-Dispatcher comments).
+    let noteIdx = wholeRound.indices.last(where: { !wholeRound[$0].hasPrefix("Dispatcher |") && rolloutChoice(note: wholeRound[$0]) != nil })
+        ?? wholeRound.indices.last(where: { rolloutChoice(note: wholeRound[$0]) != nil })
     guard let idx = noteIdx else { return nil }
+    // `Checks:` and `Conflict:` lines posted after that note win over it.
+    let later = wholeRound[(idx + 1)...].filter { !$0.hasPrefix("Dispatcher |") && !isRolloutAnswerLine($0) }
 
-    guard let choice = buildRolloutChoice(note: roundTexts[idx], extraNotes: wholeRound) else { return nil }
+    guard let choice = buildRolloutChoice(note: wholeRound[idx], extraNotes: wholeRound, later: Array(later)) else { return nil }
     return PendingSinglePRRollout(ask: ask, choice: choice)
 }
 
