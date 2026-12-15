@@ -116,6 +116,26 @@ RESULT: BLOCKED decision: approve single PR
         #expect(boldList.conflicts == ["acme/exemplo": "a.md, b.md"])
     }
 
+    @Test("S3 linha inteira em negrito, espaço antes de dois-pontos e campo em crase") func wholeLineBoldAndSpacedLabels() throws {
+        let base = "Single PR: acme/exemplo#3@abc1234\n"
+        let badBold = try #require(parseSinglePRAsk(base + "**Single PR: acme/outro#4@abc1234Z**"))
+        #expect(badBold.invalid == ["acme/outro#4@abc1234Z"] && !canApprove(badBold))
+        let code = try #require(parseSinglePRAsk(base + "Conflict: acme/exemplo: `*notes.md*`"))
+        #expect(code.conflicts == ["acme/exemplo": "*notes.md*"])
+        let spacedChecks = try #require(parseSinglePRAsk(base + "Checks : acme/exemplo: red"))
+        #expect(spacedChecks.checks == ["acme/exemplo": false] && !canApprove(spacedChecks))
+        let spacedConflict = try #require(parseSinglePRAsk(base + "Conflict : acme/exemplo: README.md"))
+        #expect(spacedConflict.conflicts == ["acme/exemplo": "README.md"] && !canApprove(spacedConflict))
+        let boldChecks = try #require(parseSinglePRAsk(base + "**Checks:** **acme/exemplo: red**"))
+        #expect(boldChecks.checks == ["acme/exemplo": false] && !canApprove(boldChecks))
+        let boldConflict = try #require(parseSinglePRAsk(base + "**Conflict:** **acme/exemplo: README.md**"))
+        #expect(boldConflict.conflicts == ["acme/exemplo": "README.md"] && !canApprove(boldConflict))
+        let wholeChecks = try #require(parseSinglePRAsk(base + "**Checks: acme/exemplo: red**"))
+        #expect(!canApprove(wholeChecks))
+        let boldList = try #require(parseSinglePRAsk(base + "Conflict: acme/exemplo: **a.md**, **b.md**"))
+        #expect(boldList.conflicts == ["acme/exemplo": "**a.md**, **b.md**"])
+    }
+
     @Test("S4 changes mantém os espaços de cada linha") func changesKeepsSpaces() {
         #expect(singlePRChangesAnswer("Trocar \"A  B\" por \"A B\"") == "changes: Trocar \"A  B\" por \"A B\"")
         #expect(singlePRChangesAnswer("  primeira\n\n  segunda  \r\n") == "changes: primeira segunda")
