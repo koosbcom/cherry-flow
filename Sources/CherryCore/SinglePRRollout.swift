@@ -254,10 +254,10 @@ public func rolloutChoice(note: String) -> SinglePRRolloutView? {
     buildRolloutChoice(note: note, extraNotes: [])
 }
 
-/// True for a reply to the dispatcher's rollout question: `approve …` or `changes: …`.
+/// True for a reply to the dispatcher's rollout question: `approve …`, `changes: …` or a bare retry-type answer.
 private func isRolloutAnswerLine(_ text: String) -> Bool {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return t.hasPrefix("approve ") || t.hasPrefix("changes:")
+    return t.hasPrefix("approve ") || t.hasPrefix("changes:") || retryAnswers.contains(t)
 }
 
 private func buildRolloutChoice(note: String, extraNotes: [String], later: [String] = []) -> SinglePRRolloutView? {
