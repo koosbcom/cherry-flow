@@ -1,0 +1,3 @@
+# CF-288: the note the app posts on a Done card whose worktree it kept. It goes to the card and stays English. Each line: <string> # <reason>.
+Cherry Flow kept the local worktree `\()` because it has uncommitted changes: # first line of the card note when a worktree stays
+Commit or discard them, then run `git worktree remove \()`. # last line of the same card note

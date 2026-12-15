@@ -35,14 +35,14 @@ public struct TrelloReader: Sendable {
     public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token }
 
     public func board() -> URLRequest {
-        get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name"])
+        get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name,idBoard"])
     }
     public func comments(card: String) -> URLRequest {
         get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "200", "fields": "data,date", "member": "false", "memberCreator": "false"])
     }
 
     /// Where one card is now.
-    public func card(_ id: String) -> URLRequest { get("/1/cards/\(id)", ["fields": "closed", "list": "true"]) }
+    public func card(_ id: String) -> URLRequest { get("/1/cards/\(id)", ["fields": "closed,idBoard", "list": "true"]) }
 
     private func get(_ path: String, _ query: [String: String]) -> URLRequest {
         var c = URLComponents()
@@ -69,6 +69,16 @@ public func decodeLists(_ data: Data) throws -> [TrelloList] {
             TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try date(c.dateLastActivity))
         })
     }
+}
+
+/// CF-288: the board's own id, as the lists of `board()` carry it. `config.json` may name the board by its shortLink, while a
+/// card read gives the canonical id. Nil when there are no lists or they disagree.
+public func boardIdOfLists(_ data: Data) -> String? {
+    struct L: Decodable { var idBoard: String? }
+    guard let lists = try? JSONDecoder().decode([L].self, from: data) else { return nil }
+    let ids = Set(lists.map { $0.idBoard ?? "" })
+    guard ids.count == 1, let id = ids.first, !id.isEmpty else { return nil }
+    return id
 }
 
 public func decodeComments(_ data: Data) throws -> [TrelloComment] {

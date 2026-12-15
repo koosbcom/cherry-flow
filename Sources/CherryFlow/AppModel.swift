@@ -106,6 +106,7 @@ final class AppModel {
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
+    @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
@@ -140,6 +141,7 @@ final class AppModel {
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
     @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private(set) var trelloBoardCanonical: String? // CF-288: the board's own id from the last board read
     @ObservationIgnored private var trelloStore: CardStore?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
@@ -240,6 +242,7 @@ final class AppModel {
         endTalks()
         followDeliverables()
         syncVaults()
+        cleanWorktrees() // CF-288: a merged Done card's builder worktree goes
         settingsTick()
         checkBuild(now: now)
         watch()
@@ -325,6 +328,7 @@ final class AppModel {
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
             trelloBoard = reader.boardID
+            trelloBoardCanonical = boardIdOfLists(board.data)
             trelloStore = fromStore
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
