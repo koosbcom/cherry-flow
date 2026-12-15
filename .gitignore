@@ -12,3 +12,6 @@ specs/
 # Secrets
 .env
 .env.*
+
+# Local code graph from graphify; never committed
+graphify-out/

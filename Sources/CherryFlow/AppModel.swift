@@ -106,6 +106,7 @@ final class AppModel {
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
+    @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
@@ -240,6 +241,7 @@ final class AppModel {
         endTalks()
         followDeliverables()
         syncVaults()
+        cleanWorktrees() // CF-288: a merged Done card's builder worktree goes
         settingsTick()
         checkBuild(now: now)
         watch()
