@@ -60,6 +60,7 @@ public func importIdeas(_ inbox: inout FeatureIdeas, into drafts: inout FeatureD
         guard drafts.draft(idea.id) == nil, !drafted.contains(idea.id) else { inbox.ideas[i].imported = true; continue }
         var d = FeatureDraft(id: idea.id, project: idea.project ?? "", description: idea.idea, at: now, language: language)
         d.deliverable.feature = idea.title
+        applySinglePRDefault(&d) // CF-289: starts with the single PR switch on, like a draft started on the Mac
         drafts.save(d)
         inbox.ideas[i].imported = true
         titles.append(idea.title)

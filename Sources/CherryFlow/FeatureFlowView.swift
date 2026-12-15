@@ -1281,8 +1281,8 @@ private struct DeliverablePanel: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
-                // CF-276: next to the stages; only drafts started since the mode exists carry it.
-                if let on = draft.deliverable.singlePR {
+                // CF-276/CF-289: next to the stages; on every unlocked draft, and after the lock only when the field was set.
+                if let on = singlePRToggleState(draft) {
                     Toggle(isOn: Binding(get: { on }, set: { model.setFeatureSinglePR(draft.id, $0) })) {
                         Text("Single PR", tableName: "SinglePR", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                     }
