@@ -448,13 +448,23 @@ import Testing
             TrelloComment(at: t0, text: greenNote),
             TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
             TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "changes: retry"),
+            TrelloComment(at: t0.addingTimeInterval(20), text: "retry"),
             TrelloComment(at: t0.addingTimeInterval(30), text: greenNote),
             TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]
         let clean = try #require(pendingRollout(comments: round2Clean))
         #expect(clean.choice.canApprove)
         #expect(clean.choice.reviews.isEmpty)
+
+        // F11: a bare `retry` ends the round. Right after the new ask, with no new note, nothing can be approved.
+        let newAsk = TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let noNewNote = Array(round2Clean.prefix(4)) + [newAsk]
+        #expect(pendingRollout(comments: noNewNote)?.choice.approveAnswer == nil)
+        // Once a new green note arrives, the approve answer uses its SHA and the old CHANGES_REQUESTED no longer blocks.
+        let newNote = TrelloComment(at: t0.addingTimeInterval(30), text: greenNote.replacingOccurrences(of: "abc1234", with: "fed9876"))
+        let fresh = try #require(pendingRollout(comments: Array(round2Clean.prefix(4)) + [newNote, newAsk]))
+        #expect(fresh.choice.approveAnswer == "approve owner/repo@fed9876")
+        #expect(fresh.choice.reviews.isEmpty)
     }
 
     @Test("F6 e F7 nota de deploy mais recente vence Pinned antigo e persiste após concluir") func mergedDeployPrecedenceAndPersistence() throws {
