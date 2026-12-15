@@ -107,6 +107,81 @@ private let repos: Set<String> = ["acme/api", "acme/web"]
     }
 }
 
+// CF-275: single PR mode. Every task goes on the feature branch, no promote card, and the prod stage reviews, merges and deploys the PR.
+private func single(_ on: Set<StageKind>, _ flag: Bool? = true) -> DeliverableDraft {
+    var d = draft(on)
+    d.singlePR = flag
+    return d
+}
+
+@Suite struct SinglePRPlanTests {
+    @Test("S3 PR único: tarefas na branch da feature e sem promote") func localAndProd() throws {
+        let d = single([.local, .prod])
+        let p = withStages(planner, deliverable: d, project: "Storefront", settings: settings)
+        for r in ["D1", "D2", "D3"] { #expect(p.cards.first { $0.ref == r }!.desc.contains("\nBase: feature/saved-cart\n")) }
+        #expect(!p.cards.contains { $0.promotes != nil })
+        let local = try #require(p.cards.first { $0.stage == .local }), prod = try #require(p.cards.first { $0.stage == .prod })
+        #expect(local.dependsOn == ["D3"] && prod.dependsOn == [local.ref])
+        #expect(prod.desc.contains("\nDepends on: \(local.ref) {{\(local.ref)}}\n"))
+        #expect(shapeProblems(p, scenarios: ["S1"], stages: d.stages).isEmpty)
+        #expect(blockingProblems(checkPlan(p, deliverable: d, project: "Storefront", repos: repos, existing: [])).isEmpty)
+        #expect(withStages(p, deliverable: d, project: "Storefront", settings: settings) == p)
+    }
+
+    @Test("S3 PR único sem stage local") func prodOnly() throws {
+        let p = withStages(planner, deliverable: single([.prod]), project: "Storefront", settings: settings)
+        for r in ["D1", "D2", "D3"] { #expect(p.cards.first { $0.ref == r }!.desc.contains("\nBase: feature/saved-cart\n")) }
+        #expect(!p.cards.contains { $0.promotes != nil })
+        let prod = try #require(p.cards.first { $0.stage == .prod })
+        #expect(prod.dependsOn == ["D3"] && p.cards.filter { $0.stage != nil }.count == 1)
+    }
+
+    @Test("S3 stage de prod pede aprovação, tira o draft e mergeia o head aprovado") func prodText() throws {
+        let p = withStages(planner, deliverable: single([.local, .prod]), project: "Storefront", settings: settings)
+        let prod = try #require(p.cards.first { $0.stage == .prod })
+        for s in ["\nSingle PR: on\n", "gh pr ready", "--match-head-commit", "reviewDecision", "statusCheckRollup", "mergedAt", "mergeCommit",
+                  "RESULT: BLOCKED decision: approve single PR", "RESULT: BLOCKED decision: single PR changed", "RESULT: BLOCKED decision: single PR conflict",
+                  "RESULT: BLOCKED decision: changes requested", "`changes:`", "Merged:", "Rollback:", "Pinned:", "Conflict:", "Rules:", "Task:", "Checks:",
+                  "gh pr merge <n> --merge --match-head-commit <sha>", "feature/saved-cart"] {
+            #expect(prod.desc.contains(s), "missing \(s)")
+        }
+        let admin = prod.desc.components(separatedBy: "\n").filter { $0.contains("--admin") }
+        #expect(admin.count == 1 && prod.desc.components(separatedBy: "--admin").count == 2)
+        #expect(admin.first?.contains("never `--admin`, `--squash` or `--rebase`") == true)
+        // The promote-pins rule belongs to the old flow only.
+        #expect(!prod.desc.contains("Approved pins") && !prod.desc.contains("Would ship:") && !prod.desc.contains("pins differ"))
+        // Rollback comes before the deploy, and the deploy is the merge commit, not the head.
+        let rollback = try #require(prod.desc.range(of: "`Rollback:`")), pinned = try #require(prod.desc.range(of: "`Pinned: <owner/repo>@<merge sha>`"))
+        #expect(rollback.lowerBound < pinned.lowerBound)
+        #expect(prod.desc.contains("- [ ] AC4 The note has the `Rollback:` line written before the deploy."))
+        let local = try #require(p.cards.first { $0.stage == .local })
+        #expect(!local.desc.contains("Single PR"))
+    }
+
+    @Test("S4 restart mantém o modo PR único") func restart() throws {
+        let draft = single([.local, .prod])
+        let d = Deliverable(draft: draft, project: "Storefront", rollout: nil, estimate: nil, at: noon, stageCards: [.local: "CF-10", .prod: "CF-13"], settings: nil)
+        #expect(d.isSinglePR)
+        let cards = restartCards(d, fix: "CF-20", project: "Storefront", settings: nil, repos: ["acme/web", "acme/api"], main: "acme/web")
+        #expect(cards.map(\.stage) == [.local, .prod] && !cards.contains { $0.promotes != nil })
+        #expect(cards[0].dependsOn == ["CF-20"] && cards[1].dependsOn == [cards[0].ref])
+        #expect(cards[1].desc.contains("\nSingle PR: on\n") && cards[1].desc.contains("--match-head-commit"))
+    }
+
+    @Test("S5 modo desligado gera o plano de hoje") func off() throws {
+        for on in [Set<StageKind>([.local, .dev, .prod]), [.local, .prod], [.dev, .prod], [.prod]] {
+            let today = withStages(planner, deliverable: single(on, nil), project: "Storefront", settings: settings)
+            #expect(withStages(planner, deliverable: single(on, false), project: "Storefront", settings: settings) == today)
+            #expect(!today.cards.contains { $0.desc.contains("Single PR") })
+            #expect(today.cards.contains { $0.promotes != nil } == on.contains(.local))
+            let a = Deliverable(draft: single(on, nil), project: "Storefront", rollout: nil, estimate: nil, at: noon, stageCards: [:], settings: nil)
+            let b = Deliverable(draft: single(on, false), project: "Storefront", rollout: nil, estimate: nil, at: noon, stageCards: [:], settings: nil)
+            #expect(restartCards(a, fix: "CF-20", project: "Storefront", settings: nil, repos: ["acme/web", "acme/api"], main: "acme/web")
+                    == restartCards(b, fix: "CF-20", project: "Storefront", settings: nil, repos: ["acme/web", "acme/api"], main: "acme/web"))
+        }
+    }
+}
+
 @Suite struct RestartCardsTests {
     @Test("R173 after a fix: fresh local, promote, dev and prod cards, the first waiting for the fix card") func restart() throws {
         let draft = DeliverableDraft(feature: "Saved cart", name: "Saved cart", scenarios: [AcceptanceScenario(id: "S1", text: "I see my cart")],
