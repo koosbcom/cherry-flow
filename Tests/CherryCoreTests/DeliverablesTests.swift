@@ -172,4 +172,18 @@ private struct Desk {
         #expect(Deliverable(project: "", feature: "", name: "", link: "https://app.example.com/x?a=1").url?.host == "app.example.com")
         for bad in ["", "app", "javascript:alert(1)", "file:///etc/passwd", "https://", "ftp://example.com"] { #expect(Deliverable(project: "", feature: "", name: "", link: bad).url == nil, "\(bad)") }
     }
+
+    @Test("S1 entrega antiga sem singlePR segue no fluxo de hoje") func oldDeliverableHasNoSinglePR() throws {
+        let old = json(#"{"id":"d","project":"Storefront","feature":"PI-33","name":"Background upload","promise":"","steps":"","link":"","suggested":[],"cards":{},"finishTried":false,"announced":false}"#)
+        let d = try JSONDecoder().decode(Deliverable.self, from: old)
+        #expect(d.singlePR == nil && !d.isSinglePR && d.singlePRs.isEmpty)
+    }
+
+    @Test("S1 singlePR e singlePRs ida e volta") func singlePRRoundTrip() throws {
+        var d = Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Background upload")
+        d.singlePR = true
+        d.singlePRs = ["acme/storefront": URL(string: "https://github.com/acme/storefront/pull/7")!]
+        let back = try JSONDecoder().decode(Deliverable.self, from: JSONEncoder().encode(d))
+        #expect(back == d && back.isSinglePR && back.singlePRs["acme/storefront"]?.absoluteString == "https://github.com/acme/storefront/pull/7")
+    }
 }
