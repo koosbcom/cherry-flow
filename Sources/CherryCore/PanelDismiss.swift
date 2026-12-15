@@ -25,11 +25,25 @@ public struct PanelRect: Equatable, Sendable {
         self.height = height
     }
 
+    /// An empty rectangle that contains no points (for example, a measured panel scrolled completely out of view).
+    public static let empty = PanelRect(x: 0, y: 0, width: 0, height: 0)
+
     /// True when `point` lies inside or on the boundary of a non-empty rectangle.
     public func contains(_ point: PanelPoint) -> Bool {
         guard width > 0, height > 0 else { return false }
         return point.x >= x && point.x <= x + width
             && point.y >= y && point.y <= y + height
+    }
+
+    /// Returns the overlapping area of two rectangles, or `.empty` when either is empty or they do not overlap.
+    public func intersection(_ other: PanelRect) -> PanelRect {
+        guard width > 0, height > 0, other.width > 0, other.height > 0 else { return .empty }
+        let minX = max(x, other.x)
+        let minY = max(y, other.y)
+        let maxX = min(x + width, other.x + other.width)
+        let maxY = min(y + height, other.y + other.height)
+        guard maxX > minX, maxY > minY else { return .empty }
+        return PanelRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 }
 
@@ -63,6 +77,8 @@ public struct OpenPanel: Equatable, Sendable {
     public var dismissOnEscape: Bool
     /// Frame in `windowID`'s coordinate space. `nil` before initial layout completes.
     public var frame: PanelRect?
+    /// Optional visible clipping region in `windowID`'s coordinate space (e.g. an enclosing scroll view's viewport).
+    public var clipRect: PanelRect?
     /// True when a modal sheet, alert, popover, or menu is currently open above this panel's window.
     public var hasModalChild: Bool
 
@@ -75,6 +91,7 @@ public struct OpenPanel: Equatable, Sendable {
         canDismiss: Bool = true,
         dismissOnEscape: Bool = true,
         frame: PanelRect? = nil,
+        clipRect: PanelRect? = nil,
         hasModalChild: Bool = false
     ) {
         self.id = id
@@ -85,7 +102,16 @@ public struct OpenPanel: Equatable, Sendable {
         self.canDismiss = canDismiss
         self.dismissOnEscape = dismissOnEscape
         self.frame = frame
+        self.clipRect = clipRect
         self.hasModalChild = hasModalChild
+    }
+
+    /// Visible hit-test frame in `windowID`'s coordinate space: `frame` intersected with `clipRect` when present.
+    /// Returns `nil` only when `frame` itself has not been measured yet.
+    public var hitFrame: PanelRect? {
+        guard let frame else { return nil }
+        guard let clipRect else { return frame }
+        return frame.intersection(clipRect)
     }
 }
 
@@ -150,7 +176,7 @@ public func decidePanelDismiss(panels: [OpenPanel], input: PanelDismissInput) ->
         switch top.presentation {
         case .transientWindow:
             if windowID == top.windowID {
-                guard let frame = top.frame else { return .ignore }
+                guard let frame = top.hitFrame else { return .ignore }
                 if frame.contains(location) { return .ignore }
                 return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
             } else {
@@ -165,17 +191,19 @@ public func decidePanelDismiss(panels: [OpenPanel], input: PanelDismissInput) ->
             if windowID == parentWindowID {
                 return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
             }
-            // Click in another app window (e.g. Settings) outside the sheet.
-            return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: false) : .ignore
+            // Click in another app window outside the sheet consumes the click so only this sheet closes
+            // and the click does not also activate a control that dismisses a panel below.
+            return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
 
         case .overlay:
             if windowID == top.windowID {
-                guard let frame = top.frame else { return .ignore }
+                guard let frame = top.hitFrame else { return .ignore }
                 if frame.contains(location) { return .ignore }
                 return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
             } else {
-                // Click in another app window (e.g. Settings) outside this panel's window.
-                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: false) : .ignore
+                // Click in another app window outside this panel's window consumes the click so at most
+                // one panel closes per click.
+                return top.canDismiss ? .dismiss(panelID: top.id, consumeEvent: true) : .ignore
             }
         }
 
@@ -215,6 +243,7 @@ public struct PanelDismissStack: Equatable, Sendable {
         canDismiss: Bool = true,
         dismissOnEscape: Bool = true,
         frame: PanelRect? = nil,
+        clipRect: PanelRect? = nil,
         hasModalChild: Bool = false
     ) {
         nextSequence += 1
@@ -228,6 +257,7 @@ public struct PanelDismissStack: Equatable, Sendable {
             canDismiss: canDismiss,
             dismissOnEscape: dismissOnEscape,
             frame: frame,
+            clipRect: clipRect,
             hasModalChild: hasModalChild
         ))
     }

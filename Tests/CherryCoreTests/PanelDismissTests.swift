@@ -170,18 +170,39 @@ import Testing
         #expect(stack.panels.count == 2)
     }
 
-    @Test("Click in another Cherry Flow window (Settings) closes only the topmost open panel")
+    @Test("Click in another Cherry Flow window (Settings) closes only the topmost open panel and consumes the click")
     func clickInAnotherAppWindowClosesTopmostPanel() {
         var stack = PanelDismissStack()
         stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
         stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
 
         let first = stack.apply(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50)))
-        #expect(first == .dismiss(panelID: "chat-panel", consumeEvent: false))
+        #expect(first == .dismiss(panelID: "chat-panel", consumeEvent: true))
         #expect(stack.panels.map(\.id) == ["task-detail"])
 
         let second = stack.apply(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50)))
-        #expect(second == .dismiss(panelID: "task-detail", consumeEvent: false))
+        #expect(second == .dismiss(panelID: "task-detail", consumeEvent: true))
+        #expect(stack.panels.isEmpty)
+    }
+
+    @Test("Sheet open in Settings consumes a click in the main window so an open panel in the main window stays open")
+    func settingsSheetConsumesMainWindowClick() {
+        var stack = PanelDismissStack()
+        stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
+        stack.open(id: "vault-move-sheet", windowID: sheetWindow, zOrder: 25, presentation: .sheet(parentWindowID: settingsWindow))
+
+        // Clicking inside the sheet window stays open.
+        #expect(stack.decide(.localClick(windowID: sheetWindow, location: PanelPoint(x: 100, y: 100))) == .ignore)
+
+        // Clicking on the main window's sidebar closes only the sheet and consumes the click so
+        // the sidebar action cannot also clear openTask.
+        let first = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 80, y: 400)))
+        #expect(first == .dismiss(panelID: "vault-move-sheet", consumeEvent: true))
+        #expect(stack.panels.map(\.id) == ["task-detail"])
+
+        // A second click in the main window outside TaskDetail closes TaskDetail.
+        let second = stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 80, y: 400)))
+        #expect(second == .dismiss(panelID: "task-detail", consumeEvent: true))
         #expect(stack.panels.isEmpty)
     }
 
@@ -280,5 +301,56 @@ import Testing
         stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
         #expect(chatOpen == true)
         #expect(chatDraft == "Why is this card waiting on review?")
+    }
+
+    @Test("PanelRect.intersection returns the overlapping region or .empty when disjoint")
+    func panelRectIntersection() {
+        let panel = PanelRect(x: 48, y: -156, width: 500, height: 300)
+        let scrollViewport = PanelRect(x: 14, y: 26, width: 600, height: 500)
+        #expect(panel.intersection(scrollViewport) == PanelRect(x: 48, y: 26, width: 500, height: 118))
+
+        let offscreen = PanelRect(x: 48, y: -400, width: 500, height: 200)
+        #expect(offscreen.intersection(scrollViewport) == .empty)
+        #expect(PanelRect.empty.intersection(scrollViewport) == .empty)
+    }
+
+    @Test("Scroll-clipped inline panel (TestPanel/HelperPanel) treats clicks outside the visible scroll viewport as outside clicks")
+    func scrollClippedInlinePanelDismissesOnMarginClick() {
+        var stack = PanelDismissStack()
+        // Raw panel extends below the scroll viewport (y in [-100, 200]) while the scroll area starts at y = 26.
+        let rawPanel = PanelRect(x: 340, y: -100, width: 500, height: 300)
+        let scrollViewport = PanelRect(x: 310, y: 26, width: 560, height: 500)
+        stack.open(id: "test-panel-1", windowID: mainWindow, zOrder: 5, frame: rawPanel, clipRect: scrollViewport)
+
+        // Click inside the visible portion (y = 100 in [26, 200]): stays open.
+        #expect(stack.decide(.localClick(windowID: mainWindow, location: PanelPoint(x: 450, y: 100))) == .ignore)
+
+        // Click in the margin below the scroll area (y = 12 < 26, even though rawPanel covers [-100, 200]): closes!
+        #expect(
+            stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 450, y: 12)))
+                == .dismiss(panelID: "test-panel-1", consumeEvent: true)
+        )
+        #expect(stack.panels.isEmpty)
+
+        // Panel scrolled past the top edge of the scroll viewport (y in [200, 600], viewport ends at y = 526):
+        // clicking in the top margin (y = 540) closes the panel.
+        let scrolledUpPanel = PanelRect(x: 340, y: 200, width: 500, height: 400)
+        stack.open(id: "helper-panel-1", windowID: mainWindow, zOrder: 5, frame: scrolledUpPanel, clipRect: scrollViewport)
+        #expect(stack.decide(.localClick(windowID: mainWindow, location: PanelPoint(x: 450, y: 400))) == .ignore)
+        #expect(
+            stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 450, y: 540)))
+                == .dismiss(panelID: "helper-panel-1", consumeEvent: true)
+        )
+        #expect(stack.panels.isEmpty)
+
+        // Panel completely scrolled out of the scroll viewport (disjoint from clipRect):
+        // any click inside the window is outside its visible region and closes it.
+        let offscreenPanel = PanelRect(x: 340, y: -300, width: 500, height: 200)
+        stack.open(id: "helper-panel-2", windowID: mainWindow, zOrder: 5, frame: offscreenPanel, clipRect: scrollViewport)
+        #expect(
+            stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 450, y: 200)))
+                == .dismiss(panelID: "helper-panel-2", consumeEvent: true)
+        )
+        #expect(stack.panels.isEmpty)
     }
 }

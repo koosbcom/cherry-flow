@@ -288,6 +288,33 @@ final class PanelDismissCoordinator {
         return window.level.rawValue >= Int(CGWindowLevelForKey(.popUpMenuWindow))
     }
 
+    /// Computes the visible clipping rectangle for `view` in window coordinates by intersecting
+    /// enclosing clipping containers (such as a `ScrollView`'s clip view) and `view.visibleRect`.
+    private func clipRect(for view: NSView) -> PanelRect? {
+        var clip: NSRect?
+        var current = view.superview
+        while let ancestor = current {
+            if let clipView = ancestor as? NSClipView {
+                let rect = clipView.convert(clipView.documentVisibleRect, to: nil)
+                clip = clip.map { $0.intersection(rect) } ?? rect
+            } else if ancestor.clipsToBounds || ancestor is NSScrollView {
+                let rect = ancestor.convert(ancestor.bounds, to: nil)
+                clip = clip.map { $0.intersection(rect) } ?? rect
+            }
+            current = ancestor.superview
+        }
+        let visible = view.visibleRect
+        if !visible.isNull {
+            let visibleInWindow = view.convert(visible, to: nil)
+            clip = clip.map { $0.intersection(visibleInWindow) } ?? visibleInWindow
+        }
+        guard let clip else { return nil }
+        if clip.isNull || clip.isEmpty {
+            return .empty
+        }
+        return PanelRect(x: clip.origin.x, y: clip.origin.y, width: clip.size.width, height: clip.size.height)
+    }
+
     /// Builds a live snapshot of all visible open panels, deduplicated by logical panel id (newest wins).
     private func snapshot() -> (panels: [OpenPanel], actions: [String: () -> Void], ownWindowIDs: Set<Int>) {
         var latestByID: [String: (entry: Entry, view: NSView, window: NSWindow)] = [:]
@@ -333,11 +360,14 @@ final class PanelDismissCoordinator {
 
             let bounds = view.bounds
             let frame: PanelRect?
+            let clip: PanelRect?
             if bounds.width > 0 && bounds.height > 0 {
                 let rect = view.convert(bounds, to: nil)
                 frame = PanelRect(x: rect.origin.x, y: rect.origin.y, width: rect.size.width, height: rect.size.height)
+                clip = clipRect(for: view)
             } else {
                 frame = nil
+                clip = nil
             }
 
             let hasAttachedSheet = window.attachedSheet?.isVisible == true
@@ -358,6 +388,7 @@ final class PanelDismissCoordinator {
                 canDismiss: entry.canDismiss(),
                 dismissOnEscape: entry.dismissOnEscape,
                 frame: frame,
+                clipRect: clip,
                 hasModalChild: hasModalChild
             ))
             actions[id] = entry.dismiss
