@@ -280,13 +280,24 @@ struct FeatureFlowView: View {
             }
         }
         .overlay { if dropping { dropOverlay(d) } }
+        .overlay(alignment: .bottom) {
+            if model.featureOpen, let text = model.notice {
+                Text(text).padding(.horizontal, 22).padding(.vertical, 13)
+                    .surfaceCapsule()
+                    .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.bottom, 76)
+                    .allowsHitTesting(false)
+            }
+        }
         .confirmationDialog(String(localized: "Discard changes?", table: "Feature", bundle: .cherry), isPresented: $ui.askDiscard) {
             Button(String(localized: "Discard", table: "Feature", bundle: .cherry), role: .destructive) { ui.unsaved = false; ui.editing = nil }
         } message: { Text(ui.editing.map { String(localized: "The text you changed in \($0) is lost.", table: "Feature", bundle: .cherry) } ?? String(localized: "The text you changed in this card is lost.", table: "Feature", bundle: .cherry)) }
         .animation(Motion.a(Motion.morph, still), value: d?.locked)
         .animation(Motion.a(Motion.move, still), value: model.featureShown)
         .animation(Motion.a(Motion.snap, still), value: dropping)
+        .animation(still ? nil : .cherrySpring, value: model.notice)
         .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
+        .modifier(DeleteDraftDialog())
     }
 
     /// Esc and ✕: nothing while the cards are being created (the flow must not close halfway); skip the Create sequence to its end;
@@ -308,9 +319,9 @@ struct FeatureFlowView: View {
         model.showCreatedFeature()
     }
 
-    /// Three glass capsules side by side in one container: the way out, the phase track and the files (UI3 A1). Siblings, never
-    /// glass on glass: the buttons on them are plain and the current phase is a light fill inside the track. They sit 14 pt apart,
-    /// more than the container's 10, so they stay three shapes.
+    /// Glass capsules side by side in one container: the way out, the phase track, the files, and Delete when a draft is open (UI3 A1).
+    /// Siblings, never glass on glass: the buttons on them are plain and the current phase is a light fill inside the track. They sit
+    /// 14 pt apart, more than the container's 10, so they stay separate shapes.
     private func headerBar(_ d: FeatureDraft?) -> some View {
         let creating = ui.creating && ui.create == nil
         return GlassEffectContainer(spacing: 10) {
@@ -338,9 +349,31 @@ struct FeatureFlowView: View {
                 clip(d)
                     .padding(4)
                     .surfaceCapsule()
+                if let d {
+                    deleteButton(d)
+                        .padding(4)
+                        .surfaceCapsule()
+                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .animation(Motion.a(Motion.move, still), value: d == nil)
+    }
+
+    /// Opens the shared delete confirmation for the open draft; never the default action.
+    private func deleteButton(_ d: FeatureDraft) -> some View {
+        let canDelete = model.canDeleteDraft(d.id)
+        return Button { model.askToDeleteDraft(d.id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "trash").font(.system(size: 13, weight: .semibold))
+                Text("Delete", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold))
+            }
+            .padding(.horizontal, 10)
+        }
+        .buttonStyle(IconButton(size: 32))
+        .disabled(!canDelete)
+        .help(canDelete ? String(localized: "Delete draft", table: "Feature", bundle: .cherry) : String(localized: "Wait until the cards are created", table: "Feature", bundle: .cherry))
+        .accessibilityLabel(String(localized: "Delete draft", table: "Feature", bundle: .cherry))
     }
 
     /// The paperclip with the number of files; its popover holds them.
@@ -417,6 +450,27 @@ struct FeatureFlowView: View {
         .padding(8)
         .allowsHitTesting(false)
         .transition(.opacity)
+    }
+}
+
+/// One shared confirmation dialog for deleting any draft from the Drafts list or the header.
+private struct DeleteDraftDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            String(localized: "Delete this draft?", table: "Feature", bundle: .cherry),
+            isPresented: Binding(get: { model.draftToDelete != nil }, set: { if !$0 { model.draftToDelete = nil } }),
+            presenting: model.draftToDelete
+        ) { id in
+            Button(String(localized: "Delete draft", table: "Feature", bundle: .cherry), role: .destructive) {
+                Task {
+                    if let problem = await model.deleteFeatureDraft(id) { model.say(problem) }
+                }
+            }
+        } message: { id in
+            Text(draftDeletionMessage(cards: model.draftDeletionCount(id)))
+        }
     }
 }
 
@@ -755,8 +809,9 @@ private struct StartFiles: View {
 /// when there are some. Everything here lives in the model, so Esc keeps it.
 private struct FeatureStart: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
     @FocusState private var writing: Bool
-    @State private var removing: FeatureDraft?
+    @State private var hoveredDraft: String?
 
     var body: some View {
         @Bindable var model = model
@@ -796,9 +851,6 @@ private struct FeatureStart: View {
             if model.featureStartForm.project.isEmpty { model.featureStartForm.project = model.project ?? model.projectsWithAdded.first ?? "" }
             writing = true
         }
-        .confirmationDialog(String(localized: "Throw away this draft?", table: "Feature", bundle: .cherry), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
-            Button(String(localized: "Throw away", table: "Feature", bundle: .cherry), role: .destructive) { Task { _ = await model.deleteFeatureDraft(d.id) } }
-        } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.", tableName: "Feature", bundle: .cherry) }
     }
 
     private var drafts: some View {
@@ -822,16 +874,38 @@ private struct FeatureStart: View {
     }
 
     private func row(_ d: FeatureDraft, archived: Bool) -> some View {
-        Button { model.openFeatureFlow(d.id) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(featureTitle(d)).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
-                Text((archived ? String(localized: "Restore · ", table: "Feature", bundle: .cherry) : "") + draftStatus(d, now: model.now)).font(.system(size: 13)).foregroundStyle(.secondary)
+        let canDelete = model.canDeleteDraft(d.id)
+        let hovered = hoveredDraft == d.id
+        return HStack(spacing: 4) {
+            Button { model.openFeatureFlow(d.id) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(featureTitle(d)).fontWeight(.semibold).lineLimit(2).multilineTextAlignment(.leading)
+                    Text((archived ? String(localized: "Restore · ", table: "Feature", bundle: .cherry) : "") + draftStatus(d, now: model.now)).font(.system(size: 13)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 13).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 13).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(SoftButton(radius: 12, base: 0.06))
+            Button { model.askToDeleteDraft(d.id) } label: {
+                Image(systemName: "trash").font(.system(size: 13, weight: .medium))
+            }
+            .buttonStyle(IconButton(size: 30))
+            .foregroundStyle(.secondary)
+            .disabled(!canDelete)
+            .opacity(hovered ? 1 : 0)
+            .allowsHitTesting(hovered)
+            .animation(Motion.a(Motion.snap, still), value: hovered)
+            .help(canDelete ? String(localized: "Delete draft", table: "Feature", bundle: .cherry) : String(localized: "Wait until the cards are created", table: "Feature", bundle: .cherry))
+            .accessibilityLabel(String(localized: "Delete draft", table: "Feature", bundle: .cherry))
         }
-        .buttonStyle(SoftButton(radius: 12, base: 0.06))
-        .contextMenu { Button(String(localized: "Throw away…", table: "Feature", bundle: .cherry)) { model.askToDeleteDraft(d.id) } }
+        .contentShape(.rect)
+        .onHover { inside in
+            if inside { hoveredDraft = d.id } else if hoveredDraft == d.id { hoveredDraft = nil }
+        }
+        .contextMenu {
+            Button(String(localized: "Delete draft", table: "Feature", bundle: .cherry), role: .destructive) { model.askToDeleteDraft(d.id) }
+                .disabled(!canDelete)
+        }
     }
 }
 

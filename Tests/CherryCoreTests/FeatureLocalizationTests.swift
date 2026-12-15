@@ -226,6 +226,52 @@ import Testing
         #expect(Self.forbiddenConditions(in: glue) == [], "AppModel delete-draft glue must leave creatingCards/sample/groupBusy decisions to CherryCore")
     }
 
+    @Test("S1 S2 delete buttons are localized") func deleteButtonsLocalized() throws {
+        let strings = try Self.feature()
+        let required: [String: String?] = [
+            "Delete": "Apagar",
+            "Delete draft": "Apagar rascunho",
+            "Delete this draft?": "Apagar este rascunho?",
+            "Wait until the cards are created": nil,
+        ]
+        for (key, expected) in required {
+            let entry = try #require(strings[key] as? [String: Any], "Missing key in Feature.xcstrings: \(key)")
+            let pt = ((entry["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            #expect(pt?["state"] as? String == "translated", "\(key) pt-BR should be translated")
+            let en = ((entry["localizations"] as? [String: Any])?["en"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            #expect(en?["state"] as? String == "translated", "\(key) en should be translated")
+            #expect(en?["value"] as? String == key, "\(key) en value should be the English text")
+            let value = try #require(pt?["value"] as? String, "\(key) pt-BR value missing")
+            #expect(!value.isEmpty, "\(key) pt-BR value should be non-empty")
+            if let expected { #expect(value == expected) }
+        }
+
+        let lines = try sourceLines("Sources/CherryFlow/FeatureFlowView.swift")
+        let tokens = ["draftToDelete", "askToDeleteDraft", "trash"]
+        for token in tokens {
+            #expect(lines.contains { $0.contains(token) }, "FeatureFlowView.swift should reference \(token)")
+        }
+        let matching = lines.filter { line in tokens.contains { line.contains($0) } }
+        #expect(unlocalizedLiterals(in: matching) == [])
+        #expect(untranslatedSentences(in: matching, allow: "Feature") == [])
+    }
+
+    @Test("S4 one shared delete dialog") func oneSharedDeleteDialog() throws {
+        let lines = try sourceLines("Sources/CherryFlow/FeatureFlowView.swift")
+        let dialogStarts = lines.indices.filter { lines[$0].contains("confirmationDialog(") }
+        let draftDialogs = dialogStarts.filter { start in
+            let end = min(start + 3, lines.count - 1)
+            return lines[start...end].contains { $0.contains("draftToDelete") }
+        }
+        #expect(draftDialogs.count == 1, "Expected exactly 1 confirmationDialog bound to draftToDelete, found \(draftDialogs.count)")
+        #expect(!lines.contains { $0.contains("@State private var removing") }, "@State private var removing should be removed")
+    }
+
+    @Test("S3 old no-cards text is gone") func oldNoCardsTextGone() throws {
+        let lines = try sourceLines("Sources/CherryFlow/FeatureFlowView.swift")
+        #expect(!lines.contains { $0.contains("Nothing was created yet") })
+    }
+
     /// Shared words looked up in Common.xcstrings, not Feature.
     static let commonKeys: Set<String> = ["Close"]
 }

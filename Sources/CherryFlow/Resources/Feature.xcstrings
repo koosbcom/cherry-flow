@@ -1101,16 +1101,6 @@
         }
       }
     },
-    "Its answers and the copies of its files are gone. Nothing was created yet." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "As respostas e as cópias dos arquivos dele somem. Nada foi criado ainda."
-          }
-        }
-      }
-    },
     "just now" : {
       "localizations" : {
         "pt-BR" : {
@@ -2434,36 +2424,6 @@
         }
       }
     },
-    "Throw away" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jogar fora"
-          }
-        }
-      }
-    },
-    "Throw away this draft?" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jogar fora este rascunho?"
-          }
-        }
-      }
-    },
-    "Throw away…" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jogar fora…"
-          }
-        }
-      }
-    },
     "Try again" : {
       "localizations" : {
         "pt-BR" : {
@@ -2748,6 +2708,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível apagar os arquivos do rascunho: %@"
+          }
+        }
+      }
+    },
+    "Delete" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apagar"
+          }
+        }
+      }
+    },
+    "Delete draft" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete draft"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apagar rascunho"
+          }
+        }
+      }
+    },
+    "Delete this draft?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this draft?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apagar este rascunho?"
+          }
+        }
+      }
+    },
+    "Wait until the cards are created" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wait until the cards are created"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguarde os cartões serem criados"
           }
         }
       }
