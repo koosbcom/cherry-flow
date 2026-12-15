@@ -68,6 +68,37 @@ import Testing
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == nil)
     }
 
+    @Test("CF-302 F1 a troca nunca deixa o caminho sem link") func swapKeepsPath() async throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let a = try fakeBinary(in: home, name: "cherry-flow-a", prints: "a")
+        let b = try fakeBinary(in: home, name: "cherry-flow-b", prints: "b")
+        let link = cherryFlowCLIURL(home: home)
+        try installCLILink(bundleBinary: a, home: home)
+        let done = Flag()
+        let reader = Task.detached { () -> Int in
+            var missing = 0
+            while !done.value { if (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == nil { missing += 1 } }
+            return missing
+        }
+        for i in 0..<500 { try installCLILink(bundleBinary: i % 2 == 0 ? b : a, home: home) }
+        done.set()
+        #expect(await reader.value == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: link.deletingLastPathComponent().path) == ["cherry-flow"])
+    }
+
+    @Test("CF-302 F2 duas instalações ao mesmo tempo dão certo") func concurrentInstalls() async throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let a = try fakeBinary(in: home, name: "cherry-flow-a", prints: "a")
+        let results = try await withThrowingTaskGroup(of: Bool.self) { group in
+            for _ in 0..<16 { group.addTask { try installCLILink(bundleBinary: a, home: home) } }
+            return try await group.reduce(into: [Bool]()) { $0.append($1) }
+        }
+        #expect(results == Array(repeating: true, count: 16))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: cherryFlowCLIURL(home: home).path) == a.path)
+    }
+
     static let appFile = "Sources/CherryFlow/AppModel+CLILink16.swift"
 
     @Test("T5 localização") func localized() throws {
@@ -75,4 +106,12 @@ import Testing
         #expect(unlocalizedLiterals(in: lines) == [])
         #expect(untranslatedSentences(in: lines, allow: "AppMessages") == [])
     }
+}
+
+/// A stop signal shared with a reader thread.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var raised = false
+    var value: Bool { lock.withLock { raised } }
+    func set() { lock.withLock { raised = true } }
 }

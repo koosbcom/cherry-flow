@@ -10,6 +10,8 @@ public func cherryFlowCLIURL(home: URL) -> URL {
 
 /// Points the fixed CLI path at `bundleBinary`. Creates the `bin` folder, replaces a link that points elsewhere and leaves a
 /// matching link alone. A regular file in its place is never removed: the function returns false and changes nothing.
+/// The new link is made under a unique name and renamed over the old one, so the path never goes missing while an agent
+/// calls it, and two launches at once both end with the same link instead of one failing.
 @discardableResult
 public func installCLILink(bundleBinary: URL, home: URL) throws -> Bool {
     let fm = FileManager.default
@@ -17,10 +19,15 @@ public func installCLILink(bundleBinary: URL, home: URL) throws -> Bool {
     try fm.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
     if let target = try? fm.destinationOfSymbolicLink(atPath: link.path) {
         if target == bundleBinary.path { return true }
-        try fm.removeItem(at: link) // a link to an older or moved app
     } else if (try? fm.attributesOfItem(atPath: link.path)) != nil {
         return false // someone's own file: not ours to delete
     }
-    try fm.createSymbolicLink(atPath: link.path, withDestinationPath: bundleBinary.path)
+    let temp = link.deletingLastPathComponent().appendingPathComponent(".cherry-flow-\(UUID().uuidString)")
+    try fm.createSymbolicLink(atPath: temp.path, withDestinationPath: bundleBinary.path)
+    guard rename(temp.path, link.path) == 0 else {
+        let code = errno
+        try? fm.removeItem(at: temp)
+        throw CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)])
+    }
     return true
 }
