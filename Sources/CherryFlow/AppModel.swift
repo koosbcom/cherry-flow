@@ -108,6 +108,7 @@ final class AppModel {
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
+    var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
@@ -216,6 +217,7 @@ final class AppModel {
         }
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         clearChatAtLaunch()
+        installCLILinkAtLaunch()
         startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -454,7 +456,7 @@ final class AppModel {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
             problem.map { p in good.map { String(localized: "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))", table: "AppMessages", bundle: .cherry) } ?? "\(name): \(p)" }
         }
-        return warnings + [line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [cliLink16, line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
 
     // MARK: Asking the helper
