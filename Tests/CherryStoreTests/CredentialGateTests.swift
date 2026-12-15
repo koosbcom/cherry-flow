@@ -61,6 +61,21 @@ private func error(_ r: HTTPResponse) -> String? { (try? JSONSerialization.jsonO
         #expect(user.status == 409 && after == "To Do")
     }
 
+    @Test("T1b NUL na descrição não fura a espera") func nulInDesc() throws {
+        let g = try Gate(), id = try g.card("none")
+        // Whole, the line reads one invalid item; cut at the NUL as SQLite stores it, it asks for API_TESTE.
+        let desc = "Needs access: API_TESTE\u{0}x"
+        #expect(credentialNeeds(desc: desc).isEmpty)
+        let body = "idList=l-doing&desc=" + desc.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        let r = g.router.handle(HTTPRequest(method: "PUT", path: "/1/cards/\(id)", headers: ["x-cherry-author": "dispatcher", "content-type": "application/x-www-form-urlencoded"], body: Data(body.utf8)))
+        #expect(r.status == 409)
+        #expect(error(r) == "Waits for access: API_TESTE (a Cherry Flow credential not saved for Orchard yet).")
+        #expect(try g.listName(id) == "To Do")
+        let lists = try JSONSerialization.jsonObject(with: g.store.lists()) as? [[String: Any]] ?? []
+        let card = lists.flatMap { ($0["cards"] as? [[String: Any]]) ?? [] }.first { $0["id"] as? String == id }
+        #expect(card?["desc"] as? String == "Repo: acme/orchard\nNeeds access: none")
+    }
+
     @Test("T2 continua depois do cadastro") func goesOnAfterSaving() throws {
         let g = try Gate(), id = try g.card("API_TESTE")
         #expect(g.toDoing(id).status == 409)

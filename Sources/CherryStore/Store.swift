@@ -201,6 +201,8 @@ public final class Store {
     /// a card over a column the dispatcher just gave it). With `ifNoNewerThan` (a comment id, "c12"), nothing changes if the
     /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
     func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, by: Author) throws {
+        // SQLite keeps a text only up to its first NUL, so the credential check and the write both take that stored text.
+        let desc = desc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
         try db.transaction {
             let c = try need(idOrAlias)
             if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
