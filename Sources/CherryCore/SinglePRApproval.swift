@@ -28,26 +28,43 @@ public struct SinglePRAsk: Equatable, Sendable {
     public init() {}
 }
 
-/// `Label: value` lines of a note, with the dispatcher's `Builder | ` prefix and bullets dropped. The label may be bold
-/// (`**Label:**` or `**Label**:`); the value is kept as written, so only `bare` takes markdown off it. Labels lowercased.
+/// `Label: value` lines of a note, with the dispatcher's `Builder | ` prefix, a bullet and bold around the whole line dropped.
+/// The label may be bold (`**Label:**` or `**Label**:`) and may have spaces before its colon; the value is kept as written,
+/// so only `bare` takes markdown off it. Labels lowercased.
 private func noteLines(_ note: String) -> [(label: String, value: String)] {
     note.split(whereSeparator: \.isNewline).compactMap { raw in
         var line = String(raw)
         while let r = line.range(of: #"^\s*Builder \|\s?"#, options: .regularExpression) { line.removeSubrange(r) }
-        guard let m = line.firstMatch(of: /^\s*(?:[-*]\s+)?(?:\*\*([A-Za-z]+(?: [A-Za-z]+)?)(?::\*\*|\*\*:)|([A-Za-z]+(?: [A-Za-z]+)?):)(.*)$/),
+        if let r = line.range(of: #"^\s*(?:[-*]\s+)?"#, options: .regularExpression) { line.removeSubrange(r) }
+        line = unwrapBold(line)
+        guard let m = line.firstMatch(of: /^(?:\*\*([A-Za-z]+(?: [A-Za-z]+)?)\s*(?::\*\*|\*\*\s*:)|([A-Za-z]+(?: [A-Za-z]+)?)\s*:)(.*)$/),
               let label = m.1 ?? m.2 else { return nil }
         return (String(label).lowercased(), String(m.3).trimmingCharacters(in: .whitespaces))
     }
 }
 
-/// The value with markdown that wraps all of it taken off: `**x**`, `*x*` or `` `x` ``, as often as it is nested.
-/// A lone `*` or backtick is part of the value and stays.
-private func bare(_ value: some StringProtocol) -> String {
+/// Trimmed, with `**…**` around all of it taken off as often as it wraps it. `**a**: **b**` stays: its inside holds `**`.
+private func unwrapBold(_ value: some StringProtocol) -> String {
     var s = value.trimmingCharacters(in: .whitespaces)
-    while let mark = ["**", "*", "`"].first(where: { s.count > 2 * $0.count && s.hasPrefix($0) && s.hasSuffix($0) }) {
-        s = String(s.dropFirst(mark.count).dropLast(mark.count)).trimmingCharacters(in: .whitespaces)
+    while s.count > 4, s.hasPrefix("**"), s.hasSuffix("**") {
+        let inner = s.dropFirst(2).dropLast(2)
+        guard !inner.contains("**") else { break }
+        s = inner.trimmingCharacters(in: .whitespaces)
     }
     return s
+}
+
+/// The inside of `` `…` `` wrapping all of the value, trimmed, or nil. Code is literal, so nothing more is taken off it.
+private func unwrapCode(_ value: String) -> String? {
+    guard value.count > 2, value.hasPrefix("`"), value.hasSuffix("`") else { return nil }
+    let inner = value.dropFirst().dropLast()
+    return inner.contains("`") ? nil : inner.trimmingCharacters(in: .whitespaces)
+}
+
+/// The value with bold, then backticks, that wrap all of it taken off. A lone `*` or backtick, and single `*…*`, stay.
+private func bare(_ value: some StringProtocol) -> String {
+    let s = unwrapBold(value)
+    return unwrapCode(s) ?? s
 }
 
 /// The whole value as `owner/repo#12@abc1234` (backticks or bold around it allowed), or nil: a cut-off SHA is not read.
@@ -58,7 +75,13 @@ private func ref(_ value: String) -> SinglePRRef? {
 
 /// `owner/repo: rest` as (repo, rest), or nil.
 private func repoValue(_ value: String) -> (repo: String, rest: String)? {
-    guard let m = value.wholeMatch(of: /([^\s:]+)\s*:\s*(.*)/),
+    let s = unwrapBold(value)
+    // `owner/repo: rest` in one code span is literal: split it, trim, take nothing more off.
+    if let code = unwrapCode(s) {
+        guard let m = code.wholeMatch(of: /([^\s:]+)\s*:\s*(.*)/), let repo = m.1.wholeMatch(of: /[\w.-]+\/[\w.-]+/) else { return nil }
+        return (String(repo.0), m.2.trimmingCharacters(in: .whitespaces))
+    }
+    guard let m = s.wholeMatch(of: /([^\s:]+)\s*:\s*(.*)/),
           let repo = bare(m.1).wholeMatch(of: /[\w.-]+\/[\w.-]+/) else { return nil }
     return (String(repo.0), bare(m.2))
 }
