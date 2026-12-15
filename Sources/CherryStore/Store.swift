@@ -24,8 +24,11 @@ public enum StoreError: Error, Equatable, Sendable {
     case noCard(String), noList(String), notAllowed(String), notEmpty, sqlite(String)
     /// CF-287: a conditional move found the card in another list than the caller expected.
     case moved(String)
+    /// CF-304: a move to Doing for a card whose `Needs access:` names a credential the project has not saved yet.
+    case waitsForAccess(project: String, names: [String])
     public var message: String {
         switch self {
+        case .waitsForAccess(let project, let names): "Waits for access: \(names.joined(separator: ", ")) (a Cherry Flow credential not saved for \(project) yet)."
         case .moved(let id): "Card \(id) is no longer in the list it was expected in, so it was not moved."
         case .noCard(let id): "There is no card \(id)."
         case .noList(let id): "There is no list \(id)."
@@ -56,10 +59,13 @@ public struct Change: Equatable, Sendable {
 public final class Store {
     let db: DB
     private let now: () -> Date
+    /// CF-304: the names index (`credentialIndexURL(home:)`), names only. Nil: no gate, as before.
+    private let credentials: CredentialIndex?
 
-    public init(path: String, now: @escaping () -> Date = Date.init) throws {
+    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil) throws {
         db = try DB(path: path)
         self.now = now
+        credentials = credentialIndex.map(CredentialIndex.init(url:))
         try db.exec("""
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -226,8 +232,32 @@ public final class Store {
     }
 
     private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
+        if listName == "Doing" || ListKind(listName: listName) == .building {
+            let row = try db.query("SELECT name, desc FROM cards WHERE seq = ?", [.int(c.seq)]).first
+            if let wait = waitingNames(name: row?[0].text ?? "", desc: row?[1].text ?? "") { throw StoreError.waitsForAccess(project: wait.project, names: wait.names) }
+        }
         try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
         try log(c.cf, "move", by, "to \(listName)")
+    }
+
+    /// The credential names the card asks for that the index lacks for its project, or nil when it may go on. An index that
+    /// can't be read counts as empty, so the card waits rather than starting without its access.
+    private func waitingNames(name: String, desc: String) -> (project: String, names: [String])? {
+        guard let credentials else { return nil }
+        let project = parseTitle(name).project
+        let names = (try? credentials.missing(project: project, desc: desc)) ?? credentialNeeds(desc: desc)
+        return names.isEmpty ? nil : (project, names)
+    }
+
+    /// CF-304: the cards in To Do that wait for a credential name, for the app's warning. Names only, never values.
+    public func waitingForAccess() throws -> [(card: String, project: String, names: [String])] {
+        let rows = try db.query("""
+            SELECT c.short, c.name, c.desc FROM cards c JOIN lists l ON l.id = c.list
+            WHERE l.name = ? AND l.closed = 0 AND c.closed = 0 ORDER BY c.pos
+            """, [.text(ListKind.toDo.rawValue)])
+        return rows.compactMap { r in
+            waitingNames(name: r[1].text ?? "", desc: r[2].text ?? "").map { (r[0].text ?? "", $0.project, $0.names) }
+        }
     }
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
