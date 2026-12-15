@@ -11,3 +11,11 @@ none # task PR or commit list when the task has none
 \() rounds # review count in the single PR's body
 , verdict \() # review verdict in the single PR's body
 Merge only at the production rollout. # closing line of the single PR's body; the rollout card (D2) is the only merge
+approve # CF-278: answer to the prod card's `approve single PR` question, read by the stage agent
+changes: # CF-278: answer asking for changes on the single PR, read by the stage agent
+Single PR: # CF-278: label the prod card writes per repo (`<owner/repo>#<n>@<sha>`), read by the app
+Checks: # CF-278: label the prod card writes per repo (`<repo>: green|red`), read by the app
+Conflict: # CF-278: label the prod card writes per repo with conflicting files, read by the app
+Rules: # CF-278: label the prod card writes per repo with its review rules, read by the app
+Task: # CF-278: label the prod card writes per task, read by the app
+Merged: # CF-278: label the prod card writes after merging (`<owner/repo>#<n>@<merge sha>`), read by the app

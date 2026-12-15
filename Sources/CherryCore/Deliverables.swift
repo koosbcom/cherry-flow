@@ -636,3 +636,9 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
     }
     public mutating func change(_ id: String, _ edit: (inout Deliverable) -> Void) { if let i = deliverables.firstIndex(where: { $0.id == id }) { edit(&deliverables[i]) } }
 }
+
+/// CF-278: the branch a stage fix card works on. The feature branch when there is a local stage he did not skip or the feature
+/// ships as one PR per repo, so the fix lands in the same PR; nil otherwise, so the fix goes to the base branch as before.
+public func stageFixBranch(_ d: Deliverable) -> String? {
+    d.isSinglePR || d.stages.contains(where: { $0.kind == .local && $0.decided != .skipped }) ? featureBranch(d.feature) : nil
+}
