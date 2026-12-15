@@ -120,19 +120,37 @@ PLIST
   echo "$hash"
 }
 
-# Runs a command with a $LIMIT second cap ($TIMED_LIMIT overrides). Prints its output, or "timeout" only when the
-# watchdog reached the limit and killed it. The watchdog holds no pipe and is stopped as soon as the call ends.
+# Every process a call started: its children, their children, and so on.
+descendants() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do echo "$c"; descendants "$c"; done; }
+
+# Kills a call's whole process group and every descendant, then waits until none is left, so nothing it started
+# can still touch the Keychain while the script cleans up.
+reap() { # $1 pid that leads its own process group
+  local pids i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    pids="$(descendants "$1"; pgrep -g "$1" 2>/dev/null)"
+    [ -n "$pids" ] || kill -0 "$1" 2>/dev/null || return 0
+    kill -9 -- "-$1" 2>/dev/null; kill -9 $pids 2>/dev/null
+    sleep 0.5
+  done
+  echo "  warning: processes of call $1 still running after 5 s" >&2
+}
+
+# Runs an executable with a $LIMIT second cap ($TIMED_LIMIT overrides), in its own process group. Prints its output,
+# or "timeout" only when the watchdog reached the limit and killed it. The watchdog holds no pipe and stops as soon
+# as the call ends. Sets TIMED_RC to the call's exit code.
 TIMED_RC=0
 timed() {
   local out="$WORK/call.out" flag="$WORK/timedout" pid watcher
   rm -f "$flag"
-  "$@" >"$out" 2>&1 &
+  perl -e 'setpgrp(0, 0); exec @ARGV or die "exec failed: $!\n"' -- "$@" >"$out" 2>&1 &
   pid=$!
   ( trap 'exit 0' TERM; sleep "${TIMED_LIMIT:-$LIMIT}" & wait $!
-    if kill -0 "$pid" 2>/dev/null; then : >"$flag"; kill -9 "$pid" 2>/dev/null; fi ) >/dev/null 2>&1 </dev/null &
+    if kill -0 "$pid" 2>/dev/null; then : >"$flag"; kill -9 -- "-$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; fi ) >/dev/null 2>&1 </dev/null &
   watcher=$!
   wait "$pid" 2>/dev/null; TIMED_RC=$?
   pkill -P "$watcher" 2>/dev/null; kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  reap "$pid"
   if [ -e "$flag" ]; then echo "timeout"; else cat "$out"; fi
 }
 
@@ -155,8 +173,8 @@ classify() { # $1 wrote (0/1), $2 left, rest: cells; prints ok | prompts | fails
   for cell in "$@"; do
     case "$cell" in 0) ;; timeout) result="prompts" ;; *) [ "$result" = "prompts" ] || result="fails" ;; esac
   done
-  # An item still there is a failure, whatever the calls said.
-  if [ "$wrote" = 1 ] && [ "$left" != "-25300" ]; then result="fails"; fi
+  # An item still there, or not proven gone, is a failure whatever the calls said (also when the write timed out).
+  if [ "$left" != "-25300" ]; then result="fails"; fi
   echo "$result"
 }
 
@@ -168,7 +186,7 @@ ROW_b="" ROW_c=""
 
 run_cli_variant() { # $1 variant (b|c)
   local v="$1" acct="cli-$1-$RUN_ID" first="$WORK/first-$1/Probe.app" h1 h2=""
-  local add read1="-" reread="-" update="-" read2="-" del="-" left wrote=0 result acc
+  local add read1="-" reread="-" attrs2="-" update="-" read2="-" del="-" left wrote=0 result acc
   echo "Variant ($v), account $acct" >&2
   if ! h1="$(build_app "$first" "")"; then
     tail -20 "$WORK/build.log"
@@ -196,6 +214,7 @@ run_cli_variant() { # $1 variant (b|c)
     if h2="$(build_app "$APP" "-D REBUILD")" && [ "$h1" != "$h2" ]; then
       echo "  cdhash $h1 -> $h2" >&2
       reread="$(call "$CLI" "$v" read1 "$acct")"
+      attrs2="$(call "$CLI" "$v" check "$acct")" # attribute-only lookup by the rebuilt binary
       update="$(call "$CLI" "$v" update "$acct")"
       read2="$(call "$CLI" "$v" read2 "$acct")"
       del="$(call "$CLI" "$v" delete "$acct")"
@@ -204,16 +223,18 @@ run_cli_variant() { # $1 variant (b|c)
       reread="rebuild-failed"
     fi
   fi
-  # Cleanup: confirm with the binary that created the item, and delete as that binary if anything is left.
+  # Cleanup starts from the lookup, not from what the write said: a write that timed out may still have landed.
+  # Confirm with the binary that created the item, and delete as that binary unless the item is proven gone.
   left="$(call "$firstcli" "$v" check "$acct")"
-  if [ "$wrote" = 1 ] && [ "$left" != "-25300" ]; then
+  if [ "$left" != "-25300" ]; then
     call "$firstcli" "$v" delete "$acct" >/dev/null
     left="$(call "$firstcli" "$v" check "$acct")"
   fi
-  if [ "$wrote" = 1 ] && [ "$left" != "-25300" ]; then DIRTY=1; fi
-  result="$(classify "$wrote" "$left" "$add" "$read1" "$reread" "$update" "$read2" "$del")"
-  [ "$wrote" = 1 ] || left="${left} (nothing written)"
+  [ "$left" = "-25300" ] || DIRTY=1
+  result="$(classify "$wrote" "$left" "$add" "$read1" "$reread" "$attrs2" "$update" "$read2" "$del")"
+  [ "$wrote" = 0 ] && [ "$left" = "-25300" ] && left="${left} (nothing written)"
   eval "ROW_$1=\$result"
+  [ "$reread" = "-" ] || reread="$reread (attrs: $attrs2)"
   TABLE+=("$v | $add | $read1 | $reread | $update (read: $read2) | $del | $left | $result")
 }
 
@@ -241,12 +262,12 @@ import Testing
 
 // Runs one call on another thread and gives up after 20 s. A Keychain call cannot be cancelled, so a timeout ends the
 // whole process at once (exit 3): no call is left running while the script cleans up from a fresh process.
-func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String]) -> String {
+func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String], tag: String = "ETIMEOUT") -> String {
     final class Box: @unchecked Sendable { var status: Int32 = 0; var note = "" }
     let sem = DispatchSemaphore(value: 0), box = Box()
     Thread.detachNewThread { (box.status, box.note) = probeOp(v, op, account: account); sem.signal() }
     if sem.wait(timeout: .now() + 20) == .timedOut {
-        print("ETIMEOUT \(v) \(op) " + done.joined(separator: " "))
+        print("\(tag) \(v) \(op) " + done.joined(separator: " "))
         fflush(stdout)
         exit(3)
     }
@@ -261,8 +282,9 @@ func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String]) -> 
         for v in variants {
             let account = "spm-\(v)-\(run)"
             if env["PROBE_MODE"] == "cleanup" {
-                _ = probeOp(v, "delete", account: account)
-                print("ECLEAN \(v) \(probeOp(v, "check", account: account).0)")
+                // Same 20 s cap per call as the run; a timeout prints ECLEANTIMEOUT and ends the process.
+                _ = timedOp(v, "delete", account, [], tag: "ECLEANTIMEOUT")
+                print("ECLEAN \(v) " + timedOp(v, "check", account, [], tag: "ECLEANTIMEOUT"))
                 continue
             }
             var cells: [String] = []
@@ -274,16 +296,20 @@ func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String]) -> 
 }
 SWIFT
 echo "Variant (e): swift test in $PKG with: $E_VARIANTS" >&2
-spm_test() { (cd "$PKG" && PROBE_VARIANTS="$E_VARIANTS" PROBE_RUN_ID="$RUN_ID" PROBE_MODE="$1" swift test --skip-build); }
+spm_test() { # $1 run | cleanup; an executable (not a function) so `timed` can reap its whole process tree
+  TIMED_LIMIT="$2" timed /usr/bin/env PROBE_VARIANTS="$E_VARIANTS" PROBE_RUN_ID="$RUN_ID" PROBE_MODE="$1" \
+    swift test --skip-build --package-path "$PKG"
+}
 if (cd "$PKG" && swift build --build-tests >"$WORK/spm-build.log" 2>&1); then
-  TIMED_LIMIT=300 timed spm_test run >"$WORK/spm-test.log"; E_RC=$TIMED_RC
+  spm_test run 300 >"$WORK/spm-test.log"; E_RC=$TIMED_RC
   grep -E '^(EROW|ETIMEOUT)' "$WORK/spm-test.log" | sed 's/^/  /' >&2
   echo "  swift test exit code: $E_RC" >&2
   : >"$WORK/spm-clean.log"
   if [ "$E_RC" != 0 ]; then
-    # The test process is gone, so no call is pending; a second run of the same test binary deletes and checks.
-    TIMED_LIMIT=60 timed spm_test cleanup >"$WORK/spm-clean.log"
-    grep '^ECLEAN' "$WORK/spm-clean.log" | sed 's/^/  /' >&2
+    # `timed` reaped the whole test process tree, so no call is pending; a fresh run of the same test binary
+    # deletes and checks, each call capped at 20 s.
+    spm_test cleanup 120 >"$WORK/spm-clean.log"
+    grep -E '^(ECLEAN|ECLEANTIMEOUT)' "$WORK/spm-clean.log" | sed 's/^/  /' >&2
   fi
   for v in $E_VARIANTS; do
     line="$(grep "^EROW $v " "$WORK/spm-test.log" | head -1)"
@@ -292,12 +318,21 @@ if (cd "$PKG" && swift build --build-tests >"$WORK/spm-build.log" 2>&1); then
       read -r _ _ add read1 update read2 del left <<<"$line"
       wrote=0; [ "$add" = "0" ] && wrote=1
       result="$(classify "$wrote" "$left" "$add" "$read1" "$update" "$read2" "$del")"
-      if [ "$wrote" = 1 ] && [ "$left" != "-25300" ]; then DIRTY=1; fi
-      [ "$wrote" = 1 ] || left="${left} (nothing written)"
+      [ "$left" = "-25300" ] || DIRTY=1
+      [ "$wrote" = 0 ] && [ "$left" = "-25300" ] && left="${left} (nothing written)"
       TABLE+=("e ($v attrs) | $add | $read1 | - | $update (read: $read2) | $del | $left | $result")
     elif grep -q "^ETIMEOUT $v " "$WORK/spm-test.log"; then
-      [ "$clean" = "-25300" ] || DIRTY=1
-      TABLE+=("e ($v attrs) | timeout at $(grep "^ETIMEOUT $v " "$WORK/spm-test.log" | awk '{print $3}') | - | - | - | - | ${clean:-unknown} | prompts")
+      # Keep the results already in hand and put "timeout" in the column of the call that hung.
+      read -r _ _ op done_cells <<<"$(grep "^ETIMEOUT $v " "$WORK/spm-test.log" | head -1)"
+      cells=(- - - - - -); i=0
+      for c in $done_cells; do cells[$i]="$c"; i=$((i + 1)); done
+      case "$op" in add) i=0 ;; read1) i=1 ;; update) i=2 ;; read2) i=3 ;; delete) i=$([ "$i" -ge 6 ] && echo 5 || echo 4) ;; check) i=5 ;; esac
+      cells[$i]="timeout"
+      left="${clean:-unknown}"
+      [ "$left" = "-25300" ] || DIRTY=1
+      result="$(classify 0 "$left" "${cells[@]:0:5}")"
+      [ "${cells[5]}" = "timeout" ] && [ "$result" = "ok" ] && result="prompts"
+      TABLE+=("e ($v attrs) | ${cells[0]} | ${cells[1]} | - | ${cells[2]} (read: ${cells[3]}) | ${cells[4]} | $left | $result")
     else
       [ "$clean" = "-25300" ] || DIRTY=1
       TABLE+=("e ($v attrs) | - | - | - | - | - | ${clean:-unknown} | fails (swift test exit $E_RC, no full result; see $WORK/spm-test.log)")
