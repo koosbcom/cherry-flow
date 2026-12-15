@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MenuPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let all = model.allDecisions, stuck = model.snapshot.stuck().count
@@ -27,6 +28,13 @@ struct MenuPanel: View {
         .foregroundStyle(.white)
         .padding(20)
         .frame(width: 380)
+        .dismissOnOutsideClick(
+            id: "menu-panel",
+            kind: .transientWindow,
+            zOrder: PanelLayer.menuBar
+        ) {
+            dismiss()
+        }
     }
 
     private func next(_ d: Decision) -> some View {
@@ -52,5 +60,8 @@ struct MenuPanel: View {
 
     private func row(_ name: String, _ value: String) -> some View { HStack { Text(name); Spacer(); Text(value).fontWeight(.semibold).monospacedDigit() } }
 
-    private func show() { model.showWindow() }
+    private func show() {
+        dismiss()
+        model.showWindow()
+    }
 }
