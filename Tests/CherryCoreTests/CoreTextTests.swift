@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import CherryCore
 
@@ -70,5 +71,69 @@ import Testing
         #expect(OutputLanguage.ptBR.promptName == "Brazilian Portuguese")
         #expect(OutputLanguage.en.promptName == "English")
         #expect(OutputLanguage.ptBR.rawValue == "pt-BR")
+    }
+
+    @Test("CF-271 nested withCoreText and inEnglish scopes keep constant stack depth") func nestedScopesAndRebinding() {
+        // Nest at least 3 deep across withCoreText and inEnglish, exercising DecisionOption.openCard, keyed, and coreText.
+        let outer: CoreTextHook = { key, _ in "OUTER:" + key }
+        let inner: CoreTextHook = { key, _ in "INNER:" + key }
+        withCoreText(outer) {
+            let outerOpen = DecisionOption.openCard
+            #expect(outerOpen.label == "OUTER:Open the card")
+            #expect(outerOpen.detail == "OUTER:Read everything on Trello.")
+            #expect(outerOpen.key == "Open the card")
+
+            inEnglish {
+                let englishOpen = DecisionOption.openCard
+                #expect(englishOpen.label == "Open the card")
+                #expect(englishOpen.detail == "Read everything on Trello.")
+                #expect(englishOpen.key == "Open the card")
+
+                withCoreText(inner) {
+                    let innerOpen = DecisionOption.openCard
+                    #expect(innerOpen.label == "INNER:Open the card")
+                    #expect(innerOpen.key == "Open the card")
+
+                    let custom = keyed {
+                        DecisionOption(
+                            label: coreText("Look at the pull request", table: "Decisions"),
+                            detail: coreText("Opens it on GitHub.", table: "Decisions"),
+                            action: .openCard
+                        )
+                    }
+                    #expect(custom.label == "INNER:Look at the pull request")
+                    #expect(custom.key == "Look at the pull request")
+
+                    inEnglish {
+                        #expect(coreText("Open the card", table: "Decisions") == "Open the card")
+                    }
+                    #expect(coreText("Open the card", table: "Decisions") == "INNER:Open the card")
+                }
+                #expect(coreText("Open the card", table: "Decisions") == "Open the card")
+            }
+            #expect(coreText("Open the card", table: "Decisions") == "OUTER:Open the card")
+        }
+
+        // Propagating CoreText.override across scopes (as detachedKeepingText does) must not wrap the
+        // closure in a new pair of reabstraction thunks on every hop.
+        let lastDepth = Mutex(0)
+        let probe: CoreTextHook = { key, _ in
+            lastDepth.withLock { $0 = Thread.callStackReturnAddresses.count }
+            return "P:" + key
+        }
+        func measureExtraFrames() -> Int {
+            let caller = Thread.callStackReturnAddresses.count
+            _ = DecisionOption.openCard
+            return lastDepth.withLock { $0 } - caller
+        }
+        func rebind(_ hops: Int) -> Int {
+            guard hops > 0 else { return measureExtraFrames() }
+            let saved = CoreText.override
+            return CoreText.$override.withValue(saved) { rebind(hops - 1) }
+        }
+        let (baseline, afterHops) = withCoreText(probe) {
+            (rebind(0), rebind(20))
+        }
+        #expect(afterHops == baseline)
     }
 }
