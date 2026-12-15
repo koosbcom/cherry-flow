@@ -142,4 +142,25 @@ Depends on: D1 CF-10 merged
         #expect(toDoContractRules.contains("real cards"))
         #expect(toDoContractRules.contains("8,000"))
     }
+
+    @Test("T2 regras do contrato: toDoContractRules holds the credential line") func credentialRule() {
+        #expect(toDoContractRules.contains(#""$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- <command>"#))
+        #expect(toDoContractRules.contains(#""$NAME""#))
+        #expect(toDoContractRules.contains("never pasted, echoed or written to the card"))
+        #expect(toDoContractRules.contains("••••"))
+        // F1: the variable is read by the wrapped command, not expanded by the outer shell.
+        #expect(toDoContractRules.contains(#"-- sh -c 'printf "Authorization: Bearer %s" "$NAME" | curl -H @- https://example.com'"#))
+        #expect(toDoContractRules.contains("Never put the expanded value in a command's arguments, where `ps` shows it"))
+        // F5: the agent puts its own card id in place of <card id>.
+        #expect(toDoContractRules.contains("replace `<card id>` with the id of the card you are working on"))
+        #expect(toDoContractRules.contains("which your own shell expands to nothing before the wrapper runs"))
+        // F2: the bare-name rule is in the short contract too.
+        #expect(toDoContractRules.contains("`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`)"))
+    }
+
+    @Test("T3 card válido continua válido: a card with Needs access: API_TESTE passes") func needsAccessName() {
+        let desc = validDesc.replacingOccurrences(of: "Depends on: D1 CF-10 merged", with: "Depends on: D1 CF-10 merged\nNeeds access: API_TESTE")
+        #expect(desc.contains("Needs access: API_TESTE"))
+        #expect(toDoProblems(title: validTitle, desc: desc, cardExists: { $0 == "CF-10" }) == nil)
+    }
 }
