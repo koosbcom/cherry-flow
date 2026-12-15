@@ -159,6 +159,14 @@ extension FeatureDraft {
         revision += 1; touchedAt = now
         return true
     }
+
+    /// The single PR toggle on the deliverable panel. Refused (false) once locked: the value at the lock is the one that counts.
+    @discardableResult public mutating func setSinglePR(_ on: Bool, now: Date) -> Bool {
+        guard !locked else { return false }
+        deliverable.singlePR = on
+        revision += 1; touchedAt = now
+        return true
+    }
 }
 
 // MARK: On the deliverable
