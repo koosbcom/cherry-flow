@@ -1,13 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ conflicts with main, so it went back to the builder." : {
-      "comment" : "Notice after an automatic send-back. Task title.",
+    "%@ could not go back to the builder yet: %@ It is tried again." : {
+      "comment" : "A queued send-back failed and is retried. Task title, then the error.",
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ tem conflito com a main, então voltou ao builder."
+            "value" : "%@ ainda não pôde voltar ao builder: %@ Será tentado de novo."
+          }
+        }
+      }
+    },
+    "%@ finished or stopped before it could go back to the builder." : {
+      "comment" : "A held send-back without a note dropped because the card finished or stopped. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ terminou ou parou antes de voltar ao builder."
+          }
+        }
+      }
+    },
+    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box, below the comment you were writing." : {
+      "comment" : "A held send-back dropped; its note was added below a comment draft. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ terminou ou parou antes de voltar ao builder. Sua nota está na caixa de comentário do card, abaixo do comentário que você estava escrevendo."
           }
         }
       }
@@ -23,13 +45,13 @@
         }
       }
     },
-    "%@ has a new commit that is being verified. It goes back to the builder as soon as that commit waits for approval." : {
-      "comment" : "A send-back made after the head moved. Task title.",
+    "%@ is not waiting for approval of this commit any more. It goes back to the builder, in the same thread, as soon as the dispatcher asks for approval again." : {
+      "comment" : "A send-back queued for the next approval. Task title.",
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ tem um commit novo em verificação. Ele volta ao builder assim que esse commit esperar aprovação."
+            "value" : "%@ não espera mais aprovação deste commit. Ele volta ao builder, na mesma thread, assim que o dispatcher pedir aprovação de novo."
           }
         }
       }
@@ -52,28 +74,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A lista Building não está no quadro."
-          }
-        }
-      }
-    },
-    "Cherry Flow could not check this pull request" : {
-      "comment" : "Question of an approval whose conflict check failed, instead of 'ready to merge'.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu verificar este pull request"
-          }
-        }
-      }
-    },
-    "Cherry Flow could not check this pull request for conflicts: %@" : {
-      "comment" : "An approval whose PR gh could not read. gh's message.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu verificar se este pull request tem conflitos: %@"
           }
         }
       }
@@ -133,17 +133,6 @@
         }
       }
     },
-    "The builder stopped without resolving the conflicts with main." : {
-      "comment" : "An approval whose conflict the builder did not fix.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O builder parou sem resolver os conflitos com a main."
-          }
-        }
-      }
-    },
     "The card is no longer waiting for approval." : {
       "comment" : "Send-back refused: the card moved on to another phase.",
       "localizations" : {
@@ -199,28 +188,6 @@
         }
       }
     },
-    "The pull request no longer conflicts with main." : {
-      "comment" : "Automatic send-back skipped: the conflict is gone.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O pull request não tem mais conflito com a main."
-          }
-        }
-      }
-    },
-    "The pull request's head moved; the dispatcher verifies it again." : {
-      "comment" : "Automatic send-back skipped: a new commit arrived, which the dispatcher re-verifies.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O head do pull request mudou; o dispatcher verifica de novo."
-          }
-        }
-      }
-    },
     "This card has no builder thread to go back to." : {
       "comment" : "Send-back refused: the dispatcher recorded no builder thread for the card.",
       "localizations" : {
@@ -228,17 +195,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Este card não tem uma thread de builder para onde voltar."
-          }
-        }
-      }
-    },
-    "This pull request conflicts with main, and sending it back to the builder failed twice." : {
-      "comment" : "An approval with a conflict that could not go back to the builder.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este pull request tem conflito com a main, e devolvê-lo ao builder falhou duas vezes."
           }
         }
       }

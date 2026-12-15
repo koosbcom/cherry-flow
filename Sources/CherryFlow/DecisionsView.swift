@@ -113,7 +113,6 @@ private struct DecisionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                if let problem = decision.approvalProblem { approvalProblem(problem) }
                 if model.heldSendBack(id) != nil { heldSendBack }
                 if let stage = model.book.waitingStage(card: id) {
                     StageHandoff(deliverable: stage)
@@ -218,7 +217,6 @@ private struct DecisionCard: View {
         }
     }
 
-    /// CF-287: "approve to ship" can go back to the builder, with a note it gets as material.
     /// CF-287: a send-back made after the head moved waits for this card's next approval, also through a question.
     private var heldSendBack: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -228,14 +226,7 @@ private struct DecisionCard: View {
         }
     }
 
-    /// CF-287: the PR could not be checked for conflicts, so the merge choice is held back until it can.
-    private func approvalProblem(_ problem: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(problem).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-            Button(String(localized: "Check again", table: "Decisions", bundle: .cherry)) { model.recheckApproval(id) }.buttonStyle(.glass)
-        }
-    }
-
+    /// CF-287: "approve to ship" can go back to the builder, with a note it gets as material.
     private var sendBackField: some View {
         let note = Binding(get: { model.sendBack15.notes[id] ?? "" }, set: { model.sendBack15.notes[id] = $0 })
         let sending = model.sendBack15.sending.contains(id)

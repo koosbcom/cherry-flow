@@ -107,7 +107,7 @@ final class AppModel {
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
-    var sendBack15 = SendBackState() // CF-287: approvals read with gh before they show, and cards sent back to the builder
+    var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -435,7 +435,7 @@ final class AppModel {
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
-        let shown = gatedApprovals(snapshot.decisions) // CF-287
+        let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
         return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
@@ -722,7 +722,7 @@ final class AppModel {
         }
         followTests() // step 12: results follow the pins, wording and suggested scenarios start in the background
         followSinglePRs() // CF-277: a done task opens or updates its repo's single PR
-        followApprovals() // CF-287: an approval's PR is read first; a conflict goes back to the builder
+        followSendBacks() // CF-287: send-backs to the builder, followed until the dispatcher shows them
     }
 
     var deliverables: [Deliverable] {
@@ -934,13 +934,9 @@ final class AppModel {
             freeBytes = (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
         }
         let saved = try? FileManager.default.attributesOfItem(atPath: base.appendingPathComponent("state.json").path)[.modificationDate] as? Date
-        // CF-287: an approval is announced only once its PR was checked; one that goes back to the builder never is.
-        var board = snapshot
-        board.decisions = gatedApprovals(snapshot.decisions)
         let found = watcher.look(Sighting(
             now: at, awakeSince: awakeSince, dispatcher: files.problem == nil ? files.value : nil, stateSaved: saved, faults: faults, freeBytes: freeBytes,
-            board: trello.value == nil ? nil : board, t3Settled: t3.value != nil || t3.problem != nil,
-            answered: Set(sent.keys).union(outbox.items.map(\.id)).union(gatesApprovals ? approvalsHeldBack : [])))
+            board: trello.value == nil ? nil : snapshot, t3Settled: t3.value != nil || t3.problem != nil, answered: Set(sent.keys).union(outbox.items.map(\.id))))
         notifier.remove(found.remove)
         for alert in found.show { notifier.show(alert) }
         if let newest = watcher.newestWaiting, newest > trelloBegun { hurryTrello() } // its text is on the board by now

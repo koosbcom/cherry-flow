@@ -40,8 +40,6 @@ public struct Decision: Equatable, Sendable {
     /// The comment this decision was made from, to check that it is still the open question.
     public var ask: TrelloComment?
     public var answer = Answerable.no("")
-    /// CF-287: an "approve to ship" whose PR could not be checked for conflicts, and why. It shows without the merge choice.
-    public var approvalProblem: String?
 
     public init(kind: DecisionKind, question: String = "", reason: String = "", recommended: DecisionOption? = nil, alternatives: [DecisionOption] = [], lowRisk: Bool = false, frees: Int = 0, askedAt: Date? = nil) {
         self.kind = kind; self.question = plain(question); self.reason = plain(reason); self.recommended = recommended; self.alternatives = alternatives; self.lowRisk = lowRisk; self.frees = frees; self.askedAt = askedAt

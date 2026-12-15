@@ -27,12 +27,7 @@ extension Router {
             }]
         }
         // Without state.json nobody can tell whether a question is still open, so there are none to show.
-        // CF-287: an approval shows only under a check the Mac app made for that ask and head (approval-checks.json), as on
-        // the Mac. With no such check, or an old one, it is not shown: the iPad never offers to merge an unchecked PR.
-        let folder = support ?? devices?.file.deletingLastPathComponent()
-        let shared = folder.flatMap { try? Data(contentsOf: approvalChecksFile(folder: $0)) }.flatMap { try? JSONDecoder().decode([String: SharedApprovalCheck].self, from: $0) } ?? [:]
-        let shown = gatedDecisions(snapshot.decisions, checks: sharedApprovalChecks(shared, now: now()), states: data?.cards ?? [:])
-        let decisions: [[String: Any]] = data == nil ? [] : shown.compactMap { d in
+        let decisions: [[String: Any]] = data == nil ? [] : snapshot.decisions.compactMap { d in
             guard let card = d.card else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
