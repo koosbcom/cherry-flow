@@ -64,6 +64,7 @@ private func error(_ r: HTTPResponse) -> String? { (try? JSONSerialization.jsonO
     @Test("T2 continua depois do cadastro") func goesOnAfterSaving() throws {
         let g = try Gate(), id = try g.card("API_TESTE")
         #expect(g.toDoing(id).status == 409)
+        #expect(g.store.credentialReads == 1)
         try g.index.save(project: "Orchard", names: ["API_TESTE"])
         #expect(g.toDoing(id).status == 200)
         #expect(try g.listName(id) == "Doing")
@@ -108,7 +109,7 @@ private func error(_ r: HTTPResponse) -> String? { (try? JSONSerialization.jsonO
         func put(_ form: String) -> HTTPResponse {
             g.router.handle(HTTPRequest(method: "PUT", path: "/1/cards/\(id)", headers: ["x-cherry-author": "dispatcher", "content-type": "application/x-www-form-urlencoded"], body: Data(form.utf8)))
         }
-        let before = try g.store.changes(since: .distantPast).count
+        let before = try g.store.changes(since: .distantPast).count, reads = g.store.credentialReads
         let refused = put("idList=l-doing&name=%5BOrchard%5D%20Renamed&desc=Needs%20access%3A%20API_TESTE")
         #expect(refused.status == 409 && error(refused) == "Waits for access: API_TESTE (a Cherry Flow credential not saved for Orchard yet).")
         let lists = try JSONSerialization.jsonObject(with: g.store.lists()) as? [[String: Any]] ?? []
@@ -116,10 +117,12 @@ private func error(_ r: HTTPResponse) -> String? { (try? JSONSerialization.jsonO
         #expect(card?["name"] as? String == "[Orchard] Pick apples")
         #expect(card?["desc"] as? String == "Repo: acme/orchard\nNeeds access: none")
         #expect(try g.store.changes(since: .distantPast).count == before)
+        #expect(g.store.credentialReads == reads + 1) // one read, so the answer can't change between the check and the writes
         #expect(try g.listName(id) == "To Do")
         // The project checked is the one in the new title.
         try g.index.save(project: "Grove", names: ["API_TESTE"])
         #expect(put("idList=l-doing&name=%5BGrove%5D%20Renamed&desc=Needs%20access%3A%20API_TESTE").status == 200)
+        #expect(g.store.credentialReads == reads + 2)
         #expect(try g.listName(id) == "Doing")
     }
 

@@ -61,6 +61,8 @@ public final class Store {
     private let now: () -> Date
     /// CF-304: the names index (`credentialIndexURL(home:)`), names only. Nil: no gate, as before.
     private let credentials: CredentialIndex?
+    /// How many times the names index was read; tests check a request reads it once, before any write.
+    private(set) var credentialReads = 0
 
     public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil) throws {
         db = try DB(path: path)
@@ -178,7 +180,10 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction { try applyMove(c, toList: list, listName: name, by: by) }
+        try db.transaction {
+            try checkAccess(c, listName: name)
+            try applyMove(c, toList: list, listName: name, by: by)
+        }
     }
 
     public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
@@ -232,8 +237,8 @@ public final class Store {
         try log(c.cf, "description", by, desc)
     }
 
+    /// Callers run `checkAccess` once, before their first write, so the index is read once per request.
     private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
-        try checkAccess(c, listName: listName)
         try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
         try log(c.cf, "move", by, "to \(listName)")
     }
@@ -252,6 +257,7 @@ public final class Store {
     private func waitingNames(name: String, desc: String) -> (project: String, names: [String])? {
         guard let credentials else { return nil }
         let project = parseTitle(name).project
+        credentialReads += 1
         let names = (try? credentials.missing(project: project, desc: desc)) ?? credentialNeeds(desc: desc)
         return names.isEmpty ? nil : (project, names)
     }
