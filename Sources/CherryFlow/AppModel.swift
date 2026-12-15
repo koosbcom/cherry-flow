@@ -1586,7 +1586,8 @@ final class AppModel {
     }
 
     private func draftDeletionContext(_ id: String) -> DraftDeletionContext {
-        let working = featureWork[id] ?? (featureDrafts.draft(id)?.threads.isEmpty == false ? "" : nil)
+        let hasHelper = (featureDrafts.draft(id)?.threads.isEmpty == false) || (activeFeatureTaskIDs[id]?.isEmpty == false)
+        let working = featureWork[id] ?? (hasHelper ? "" : nil)
         return DraftDeletionContext(
             drafts: featureDrafts,
             id: id,
@@ -1617,13 +1618,21 @@ final class AppModel {
     }
 
     private func cancelledForDeletion(_ id: String) -> Bool {
-        featureDraft(id) == nil || FeatureTask.id.map(deletionCancelledTasks.contains) == true
+        FeatureTask.id.map(deletionCancelledTasks.contains) == true
     }
 
-    /// Finds the deliverable persisted as linked to `draft` (never guessing by feature name or topic cards).
+    /// Finds the deliverable linked to `draft` by persisted `deliverableID`, or recovers it via rollout/stage card authorship.
     private func deliverableForDraft(_ draft: FeatureDraft) -> Deliverable? {
-        guard let savedID = draft.deliverableID else { return nil }
-        return book.deliverables.first { $0.id == savedID }
+        if let savedID = draft.deliverableID {
+            return book.deliverables.first { $0.id == savedID }
+        }
+        guard draft.phase == .created else { return nil }
+        let createdIDs = Set(draft.created.values)
+        guard !createdIDs.isEmpty else { return nil }
+        return book.deliverables.first { del in
+            del.rollout.map(createdIDs.contains) == true
+                || del.stages.contains(where: { $0.card.map(createdIDs.contains) == true })
+        }
     }
 
     /// Deletes a draft for good through CherryCore's ordered steps, discarding any open cards it created.
@@ -1686,7 +1695,7 @@ final class AppModel {
         }
 
         func save(_ drafts: FeatureDrafts) throws {
-            try model.persistDraftDeletion(drafts, draft: draft, origin: origin)
+            try model.persistDraftDeletion(drafts, id: id, fallback: draft, origin: origin)
         }
 
         func deleteFiles() throws {
@@ -1749,9 +1758,9 @@ final class AppModel {
 
     /// Persists the draft removal and, when the draft saved a deliverable in `book`, removes that deliverable too.
     /// Writes to disk before mutating memory and propagates errors so deletion stops before touching files or announcing success.
-    private func persistDraftDeletion(_ updated: FeatureDrafts, draft: FeatureDraft?, origin: BoardOrigin) throws {
+    private func persistDraftDeletion(_ updated: FeatureDrafts, id: String, fallback draft: FeatureDraft?, origin: BoardOrigin) throws {
         guard isOnBoard(origin) else { throw CocoaError(.fileWriteUnknown) }
-        let target = draft.flatMap(deliverableForDraft)
+        let target = (featureDraft(id) ?? draft).flatMap(deliverableForDraft)
         var nextBook = book
         if let target { nextBook.remove(target.id) }
         if !sample {
@@ -2107,18 +2116,22 @@ final class AppModel {
     private func saveCreatedFeature(_ id: String) {
         guard let d = featureDraft(id), d.phase == .created else { return }
         if d.deliverableID == nil {
-            let rolloutCard = d.plan?.cards.first(where: \.isRollout)
-            let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
-            let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
-            let stageCards = Dictionary((d.plan?.cards ?? []).compactMap { c in c.stage.flatMap { k in d.created[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
-            let deliverable = d.createdDeliverable(rollout: rollout, stageCards: stageCards, settings: projectBook.projects[d.project], at: Date())
-            guard save(deliverable) else {
-                featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
-                return
+            if let existing = deliverableForDraft(d) {
+                changeFeature(id) { $0.deliverableID = existing.id }
+            } else {
+                let rolloutCard = d.plan?.cards.first(where: \.isRollout)
+                let onBoard = boardCards.of(project: d.project, feature: d.deliverable.feature).first { parseTitle($0.seen.title).title == rolloutCard.map { parseTitle($0.title).title } }?.id
+                let rollout = rolloutCard.flatMap { d.created[$0.ref] } ?? onBoard
+                let stageCards = Dictionary((d.plan?.cards ?? []).compactMap { c in c.stage.flatMap { k in d.created[c.ref].map { (k, $0) } } }, uniquingKeysWith: { a, _ in a })
+                let deliverable = d.createdDeliverable(rollout: rollout, stageCards: stageCards, settings: projectBook.projects[d.project], at: Date())
+                guard save(deliverable) else {
+                    featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
+                    return
+                }
+                changeFeature(id) { $0.deliverableID = deliverable.id }
+                let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
+                vaultAdd(featureCreatedEvent(deliverable, cards: made, index: vaultIndex(d.project), at: Date()))
             }
-            changeFeature(id) { $0.deliverableID = deliverable.id }
-            let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
-            vaultAdd(featureCreatedEvent(deliverable, cards: made, index: vaultIndex(d.project), at: Date()))
         }
         featureProblems[id] = nil
         guard !(featureOpen && featureShown == id) else { return }
