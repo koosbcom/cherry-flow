@@ -797,7 +797,7 @@ private struct FeatureStart: View {
             writing = true
         }
         .confirmationDialog(String(localized: "Throw away this draft?", table: "Feature", bundle: .cherry), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { d in
-            Button(String(localized: "Throw away", table: "Feature", bundle: .cherry), role: .destructive) { model.removeFeatureDraft(d.id) }
+            Button(String(localized: "Throw away", table: "Feature", bundle: .cherry), role: .destructive) { Task { _ = await model.deleteFeatureDraft(d.id) } }
         } message: { _ in Text("Its answers and the copies of its files are gone. Nothing was created yet.", tableName: "Feature", bundle: .cherry) }
     }
 
@@ -831,7 +831,7 @@ private struct FeatureStart: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(SoftButton(radius: 12, base: 0.06))
-        .contextMenu { Button(String(localized: "Throw away…", table: "Feature", bundle: .cherry)) { removing = d } }
+        .contextMenu { Button(String(localized: "Throw away…", table: "Feature", bundle: .cherry)) { model.askToDeleteDraft(d.id) } }
     }
 }
 

@@ -1463,6 +1463,8 @@ final class AppModel {
     var featureOpen = false
     /// The draft on screen. Nil shows the start.
     var featureShown: String?
+    /// The draft waiting for confirmation to be deleted.
+    var draftToDelete: String?
     private(set) var featureDrafts = FeatureDrafts()
     /// What a helper is doing for a draft right now, in words. Nothing else starts on that draft meanwhile.
     private(set) var featureWork: [String: String] = [:]
@@ -1561,12 +1563,119 @@ final class AppModel {
         if let round { featureRound[id] = round }
     }
 
-    func removeFeatureDraft(_ id: String) {
-        guard featureWork[id] == nil, let d = featureDraft(id) else { return }
-        for t in d.threads.values { settleHelper(t) }
-        editFeatureDrafts { $0.remove(id) }
-        deleteFeatureFiles(id) // thrown away: its copies go with it
-        if featureShown == id { featureShown = nil }
+    func askToDeleteDraft(_ id: String) {
+        switch draftDeletionCheck(draftDeletionContext(id)) {
+        case .allowed: draftToDelete = id
+        case .refused(let why): say(refusalText(why))
+        }
+    }
+
+    func canDeleteDraft(_ id: String) -> Bool {
+        if case .allowed = draftDeletionCheck(draftDeletionContext(id)) { return true }
+        return false
+    }
+
+    func draftDeletionCount(_ id: String) -> Int {
+        if case .allowed(let cards, _) = draftDeletionCheck(draftDeletionContext(id)) { return cards.count }
+        return 0
+    }
+
+    private func draftDeletionContext(_ id: String) -> DraftDeletionContext {
+        DraftDeletionContext(
+            drafts: featureDrafts,
+            id: id,
+            working: featureWork[id],
+            creatingCards: Self.creatingCards,
+            busy: groupBusy,
+            board: trustedBoard,
+            shown: featureShown == id,
+            sample: sample
+        )
+    }
+
+    /// Deletes a draft for good through CherryCore's ordered steps, discarding any open cards it created.
+    func deleteFeatureDraft(_ id: String) async -> String? {
+        let ctx = draftDeletionContext(id)
+        let title = ctx.drafts.draft(id).map(featureTitle) ?? ""
+        let count: Int
+        if case .allowed(let cards, _) = draftDeletionCheck(ctx) { count = cards.count } else { count = 0 }
+        let wasBusy = ctx.busy
+        groupBusy = true
+        defer { groupBusy = wasBusy }
+        let effects = LiveDraftDeletionEffects(model: self, id: id, draft: ctx.drafts.draft(id), working: ctx.working != nil)
+        if let problem = await runDraftDeletion(ctx, effects: effects) { return problem }
+        say(draftDeletedText(title: title, cards: count, sample: ctx.sample))
+        return nil
+    }
+
+    private struct LiveDraftDeletionEffects: DraftDeletionEffects {
+        let model: AppModel
+        let id: String
+        let draft: FeatureDraft?
+        let working: Bool
+
+        var currentDrafts: FeatureDrafts { model.featureDrafts }
+
+        func cancelHelper() {
+            model.featureTasks[id]?.cancel()
+            model.featureTasks[id] = nil
+            model.featureWork[id] = nil
+            if let threads = model.featureDraft(id)?.threads.values {
+                for t in threads { model.settleHelper(t) }
+            }
+        }
+
+        func discard(_ cards: [String]) async -> String? {
+            let r = await Web.load(CherryWriter().discard(cards: cards))
+            guard r.status == 200 else {
+                return String(localized: "Not deleted. \(model.agentError(r))", table: "AppMessages", bundle: .cherry)
+            }
+            return nil
+        }
+
+        func markDiscarded(_ cards: [String]) {
+            model.justDiscarded.formUnion(cards)
+            model.trello.value = model.trello.value.map { discarding($0, cards: Set(cards)) }
+            model.rebuild()
+            model.hurryTrello()
+        }
+
+        func save(_ drafts: FeatureDrafts) throws {
+            model.editFeatureDrafts { $0 = drafts }
+        }
+
+        func deleteFiles() throws {
+            model.deleteFeatureFiles(id)
+        }
+
+        func clearState() {
+            if !working, let threads = draft?.threads.values {
+                for t in threads { model.settleHelper(t) }
+            }
+            model.featureTasks[id] = nil
+            model.featureWork[id] = nil
+            model.featureStep[id] = nil
+            model.featureStepSince[id] = nil
+            model.featureRound[id] = nil
+            model.lockProposals[id] = nil
+            model.askedAt[id] = nil
+            model.featureProblems[id] = nil
+            model.featureFocus[id] = nil
+            model.featureUnread[id] = nil
+            model.featureFileProblems[id] = nil
+            model.sampleReopened[id] = nil
+            if model.draftToDelete == id { model.draftToDelete = nil }
+            if let draft, draft.phase == .created, !draft.deliverable.feature.isEmpty {
+                model.edit { $0.dropFeature(draft.deliverable.feature, in: draft.project) }
+                if model.topic == draft.deliverable.feature { model.topic = nil }
+                model.followDeliverables()
+            }
+        }
+
+        func closeFlow() {
+            model.featureShown = nil
+            model.closeFeatureFlow()
+        }
     }
 
     // Saving drafts. Each board has its own file; one that can't be read is kept aside by `loadFeatureDrafts`.
@@ -2016,7 +2125,7 @@ final class AppModel {
     /// Deletes a draft's folder of copies.
     func deleteFeatureFiles(_ draft: String) {
         guard !sample else { return }
-        try? FileManager.default.removeItem(at: featureFolder(draft))
+        try? deleteFeatureFileFolder(base: AppModel.support, draft: draft)
         featureUnread[draft] = nil
         featureFileProblems[draft] = nil
     }

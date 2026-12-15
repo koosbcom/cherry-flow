@@ -89,6 +89,35 @@ import Testing
         #expect(missing == [], "keys used but not in Feature.xcstrings")
     }
 
+    @Test("S3 delete draft glue is localized and holds no own decisions") func deleteDraftGlue() throws {
+        let lines = try sourceLines("Sources/CherryFlow/AppModel.swift")
+        let from = try #require(lines.firstIndex { $0.contains("func deleteFeatureDraft") }, "AppModel.swift should define func deleteFeatureDraft")
+        let structLine = try #require(lines[from...].firstIndex { $0.contains(": DraftDeletionEffects") }, "Expected a DraftDeletionEffects struct after deleteFeatureDraft")
+        var depth = 0, opened = false, end = structLine
+        for i in structLine..<lines.count {
+            for c in lines[i] {
+                if c == "{" { depth += 1; opened = true }
+                else if c == "}" { depth -= 1 }
+            }
+            end = i
+            if opened && depth == 0 { break }
+        }
+        #expect(opened && depth == 0, "Expected matching closing brace for DraftDeletionEffects struct")
+        let glue = Array(lines[from...end])
+        #expect(unlocalizedLiterals(in: glue) == [])
+        #expect(untranslatedSentences(in: glue, allow: "Feature") == [])
+        let forbidden = try NSRegularExpression(pattern: #"\b(?:creatingCards|sample|groupBusy)\b"#)
+        let condition = try NSRegularExpression(pattern: #"(?:\b(?:if|guard|while|switch|where)\b|\?|==|!=|&&|\|\|)"#)
+        let violations = glue.compactMap { line -> String? in
+            let code = line.components(separatedBy: "//").first ?? line
+            let range = NSRange(code.startIndex..., in: code)
+            guard forbidden.firstMatch(in: code, range: range) != nil,
+                  condition.firstMatch(in: code, range: range) != nil else { return nil }
+            return code.trimmingCharacters(in: .whitespaces)
+        }
+        #expect(violations == [], "AppModel delete-draft glue must leave creatingCards/sample/groupBusy decisions to CherryCore")
+    }
+
     /// Shared words looked up in Common.xcstrings, not Feature.
     static let commonKeys: Set<String> = ["Close"]
 }
