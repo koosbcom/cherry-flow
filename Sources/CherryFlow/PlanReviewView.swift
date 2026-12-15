@@ -242,7 +242,7 @@ private struct PinnedDeliverable: View {
                 }
                 // CF-276: the mode, and each repo's single PR once the created deliverable has one.
                 if let on = d.singlePR {
-                    SinglePRMode(on: on, links: model.deliverables.first { $0.project == draft.project && $0.feature == d.feature }?.singlePRs ?? [:])
+                    SinglePRMode(on: on, links: model.book.deliverables.first { $0.project == draft.project && $0.feature == d.feature }?.singlePRs ?? [:])
                 }
             }
             .padding(20)

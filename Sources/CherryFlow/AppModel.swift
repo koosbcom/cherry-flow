@@ -1615,9 +1615,10 @@ final class AppModel {
         }
     }
 
-    /// The single PR toggle on the deliverable panel (CF-276): no reason asked, refused once locked.
+    /// The single PR toggle on the deliverable panel (CF-276): no reason asked, refused once locked. It keeps the turn, so an
+    /// answer the interviewer is writing still lands.
     func setFeatureSinglePR(_ id: String, _ on: Bool) {
-        changeFeature(id) { $0.setSinglePR(on, now: Date()) }
+        changeKeepingTurn(id) { $0.setSinglePR(on, now: Date()) }
     }
 
     private func changeFeature(_ id: String, _ edit: (inout FeatureDraft) -> Void) {
