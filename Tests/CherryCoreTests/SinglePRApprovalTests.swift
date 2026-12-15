@@ -71,6 +71,40 @@ RESULT: BLOCKED decision: approve single PR
         #expect(stageFixBranch(local) == nil)
     }
 
+    @Test("S3 negrito nos campos de Checks e Conflict") func boldFields() throws {
+        let base = "Single PR: acme/exemplo#3@abc1234\n"
+        let green = try #require(parseSinglePRAsk(base + "**Checks:** **acme/exemplo**: **green**"))
+        #expect(green.checks == ["acme/exemplo": true] && canApprove(green))
+        let red = try #require(parseSinglePRAsk(base + "**Checks:** **acme/exemplo**: red"))
+        #expect(red.checks == ["acme/exemplo": false] && !canApprove(red))
+        let conflict = try #require(parseSinglePRAsk(base + "**Conflict:** **acme/exemplo**: README.md"))
+        #expect(conflict.conflicts == ["acme/exemplo": "README.md"] && !canApprove(conflict))
+    }
+
+    @Test("S3 um red na nota continua bloqueando e green é o valor inteiro") func redSticks() throws {
+        let base = "Single PR: acme/exemplo#3@abc1234\n"
+        let both = try #require(parseSinglePRAsk(base + "Checks: acme/exemplo: red\nChecks: acme/exemplo: green"))
+        #expect(!canApprove(both))
+        let greenish = try #require(parseSinglePRAsk(base + "Checks: acme/exemplo: greenish"))
+        #expect(!canApprove(greenish))
+    }
+
+    @Test("S3 referência inválida não é cortada nem aprovada") func invalidRef() throws {
+        let bad = try #require(parseSinglePRAsk("Single PR: acme/exemplo#3@abc1234\nSingle PR: acme/outro#4@abc1234Z\nChecks: acme/exemplo: green"))
+        #expect(bad.prs == [SinglePRRef(repo: "acme/exemplo", number: 3, sha: "abc1234")])
+        #expect(bad.invalid == ["acme/outro#4@abc1234Z"])
+        #expect(!canApprove(bad))
+        let onlyBad = try #require(parseSinglePRAsk("Single PR: acme/outro#4@abc1234Z"))
+        #expect(onlyBad.prs.isEmpty && !canApprove(onlyBad))
+        #expect(parseMerged("Merged: owner/repo#12@def5678Z").isEmpty)
+        #expect(parseMerged("Merged: `owner/repo#12@def5678`") == [SinglePRRef(repo: "owner/repo", number: 12, sha: "def5678")])
+    }
+
+    @Test("S4 changes mantém os espaços de cada linha") func changesKeepsSpaces() {
+        #expect(singlePRChangesAnswer("Trocar \"A  B\" por \"A B\"") == "changes: Trocar \"A  B\" por \"A B\"")
+        #expect(singlePRChangesAnswer("  primeira\n\n  segunda  \r\n") == "changes: primeira segunda")
+    }
+
     @Test("S3 o texto lido e as respostas ficam em inglês") func machineRead() throws {
         #expect(untranslatedSentences(in: try sourceLines("Sources/CherryCore/SinglePRApproval.swift"), allow: "SinglePR").isEmpty)
         #expect(unlocalizedLiterals(in: try sourceLines("Sources/CherryCore/SinglePRApproval.swift")).isEmpty)
