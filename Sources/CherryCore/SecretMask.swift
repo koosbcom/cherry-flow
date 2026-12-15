@@ -26,8 +26,6 @@ public struct SecretMasker {
     private var tail: [UInt8] = []
     /// How many leading bytes of `tail` an earlier match already covers.
     private var coveredInTail = 0
-    /// The last byte released was masked, so a run that goes on adds no second marker.
-    private var inMaskedRun = false
 
     private static let marker = Array(secretMarker.utf8)
 
@@ -35,12 +33,14 @@ public struct SecretMasker {
         var found = Set<[UInt8]>()
         for secret in secrets {
             found.insert(Array(secret.utf8))
-            let lines = secret.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r\n" || $0 == "\r" })
-            if lines.count > 1 {
-                for line in lines where line.utf8.count >= 4 { found.insert(Array(line.utf8)) }
+            // Look for line breaks before dropping empty lines, so "ABCD\n" still masks "ABCD".
+            if secret.contains(where: \.isNewline) {
+                for line in secret.split(whereSeparator: \.isNewline) where line.utf8.count >= 4 {
+                    found.insert(Array(line.utf8))
+                }
             }
-            for escaped in Self.jsonEscaped(secret) where escaped != secret {
-                found.insert(Array(escaped.utf8))
+            for escaped in Self.jsonEscaped(secret) where escaped != Array(secret.utf8) {
+                found.insert(escaped)
             }
         }
         found.remove([])
@@ -49,15 +49,15 @@ public struct SecretMasker {
     }
 
     /// The value as it sits between the quotes of a JSON string, with and without `\/`.
-    static func jsonEscaped(_ secret: String) -> [String] {
-        var forms: [String] = []
+    static func jsonEscaped(_ secret: String) -> [[UInt8]] {
+        var forms: [[UInt8]] = []
         for options in [JSONEncoder.OutputFormatting(), .withoutEscapingSlashes] {
             let encoder = JSONEncoder()
             encoder.outputFormatting = options
-            guard let data = try? encoder.encode(secret),
-                  let quoted = String(data: data, encoding: .utf8),
-                  quoted.count >= 2 else { continue }
-            forms.append(String(quoted.dropFirst().dropLast()))
+            // Drop only the two quote bytes: a combining mark next to a quote must stay in the pattern.
+            guard let data = try? encoder.encode(secret), data.count >= 2,
+                  data.first == UInt8(ascii: "\""), data.last == UInt8(ascii: "\"") else { continue }
+            forms.append(Array(data.dropFirst().dropLast()))
         }
         return forms
     }
@@ -72,9 +72,7 @@ public struct SecretMasker {
 
     /// Releases the held-back tail, masked. The masker is empty afterwards.
     public mutating func finish() -> Data {
-        let out = release(tail.count)
-        inMaskedRun = false
-        return out
+        release(tail.count)
     }
 
     /// Masks a whole text at once, such as an error message.
@@ -85,25 +83,25 @@ public struct SecretMasker {
         return String(decoding: out, as: UTF8.self)
     }
 
-    /// Emits the first `count` bytes of `tail`, each covered run as one marker.
+    /// Emits the first `count` bytes of `tail`: one marker per occurrence, and one for
+    /// occurrences that overlap; an occurrence that starts right where another ends gets its own.
     /// A byte is final once every pattern that could start at or before it fits in `tail`.
     private mutating func release(_ count: Int) -> Data {
         var out = Data()
         out.reserveCapacity(count)
         var coveredUntil = coveredInTail
         for position in 0..<count {
+            let startsNew = position >= coveredUntil
             for pattern in patterns where position + pattern.count <= tail.count && position + pattern.count > coveredUntil {
                 if matches(pattern, at: position) {
                     coveredUntil = position + pattern.count
                     break
                 }
             }
-            if position < coveredUntil {
-                if !inMaskedRun { out.append(contentsOf: Self.marker) }
-                inMaskedRun = true
-            } else {
+            if position >= coveredUntil {
                 out.append(tail[position])
-                inMaskedRun = false
+            } else if startsNew {
+                out.append(contentsOf: Self.marker)
             }
         }
         tail.removeFirst(count)

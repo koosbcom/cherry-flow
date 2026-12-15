@@ -128,6 +128,29 @@ import Testing
         #expect(String(decoding: err, as: UTF8.self) == "erro: •••• e ••••\n")
     }
 
+    @Test("CF-300 F1 trailing line break and U+2028 still mask each line") func lineBreakEdges() {
+        #expect(Self.run("x ABCD y", secrets: ["ABCD\n"]) == "x •••• y")
+        #expect(Self.run("x ABCD y", secrets: ["\nABCD"]) == "x •••• y")
+        #expect(Self.run("a line-one b line-two c", secrets: ["line-one\u{2028}line-two"]) == "a •••• b •••• c")
+    }
+
+    @Test("CF-300 F2 JSON form keeps every byte next to the quotes") func jsonCombiningMark() throws {
+        let secret = "\u{0301}AB\"CD"
+        let printed = String(decoding: try JSONEncoder().encode([secret]), as: UTF8.self)
+        let masked = Self.run(printed, secrets: [secret])
+        #expect(masked == "[\"••••\"]")
+        #expect(!masked.utf8.contains(0xCC))
+        #expect(Self.run("x ABCD y", secrets: ["\u{0301}ABCD"]) == "x ABCD y")
+    }
+
+    @Test("CF-300 F3 one marker per adjacent occurrence") func adjacentOccurrences() {
+        #expect(Self.run("ABCDABCD", secrets: ["ABCD"]) == "••••••••")
+        #expect(Self.run([Data("ABCD".utf8), Data("ABCD".utf8)], secrets: ["ABCD"]) == "••••••••")
+        #expect(Self.run(Array("ABCDABCD".utf8).map { Data([$0]) }, secrets: ["ABCD"]) == "••••••••")
+        // Overlapping occurrences still hide every byte they cover.
+        #expect(Self.run("ABABAB!", secrets: ["ABAB"]) == "••••!")
+    }
+
     @Test("CF-300 machine-read lines carry a reason") func allowlistHasReasons() throws {
         let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/SecretMask.txt")
         let text = try String(contentsOf: file, encoding: .utf8)
