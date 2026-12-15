@@ -116,16 +116,34 @@ private final class DraftHub: @unchecked Sendable {
         let p = Process()
         try configure(p, args)
         let out = Pipe()
+        let collected = ProcessOutput()
         p.standardOutput = out
         p.standardError = out
+        // Drain while it runs, so a child that never closes the pipe can't block us before the timeout starts.
+        let handle = out.fileHandleForReading
+        handle.readabilityHandler = { h in
+            let chunk = h.availableData
+            if chunk.isEmpty { h.readabilityHandler = nil } else { collected.append(chunk) }
+        }
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
         try p.run()
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         let timedOut = done.wait(timeout: .now() + .seconds(10)) == .timedOut
-        if timedOut, p.isRunning { p.terminate() }
-        try #require(!timedOut, "cherry-agent \(args.first ?? "") timed out: \(text)")
-        return (p.terminationStatus, text)
+        if timedOut {
+            if p.isRunning { p.terminate() }
+            if done.wait(timeout: .now() + .seconds(2)) == .timedOut, p.processIdentifier > 0 {
+                kill(p.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + .seconds(2))
+            }
+        }
+        handle.readabilityHandler = nil
+        if !timedOut {
+            let tail = handle.readDataToEndOfFile()
+            if !tail.isEmpty { collected.append(tail) }
+        }
+        try? handle.close()
+        try #require(!timedOut, "cherry-agent \(args.first ?? "") timed out after 10s: \(collected.text)")
+        return (p.terminationStatus, collected.text)
     }
 
     /// Sends a URLRequest over cherry-agent's Unix socket, exactly as `Web.load` in CherryFlow does.
@@ -207,6 +225,14 @@ private struct DraftDisk {
         FileManager.default.fileExists(atPath: featureFileFolder(base: support, draft: draft).path)
     }
 
+    /// Every copy in the draft's folder with its bytes, so a file rewritten under the same name is caught.
+    func folderSnapshot(_ draft: String) throws -> [String: Data] {
+        let folder = featureFileFolder(base: support, draft: draft)
+        var out: [String: Data] = [:]
+        for name in folderContents(draft) { out[name] = try Data(contentsOf: folder.appendingPathComponent(name)) }
+        return out
+    }
+
     func folderContents(_ draft: String) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: featureFileFolder(base: support, draft: draft).path).sorted()) ?? []
     }
@@ -214,15 +240,28 @@ private struct DraftDisk {
     func remove() { try? FileManager.default.removeItem(at: support) }
 }
 
-/// Opens once; a waiter that arrives after it opened goes straight through. Not cancellable on purpose, like a helper's
-/// network call: cancellation in Swift is cooperative, so the late reply still arrives.
+/// Holds the helper until the test opens it. Not cancellable on purpose, like a helper's network call: cancellation in Swift
+/// is cooperative, so the late reply still arrives. `reached()` lets the test wait until the helper is really parked here.
 @MainActor
 private final class Gate {
     private var opened = false
+    private(set) var parked = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var watchers: [CheckedContinuation<Void, Never>] = []
     func wait() async {
         if opened { return }
-        await withCheckedContinuation { waiters.append($0) }
+        await withCheckedContinuation { c in
+            waiters.append(c)
+            parked = true
+            let w = watchers
+            watchers = []
+            for c in w { c.resume() }
+        }
+    }
+    /// Returns once a helper is parked in `wait()`.
+    func reached() async {
+        if parked { return }
+        await withCheckedContinuation { watchers.append($0) }
     }
     func open() {
         opened = true
@@ -242,6 +281,8 @@ private final class DiskEffects: DraftDeletionEffects {
     var helper: Task<Bool, Never>?
     var calls: [String] = []
     var moved: [String] = []
+    /// The HTTP status CherryAgent gave the discard, nil until it was sent.
+    var discardStatus: Int?
     var helperCancelledAtSave: Bool?
 
     init(disk: DraftDisk, id: String, hub: DraftHub? = nil, helper: Task<Bool, Never>? = nil) {
@@ -263,6 +304,7 @@ private final class DiskEffects: DraftDeletionEffects {
         guard let hub else { return "No CherryAgent in this test" }
         do {
             let r = try hub.send(CherryWriter().discard(cards: cards), authorOverride: authorOverride)
+            discardStatus = r.status
             let json = try? JSONSerialization.jsonObject(with: r.data) as? [String: Any]
             guard r.status == 200 else { return "Not deleted. \(json?["error"] as? String ?? "CherryAgent answered with error \(r.status).")" }
             moved = json?["moved"] as? [String] ?? []
@@ -383,6 +425,7 @@ private func draft(_ id: String, _ description: String, created: [String: String
         let other = try hub.id("Expiry reminders")
         let missing = "CF-999"
         let before = try hub.placement()
+        let listsBefore = try hub.lists()
         #expect(before[open] == "Backlog")
         #expect(before[done] == "Done")
         #expect(before[dropped] == "Discarded")
@@ -401,12 +444,15 @@ private func draft(_ id: String, _ description: String, created: [String: String
             let effects = DiskEffects(disk: disk, id: "draft-made", hub: hub)
             effects.authorOverride = "dispatcher"
             let problem = await runDraftDeletion(ctx, effects: effects)
+            // Only the user may discard: the Agent refuses the dispatcher with 403.
+            #expect(effects.discardStatus == 403)
             #expect(problem?.hasPrefix("Not deleted.") == true, "got \(String(describing: problem))")
             #expect(effects.calls == ["discard:\(open)"])
             #expect(try Data(contentsOf: disk.file) == bytes)
             #expect(try disk.load().draft("draft-made")?.created == created)
             #expect(disk.folderContents("draft-made") == ["labels.pdf"])
-            #expect(try hub.placement() == before)
+            // Whole lists, card fields included, not only which list each card is in.
+            #expect(try hub.lists() == listsBefore)
         }
 
         let disk = try DraftDisk()
@@ -421,8 +467,8 @@ private func draft(_ id: String, _ description: String, created: [String: String
             return
         }
         #expect(cards == [open])
-        #expect(message == draftDeletionMessage(cards: 1))
-        #expect(message.contains("1 open card"))
+        // Written out by hand, so a wrong count or plural in `draftDeletionMessage` can't pass.
+        #expect(message == "Its 1 open card goes to Discarded on the board. The draft is gone for good; this can't be undone.")
 
         let effects = DiskEffects(disk: disk, id: "draft-made", hub: hub)
         #expect(await runDraftDeletion(ctx, effects: effects) == nil)
@@ -454,7 +500,7 @@ private func draft(_ id: String, _ description: String, created: [String: String
         ])
         try disk.addCopy("draft-made", name: "labels.pdf")
         let bytes = try Data(contentsOf: disk.file)
-        let folder = disk.folderContents("draft-made")
+        let folder = try disk.folderSnapshot("draft-made")
         let lists = try hub.lists()
 
         // The dialog opens (the check runs) and he presses Cancel: nothing else runs.
@@ -467,8 +513,8 @@ private func draft(_ id: String, _ description: String, created: [String: String
         }
 
         #expect(try Data(contentsOf: disk.file) == bytes)
-        #expect(disk.folderContents("draft-made") == folder)
-        #expect(folder == ["labels.pdf"])
+        #expect(try disk.folderSnapshot("draft-made") == folder)
+        #expect(folder.keys.sorted() == ["labels.pdf"])
         #expect(try hub.lists() == lists)
     }
 
@@ -490,17 +536,22 @@ private func draft(_ id: String, _ description: String, created: [String: String
             if applied { try? saveFeatureDrafts(drafts, to: disk.file) }
             return applied
         }
+        // The helper must really be waiting for its reply before anything is deleted.
+        await gate.reached()
+        #expect(gate.parked)
 
         // While cards are being created, deletion is refused and nothing changes.
         do {
             let bytes = try Data(contentsOf: disk.file)
+            let copies = try disk.folderSnapshot("draft-busy")
             let ctx = DraftDeletionContext(drafts: try disk.load(), id: "draft-busy", working: "Creating the cards")
             let effects = DiskEffects(disk: disk, id: "draft-busy", helper: helper)
             #expect(await runDraftDeletion(ctx, effects: effects) == refusalText(.creatingCards))
             #expect(effects.calls.isEmpty)
             #expect(!helper.isCancelled)
             #expect(try Data(contentsOf: disk.file) == bytes)
-            #expect(disk.folderContents("draft-busy") == ["labels.pdf"])
+            #expect(try disk.folderSnapshot("draft-busy") == copies)
+            #expect(copies.keys.sorted() == ["labels.pdf"])
         }
 
         // While the interviewer is thinking, deletion cancels the helper before the drafts are saved.
