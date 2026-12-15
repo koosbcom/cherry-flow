@@ -2,6 +2,21 @@
 import CherryCore
 import CherryStore
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+
+/// Unblocks SIGTERM and SIGINT when a parent spawned us from a thread with them masked (e.g. a Linux libdispatch worker).
+func unblockStopSignals() {
+    var set = sigset_t()
+    sigemptyset(&set)
+    sigaddset(&set, SIGTERM)
+    sigaddset(&set, SIGINT)
+    sigprocmask(SIG_UNBLOCK, &set, nil)
+}
+unblockStopSignals()
 
 /// Unbuffered, so each line reaches the launchd log at once.
 func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
