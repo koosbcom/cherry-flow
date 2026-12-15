@@ -206,6 +206,7 @@ public final class Store {
             }
             let cleaned = try name.map(checkedName)
             let listName = try list.map(needList)
+            if let listName { try checkAccess(c, listName: listName, name: cleaned, desc: desc) }
             if let cleaned { try applyName(c, cleaned, by: by) }
             if let desc { try applyDesc(c, desc, by: by) }
             if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
@@ -232,12 +233,18 @@ public final class Store {
     }
 
     private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
-        if listName == "Doing" || ListKind(listName: listName) == .building {
-            let row = try db.query("SELECT name, desc FROM cards WHERE seq = ?", [.int(c.seq)]).first
-            if let wait = waitingNames(name: row?[0].text ?? "", desc: row?[1].text ?? "") { throw StoreError.waitsForAccess(project: wait.project, names: wait.names) }
-        }
+        try checkAccess(c, listName: listName)
         try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
         try log(c.cf, "move", by, "to \(listName)")
+    }
+
+    /// CF-304: refuses a move to Doing (or Building) while the card waits for a credential name. `name` and `desc` are the
+    /// values the same request is about to write, so the check runs before any of them is written.
+    private func checkAccess(_ c: StoredCard, listName: String, name: String? = nil, desc: String? = nil) throws {
+        guard listName == "Doing" || ListKind(listName: listName) == .building, credentials != nil else { return }
+        let row = try db.query("SELECT name, desc FROM cards WHERE seq = ?", [.int(c.seq)]).first
+        let title = try name.map { storingTitle($0, try shownNames()) } ?? row?[0].text ?? ""
+        if let wait = waitingNames(name: title, desc: desc ?? row?[1].text ?? "") { throw StoreError.waitsForAccess(project: wait.project, names: wait.names) }
     }
 
     /// The credential names the card asks for that the index lacks for its project, or nil when it may go on. An index that
@@ -252,11 +259,11 @@ public final class Store {
     /// CF-304: the cards in To Do that wait for a credential name, for the app's warning. Names only, never values.
     public func waitingForAccess() throws -> [(card: String, project: String, names: [String])] {
         let rows = try db.query("""
-            SELECT c.short, c.name, c.desc FROM cards c JOIN lists l ON l.id = c.list
+            SELECT c.seq, c.name, c.desc FROM cards c JOIN lists l ON l.id = c.list
             WHERE l.name = ? AND l.closed = 0 AND c.closed = 0 ORDER BY c.pos
             """, [.text(ListKind.toDo.rawValue)])
         return rows.compactMap { r in
-            waitingNames(name: r[1].text ?? "", desc: r[2].text ?? "").map { (r[0].text ?? "", $0.project, $0.names) }
+            waitingNames(name: r[1].text ?? "", desc: r[2].text ?? "").map { ("CF-\(r[0].int ?? 0)", $0.project, $0.names) }
         }
     }
 
