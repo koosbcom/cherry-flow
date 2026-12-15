@@ -1,8 +1,13 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 // Attachments sent with a chat message: validated against per-file size and per-message count limits,
-// copied into `<support>/chat/<session>/files/attachments/` without overwriting existing names,
-// and listed by path in the prompt so the read-only agent opens them with Read.
+// streamed into `<support>/chat/<session>/files/attachments/` with strict copied-byte enforcement,
+// atomic collision handling, unlocked regular copies, and symlink-safe destination checks.
 
 /// Limits applied to files attached to a single chat message.
 public enum ChatAttachmentLimits {
@@ -50,12 +55,22 @@ public enum ChatAttachmentError: Error, Equatable, Sendable, LocalizedError {
         case .isDirectory(let name):
             return coreText("%@ is a folder. Attach the files in it instead.", table: "AppMessages", name)
         case .tooLarge(let name, let bytes, let limit):
+            let formattedSize = fileSize(bytes)
+            let formattedLimit = fileSize(limit)
+            if formattedSize == formattedLimit {
+                return coreText(
+                    "%@ exceeds the %@ limit. Attach a smaller copy or the part that matters.",
+                    table: "AppMessages",
+                    name,
+                    formattedLimit
+                )
+            }
             return coreText(
-                "%@ is %@. Files can be up to %@; attach a smaller copy or the part that matters.",
+                "%@ (%@) exceeds the %@ limit. Attach a smaller copy or the part that matters.",
                 table: "AppMessages",
                 name,
-                fileSize(bytes),
-                fileSize(limit)
+                formattedSize,
+                formattedLimit
             )
         case .tooMany(let limit):
             return coreText("You can attach up to %lld files per message.", table: "AppMessages", Int64(limit))
@@ -75,9 +90,18 @@ public struct ChatAttachmentStageResult: Equatable, Sendable {
         self.errors = errors
     }
 
-    /// The first error message to show the user, or nil when all files were accepted.
+    /// All distinct refusal messages from this batch, joined line by line, or nil when all files were accepted.
     public var problem: String? {
-        errors.first?.message
+        guard !errors.isEmpty else { return nil }
+        var seen: Set<String> = []
+        var lines: [String] = []
+        for error in errors {
+            let text = error.message
+            if seen.insert(text).inserted {
+                lines.append(text)
+            }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 }
 
@@ -138,7 +162,7 @@ public func validateChatAttachments(
 }
 
 /// Stages dropped or picked URLs onto `existing`, accepting valid files up to `maxFilesPerMessage`
-/// and collecting any refusals without discarding valid files or locking the composer.
+/// and collecting every refusal without discarding valid files or locking the composer.
 public func stageChatAttachments(
     urls: [URL],
     existing: [ChatAttachment],
@@ -168,12 +192,32 @@ public func stageChatAttachments(
 }
 
 /// Validates and copies `attachments` into `destination` (`<support>/chat/<session>/files/attachments`),
-/// disambiguating duplicate names with `copyName(_:existing:)` so existing files are never overwritten.
+/// enforcing `maxFileBytes` on the bytes actually copied, disambiguating filesystem collisions atomically,
+/// refusing symbolic-link destinations, and producing unlocked removable copies.
 public func copyChatAttachments(
     _ attachments: [ChatAttachment],
     to destination: URL,
     maxFileBytes: Int64 = ChatAttachmentLimits.maxFileBytes,
     maxFilesPerMessage: Int = ChatAttachmentLimits.maxFilesPerMessage
+) -> Result<[ChatAttachment], ChatAttachmentError> {
+    copyChatAttachments(
+        attachments,
+        to: destination,
+        maxFileBytes: maxFileBytes,
+        maxFilesPerMessage: maxFilesPerMessage,
+        chunkSize: 65_536,
+        onChunkCopied: nil
+    )
+}
+
+/// Internal seam allowing tests to exercise mid-copy growth deterministically.
+func copyChatAttachments(
+    _ attachments: [ChatAttachment],
+    to destination: URL,
+    maxFileBytes: Int64 = ChatAttachmentLimits.maxFileBytes,
+    maxFilesPerMessage: Int = ChatAttachmentLimits.maxFilesPerMessage,
+    chunkSize: Int = 65_536,
+    onChunkCopied: (@Sendable () -> Void)? = nil
 ) -> Result<[ChatAttachment], ChatAttachmentError> {
     guard !attachments.isEmpty else { return .success([]) }
 
@@ -189,32 +233,205 @@ public func copyChatAttachments(
         return .failure(error)
     }
 
-    let fm = FileManager.default
-    do {
-        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-    } catch {
-        return .failure(.copyFailed(name: validated[0].name, detail: error.localizedDescription))
+    if let dirError = ensureSafeAttachmentDestination(destination) {
+        return .failure(.copyFailed(name: validated[0].name, detail: dirError))
     }
 
+    let fm = FileManager.default
     var taken = Set((try? fm.contentsOfDirectory(atPath: destination.path)) ?? [])
     var copied: [ChatAttachment] = []
     copied.reserveCapacity(validated.count)
 
+    func rollbackCopied() {
+        for written in copied {
+            try? fm.removeItem(atPath: written.path)
+        }
+    }
+
     for item in validated {
-        let targetName = copyName(item.name, existing: taken)
-        taken.insert(targetName)
-        let targetURL = destination.appendingPathComponent(targetName, isDirectory: false)
-        do {
-            try fm.copyItem(at: URL(fileURLWithPath: item.path), to: targetURL)
-            copied.append(ChatAttachment(id: item.id, name: item.name, path: targetURL.path, bytes: item.bytes))
-        } catch {
-            // Roll back partial copies from this batch so failed sends leave no orphan files.
-            for written in copied {
-                try? fm.removeItem(atPath: written.path)
-            }
-            return .failure(.copyFailed(name: item.name, detail: error.localizedDescription))
+        switch streamCopyAttachment(
+            item,
+            into: destination,
+            taken: &taken,
+            maxFileBytes: maxFileBytes,
+            chunkSize: max(1, chunkSize),
+            onChunkCopied: onChunkCopied
+        ) {
+        case .success(let written):
+            copied.append(written)
+        case .failure(let error):
+            rollbackCopied()
+            return .failure(error)
         }
     }
 
     return .success(copied)
+}
+
+/// Verifies `destination` (and its immediate parent if `destination` does not yet exist) is not a symbolic link,
+/// creating `destination` when absent. Returns an error description on refusal, or nil when safe.
+private func ensureSafeAttachmentDestination(_ destination: URL) -> String? {
+    let parent = destination.deletingLastPathComponent()
+    var parentStat = stat()
+    if lstat(parent.path, &parentStat) == 0 {
+        let mode = parentStat.st_mode & S_IFMT
+        if mode == S_IFLNK || mode != S_IFDIR {
+            return coreText("Destination parent is not a real directory.", table: "AppMessages")
+        }
+    }
+
+    var dstStat = stat()
+    if lstat(destination.path, &dstStat) == 0 {
+        let mode = dstStat.st_mode & S_IFMT
+        if mode == S_IFLNK || mode != S_IFDIR {
+            return coreText("Destination is not a real directory.", table: "AppMessages")
+        }
+        return nil
+    }
+    if errno != ENOENT {
+        return String(cString: strerror(errno))
+    }
+
+    do {
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    } catch {
+        return error.localizedDescription
+    }
+
+    // Re-check with lstat after creation in case of a concurrent symlink swap.
+    var createdStat = stat()
+    if lstat(destination.path, &createdStat) != 0 {
+        return String(cString: strerror(errno))
+    }
+    let createdMode = createdStat.st_mode & S_IFMT
+    if createdMode == S_IFLNK || createdMode != S_IFDIR {
+        return coreText("Destination is not a real directory.", table: "AppMessages")
+    }
+    return nil
+}
+
+/// Streams a single file into a newly created unlocked regular file inside `destination`,
+/// retrying with disambiguated names on `EEXIST` and aborting if copied bytes exceed `maxFileBytes`.
+private func streamCopyAttachment(
+    _ item: ChatAttachment,
+    into destination: URL,
+    taken: inout Set<String>,
+    maxFileBytes: Int64,
+    chunkSize: Int,
+    onChunkCopied: (@Sendable () -> Void)?
+) -> Result<ChatAttachment, ChatAttachmentError> {
+    let resolved = URL(fileURLWithPath: item.path).resolvingSymlinksInPath()
+    let srcFD = open(resolved.path, O_RDONLY)
+    guard srcFD >= 0 else {
+        return .failure(.unreadable(name: item.name))
+    }
+    defer { close(srcFD) }
+
+    var srcStat = stat()
+    guard fstat(srcFD, &srcStat) == 0 else {
+        return .failure(.unreadable(name: item.name))
+    }
+    let srcType = srcStat.st_mode & S_IFMT
+    if srcType == S_IFDIR {
+        return .failure(.isDirectory(name: item.name))
+    }
+    guard srcType == S_IFREG else {
+        return .failure(.unreadable(name: item.name))
+    }
+    let initialBytes = Int64(srcStat.st_size)
+    if initialBytes > maxFileBytes {
+        return .failure(.tooLarge(name: item.name, bytes: initialBytes, limit: maxFileBytes))
+    }
+
+    // Atomically claim a fresh destination filename, retrying on filesystem collisions (e.g. APFS ß/ss or NFD/NFC).
+    let maxAttempts = 1_000
+    var dstFD: Int32 = -1
+    var targetURL: URL?
+
+    for _ in 0..<maxAttempts {
+        let candidateName = copyName(item.name, existing: taken)
+        taken.insert(candidateName)
+        let candidateURL = destination.appendingPathComponent(candidateName, isDirectory: false)
+        let fd = open(candidateURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
+        if fd >= 0 {
+            dstFD = fd
+            targetURL = candidateURL
+            break
+        }
+        let err = errno
+        if err == EEXIST {
+            continue
+        }
+        return .failure(.copyFailed(name: item.name, detail: String(cString: strerror(err))))
+    }
+
+    guard dstFD >= 0, let finalURL = targetURL else {
+        return .failure(.copyFailed(name: item.name, detail: coreText("Could not find an unused file name.", table: "AppMessages")))
+    }
+
+    var succeeded = false
+    defer {
+        close(dstFD)
+        if !succeeded {
+            _ = unlink(finalURL.path)
+        }
+    }
+
+    var buffer = [UInt8](repeating: 0, count: chunkSize)
+    var totalCopied: Int64 = 0
+
+    while true {
+        let remaining = maxFileBytes - totalCopied
+        let maxRead = Int(min(Int64(chunkSize), remaining + 1))
+        let bytesRead: Int = buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return -1 }
+            while true {
+                let r = read(srcFD, base, maxRead)
+                if r < 0 && errno == EINTR { continue }
+                return r
+            }
+        }
+        if bytesRead < 0 {
+            let err = errno
+            return .failure(.copyFailed(name: item.name, detail: String(cString: strerror(err))))
+        }
+        if bytesRead == 0 {
+            break
+        }
+
+        let nextTotal = totalCopied + Int64(bytesRead)
+        if nextTotal > maxFileBytes {
+            var latestStat = stat()
+            let reportedBytes: Int64
+            if fstat(srcFD, &latestStat) == 0 {
+                reportedBytes = max(nextTotal, Int64(latestStat.st_size))
+            } else {
+                reportedBytes = nextTotal
+            }
+            return .failure(.tooLarge(name: item.name, bytes: reportedBytes, limit: maxFileBytes))
+        }
+
+        var offset = 0
+        while offset < bytesRead {
+            let bytesWritten: Int = buffer.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return -1 }
+                while true {
+                    let w = write(dstFD, base.advanced(by: offset), bytesRead - offset)
+                    if w < 0 && errno == EINTR { continue }
+                    return w
+                }
+            }
+            if bytesWritten < 0 {
+                let err = errno
+                return .failure(.copyFailed(name: item.name, detail: String(cString: strerror(err))))
+            }
+            offset += bytesWritten
+        }
+
+        totalCopied = nextTotal
+        onChunkCopied?()
+    }
+
+    succeeded = true
+    return .success(ChatAttachment(id: item.id, name: item.name, path: finalURL.path, bytes: totalCopied))
 }

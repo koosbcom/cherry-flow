@@ -80,7 +80,12 @@ extension AppModel {
             attachments: pendingAttachments,
             run: ChatReadyRunner(ProcessRunner())
         )
-        guard epoch == chatEpoch else { return } // New chat revoked its owner, so it wrote nothing
+        guard epoch == chatEpoch else {
+            if let sid = session.id {
+                try? ChatSession.removeSessionFolderIfSafe(support: material.support, session: sid)
+            }
+            return
+        } // New chat revoked its owner, so it wrote nothing
         // Proposals applied or settled while the turn ran keep their live state, not the copy's.
         let live = Dictionary(chat.turns.flatMap(\.proposals).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var changed = false

@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 // Holds one in-app chat conversation until New chat: writes fresh card and history files per turn,
 // keeps one Claude session across screens, asks for at most one fix on a bad shape or refused proposal,
@@ -312,6 +317,16 @@ public struct ChatSession: Equatable, Sendable {
             .appendingPathComponent("attachments", isDirectory: true)
     }
 
+    /// Removes `<support>/chat/<session>` only if `<support>/chat` is a real directory (not a symlink).
+    public static func removeSessionFolderIfSafe(support: URL, session: String) throws {
+        let chatDir = support.appendingPathComponent("chat", isDirectory: true)
+        var chatStat = stat()
+        guard lstat(chatDir.path, &chatStat) == 0 else { return }
+        guard (chatStat.st_mode & S_IFMT) == S_IFDIR else { return }
+        let folder = sessionFolder(support: support, session: session)
+        try FileManager.default.removeItem(at: folder)
+    }
+
     /// Sends one question with the current screen context, reusing the session id after turn 1,
     /// running at most one fix request on a bad shape or refused proposal, and saving all proposals
     /// to `<support>/chat/proposals.json` before returning.
@@ -422,6 +437,11 @@ public struct ChatSession: Equatable, Sendable {
             }
         }
 
+        if owner?.isCurrent == false {
+            problem = "This chat was replaced by a new one."
+            return nil
+        }
+
         if !attachments.isEmpty {
             if case .failure(let error) = validateChatAttachments(
                 attachments,
@@ -439,21 +459,47 @@ public struct ChatSession: Equatable, Sendable {
         let filesDir = Self.filesFolder(support: material.support, session: activeSessionID)
         let attachmentsDir = Self.attachmentsFolder(support: material.support, session: activeSessionID)
 
-        func cleanupUnusedSessionFolder() {
-            if !isResume {
-                try? FileManager.default.removeItem(at: sessionDir)
+        var copiedAttachments: [ChatAttachment] = []
+        var turnCommitted = false
+        var createdSessionFolder = false
+        defer {
+            if !turnCommitted {
+                let revoked = (owner?.isCurrent == false)
+                for copied in copiedAttachments {
+                    try? FileManager.default.removeItem(atPath: copied.path)
+                }
+                _ = rmdir(attachmentsDir.path)
+                if revoked && !isResume {
+                    try? FileManager.default.removeItem(at: sessionDir)
+                } else if createdSessionFolder && !isResume && !sessionStarted {
+                    try? FileManager.default.removeItem(at: sessionDir)
+                }
             }
         }
 
+        let sessionExistedBefore = pathExistsWithoutFollowingSymlinks(sessionDir)
         do {
-            try writeTurnFiles(chatFiles(material), to: filesDir)
+            try writeTurnFiles(chatFiles(material), to: filesDir, support: material.support, session: activeSessionID)
+            createdSessionFolder = !sessionExistedBefore
         } catch {
             problem = "Could not prepare chat files: \(error.localizedDescription)"
-            cleanupUnusedSessionFolder()
             return nil
         }
 
-        let copiedAttachments: [ChatAttachment]
+        if owner?.isCurrent == false {
+            problem = "This chat was replaced by a new one."
+            return nil
+        }
+
+        if !attachments.isEmpty {
+            do {
+                try ensureSafeChatSubdirectory(attachmentsDir, under: material.support, session: activeSessionID)
+            } catch {
+                problem = "Could not prepare chat files: \(error.localizedDescription)"
+                return nil
+            }
+        }
+
         switch copyChatAttachments(
             attachments,
             to: attachmentsDir,
@@ -464,18 +510,12 @@ public struct ChatSession: Equatable, Sendable {
             copiedAttachments = copied
         case .failure(let error):
             problem = error.message
-            cleanupUnusedSessionFolder()
             return nil
         }
 
-        func cleanupFailedTurnCopies() {
-            if isResume {
-                for copied in copiedAttachments {
-                    try? FileManager.default.removeItem(atPath: copied.path)
-                }
-            } else {
-                cleanupUnusedSessionFolder()
-            }
+        if owner?.isCurrent == false {
+            problem = "This chat was replaced by a new one."
+            return nil
         }
 
         let dirs = readDirectories(filesFolder: filesDir, material: material)
@@ -495,13 +535,16 @@ public struct ChatSession: Equatable, Sendable {
         )
 
         let firstResult = await execute(run, args: args, in: filesDir)
+        if owner?.isCurrent == false {
+            problem = "This chat was replaced by a new one."
+            return nil
+        }
         let firstDecoded: ChatResult
         switch extractChatResult(firstResult, expectedSessionID: activeSessionID) {
         case .success(let decoded):
             firstDecoded = decoded
         case .failure(let failure):
             problem = failure.message
-            cleanupFailedTurnCopies()
             return nil
         }
 
@@ -533,6 +576,10 @@ public struct ChatSession: Equatable, Sendable {
                 prompt: fixPrompt
             )
             let fixResult = await execute(run, args: fixArgs, in: filesDir)
+            if owner?.isCurrent == false {
+                problem = "This chat was replaced by a new one."
+                return nil
+            }
             let fixDecoded: ChatResult
             switch extractChatResult(fixResult, expectedSessionID: activeSessionID) {
             case .success(let decoded):
@@ -592,6 +639,12 @@ public struct ChatSession: Equatable, Sendable {
             return nil
         }
 
+        if owner?.isCurrent == false {
+            problem = "This chat was replaced by a new one."
+            return nil
+        }
+
+        turnCommitted = true
         problem = remainingShapeProblem
         return ChatTurn(
             question: question,
@@ -624,9 +677,8 @@ public struct ChatSession: Equatable, Sendable {
 
             var remainingCleanup: [String] = []
             for oldID in sessionIDsToRemove {
-                let folder = Self.sessionFolder(support: support, session: oldID)
                 do {
-                    try FileManager.default.removeItem(at: folder)
+                    try Self.removeSessionFolderIfSafe(support: support, session: oldID)
                 } catch {
                     if !isConfirmedMissing(error) {
                         remainingCleanup.append(oldID)
@@ -960,9 +1012,54 @@ private func readDirectories(filesFolder: URL, material: ChatMaterial) -> [Strin
     return result
 }
 
-private func writeTurnFiles(_ files: [String: String], to folder: URL) throws {
+private func pathExistsWithoutFollowingSymlinks(_ url: URL) -> Bool {
+    var st = stat()
+    return lstat(url.path, &st) == 0
+}
+
+/// Ensures every directory component under `<support>/chat/<session>/...` is a real directory, never a symlink.
+private func ensureRealDirectorySegment(_ dir: URL) throws {
+    var st = stat()
+    if lstat(dir.path, &st) == 0 {
+        let kind = st.st_mode & S_IFMT
+        if kind == S_IFLNK {
+            throw ChatStorageError(message: "Refusing to use symbolic link at \(dir.lastPathComponent).")
+        }
+        if kind != S_IFDIR {
+            throw ChatStorageError(message: "Expected a folder at \(dir.lastPathComponent).")
+        }
+        return
+    }
+    let err = errno
+    if err != ENOENT {
+        throw ChatStorageError(message: String(cString: strerror(err)))
+    }
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    var created = stat()
+    guard lstat(dir.path, &created) == 0, (created.st_mode & S_IFMT) == S_IFDIR else {
+        throw ChatStorageError(message: "Refusing to use symbolic link at \(dir.lastPathComponent).")
+    }
+}
+
+private func ensureSafeChatSubdirectory(_ target: URL, under support: URL, session: String) throws {
+    try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+    let chatDir = support.appendingPathComponent("chat", isDirectory: true)
+    let sessionDir = ChatSession.sessionFolder(support: support, session: session)
+    let filesDir = ChatSession.filesFolder(support: support, session: session)
+    let attachmentsDir = ChatSession.attachmentsFolder(support: support, session: session)
+
+    try ensureRealDirectorySegment(chatDir)
+    try ensureRealDirectorySegment(sessionDir)
+    try ensureRealDirectorySegment(filesDir)
+    if target.standardizedFileURL == attachmentsDir.standardizedFileURL {
+        try ensureRealDirectorySegment(attachmentsDir)
+    }
+}
+
+private func writeTurnFiles(_ files: [String: String], to folder: URL, support: URL, session: String) throws {
+    try ensureSafeChatSubdirectory(folder, under: support, session: session)
+
     let fm = FileManager.default
-    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     let existing = try fm.contentsOfDirectory(atPath: folder.path)
     for entry in existing where entry != "attachments" {
         try fm.removeItem(at: folder.appendingPathComponent(entry))

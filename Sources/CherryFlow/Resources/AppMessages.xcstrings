@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ (%@) exceeds the %@ limit. Attach a smaller copy or the part that matters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (%@) excede o limite de %@. Anexe uma cópia menor ou só a parte que importa."
+          }
+        }
+      }
+    },
     "%@ accepted.": {
       "localizations": {
         "pt-BR": {
@@ -163,6 +173,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ não funcionam: devolva ou mude o resultado."
+          }
+        }
+      }
+    },
+    "%@ exceeds the %@ limit. Attach a smaller copy or the part that matters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ excede o limite de %@. Anexe uma cópia menor ou só a parte que importa."
           }
         }
       }
@@ -679,6 +699,16 @@
         }
       }
     },
+    "Could not find an unused file name.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível encontrar um nome de arquivo livre."
+          }
+        }
+      }
+    },
     "Could not lock %@.": {
       "localizations": {
         "pt-BR": {
@@ -783,6 +813,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Entregas"
+          }
+        }
+      }
+    },
+    "Destination is not a real directory.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O destino não é uma pasta real."
+          }
+        }
+      }
+    },
+    "Destination parent is not a real directory.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta pai de destino não é uma pasta real."
           }
         }
       }
