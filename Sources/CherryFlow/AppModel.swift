@@ -2747,6 +2747,10 @@ extension AppModel {
     func rejectStage(_ id: String, _ text: String, results: String? = nil, pins: [String] = [], stage explicit: Stage? = nil, answer explicitAnswer: String? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let d = book.deliverables.first(where: { $0.id == id }), let stage = explicit ?? d.awaiting, let card = stage.card else { return }
+        if d.hasActiveFix {
+            say(String(localized: "A fix is already under way for this deliverable. Wait for it before asking for more changes.", table: "SinglePRRollout", bundle: .cherry))
+            return
+        }
         Task {
             guard await postComment(card, explicitAnswer ?? stageRejectAnswer(text)) else { copy(text); return }
             finishStageRejection(id, text: text, stage: stage, results: results, pins: pins)

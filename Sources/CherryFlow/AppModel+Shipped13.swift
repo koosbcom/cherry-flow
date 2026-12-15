@@ -30,12 +30,14 @@ extension AppModel {
                     }
                     let currentNote = book.deliverables.first(where: { $0.id == d.id })?.stages.last(where: { $0.kind == .prod && $0.card == card })?.note ?? prod.note
                     let persisted = rolloutMerged(note: currentNote ?? "")
-                    let needsMergedRefresh = persisted == nil || persisted?.pinned.isEmpty == true
-                    if needsMergedRefresh, !shipped13.askedRolloutMerged.contains(card) {
-                        shipped13.askedRolloutMerged.insert(card)
+                    // Complete once every merged repo has its deploy pin; until then the final comments are read again
+                    // every few minutes, so a repo deployed later still lands in the kept note.
+                    let due = shipped13.askedRolloutMerged[card].map { Date().timeIntervalSince($0) >= 300 } ?? true
+                    if !rolloutMergedComplete(persisted), due {
+                        shipped13.askedRolloutMerged[card] = Date()
                         loadDetails(card) { ok in
                             if !ok {
-                                self.shipped13.askedRolloutMerged.remove(card)
+                                self.shipped13.askedRolloutMerged[card] = nil
                             } else {
                                 self.keepStageNotes()
                             }
@@ -128,7 +130,8 @@ struct Shipped13State {
     /// Stage cards whose comments were asked for once, to find a note or a pins question.
     var asked: Set<String> = []
     /// Completed single-PR prod cards whose final comments were refreshed to persist `Merged:` and deploy `Pinned:`.
-    var askedRolloutMerged: Set<String> = []
+    /// Each one maps to when it was last read, so an incomplete one is read again after a pause.
+    var askedRolloutMerged: [String: Date] = [:]
     var mainHead: String?
     var checkedAt = Date.distantPast
 }

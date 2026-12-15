@@ -527,6 +527,139 @@ import Testing
         #expect(choice3.prLinks.isEmpty)
         #expect(choice3.link(for: choice3.prs[0]) == URL(string: "https://github.com/owner/repo/pull/12"))
     }
+
+    // Round 2 of the verifier.
+
+    private func encodeRolloutComments(_ list: [TrelloComment]) throws -> Data {
+        struct Action: Encodable {
+            struct D: Encodable { var text: String }
+            var date: String
+            var data: D
+        }
+        let fmt = ISO8601DateFormatter()
+        return try JSONEncoder().encode(list.map { Action(date: fmt.string(from: $0.at), data: .init(text: $0.text)) })
+    }
+
+    @Test("F2 rodada 2: troca de PR com o mesmo SHA e nota alterada entre as leituras não enviam") func approvalChecksWholeSummaryOnLastRead() async throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let askAt = t0.addingTimeInterval(10)
+        let ask = TrelloComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let shown = [TrelloComment(at: t0, text: greenNote), ask]
+        let rendered = try #require(pendingRollout(comments: shown))
+        let swapped = [TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "#12", with: "#13").replacingOccurrences(of: "/pull/12", with: "/pull/13")), ask]
+        // Same SHA, same answer text, but a different PR: the shown summary no longer matches.
+        #expect(pendingRollout(comments: swapped)?.choice.approveAnswer == rendered.choice.approveAnswer)
+        #expect(rolloutStillShown(swapped, expected: rendered, requireSameChoice: true) != nil)
+        #expect(rolloutStillShown(shown, expected: rendered, requireSameChoice: true) == nil)
+
+        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
+        let writer = TrelloWriter(key: "k", token: "t")
+        let dispatcher = DispatcherData(cards: [
+            "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
+        ])
+        let openCard = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
+        let first = try encodeRolloutComments(shown)
+        let swappedData = try encodeRolloutComments(swapped)
+        let shaChanged = try encodeRolloutComments([TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")), ask])
+
+        func sender(reads: [Data], posted: LockedBox<Bool>) -> SinglePRRolloutSender {
+            let count = LockedBox(0)
+            return SinglePRRolloutSender(
+                reader: reader, writer: writer, dispatcher: { dispatcher },
+                web: { req in
+                    if req.httpMethod == "POST" { posted.set(true); return (200, Data()) }
+                    if req.url?.path.contains("/actions") == true {
+                        let n = count.get(); count.set(n + 1)
+                        return (200, reads[min(n, reads.count - 1)])
+                    }
+                    return (200, openCard)
+                },
+                pause: { _ in })
+        }
+
+        // PR #12 became #13 with the same SHA before the click: nothing is posted.
+        let postedSwap = LockedBox(false)
+        let swapResult = await sender(reads: [swappedData], posted: postedSwap).sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
+        guard case .changed = swapResult else { Issue.record("Expected .changed, got \(swapResult)"); return }
+        #expect(!postedSwap.get())
+
+        // The note changed between the first check and the read AnswerSender posts after: nothing is posted.
+        let postedRace = LockedBox(false)
+        let raceResult = await sender(reads: [first, shaChanged], posted: postedRace).sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
+        guard case .notSent = raceResult else { Issue.record("Expected .notSent, got \(raceResult)"); return }
+        #expect(!postedRace.get())
+    }
+
+    @Test("F5 rodada 2: review CHANGES_REQUESTED publicada depois da pergunta bloqueia a aprovação") func reviewAfterAskBlocks() throws {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let ask = TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let comments = [
+            TrelloComment(at: t0, text: greenNote),
+            ask,
+            TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+        ]
+        let pending = try #require(pendingRollout(comments: comments))
+        #expect(pending.ask.at == ask.at)
+        #expect(!pending.choice.canApprove)
+        #expect(pending.choice.approveAnswer == nil)
+        #expect(pending.choice.reviews == [SinglePRRolloutLine(label: "Review", value: "owner/repo#12 CHANGES_REQUESTED", isProblem: true)])
+
+        // A later review of an unlisted PR stays informative.
+        let other = comments.dropLast() + [TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#99 CHANGES_REQUESTED")]
+        #expect(pendingRollout(comments: Array(other))?.choice.canApprove == true)
+    }
+
+    @Test("F6 rodada 2: dois repos com um Pinned por comentário persistem os dois pins") func twoReposPinsPersist() throws {
+        let comments = [
+            "Builder | Merged: owner/repo#12@def5678\nMerged: other/app#4@aaa1111",
+            "Builder | Pinned: owner/repo@def5678",
+            "Builder | Link: https://app.example.com\nPinned: other/app@aaa1111",
+        ]
+        let stageNote = "Builder | Link: https://app.example.com\nPinned: other/app@aaa1111"
+        let inMemory = try #require(rolloutMerged(comments: comments, stageNote: stageNote))
+        #expect(Set(inMemory.pinned) == ["owner/repo@def5678", "other/app@aaa1111"])
+        #expect(rolloutMergedComplete(inMemory))
+
+        var d = Deliverable(id: "d-two", project: "Shop", feature: "Checkout", name: "Checkout")
+        d.singlePR = true
+        var prod = Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: "CF-prod")
+        prod.decided = .approved
+        d.stages = [prod]
+        var book = DeliverableBook()
+        let savedTwo = book.save(d, board: [], dispatcher: DispatcherData())
+        #expect(savedTwo)
+        book.keepSinglePRProdNote("d-two", card: "CF-prod", comments: comments, stageNote: stageNote)
+        // Reopening reads only the kept note: both deploy commits are still there.
+        let keptNote = try #require(book.deliverables[0].stages[0].note)
+        let reopened = try #require(rolloutMerged(note: keptNote))
+        #expect(Set(reopened.pinned) == ["owner/repo@def5678", "other/app@aaa1111"])
+        #expect(reopened.merged.count == 2)
+        #expect(rolloutMergedComplete(reopened))
+
+        // One repo still without a pin: not complete, so the app reads the comments again later.
+        let partial = try #require(rolloutMerged(comments: Array(comments.prefix(2)), stageNote: nil))
+        #expect(!rolloutMergedComplete(partial))
+    }
+
+    @Test("F9 com dev e prod aguardando, a segunda rejeição não sobrescreve a correção ativa") func secondRejectionRefusedWhileFixActive() throws {
+        var d = Deliverable(id: "d-fix", project: "Shop", feature: "Checkout", name: "Checkout")
+        d.singlePR = true
+        d.stages = [
+            Stage(kind: .dev, environment: "dev", card: "CF-dev"),
+            Stage(kind: .prod, environment: "production", defaultEnvironment: true, card: "CF-prod"),
+        ]
+        var book = DeliverableBook()
+        let savedFix = book.save(d, board: [], dispatcher: DispatcherData())
+        #expect(savedFix)
+        #expect(!book.deliverables[0].hasActiveFix)
+        let first = book.rejectStage("d-fix", text: "Dev breaks the footer", stage: .dev, now: noon)
+        #expect(first)
+        #expect(book.deliverables[0].hasActiveFix)
+        let second = book.rejectStage("d-fix", text: "Prod PR needs a rename", stage: .prod, now: noon)
+        #expect(!second)
+        #expect(book.deliverables[0].complaint?.text == "Dev breaks the footer")
+        #expect(book.deliverables[0].stages[1].decided == nil)
+    }
 }
 
 private final class LockedBox<T>: @unchecked Sendable {

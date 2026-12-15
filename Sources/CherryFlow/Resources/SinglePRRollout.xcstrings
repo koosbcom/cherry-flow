@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "A fix is already under way for this deliverable. Wait for it before asking for more changes.": {
+      "comment": "Shown on the single-PR rollout card and when a stage rejection is refused while an earlier rejection's fix is still active.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma correção já está em andamento para esta entrega. Aguarde a conclusão antes de pedir mais mudanças."
+          }
+        }
+      }
+    },
     "Approve PR": {
       "comment": "Button on the single-PR production rollout card that sends the approval answer.",
       "localizations": {

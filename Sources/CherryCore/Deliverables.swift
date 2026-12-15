@@ -336,6 +336,9 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// A stage of this round was rejected and its fix has not restarted the stages yet.
+    public var hasActiveFix: Bool { stages.contains { $0.decided == .rejected } }
+
     /// He rejected a stage and the fix cards that joined since are all done: the stages start again (R173).
     public var needsRestart: Bool {
         guard let c = complaint, stages.contains(where: { $0.decided == .rejected }) else { return false }
@@ -601,7 +604,8 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         var saved = false
         change(id) { d in
-            guard !text.isEmpty, let kind = stage ?? d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }), d.stages[i].decided == nil else { return }
+            // One fix at a time: a second rejection would overwrite the complaint a fix helper is already working from.
+            guard !text.isEmpty, !d.hasActiveFix, let kind = stage ?? d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }), d.stages[i].decided == nil else { return }
             d.stages[i].decided = .rejected; d.stages[i].reason = text; d.stages[i].at = now
             d.complaint = .init(text: text, cards: Set(d.cards.filter { $0.value.stage != .dropped }.keys))
             d.announced = false; d.acceptedAt = nil

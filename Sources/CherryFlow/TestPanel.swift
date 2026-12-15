@@ -856,6 +856,11 @@ private struct SinglePRRolloutPanel: View {
                 }
             }
 
+            if deliverable.hasActiveFix {
+                Text("A fix is already under way for this deliverable. Wait for it before asking for more changes.", tableName: "SinglePRRollout", bundle: .cherry)
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+
             if !choice.canApprove {
                 Text("Resolve failing checks, conflicts, or requested changes before approving.", tableName: "SinglePRRollout", bundle: .cherry)
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
@@ -888,7 +893,7 @@ private struct SinglePRRolloutPanel: View {
                             Text("Request changes", tableName: "SinglePRRollout", bundle: .cherry)
                         }
                         .buttonStyle(.bordered)
-                        .disabled(sending)
+                        .disabled(sending || deliverable.hasActiveFix)
                     }
                 }
                 .controlSize(.large)
@@ -914,7 +919,7 @@ private struct SinglePRRolloutPanel: View {
                                 Text("Send change request", tableName: "SinglePRRollout", bundle: .cherry)
                             }
                             .buttonStyle(.borderedProminent).tint(Color.cherry)
-                            .disabled(trimmed(changesText).isEmpty || changesProblem != nil || sending)
+                            .disabled(trimmed(changesText).isEmpty || changesProblem != nil || sending || deliverable.hasActiveFix)
                             Button { askingChanges = false } label: {
                                 Text("Cancel", tableName: "Common", bundle: .cherry)
                             }

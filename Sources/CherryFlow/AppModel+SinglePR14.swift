@@ -126,11 +126,12 @@ extension AppModel {
               let card = singlePRRolloutStage(d)?.card,
               !singlePR14.rolloutSending.contains(card),
               !outbox.items.contains(where: { $0.id == card }) else { return }
+        // The whole shown summary must still match: same ask, PRs, SHAs, checks, conflicts, reviews, rules and tasks.
         guard let current = singlePRRolloutPending(d),
               current.ask == expected.ask,
+              current.choice == expected.choice,
               current.choice.canApprove,
-              let answer = expected.choice.approveAnswer,
-              current.choice.approveAnswer == answer else {
+              let answer = expected.choice.approveAnswer else {
             say(String(localized: "The single PR rollout note or question changed. Review it and confirm again.", table: "SinglePRRollout", bundle: .cherry))
             loadDetails(card)
             return
@@ -187,6 +188,11 @@ extension AppModel {
               let card = stage.card,
               !singlePR14.rolloutSending.contains(card),
               !outbox.items.contains(where: { $0.id == card }) else {
+            onSent(false)
+            return
+        }
+        if d.hasActiveFix {
+            say(String(localized: "A fix is already under way for this deliverable. Wait for it before asking for more changes.", table: "SinglePRRollout", bundle: .cherry))
             onSent(false)
             return
         }

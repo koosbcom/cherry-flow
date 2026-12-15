@@ -405,16 +405,29 @@ public func withMergedLines(note: String, comments: [String]) -> String {
     return prefix + "\n" + note
 }
 
-/// Builds the persistable prod stage note carrying both `Merged:` and the latest deploy note / `Pinned:` lines.
+/// Builds the persistable prod stage note carrying `Merged:`, the stage note, and one `Pinned:` line per deployed repo
+/// (the latest pin from the deploy comments, or the stage note's own as a fallback), so every pin survives a restart.
 public func mergedProdNote(stageNote rawNote: String, comments: [String]) -> String? {
     let trimmed = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty {
-        return withMergedLines(note: trimmed, comments: comments)
+    guard let merged = rolloutMerged(comments: comments, stageNote: trimmed.isEmpty ? nil : trimmed) else {
+        return trimmed.isEmpty ? nil : trimmed
     }
-    guard let merged = rolloutMerged(comments: comments, stageNote: nil) else { return nil }
+    // The note keeps its other lines; its own `Pinned:` lines are replaced by the full, newest set.
+    let body = trimmed.split(separator: "\n", omittingEmptySubsequences: false).filter { raw in
+        let lines = rolloutNoteLines(String(raw))
+        return !lines.contains { $0.label == "pinned" || $0.label == "merged" }
+    }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     let lines = merged.merged.map { "Merged: \($0.repo)#\($0.number)@\($0.sha)" }
+        + (body.isEmpty ? [] : [body])
         + merged.pinned.map { "Pinned: \($0)" }
-    return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    return lines.joined(separator: "\n")
+}
+
+/// True when every merged repo has a deploy `Pinned:` commit, so the final comments need no further read.
+public func rolloutMergedComplete(_ view: SinglePRMergedView?) -> Bool {
+    guard let view else { return false }
+    let pinnedRepos = Set(view.pinned.map { String($0.split(separator: "@", maxSplits: 1).first ?? "").lowercased() })
+    return Set(view.merged.map { $0.repo.lowercased() }).isSubset(of: pinnedRepos)
 }
 
 /// Combines cached comment lists for one card in chronological order, dropping exact `(at, text)` duplicates.
@@ -468,13 +481,15 @@ public func pendingRollout(comments: [TrelloComment]) -> PendingSinglePRRollout?
     }
     let roundComments = Array(ordered[roundStart...askIdx])
     let roundTexts = roundComments.map(\.text)
+    // `Review:` and `PR link:` lines count from the whole active round, including comments posted after the ask.
+    let wholeRound = ordered[roundStart...].map(\.text)
 
     // Pick the rollout note in the active round (preferring non-Dispatcher comments, falling back to the ask comment itself).
     let noteIdx = roundTexts.indices.last(where: { !roundTexts[$0].hasPrefix("Dispatcher |") && rolloutChoice(note: roundTexts[$0]) != nil })
         ?? roundTexts.indices.last(where: { rolloutChoice(note: roundTexts[$0]) != nil })
     guard let idx = noteIdx else { return nil }
 
-    guard let choice = buildRolloutChoice(note: roundTexts[idx], extraNotes: roundTexts) else { return nil }
+    guard let choice = buildRolloutChoice(note: roundTexts[idx], extraNotes: wholeRound) else { return nil }
     return PendingSinglePRRollout(ask: ask, choice: choice)
 }
 
@@ -519,6 +534,17 @@ public func singlePRChangesProblem(_ text: String, window: AnswerWindow) -> Stri
     return answerProblem(answer, window)
 }
 
+/// Nil when `comments` still hold the shown rollout ask (and, for an approval, the exact shown summary: PRs, SHAs,
+/// checks, conflicts, reviews, rules and tasks); otherwise why the answer must not be sent.
+public func rolloutStillShown(_ comments: [TrelloComment], expected: PendingSinglePRRollout, requireSameChoice: Bool) -> String? {
+    let changed = coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable)
+    guard let current = pendingRollout(comments: comments), current.ask == expected.ask else { return changed }
+    if requireSameChoice {
+        guard current.choice == expected.choice, current.choice.canApprove, current.choice.approveAnswer != nil else { return changed }
+    }
+    return nil
+}
+
 /// Sends a single-PR rollout approval or change request using `AnswerSender`, first confirming on fresh comments
 /// that the rendered ask and (for approvals) approved head SHA have not changed.
 public struct SinglePRRolloutSender: Sendable {
@@ -547,12 +573,14 @@ public struct SinglePRRolloutSender: Sendable {
         guard expected.choice.canApprove, let answer = expected.choice.approveAnswer else {
             return .notSent(coreText("The single PR cannot be approved yet.", table: rolloutTable))
         }
-        switch await verifyFresh(card: card, expected: expected, requireApproveAnswer: answer) {
+        switch await verifyFresh(card: card, expected: expected, requireSameChoice: true) {
         case .ok: break
         case .failed(let result): return result
         }
         let item = PendingAnswer(id: card, title: title, text: answer, typed: false, ask: expected.ask, sendAt: now)
-        return mapResult(await AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause).send(item))
+        // The comments AnswerSender reads right before posting must still show the same question and summary.
+        let sender = AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause)
+        return mapResult(await sender.send(item, check: { rolloutStillShown($0, expected: expected, requireSameChoice: true) }))
     }
 
     /// Validates `changes: <text>` against `answerProblem`, verifies the active ask on fresh comments, then posts via `AnswerSender`.
@@ -563,29 +591,25 @@ public struct SinglePRRolloutSender: Sendable {
         if let problem = answerProblem(answer, AnswerWindow(askAt: expected.ask.at)) {
             return .notSent(problem)
         }
-        switch await verifyFresh(card: card, expected: expected, requireApproveAnswer: nil) {
+        switch await verifyFresh(card: card, expected: expected, requireSameChoice: false) {
         case .ok: break
         case .failed(let result): return result
         }
         let item = PendingAnswer(id: card, title: title, text: answer, typed: true, ask: expected.ask, sendAt: now)
-        return mapResult(await AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause).send(item))
+        let sender = AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause)
+        return mapResult(await sender.send(item, check: { rolloutStillShown($0, expected: expected, requireSameChoice: false) }))
     }
 
     private enum FreshCheck { case ok, failed(SinglePRRolloutSendResult) }
 
-    private func verifyFresh(card: String, expected: PendingSinglePRRollout, requireApproveAnswer: String?) async -> FreshCheck {
+    private func verifyFresh(card: String, expected: PendingSinglePRRollout, requireSameChoice: Bool) async -> FreshCheck {
         let read = await web(reader.comments(card: card))
         if read.status == 429 { return .failed(.notSent(trelloBusy)) }
         guard read.status == 200, let fresh = try? decodeComments(read.data) else {
             return .failed(.notSent(coreText("Trello did not show the comments on the card.", table: rolloutTable)))
         }
-        guard let current = pendingRollout(comments: fresh), current.ask == expected.ask else {
-            return .failed(.changed(coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable), comments: fresh))
-        }
-        if let expectedAnswer = requireApproveAnswer {
-            guard current.choice.canApprove, current.choice.approveAnswer == expectedAnswer else {
-                return .failed(.changed(coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable), comments: fresh))
-            }
+        if let why = rolloutStillShown(fresh, expected: expected, requireSameChoice: requireSameChoice) {
+            return .failed(.changed(why, comments: fresh))
         }
         return .ok
     }
