@@ -12,7 +12,8 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
     var out = plan
     out.cards = plan.cards.filter { $0.stage == nil && $0.promotes == nil }.map { c in
         var c = c
-        c.desc = settingBase(c.desc, to: on.contains(.local) ? branch : nil)
+        // CF-275: in single PR mode every task goes on the feature branch, with or without a local stage.
+        c.desc = settingBase(c.desc, to: on.contains(.local) || d.singlePR == true ? branch : nil)
         return c
     }
     let planner = out.cards
@@ -32,14 +33,15 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
 /// Step 13: with no fix (he chose to test again from local after "pins differ"), the first stage card waits on nothing.
 public func restartCards(_ d: Deliverable, fix: String?, project: String, settings: ProjectSettings?, repos: [String], main: String) -> [CardDraft] {
     let draft = DeliverableDraft(feature: d.feature, name: d.name, promise: d.promise, scenarios: d.scenarios,
-                                 stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) })
+                                 stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) },
+                                 singlePR: d.singlePR)
     return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: fix.map { [$0] } ?? [], firstRef: 1)
 }
 
 /// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
 func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int) -> [CardDraft] {
     guard let choices = d.stages else { return [] }
-    let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature)
+    let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature), single = d.singlePR == true
     var out: [CardDraft] = []
     var next = firstRef
     func ref() -> String { defer { next += 1 }; return "D\(next)" }
@@ -51,13 +53,21 @@ func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: Proj
     if on.contains(.local) {
         let local = stageCard(.local, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: branch, environment: nil, url: nil)
         out.append(local)
-        let promotes = repos.map { repo in promoteCard(ref: ref(), repo: repo, deps: [local.ref], d: d, project: project, branch: branch) }
-        out += promotes
-        before = promotes.map(\.ref)
+        // CF-275: no promote in single PR mode; the prod stage merges the one PR per repo itself.
+        if single {
+            before = [local.ref]
+        } else {
+            let promotes = repos.map { repo in promoteCard(ref: ref(), repo: repo, deps: [local.ref], d: d, project: project, branch: branch) }
+            out += promotes
+            before = promotes.map(\.ref)
+        }
     }
+    // CF-275: in single PR mode prod waits for the local card, or the end-to-end card, never for dev.
+    let prodAfter = before
     for kind in [StageKind.dev, .prod] where on.contains(kind) {
         let url = kind == .dev ? settings?.devURL : settings?.prodURL
-        let card = stageCard(kind, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url)
+        let card = stageCard(kind, ref: ref(), deps: single && kind == .prod ? prodAfter : before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url,
+                             singlePR: single && kind == .prod ? branch : nil)
         out.append(card)
         before = [card.ref]
     }
@@ -79,7 +89,7 @@ private func dependsLine(_ deps: [String]) -> String {
 }
 
 private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: DeliverableDraft, project: String, main: String, repos: [String],
-                       branch: String?, environment: String?, url: String?) -> CardDraft {
+                       branch: String?, environment: String?, url: String?, singlePR: String? = nil) -> CardDraft {
     let scenarios = d.scenarios.map { "- \($0.id): \($0.text)" }.joined(separator: "\n")
     let place: String, goal: String, rules: String
     switch kind {
@@ -97,6 +107,19 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
         - Record what \(environment ?? "dev") runs for each repo. Where a merge starts the deploy, wait for it and record that; where nothing deploys by itself, deploy the application code yourself.
         - No database migrations, Terraform apply, secrets, IAM or feature-flag changes: end with `RESULT: QUESTION` if one is needed.
         """
+    case .prod where singlePR != nil:
+        let b = singlePR ?? ""
+        place = "in \(environment ?? "production")"
+        goal = "Merge each repo's approved single PR, deploy the merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario."
+        rules = """
+        - First, before any push, per repo: `<base>`: `gh repo view --json defaultBranchRef`; `gh pr list --head \(b) --base <base> --state open` must list exactly one PR `<n>`, and `gh pr view <n> --json autoMergeRequest,isInMergeQueue` neither; else end `RESULT: BLOCKED decision: single PR changed`. Merge base in (no rebase/force push), push, wait for checks. On conflict `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read-only: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. `CARD NOTE:` block: `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`, per task `Task: <card id> <title> | commits: <shas> | review: <summary>`. End `RESULT: BLOCKED decision: approve single PR`.
+        - On `approve <owner/repo>@<sha>, …`, use only each `Single PR:` line's `<n>`; check every PR before merging any: `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest,isInMergeQueue,baseRefName`, and `mergeQueue.configuration.mergeMethod` (`gh api graphql`). base not `<base>`, head not approved, `CHANGES_REQUESTED`, failed check, queued/auto-merge, a queue method not `MERGE`: end `RESULT: BLOCKED decision: single PR changed`.
+        - Per repo: `gh pr ready <n>`, `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt`. `mergeCommit`'s second parent must be the approved SHA. Write `Merged: <owner/repo>#<n>@<merge sha>`.
+        - `--merge` only, never `--admin`, `--squash` or `--rebase`. On failure: merge no more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
+        - Write `Rollback:`, deploy exactly the merge SHA, then `Pinned: <owner/repo>@<merge sha>`.
+        - On `changes:` answers: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
+        - App code only; migrations, Terraform, secrets, IAM, flags: `RESULT: QUESTION`.
+        """
     case .prod:
         place = "in \(environment ?? "production")"
         goal = "Ship the feature \(d.feature) to \(environment ?? "production")\(url.map { " (\($0))" } ?? "") and show that each scenario works there."
@@ -108,6 +131,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     }
     var lines = ["Topic: \(d.feature)", "Stage: \(kind.rawValue)", "Repo: \(main)", "Repos: \(repos.joined(separator: ", "))"]
     if let branch { lines.append("Branch: \(branch)") }
+    if singlePR != nil { lines.append("Single PR: on") }
     lines.append("Depends on: \(dependsLine(deps))")
     let desc = lines.joined(separator: "\n") + """
 
@@ -120,7 +144,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
 
     ## How
     \(rules)
-    - Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.
+    \(singlePR != nil ? "- Only after the deploy, write a `CARD NOTE:` block with the lines below, end `RESULT: STAGE READY`." : "- Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.")
     - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
 
     ## Acceptance criteria

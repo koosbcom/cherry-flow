@@ -46,6 +46,19 @@ import Testing
         return p
     }
 
+    @Test("S3 plano com PR único passa nas checagens") func singlePRPlan() {
+        var d = deliverable
+        d.stages = StageKind.allCases.map { StageChoice(kind: $0, on: $0 != .dev, reason: $0 == .dev ? "not needed" : nil) }
+        d.singlePR = true
+        var planner = good
+        planner.cards.removeAll(where: \.isRollout)
+        let p = withStages(planner, deliverable: d, project: "Shop", settings: ProjectSettings(stages: [.local, .dev, .prod]))
+        #expect(!p.cards.contains { $0.promotes != nil } && p.cards.filter { $0.stage != nil }.count == 2)
+        #expect(shapeProblems(p, scenarios: ["S1", "S2"], stages: d.stages).isEmpty)
+        #expect(checkPlan(p, deliverable: d, project: "Shop", repos: repos, existing: existing).filter { $0.message.contains("Base") || $0.message.contains("stage") }.isEmpty)
+        #expect(blockingProblems(checkPlan(p, deliverable: d, project: "Shop", repos: repos, existing: existing)).isEmpty)
+    }
+
     @Test("R71.a a good plan has no problems") func goodPlan() {
         #expect(check(good) == [])
     }
