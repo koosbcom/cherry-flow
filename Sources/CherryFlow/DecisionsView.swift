@@ -217,11 +217,16 @@ private struct DecisionCard: View {
         }
     }
 
-    /// CF-287: a send-back made after the head moved waits for this card's next approval, also through a question.
+    /// CF-287: a send-back made after the head moved waits for this card's next approval, also through a question. If
+    /// sending it at that approval fails, the approval shows with this row, so it can be cancelled.
     private var heldSendBack: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("A send-back to the builder waits for this card's next approval.", tableName: "Decisions", bundle: .cherry)
-                .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+        let failure = model.heldSendBack(id)?.failure
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Group {
+                if let failure { Text("This approval was meant to go back to the builder, but sending it failed: \(failure) It is tried again.", tableName: "Decisions", bundle: .cherry) }
+                else { Text("A send-back to the builder waits for this card's next approval.", tableName: "Decisions", bundle: .cherry) }
+            }
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             Button(String(localized: "Cancel it", table: "Decisions", bundle: .cherry)) { model.cancelHeld(id) }.buttonStyle(.glass)
         }
     }

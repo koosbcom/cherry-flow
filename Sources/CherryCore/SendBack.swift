@@ -131,13 +131,18 @@ public struct SendBackSteps: Sendable {
     public var comment: @Sendable (_ text: String) async -> SendBackProblem?
     /// Moves the card from Needs you to Building, only if it is still in Needs you at the write (CherryAgent's `ifList`).
     public var moveToBuilding: @Sendable () async -> SendBackProblem?
+    /// Saves the follow-up to disk once the builder has its turn, before the card changes column. False when it could not
+    /// be saved: the card then stays in Needs you, so a restart can never leave it in Building unfollowed.
+    public var record: @Sendable (_ plan: SendBackPlan, _ progress: SendBackProgress) async -> Bool
 
     public init(readPR: @escaping @Sendable () async -> Result<PRMergeState, SendBackProblem>,
                 readState: @escaping @Sendable () async -> CardState?,
                 tellBuilder: @escaping @Sendable (String, String) async -> SendBackProblem?,
                 comment: @escaping @Sendable (String) async -> SendBackProblem?,
-                moveToBuilding: @escaping @Sendable () async -> SendBackProblem?) {
+                moveToBuilding: @escaping @Sendable () async -> SendBackProblem?,
+                record: @escaping @Sendable (SendBackPlan, SendBackProgress) async -> Bool = { _, _ in true }) {
         self.readPR = readPR; self.readState = readState; self.tellBuilder = tellBuilder; self.comment = comment; self.moveToBuilding = moveToBuilding
+        self.record = record
     }
 }
 
@@ -174,10 +179,14 @@ public func performSendBack(ask: String?, note: String, steps: SendBackSteps, pr
         if let p = await steps.tellBuilder(thread, plan.builderMessage) { return .failure(p) }
         done.told = true
     }
+    // The follow-up is on disk before anything else changes; without it the card does not leave Needs you.
+    let saved = await steps.record(plan, done)
     if !done.commented {
         if let p = await steps.comment(plan.cardComment) { warnings.append(p.message) } else { done.commented = true }
     }
-    if !done.moved {
+    if !done.moved && !saved {
+        warnings.append(coreText("The send-back could not be saved, so the card stays in Needs you until it can.", table: "SendBack"))
+    } else if !done.moved {
         let s = await steps.readState()
         if s?.phase == .approval, s?.head.map({ sameHead($0, plan.head) }) ?? true {
             if let p = await steps.moveToBuilding() { warnings.append(p.message) } else { done.moved = true }
@@ -239,7 +248,9 @@ public struct HeldSendBack: Equatable, Sendable, Codable {
     public var note: String
     /// The ask the user clicked on, now out of date.
     public var ask: TrelloComment
-    public init(note: String, ask: TrelloComment) { self.note = note; self.ask = ask }
+    /// Why the last try to send it, at the new approval, failed. While set, that approval shows with the held send-back.
+    public var failure: String?
+    public init(note: String, ask: TrelloComment, failure: String? = nil) { self.note = note; self.ask = ask; self.failure = failure }
 }
 
 public enum HeldStep: Equatable, Sendable {
@@ -274,26 +285,42 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     public var followed: [String: SentBack] = [:]
     /// Send-backs queued for the card's next approval.
     public var held: [String: HeldSendBack] = [:]
-    /// Card comments still to post: the note stays until the card has it.
-    public var owed: [String: String] = [:]
+    /// Card comments still to post, oldest first: each note stays until the card has it.
+    public var owed: [String: [String]] = [:]
     /// The ask each card was sent back from, so that decision stays hidden.
     public var handled: [String: TrelloComment] = [:]
     public init() {}
 
     /// Ends the follow-up of a send-back. A comment that never reached the card is kept, to be posted alone.
     public mutating func finish(_ card: String) {
-        if let s = followed.removeValue(forKey: card), !s.progress.commented { owed[card] = s.plan.cardComment }
+        if let s = followed.removeValue(forKey: card), !s.progress.commented { owed[card, default: []].append(s.plan.cardComment) }
+    }
+
+    /// The oldest owed comment of the card was posted.
+    public mutating func posted(_ card: String, _ text: String) {
+        guard var q = owed[card], let i = q.firstIndex(of: text) else { return }
+        q.remove(at: i)
+        owed[card] = q.isEmpty ? nil : q
     }
 }
 
 public func sendBackLedgerFile(folder: URL) -> URL { folder.appendingPathComponent("send-backs.json") }
 
-/// The decisions as shown: an approval already sent back, or with a send-back under way, is hidden.
+/// The decisions as shown, on the Mac and the iPad: an approval already sent back, or with a send-back under way, is
+/// hidden. A held send-back whose delivery failed lets its approval show, with the send-back's state and "Cancel it".
 public func withoutSentBack(_ items: [Decision], ledger: SendBackLedger) -> [Decision] {
     items.filter { d in
         guard d.kind == .merge, let id = d.card?.id else { return true }
-        return ledger.followed[id] == nil && ledger.held[id] == nil && ledger.handled[id] != d.ask
+        if let h = ledger.held[id] { return h.failure != nil && h.ask != d.ask }
+        return ledger.followed[id] == nil && ledger.handled[id] != d.ask
     }
+}
+
+/// The comment box after a comment was posted: what was typed or added while it was on its way stays.
+public func draftAfterSend(current: String?, sent: String) -> String? {
+    guard let current, current != sent else { return nil }
+    let rest = current.hasPrefix(sent) ? String(current.dropFirst(sent.count)) : current
+    return rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rest.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 // The texts below go to the card and to the builder, which read English whatever the app's language.

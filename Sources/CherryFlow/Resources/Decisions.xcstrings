@@ -1573,6 +1573,17 @@
         }
       }
     },
+    "This approval was meant to go back to the builder, but sending it failed: %@ It is tried again." : {
+      "comment" : "A held send-back failed at the new approval. The error.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta aprovação devia voltar ao builder, mas o envio falhou: %@ Será tentado de novo."
+          }
+        }
+      }
+    },
     "This is ready to merge" : {
       "localizations" : {
         "pt-BR" : {

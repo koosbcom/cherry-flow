@@ -9,10 +9,15 @@ struct SendBackState {
     /// Followed, held and owed send-backs, saved to send-backs.json.
     var ledger = SendBackLedger()
     var loaded = false
+    /// What is on disk, so a failed write is tried again.
+    var saved = SendBackLedger()
     /// Cards whose send-back is on its way.
     var sending: Set<String> = []
+    /// Cards whose owed comment is on its way. Apart from `sending`, so an owed comment never holds up the card's return.
+    var posting: Set<String> = []
     /// A step that failed is tried again only after this, so a broken agent does not repeat the same message every look.
     var retryAt: [String: Date] = [:]
+    var postAt: [String: Date] = [:]
     var notes: [String: String] = [:]
 }
 
@@ -39,19 +44,32 @@ extension AppModel {
         guard !sendBack15.loaded else { return }
         sendBack15.loaded = true
         let file = sendBackLedgerFile(folder: AppModel.support)
-        if let data = try? Data(contentsOf: file), let ledger = try? JSONDecoder().decode(SendBackLedger.self, from: data) { sendBack15.ledger = ledger }
+        if let data = try? Data(contentsOf: file), let ledger = try? JSONDecoder().decode(SendBackLedger.self, from: data) {
+            sendBack15.ledger = ledger; sendBack15.saved = ledger
+        }
     }
 
-    /// Changes the ledger and saves it, so a restart picks up where this left off.
-    private func updateLedger(_ change: (inout SendBackLedger) -> Void) {
+    /// Changes the ledger and saves it, so a restart picks up where this left off. False when it could not be saved; a
+    /// later change or look tries again.
+    @discardableResult
+    private func updateLedger(_ change: (inout SendBackLedger) -> Void) -> Bool {
         loadLedger()
-        var l = sendBack15.ledger
-        change(&l)
-        guard l != sendBack15.ledger else { return }
-        sendBack15.ledger = l
-        guard let data = try? JSONEncoder().encode(l) else { return }
-        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
-        try? data.write(to: sendBackLedgerFile(folder: AppModel.support), options: .atomic)
+        change(&sendBack15.ledger)
+        return saveLedger()
+    }
+
+    @discardableResult
+    private func saveLedger() -> Bool {
+        let l = sendBack15.ledger
+        guard l != sendBack15.saved else { return true }
+        do {
+            try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+            try JSONEncoder().encode(l).write(to: sendBackLedgerFile(folder: AppModel.support), options: .atomic)
+            sendBack15.saved = l
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func due(_ id: String, _ now: Date) -> Bool {
@@ -62,6 +80,7 @@ extension AppModel {
     func followSendBacks() {
         guard followsSendBacks else { return }
         loadLedger()
+        saveLedger()
         guard let data = files.value else { return }
         let now = Date()
         followSentBacks(data, now)
@@ -112,14 +131,16 @@ extension AppModel {
         }
     }
 
-    /// Comments of finished send-backs that never reached the card. Only the comment is repeated, never the builder's turn.
+    /// Comments of finished send-backs that never reached the card, oldest first, each removed once posted. Only the
+    /// comment is repeated, never the builder's turn. Kept apart from the card's other steps, which it never holds up.
     private func payOwed(_ now: Date) {
-        for (id, text) in sendBack15.ledger.owed where due(id, now) {
-            sendBack15.sending.insert(id)
+        for (id, queue) in sendBack15.ledger.owed where !sendBack15.posting.contains(id) && (sendBack15.postAt[id].map { now >= $0 } ?? true) {
+            guard let text = queue.first else { continue }
+            sendBack15.posting.insert(id)
             Task {
-                defer { sendBack15.sending.remove(id) }
+                defer { sendBack15.posting.remove(id) }
                 let r = await Web.load(CherryWriter().comment(card: id, text: text))
-                if r.status == 200 { updateLedger { $0.owed[id] = nil }; hurryTrello() } else { sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry) }
+                if r.status == 200 { updateLedger { $0.posted(id, text) }; hurryTrello() } else { sendBack15.postAt[id] = Date().addingTimeInterval(sendBackRetry) }
             }
         }
     }
@@ -164,7 +185,18 @@ extension AppModel {
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         let wasHeld = sendBack15.ledger.held[id] != nil
-        switch await performSendBack(ask: ask.text, note: note, steps: steps(card: id, pr: pr)) {
+        var steps = steps(card: id, pr: pr)
+        // The follow-up is saved before the card leaves Needs you.
+        steps.record = { plan, progress in
+            await MainActor.run {
+                self.updateLedger {
+                    $0.held[id] = nil
+                    $0.handled[id] = ask
+                    $0.followed[id] = SentBack(plan: plan, progress: progress, at: $0.followed[id]?.at ?? Date())
+                }
+            }
+        }
+        switch await performSendBack(ask: ask.text, note: note, steps: steps) {
         case .success(let outcome):
             sendBack15.notes[id] = nil
             sendBack15.retryAt[id] = nil
@@ -177,13 +209,15 @@ extension AppModel {
             updateLedger {
                 $0.held[id] = nil
                 $0.handled[id] = ask
-                $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: Date())
+                $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: $0.followed[id]?.at ?? Date())
             }
             say(([String(localized: "\(title) went back to the builder.", table: "SendBack", bundle: .cherry)]
                  + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
             hurryTrello()
         case .failure(let p):
             if wasHeld {
+                // Its approval shows again, with the send-back's state and "Cancel it".
+                updateLedger { $0.held[id]?.failure = p.message }
                 sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
                 say(String(localized: "\(title) could not go back to the builder yet: \(p.message) It is tried again.", table: "SendBack", bundle: .cherry))
             } else {
@@ -197,7 +231,9 @@ extension AppModel {
         guard !sendBack15.sending.contains(id) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
-        guard case .success(let outcome) = await performSendBack(ask: nil, note: "", steps: steps(card: id, pr: pr), progress: sent.progress, earlier: sent.plan),
+        var steps = steps(card: id, pr: pr)
+        steps.record = { _, _ in await MainActor.run { self.saveLedger() } }
+        guard case .success(let outcome) = await performSendBack(ask: nil, note: "", steps: steps, progress: sent.progress, earlier: sent.plan),
               sendBack15.ledger.followed[id] != nil else { return }
         updateLedger { $0.followed[id]?.progress = outcome.progress }
         if outcome.progress.complete { hurryTrello() } else { sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry) }

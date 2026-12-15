@@ -188,6 +188,17 @@
         }
       }
     },
+    "The send-back could not be saved, so the card stays in Needs you until it can." : {
+      "comment" : "The follow-up file could not be written before the column move.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar a devolução, então o card fica em Needs you até conseguir."
+          }
+        }
+      }
+    },
     "This card has no builder thread to go back to." : {
       "comment" : "Send-back refused: the dispatcher recorded no builder thread for the card.",
       "localizations" : {

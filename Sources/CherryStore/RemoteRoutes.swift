@@ -27,7 +27,10 @@ extension Router {
             }]
         }
         // Without state.json nobody can tell whether a question is still open, so there are none to show.
-        let decisions: [[String: Any]] = data == nil ? [] : snapshot.decisions.compactMap { d in
+        // CF-287: an approval sent back to the builder on the Mac (send-backs.json) leaves the iPad too, as on the Mac.
+        let folder = support ?? devices?.file.deletingLastPathComponent()
+        let ledger = folder.flatMap { try? Data(contentsOf: sendBackLedgerFile(folder: $0)) }.flatMap { try? JSONDecoder().decode(SendBackLedger.self, from: $0) } ?? SendBackLedger()
+        let decisions: [[String: Any]] = data == nil ? [] : withoutSentBack(snapshot.decisions, ledger: ledger).compactMap { d in
             guard let card = d.card else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }

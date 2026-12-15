@@ -1233,11 +1233,12 @@ final class AppModel {
         if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return }
         if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
+        let typed = commentDrafts[card] ?? ""
         Task {
             defer { busyCards.remove(card) }
             let r = await Web.load(CherryWriter().comment(card: card, text: text))
             if r.status == 200 {
-                commentDrafts[card] = nil
+                commentDrafts[card] = draftAfterSend(current: commentDrafts[card], sent: typed) // CF-287: a note added meanwhile stays
                 details[card]?.comments.insert(TrelloComment(at: Date(), text: text), at: 0)
                 commentsSeen[card] = nil
                 say(String(localized: "Comment added", table: "AppMessages", bundle: .cherry))

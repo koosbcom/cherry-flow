@@ -3,11 +3,13 @@ import Testing
 import CherryCore
 @testable import CherryStore
 
-// CF-287: CherryAgent's side of a send-back. A conditional move never overwrites a column the dispatcher just gave a card.
-// Every sample is invented.
+// CF-287: CherryAgent's side of a send-back. A conditional move never overwrites a column the dispatcher just gave a card,
+// and the iPad drops an approval the Mac sent back, as the Mac does. Every sample is invented.
 
 private let noon = Date(timeIntervalSince1970: 1_796_731_200)
 private func tid(_ minutesAgo: Double, _ tail: String) -> String { String(format: "%08x", Int(noon.timeIntervalSince1970 - minutesAgo * 60)) + tail }
+private let pr = URL(string: "https://github.com/acme/garden/pull/59")!
+private let head = "fb83cc2a1b2c3d4e5f60718293a4b5c6d7e8f901"
 private let askText = "approve to ship. Verifier PASS on fb83cc2; all checks: pass. Level B."
 
 private func board() throws -> Store {
@@ -50,5 +52,32 @@ private func list(_ s: Store) throws -> String? {
         #expect(ok.status == 200 && afterOK == "l-build")
         // A move without the condition still works as before.
         #expect(try route(router, CherryWriter().move(card: "CF-1", toList: "l-need")).status == 200)
+    }
+
+    @Test("CF-287 F12 the iPad hides an approval the Mac sent back, held or followed, and shows a newer ask") func remoteSentBack() throws {
+        let s = try board()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-sb-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: head)
+        let router = Router(store: s, dispatcher: { DispatcherData(cards: ["CF-1": state]) }, support: dir, now: { noon })
+        func decisions() throws -> [[String: Any]] {
+            let r = router.handle(HTTPRequest(method: "GET", path: "/remote/snapshot"))
+            return (try JSONSerialization.jsonObject(with: r.body) as? [String: Any])?["decisions"] as? [[String: Any]] ?? []
+        }
+        // No send-back: the approval shows, with the merge choice.
+        #expect(try decisions().count == 1)
+        // The head moved before the click on the Mac: the send-back is held and the old approval is dropped on the iPad too.
+        let ask = try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10))))
+        var ledger = SendBackLedger()
+        ledger.held["CF-1"] = HeldSendBack(note: "keep the old API", ask: ask)
+        ledger.handled["CF-1"] = ask
+        try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
+        #expect(try decisions().isEmpty)
+        // Sent back directly: hidden as well.
+        ledger = SendBackLedger()
+        ledger.handled["CF-1"] = ask
+        try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
+        #expect(try decisions().isEmpty)
     }
 }

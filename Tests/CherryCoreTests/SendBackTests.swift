@@ -14,10 +14,13 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 
 /// The fake app: what it did, in order, and the dispatcher's state it reads.
 private actor World {
-    var log: [String] = []
+    /// What reached the builder, the card and the board; the saves are in `records`.
+    var log: [String] { all.filter { !$0.hasPrefix("record ") } }
+    var records: [String] { all.filter { $0.hasPrefix("record ") } }
+    var all: [String] = []
     var state: CardState?
     init(_ state: CardState?) { self.state = state }
-    func add(_ s: String) { log.append(s) }
+    func add(_ s: String) { all.append(s) }
     func set(_ s: CardState?) { state = s }
 }
 
@@ -37,13 +40,15 @@ private func gh(_ mergeable: String, _ status: String, head: String = asked, sta
 }
 private let dirty = gh("CONFLICTING", "DIRTY"), clean = gh("MERGEABLE", "CLEAN")
 
-private func steps(_ w: World, pr current: PRMergeState, builderFails: Bool = false, commentFails: Bool = false, moveFails: Bool = false) -> SendBackSteps {
+private func steps(_ w: World, pr current: PRMergeState, builderFails: Bool = false, commentFails: Bool = false, moveFails: Bool = false,
+                   saves: Bool = true) -> SendBackSteps {
     SendBackSteps(
         readPR: { .success(current) },
         readState: { await w.state },
         tellBuilder: { thread, text in await w.add("builder \(thread)\n\(text)"); return builderFails ? SendBackProblem(message: "t3 is down") : nil },
         comment: { text in await w.add("comment\n\(text)"); return commentFails ? SendBackProblem(message: "comment refused") : nil },
-        moveToBuilding: { await w.add("move Building"); return moveFails ? SendBackProblem(message: "move refused") : nil })
+        moveToBuilding: { await w.add("move Building"); return moveFails ? SendBackProblem(message: "move refused") : nil },
+        record: { _, p in await w.add("record told=\(p.told)"); return saves })
 }
 
 private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -> Decision {
@@ -232,7 +237,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         #expect(followSentBack(back.followed["CF-9"]!, state: waiting(phase: .ci, head: pushed), thread: nil, now: noon) == .landed)
         var after = back
         after.finish("CF-9")
-        #expect(after.followed["CF-9"] == nil && after.owed["CF-9"] == first.plan.cardComment && first.plan.cardComment.contains("> the note"))
+        #expect(after.followed["CF-9"] == nil && after.owed["CF-9"] == [first.plan.cardComment] && first.plan.cardComment.contains("> the note"))
         // A finished send-back whose comment was posted owes nothing.
         var done = SendBackLedger()
         done.followed["CF-9"] = SentBack(plan: first.plan, progress: SendBackProgress(told: true, commented: true, moved: true), at: ago(5))
@@ -331,5 +336,71 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         }
         let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/SendBack.txt")
         #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
+    }
+
+    @Test("CF-287 F4 the follow-up is saved after the builder is told and before the column moves; unsaved, the card stays") func savedBeforeMove() async throws {
+        let w = World(waiting())
+        let ok = try await performSendBack(ask: ask, note: "n", steps: steps(w, pr: clean)).get()
+        let all = await w.all
+        #expect(all.map { $0.components(separatedBy: "\n")[0] } == ["builder thread-build-7", "record told=true", "comment", "move Building"])
+        #expect(ok.progress.complete)
+        // The save failed: the builder has its turn and the comment, but the card does not leave Needs you.
+        let w2 = World(waiting())
+        let unsaved = try await performSendBack(ask: ask, note: "n", steps: steps(w2, pr: clean, saves: false)).get()
+        let log2 = await w2.log
+        #expect(!log2.contains("move Building") && unsaved.progress == SendBackProgress(told: true, commented: true, moved: false))
+        #expect(unsaved.warnings == ["The send-back could not be saved, so the card stays in Needs you until it can."])
+        // Once it saves, the retry moves the card, without telling the builder again.
+        let w3 = World(waiting())
+        let later = try await performSendBack(ask: nil, note: "", steps: steps(w3, pr: clean), progress: unsaved.progress, earlier: unsaved.plan).get()
+        let log3 = await w3.log
+        #expect(log3 == ["move Building"] && later.progress.complete)
+    }
+
+    @Test("CF-287 F5 two send-backs with unposted comments keep both, oldest first, each removed once posted") func owedQueue() async throws {
+        let w = World(waiting())
+        let a = try await performSendBack(ask: ask, note: "first note", steps: steps(w, pr: clean, commentFails: true)).get()
+        let b = try await performSendBack(ask: ask, note: "second note", steps: steps(w, pr: clean, commentFails: true)).get()
+        var l = SendBackLedger()
+        l.followed["CF-9"] = SentBack(plan: a.plan, progress: a.progress, at: ago(9)); l.finish("CF-9")
+        l.followed["CF-9"] = SentBack(plan: b.plan, progress: b.progress, at: ago(3)); l.finish("CF-9")
+        #expect(l.owed["CF-9"] == [a.plan.cardComment, b.plan.cardComment])
+        l.posted("CF-9", a.plan.cardComment)
+        #expect(l.owed["CF-9"] == [b.plan.cardComment])
+        l.posted("CF-9", "something else")
+        #expect(l.owed["CF-9"] == [b.plan.cardComment])
+        l.posted("CF-9", b.plan.cardComment)
+        #expect(l.owed["CF-9"] == nil)
+    }
+
+    @Test("CF-287 F10 a note added to the comment box while a comment is on its way stays after it posts") func draftDuringSend() {
+        #expect(draftAfterSend(current: "Ship it", sent: "Ship it") == nil)
+        #expect(draftAfterSend(current: nil, sent: "Ship it") == nil)
+        #expect(draftAfterSend(current: draftWithNote(existing: "Ship it", note: "fix the copy"), sent: "Ship it") == "fix the copy")
+        // Edited in the middle meanwhile: kept whole rather than lose anything.
+        #expect(draftAfterSend(current: "Ship it now", sent: "Ship it later") == "Ship it now")
+        let model = (try? sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")) ?? ""
+        #expect(model.contains("commentDrafts[card] = draftAfterSend(current: commentDrafts[card], sent: typed)"))
+    }
+
+    @Test("CF-287 F11 a held send-back whose delivery failed lets the approval show with its state and Cancel it") func heldFailureShows() throws {
+        let old = approval("CF-9"), newer = approval("CF-9", ask: askText("0a1b2c3"), at: ago(1))
+        var l = SendBackLedger()
+        l.held["CF-9"] = HeldSendBack(note: "n", ask: old.ask!)
+        l.handled["CF-9"] = old.ask
+        #expect(withoutSentBack([newer], ledger: l).isEmpty)
+        l.held["CF-9"]?.failure = "t3 is down"
+        #expect(withoutSentBack([newer], ledger: l).count == 1)
+        #expect(withoutSentBack([old], ledger: l).isEmpty) // the stale ask never comes back
+        let back = try JSONDecoder().decode(SendBackLedger.self, from: JSONEncoder().encode(l))
+        #expect(back.held["CF-9"]?.failure == "t3 is down")
+        let view = try sourceLines("Sources/CherryFlow/DecisionsView.swift").joined(separator: "\n")
+        #expect(view.contains("model.heldSendBack(id)?.failure") && view.contains("model.cancelHeld(id)"))
+    }
+
+    @Test("CF-287 F9 an owed comment never holds up the card's return to Needs you") func owedApart() throws {
+        let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        #expect(glue.contains("sendBack15.posting.insert(id)") && !glue.contains("for (id, text) in sendBack15.ledger.owed where due(id, now)"))
+        #expect(glue.contains("updateLedger { $0.posted(id, text) }"))
     }
 }
