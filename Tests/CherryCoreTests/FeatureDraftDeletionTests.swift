@@ -1,17 +1,26 @@
-import Synchronization
 import Foundation
+import Synchronization
 import Testing
 @testable import CherryCore
 
 @MainActor
 private final class RecordingEffects: DraftDeletionEffects {
+    var drafts: FeatureDrafts
     var log: [String] = []
     var discarded: [[String]] = []
     var markedDiscarded: [[String]] = []
     var saved: FeatureDrafts?
     var discardError: String?
     var saveError: Error?
+    var deleteFilesError: Error?
+    var onDiscard: (() async -> Void)?
     var onSave: ((FeatureDrafts) throws -> Void)?
+
+    init(drafts: FeatureDrafts = FeatureDrafts()) {
+        self.drafts = drafts
+    }
+
+    var currentDrafts: FeatureDrafts { drafts }
 
     func cancelHelper() {
         log.append("cancelHelper")
@@ -20,6 +29,7 @@ private final class RecordingEffects: DraftDeletionEffects {
     func discard(_ cards: [String]) async -> String? {
         log.append("discard:\(cards.joined(separator: ","))")
         discarded.append(cards)
+        if let onDiscard { await onDiscard() }
         return discardError
     }
 
@@ -32,11 +42,13 @@ private final class RecordingEffects: DraftDeletionEffects {
         log.append("saveDrafts")
         if let saveError { throw saveError }
         if let onSave { try onSave(drafts) }
+        self.drafts = drafts
         saved = drafts
     }
 
-    func deleteFiles() {
+    func deleteFiles() throws {
         log.append("deleteFiles")
+        if let deleteFilesError { throw deleteFilesError }
     }
 
     func clearState() {
@@ -50,6 +62,10 @@ private final class RecordingEffects: DraftDeletionEffects {
 
 private struct SaveFailure: LocalizedError {
     var errorDescription: String? { "disk full" }
+}
+
+private struct DeleteFilesFailure: LocalizedError {
+    var errorDescription: String? { "permission denied" }
 }
 
 private func makeDraft(
@@ -118,6 +134,18 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
             ("CF-13", .dropped),
         ])
         #expect(draftCardsToDiscard(draft, board: openStages) == ["CF-10", "CF-11"])
+
+        // F1: matching must compare created ids against FeatureCard.id only, never seen.shortLink.
+        let single = makeDraft(created: ["D1": "CF-10"])
+        let divergentBoard = [
+            FeatureCard(
+                id: "CF-11",
+                project: "Storefront",
+                feature: "Other feature",
+                seen: SeenCard(title: "Unrelated card", shortLink: "CF-10", stage: .moving, started: true)
+            ),
+        ]
+        #expect(draftCardsToDiscard(single, board: divergentBoard) == [])
     }
 
     @Test("S3 a created card missing from the board does not block deletion")
@@ -141,7 +169,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         #expect(draftDeletionCheck(ctx) == .allowed(cards: [], message: draftDeletionMessage(cards: 0)))
         #expect(draftDeletionSteps(ctx) == .success([.saveDrafts, .deleteFiles, .clearState]))
 
-        let fx = RecordingEffects()
+        let fx = RecordingEffects(drafts: drafts)
         let error = await runDraftDeletion(ctx, effects: fx)
         #expect(error == nil)
         #expect(fx.discarded.isEmpty)
@@ -172,9 +200,9 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
         #expect(draftDeletionCheck(busyCtx) == .refused(.busy))
         #expect(draftDeletionSteps(busyCtx) == .failure(.busy))
-        #expect(!refusalText(.busy).isEmpty)
-        let busyFx = RecordingEffects()
-        #expect(await runDraftDeletion(busyCtx, effects: busyFx) == refusalText(.busy))
+        #expect(refusalText(.busy) == "Something is being changed already.")
+        let busyFx = RecordingEffects(drafts: drafts)
+        #expect(await runDraftDeletion(busyCtx, effects: busyFx) == "Something is being changed already.")
         #expect(busyFx.log.isEmpty)
 
         // boardUnread when draft has created cards
@@ -190,9 +218,9 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
         #expect(draftDeletionCheck(unreadCtx) == .refused(.boardUnread))
         #expect(draftDeletionSteps(unreadCtx) == .failure(.boardUnread))
-        #expect(!refusalText(.boardUnread).isEmpty)
-        let unreadFx = RecordingEffects()
-        #expect(await runDraftDeletion(unreadCtx, effects: unreadFx) == refusalText(.boardUnread))
+        #expect(refusalText(.boardUnread) == "The board has not been read yet.")
+        let unreadFx = RecordingEffects(drafts: drafts)
+        #expect(await runDraftDeletion(unreadCtx, effects: unreadFx) == "The board has not been read yet.")
         #expect(unreadFx.log.isEmpty)
 
         // boardUnread does not block a draft with no created cards
@@ -221,13 +249,10 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
         #expect(draftDeletionCheck(missingCtx) == .refused(.noSuchDraft))
         #expect(draftDeletionSteps(missingCtx) == .failure(.noSuchDraft))
-        #expect(!refusalText(.noSuchDraft).isEmpty)
-        let missingFx = RecordingEffects()
-        #expect(await runDraftDeletion(missingCtx, effects: missingFx) == refusalText(.noSuchDraft))
+        #expect(refusalText(.noSuchDraft) == "This draft is already gone.")
+        let missingFx = RecordingEffects(drafts: drafts)
+        #expect(await runDraftDeletion(missingCtx, effects: missingFx) == "This draft is already gone.")
         #expect(missingFx.log.isEmpty)
-
-        let texts = Set([refusalText(.noSuchDraft), refusalText(.creatingCards), refusalText(.busy), refusalText(.boardUnread)])
-        #expect(texts.count == 4)
     }
 
     @Test("S5 check refuses creatingCards; other work is allowed and cancelHelper comes first")
@@ -249,9 +274,9 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
         #expect(draftDeletionCheck(creatingCtx) == .refused(.creatingCards))
         #expect(draftDeletionSteps(creatingCtx) == .failure(.creatingCards))
-        #expect(!refusalText(.creatingCards).isEmpty)
-        let creatingFx = RecordingEffects()
-        #expect(await runDraftDeletion(creatingCtx, effects: creatingFx) == refusalText(.creatingCards))
+        #expect(refusalText(.creatingCards) == "Wait until the cards finish being created.")
+        let creatingFx = RecordingEffects(drafts: drafts)
+        #expect(await runDraftDeletion(creatingCtx, effects: creatingFx) == "Wait until the cards finish being created.")
         #expect(creatingFx.log.isEmpty)
 
         let otherWorkCtx = DraftDeletionContext(
@@ -267,7 +292,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         #expect(draftDeletionCheck(otherWorkCtx) == .allowed(cards: [], message: draftDeletionMessage(cards: 0)))
         #expect(draftDeletionSteps(otherWorkCtx) == .success([.cancelHelper, .saveDrafts, .deleteFiles, .clearState]))
 
-        let fx = RecordingEffects()
+        let fx = RecordingEffects(drafts: drafts)
         #expect(await runDraftDeletion(otherWorkCtx, effects: fx) == nil)
         #expect(fx.log == ["cancelHelper", "saveDrafts", "deleteFiles", "clearState"])
     }
@@ -297,7 +322,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
             .clearState,
         ]))
 
-        let fx = RecordingEffects()
+        let fx = RecordingEffects(drafts: drafts)
         #expect(await runDraftDeletion(ctx, effects: fx) == nil)
         #expect(fx.discarded.isEmpty)
         #expect(fx.markedDiscarded == [["CF-10", "CF-11"]])
@@ -323,7 +348,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
 
         // Successful run: discard -> markDiscarded -> saveDrafts -> deleteFiles -> clearState -> closeFlow
-        let okFx = RecordingEffects()
+        let okFx = RecordingEffects(drafts: drafts)
         #expect(await runDraftDeletion(ctx, effects: okFx) == nil)
         #expect(okFx.log == [
             "discard:CF-10,CF-11",
@@ -334,8 +359,19 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
             "closeFlow",
         ])
 
+        // F2: a concurrent draft saved while `await discard` is running is preserved when `saveDrafts` removes only `ctx.id`.
+        let concurrentDraft = makeDraft(id: "draft-concurrent", description: "Added during discard")
+        let concurrentFx = RecordingEffects(drafts: drafts)
+        concurrentFx.onDiscard = {
+            await Task.yield()
+            concurrentFx.drafts.save(concurrentDraft)
+        }
+        #expect(await runDraftDeletion(ctx, effects: concurrentFx) == nil)
+        #expect(concurrentFx.saved?.draft(draft.id) == nil)
+        #expect(concurrentFx.saved?.draft(concurrentDraft.id) == concurrentDraft)
+
         // Refused discard: stops immediately; nothing is marked, saved, deleted, cleared, or closed
-        let failFx = RecordingEffects()
+        let failFx = RecordingEffects(drafts: drafts)
         failFx.discardError = "Not deleted. CherryAgent is offline."
         let error = await runDraftDeletion(ctx, effects: failFx)
         #expect(error == "Not deleted. CherryAgent is offline.")
@@ -344,11 +380,18 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         #expect(failFx.saved == nil)
 
         // Save error: stops before deleteFiles, clearState, closeFlow
-        let saveFailFx = RecordingEffects()
+        let saveFailFx = RecordingEffects(drafts: drafts)
         saveFailFx.saveError = SaveFailure()
         let saveErr = await runDraftDeletion(ctx, effects: saveFailFx)
-        #expect(saveErr != nil)
+        #expect(saveErr == "The draft could not be removed: disk full")
         #expect(saveFailFx.log == ["discard:CF-10,CF-11", "markDiscarded:CF-10,CF-11", "saveDrafts"])
+
+        // F3: deleteFiles error stops before clearState and closeFlow
+        let filesFailFx = RecordingEffects(drafts: drafts)
+        filesFailFx.deleteFilesError = DeleteFilesFailure()
+        let filesErr = await runDraftDeletion(ctx, effects: filesFailFx)
+        #expect(filesErr == "The draft's files could not be removed: permission denied")
+        #expect(filesFailFx.log == ["discard:CF-10,CF-11", "markDiscarded:CF-10,CF-11", "saveDrafts", "deleteFiles"])
     }
 
     @Test("S1 active and archived drafts without cards")
@@ -367,7 +410,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         try saveFeatureDrafts(initial, to: file)
 
         // Delete active draft
-        let fx1 = RecordingEffects()
+        let fx1 = RecordingEffects(drafts: initial)
         fx1.onSave = { try saveFeatureDrafts($0, to: file) }
         let ctx1 = DraftDeletionContext(
             drafts: initial,
@@ -385,7 +428,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         #expect(afterActive.draft(archivedDraft.id) == archivedDraft)
 
         // Delete archived draft
-        let fx2 = RecordingEffects()
+        let fx2 = RecordingEffects(drafts: afterActive)
         fx2.onSave = { try saveFeatureDrafts($0, to: file) }
         let ctx2 = DraftDeletionContext(
             drafts: afterActive,
@@ -423,7 +466,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         )
         #expect(draftDeletionSteps(openCtx) == .success([.saveDrafts, .deleteFiles, .clearState, .closeFlow]))
 
-        let openFx = RecordingEffects()
+        let openFx = RecordingEffects(drafts: drafts)
         #expect(await runDraftDeletion(openCtx, effects: openFx) == nil)
         #expect(openFx.log == ["saveDrafts", "deleteFiles", "clearState", "closeFlow"])
 
@@ -463,7 +506,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
             shown: true,
             sample: false
         )
-        let fx = RecordingEffects()
+        let fx = RecordingEffects(drafts: drafts)
         #expect(await runDraftDeletion(ctx, effects: fx) == nil)
         #expect(fx.log.first == "cancelHelper")
 
@@ -479,24 +522,43 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
 
     @Test("S2 deleteFeatureFileFolder removes the folder")
     func deleteFeatureFileFolderRemovesFolder() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("cf254-files-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: base) }
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("cf254-files-\(UUID().uuidString)")
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: base.appendingPathComponent("feature-files").path)
+            try? fm.removeItem(at: base)
+        }
+
+        // Absent parent and absent folder must not throw
+        try deleteFeatureFileFolder(base: base, draft: "never-existed")
 
         let target = featureFileFolder(base: base, draft: "draft-1")
         let other = featureFileFolder(base: base, draft: "draft-2")
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
         try Data("brief".utf8).write(to: target.appendingPathComponent("brief.pdf"))
         try Data("keep".utf8).write(to: other.appendingPathComponent("keep.pdf"))
 
-        #expect(FileManager.default.fileExists(atPath: target.path))
+        #expect(fm.fileExists(atPath: target.path))
         try deleteFeatureFileFolder(base: base, draft: "draft-1")
-        #expect(!FileManager.default.fileExists(atPath: target.path))
-        #expect(FileManager.default.fileExists(atPath: other.appendingPathComponent("keep.pdf").path))
+        #expect(!fm.fileExists(atPath: target.path))
+        #expect(fm.fileExists(atPath: other.appendingPathComponent("keep.pdf").path))
 
         // Calling again when already absent must not throw
         try deleteFeatureFileFolder(base: base, draft: "draft-1")
-        try deleteFeatureFileFolder(base: base, draft: "never-existed")
+
+        // F4: an inaccessible parent directory must throw rather than silently succeeding
+        let parent = base.appendingPathComponent("feature-files")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: parent.path)
+        do {
+            try deleteFeatureFileFolder(base: base, draft: "draft-2")
+            // Only root bypasses chmod 000; otherwise this must have thrown.
+            Issue.record("Expected deleteFeatureFileFolder to throw when parent directory is inaccessible")
+        } catch {
+            // Expected permission error
+        }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path)
+        #expect(fm.fileExists(atPath: other.appendingPathComponent("keep.pdf").path))
     }
 
     @Test("S3 confirmation and result texts")
@@ -546,15 +608,23 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
         var drafts = FeatureDrafts()
         let draft = makeDraft(id: "d-err")
         drafts.save(draft)
-        let fx = RecordingEffects()
-        fx.saveError = SaveFailure()
+
+        let saveFx = RecordingEffects(drafts: drafts)
+        saveFx.saveError = SaveFailure()
         let saveErr = await withCoreText(hook) {
-            await runDraftDeletion(DraftDeletionContext(drafts: drafts, id: draft.id), effects: fx)
+            await runDraftDeletion(DraftDeletionContext(drafts: drafts, id: draft.id), effects: saveFx)
         }
         #expect(saveErr?.hasPrefix("PT:") == true)
 
+        let filesFx = RecordingEffects(drafts: drafts)
+        filesFx.deleteFilesError = DeleteFilesFailure()
+        let filesErr = await withCoreText(hook) {
+            await runDraftDeletion(DraftDeletionContext(drafts: drafts, id: draft.id), effects: filesFx)
+        }
+        #expect(filesErr?.hasPrefix("PT:") == true)
+
         let keys = Set(seen.withLock { $0 })
-        #expect(keys.count == 10)
+        #expect(keys.count == 11)
         for key in keys {
             #expect(catalogKeys.contains(key), "Missing from Feature.xcstrings: \(key)")
         }

@@ -39,13 +39,14 @@ public struct DraftDeletionContext: Equatable, Sendable {
 }
 
 /// Open cards created by `draft` that are still on `board`, in board order.
-/// Cards in Done or Discarded, or no longer on the board, are omitted so `Store.discard` never fails on an unknown id.
+/// Matches `FeatureCard.id` (Cherry Flow's `CF-n` id) only, and omits cards in Done or Discarded or missing from the board
+/// so `Store.discard` never fails on an unknown id and never matches another card by `shortLink`.
 public func draftCardsToDiscard(_ draft: FeatureDraft, board: [FeatureCard]) -> [String] {
     guard !draft.created.isEmpty else { return [] }
     let created = Set(draft.created.values)
     var seen = Set<String>()
     return board.compactMap { card in
-        guard (created.contains(card.id) || created.contains(card.seen.shortLink)),
+        guard created.contains(card.id),
               ![.done, .dropped].contains(card.seen.stage),
               seen.insert(card.id).inserted
         else { return nil }
@@ -166,14 +167,16 @@ public func draftDeletionSteps(_ ctx: DraftDeletionContext) -> Result<[DraftDele
     return .success(steps)
 }
 
-/// Side effects executed by `runDraftDeletion`, one method per `DraftDeletionStep`.
+/// Side effects executed by `runDraftDeletion`, one method per `DraftDeletionStep`,
+/// plus `currentDrafts` so `saveDrafts` removes only the target draft from the live collection after `await discard`.
 @MainActor
 public protocol DraftDeletionEffects {
+    var currentDrafts: FeatureDrafts { get }
     func cancelHelper()
     func discard(_ cards: [String]) async -> String?
     func markDiscarded(_ cards: [String])
     func save(_ drafts: FeatureDrafts) throws
-    func deleteFiles()
+    func deleteFiles() throws
     func clearState()
     func closeFlow()
 }
@@ -189,8 +192,6 @@ public func runDraftDeletion(_ ctx: DraftDeletionContext, effects: any DraftDele
     case .success(let planned):
         steps = planned
     }
-    var updated = ctx.drafts
-    updated.remove(ctx.id)
 
     for step in steps {
         switch step {
@@ -203,13 +204,19 @@ public func runDraftDeletion(_ ctx: DraftDeletionContext, effects: any DraftDele
         case .markDiscarded(let ids):
             effects.markDiscarded(ids)
         case .saveDrafts:
+            var updated = effects.currentDrafts
+            updated.remove(ctx.id)
             do {
                 try effects.save(updated)
             } catch {
                 return coreText("The draft could not be removed: %@", table: "Feature", error.localizedDescription)
             }
         case .deleteFiles:
-            effects.deleteFiles()
+            do {
+                try effects.deleteFiles()
+            } catch {
+                return coreText("The draft's files could not be removed: %@", table: "Feature", error.localizedDescription)
+            }
         case .clearState:
             effects.clearState()
         case .closeFlow:
