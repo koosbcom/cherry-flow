@@ -100,6 +100,22 @@ RESULT: BLOCKED decision: approve single PR
         #expect(parseMerged("Merged: `owner/repo#12@def5678`") == [SinglePRRef(repo: "owner/repo", number: 12, sha: "def5678")])
     }
 
+    @Test("S3 só tira negrito e crase em pares") func pairedMarkdownOnly() throws {
+        let base = "Single PR: acme/exemplo#3@abc1234\n"
+        let tick = try #require(parseSinglePRAsk(base + "Checks: acme/exemplo: green`"))
+        #expect(tick.checks == ["acme/exemplo": false] && !canApprove(tick))
+        let wrapped = try #require(parseSinglePRAsk(base + "Checks: `acme/exemplo`: `green`\nSingle PR: **acme/outro#4@abc1234**"))
+        #expect(wrapped.checks == ["acme/exemplo": true] && wrapped.prs.count == 2 && canApprove(wrapped))
+        let loose = try #require(parseSinglePRAsk(base + "Single PR: acme/outro#4@abc1234`"))
+        #expect(loose.invalid == ["acme/outro#4@abc1234`"] && !canApprove(loose))
+        #expect(parseMerged("Merged: acme/outro#4@abc1234`").isEmpty)
+        #expect(parseMerged("**Merged:** **acme/outro#4@abc1234**") == [SinglePRRef(repo: "acme/outro", number: 4, sha: "abc1234")])
+        let star = try #require(parseSinglePRAsk(base + "Conflict: acme/exemplo: *notes.md, README.md"))
+        #expect(star.conflicts == ["acme/exemplo": "*notes.md, README.md"])
+        let boldList = try #require(parseSinglePRAsk(base + "- **Conflict:** acme/exemplo: **a.md, b.md**"))
+        #expect(boldList.conflicts == ["acme/exemplo": "a.md, b.md"])
+    }
+
     @Test("S4 changes mantém os espaços de cada linha") func changesKeepsSpaces() {
         #expect(singlePRChangesAnswer("Trocar \"A  B\" por \"A B\"") == "changes: Trocar \"A  B\" por \"A B\"")
         #expect(singlePRChangesAnswer("  primeira\n\n  segunda  \r\n") == "changes: primeira segunda")
