@@ -90,7 +90,13 @@ private func dependsLine(_ deps: [String]) -> String {
 
 private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: DeliverableDraft, project: String, main: String, repos: [String],
                        branch: String?, environment: String?, url: String?, singlePR: String? = nil) -> CardDraft {
-    let scenarios = d.scenarios.map { "- \($0.id): \($0.text)" }.joined(separator: "\n")
+    // CF-275: `cap` cuts each scenario's text, only when a single PR prod card would not fit in a card.
+    func scenarioLines(_ cap: Int?) -> String {
+        d.scenarios.map { s in
+            let text = cap.map { s.text.count > $0 ? String(s.text.prefix($0 - 1)) + "…" : s.text } ?? s.text
+            return "- \(s.id): \(text)"
+        }.joined(separator: "\n") + (cap == nil ? "" : "\n- (Cut to fit the card; the end-to-end card has each scenario in full.)")
+    }
     let place: String, goal: String, rules: String
     switch kind {
     case .local:
@@ -110,15 +116,15 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     case .prod where singlePR != nil:
         let b = singlePR ?? ""
         place = "in \(environment ?? "production")"
-        goal = "Merge the approved head of each repo's PR from `\(b)`, deploy its merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario works there."
+        goal = "Merge each repo's approved PR from `\(b)`, deploy the merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario works."
         rules = """
-        - First run, per repo in `Repos:`: find the open PR from `\(b)` to the base. Merge the base into it (no rebase, no force push), push, wait for checks. On a conflict write `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read branch rules, changing nothing: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. CARD NOTE: per repo `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`; per task `Task: <card id> <title> | commits: <shas> | review: <review agent's summary>`. End `RESULT: BLOCKED decision: approve single PR`.
-        - Answer `approve <owner/repo>@<sha>, …`: before any `gh pr ready` or merge, run `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest` for every repo. Any head not the approved SHA, `CHANGES_REQUESTED`, failed check, PR already queued or on auto-merge, or a merge queue that squashes or rebases: merge nothing, end `RESULT: BLOCKED decision: single PR changed`.
-        - Then per repo: `gh pr ready <n>` (a draft can't merge), `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt` (else BLOCKED). Read `mergeCommit`; its second parent must be the approved SHA, or deploy nothing and BLOCK. Write `Merged: <owner/repo>#<n>@<merge sha>`.
-        - `--merge` only, never `--admin`, `--squash` or `--rebase`. A failed or refused merge: merge nothing more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
-        - Write `Rollback:` (what runs now), deploy exactly the merge SHA, write `Pinned: <owner/repo>@<merge sha>`.
-        - Answer starting `changes:`: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
-        - Application code only; migrations, Terraform, secrets, IAM, feature flags: `RESULT: QUESTION`.
+        - First, before any push: `gh pr view <n> --json autoMergeRequest,isInMergeQueue` on each repo's open PR from `\(b)`; if one is on auto-merge or queued, end `RESULT: BLOCKED decision: single PR changed`. Then merge the base in (no rebase or force push), push, wait for checks. Conflict: `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read-only: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. Note: `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`, per task `Task: <card id> <title> | commits: <shas> | review: <summary>`. End `RESULT: BLOCKED decision: approve single PR`.
+        - On `approve <owner/repo>@<sha>, …`, check every PR before merging any: `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest,isInMergeQueue`, and `mergeQueue.configuration.mergeMethod` (`gh api graphql`). Head not approved, `CHANGES_REQUESTED`, failed check, queued, auto-merge, or a queue method not `MERGE`: end `RESULT: BLOCKED decision: single PR changed`.
+        - Then per repo `gh pr ready <n>`, `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt`. `mergeCommit`'s second parent must be the approved SHA. Write `Merged: <owner/repo>#<n>@<merge sha>`.
+        - Use `--merge`, never `--admin`, `--squash` or `--rebase`. Any failure: merge no more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
+        - Write `Rollback:`, deploy exactly the merge SHA, write `Pinned: <owner/repo>@<merge sha>`.
+        - On an answer starting `changes:`: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
+        - App code only; migrations, Terraform, secrets, IAM, flags: `RESULT: QUESTION`.
         """
     case .prod:
         place = "in \(environment ?? "production")"
@@ -133,7 +139,9 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     if let branch { lines.append("Branch: \(branch)") }
     if singlePR != nil { lines.append("Single PR: on") }
     lines.append("Depends on: \(dependsLine(deps))")
-    let desc = lines.joined(separator: "\n") + """
+    func make(_ cap: Int?) -> String {
+        let scenarios = scenarioLines(cap)
+        return lines.joined(separator: "\n") + """
 
 
     ## Goal
@@ -152,6 +160,18 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     - [ ] AC2 The note has one `Pinned: <owner/repo>@<sha>` line for each repo in `Repos:`, the commits that ran.
     - [ ] AC3 For each scenario, in order, the note has `Try: S1:`, `Expect: S1:` and `Proof: S1:` lines, then `Evidence: S1:` (what was done and what was seen). Proof is the command run with the first lines of its real output in a fenced block of at most 15 lines, screenshot followed by the expanded absolute path (starting with /Users/, no backticks or quotes, nothing after it) of a PNG under $HOME/Library/Application Support/Cherry Flow/proof/<card id>/, or none (<why>).\(kind == .prod ? "\n- [ ] AC4 The note has the `Rollback:` line written before the deploy." : "")
     """
+    }
+    var desc = make(nil)
+    if singlePR != nil, !d.scenarios.isEmpty {
+        // The card size `checkPlan` measures, with each placeholder filled by the longest id.
+        func size(_ s: String) -> Int { s.replacing(/\{\{D\d+\}\}/) { _ in "CF-9999999" }.utf16.count }
+        let limit = 8_000
+        var cap = d.scenarios.map(\.text.count).max() ?? 0
+        while size(desc) > limit, cap > 40 {
+            cap = max(40, cap - (size(desc) - limit) / d.scenarios.count - 1)
+            desc = make(cap)
+        }
+    }
     return CardDraft(ref: ref, title: "[\(project)] \(d.feature): \(kind.rawValue) stage", repo: main, desc: desc, dependsOn: deps, size: .small, stage: kind)
 }
 

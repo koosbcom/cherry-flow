@@ -182,8 +182,11 @@ private func single(_ on: Set<StageKind>, _ flag: Bool? = true) -> DeliverableDr
         let p = withStages(planner, deliverable: single([.local, .prod]), project: "Storefront", settings: settings)
         let prod = try #require(p.cards.first { $0.stage == .prod }).desc
         let check = try #require(prod.range(of: "--json headRefOid")), ready = try #require(prod.range(of: "`gh pr ready <n>`"))
-        #expect(check.lowerBound < ready.lowerBound && prod.contains("before any `gh pr ready` or merge"))
-        #expect(prod.contains("second parent must be the approved SHA") && prod.contains("autoMergeRequest") && prod.contains("a merge queue that squashes or rebases"))
+        #expect(check.lowerBound < ready.lowerBound && prod.contains("check every PR before merging any"))
+        #expect(prod.contains("second parent must be the approved SHA") && prod.contains("isInMergeQueue") && prod.contains("`mergeQueue.configuration.mergeMethod`") && prod.contains("a queue method not `MERGE`"))
+        // Auto-merge or a queued PR is caught before the first push, so nothing merges before the approval.
+        let guardCheck = try #require(prod.range(of: "--json autoMergeRequest,isInMergeQueue")), push = try #require(prod.range(of: "push, wait for checks"))
+        #expect(guardCheck.lowerBound < push.lowerBound && prod.contains("First, before any push"))
         #expect(prod.contains("`PR link: <url>`"))
         #expect(prod.contains("- Only after the deploy, write a `CARD NOTE:` block") && !prod.contains("The dispatcher asks for approval from that note."))
     }
@@ -202,8 +205,39 @@ private func single(_ on: Set<StageKind>, _ flag: Bool? = true) -> DeliverableDr
         let prod = try #require(withStages(FeaturePlan(cards: cards), deliverable: d, project: "Storefront", settings: url).cards.first { $0.stage == .prod })
         let today = try #require(withStages(FeaturePlan(cards: cards), deliverable: off, project: "Storefront", settings: url).cards.first { $0.stage == .prod })
         #expect(prod.desc.utf16.count <= 6_500, "prod card is \(prod.desc.utf16.count)")
-        // The single PR text adds at most 1,500 characters to today's prod card, so a plan that fits today keeps room.
-        #expect(prod.desc.utf16.count - today.desc.utf16.count <= 1_500, "adds \(prod.desc.utf16.count - today.desc.utf16.count)")
+        // The single PR text adds at most 1,200 characters to today's prod card, so a plan that fits today keeps room.
+        #expect(prod.desc.utf16.count - today.desc.utf16.count <= 1_200, "adds \(prod.desc.utf16.count - today.desc.utf16.count)")
+    }
+
+    @Test("S3 PR único: com 29 repos e cenários de 400, o plano que passa hoje passa no modo PR único") func prodBudget() throws {
+        let names = (1...29).map { String(format: "acme/service-%02d-", $0) + String(repeating: "r", count: 82) }
+        var d = single([.local, .prod])
+        d.scenarios = (1...5).map { AcceptanceScenario(id: "S\($0)", text: String(repeating: "s", count: 400)) }
+        var off = d
+        off.singlePR = nil
+        let ids = d.scenarios.map(\.id)
+        var cards = names.enumerated().map { i, r in
+            CardDraft(ref: "D\(i + 1)", title: "[Storefront] Card D\(i + 1)", repo: r, desc: "Topic: Saved cart\nRepo: \(r)\nDepends on: none\n\n## Acceptance criteria\n- [ ] AC1 tests pass\n", scenarios: ids)
+        }
+        let deps = cards.map(\.ref)
+        cards.append(CardDraft(ref: "D30", title: "[Storefront] End to end", repo: names[0],
+                               desc: "Topic: Saved cart\nRepo: \(names[0])\nDepends on: \(deps.map { "\($0) {{\($0)}}" }.joined(separator: ", "))\n\n## Acceptance criteria\n- [ ] AC1 tests pass\n",
+                               dependsOn: deps, scenarios: ids, isEndToEnd: true))
+        let all = Set(names)
+        let today = withStages(FeaturePlan(cards: cards), deliverable: off, project: "Storefront", settings: settings)
+        let todayProd = try #require(today.cards.first { $0.stage == .prod })
+        #expect(todayProd.desc.utf16.count > 7_300, "today's prod card is \(todayProd.desc.utf16.count)")
+        #expect(blockingProblems(checkPlan(today, deliverable: off, project: "Storefront", repos: all, existing: [])).isEmpty)
+        let p = withStages(FeaturePlan(cards: cards), deliverable: d, project: "Storefront", settings: settings)
+        #expect(blockingProblems(checkPlan(p, deliverable: d, project: "Storefront", repos: all, existing: [])).isEmpty,
+                "single PR prod card is \(p.cards.first { $0.stage == .prod }!.desc.utf16.count)")
+        // Only the scenario texts are cut, and each id is still there.
+        let prod = try #require(p.cards.first { $0.stage == .prod }).desc
+        #expect(prod.contains("Cut to fit the card") && ids.allSatisfy { prod.contains("\n- \($0): sss") } && prod.contains("--match-head-commit"))
+        #expect(!todayProd.desc.contains("Cut to fit"))
+        // A card that fits is never cut.
+        let small = withStages(planner, deliverable: single([.local, .prod]), project: "Storefront", settings: settings)
+        #expect(!small.cards.contains { $0.desc.contains("Cut to fit") })
     }
 
     @Test("S5 modo desligado gera o plano de hoje") func off() throws {
