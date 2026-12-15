@@ -1863,7 +1863,7 @@ final class AppModel {
         var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date(), language: .app)
         d.files = files
         d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
-        d.deliverable.singlePR = singlePRByDefault
+        applySinglePRDefault(&d)
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
         let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage)
@@ -2282,7 +2282,7 @@ final class AppModel {
     /// one started here, and the interview starts.
     func pickFeatureProject(_ id: String, project: String) {
         guard let d = featureDraft(id), !d.interviewStarted, let project = knownProject(project) else { return }
-        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]); $0.deliverable.singlePR = singlePRByDefault }
+        changeFeature(id) { $0.project = project; $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]); applySinglePRDefault(&$0) }
         retryFeature(id)
     }
 
@@ -2299,8 +2299,9 @@ final class AppModel {
                 // The project as the loaded board spells it, with its stage defaults; an iPad idea may name none, or one the board
                 // doesn't have, and then the flow asks for one (pickFeatureProject).
                 guard let project = knownProject(d.project) else { return }
-                if project != d.project || d.deliverable.stages == nil {
-                    changeFeature(id) { $0.project = project; if $0.deliverable.stages == nil { $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) } }
+                // CF-289: a draft not started yet also gets the single PR default here.
+                if project != d.project || d.deliverable.stages == nil || d.deliverable.singlePR == nil {
+                    changeFeature(id) { $0.project = project; if $0.deliverable.stages == nil { $0.deliverable.stages = defaultStageChoices(projectBook.projects[project]) }; applySinglePRDefault(&$0) }
                     retryFeature(id)
                     return
                 }

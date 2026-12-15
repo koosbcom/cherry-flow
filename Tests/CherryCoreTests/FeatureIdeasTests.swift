@@ -142,4 +142,27 @@ import Testing
         #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
         #expect(try loadFeatureIdeas(from: file).ideas.map(\.id) == [id])
     }
+
+    // CF-289: drafts from ideas start with the single PR switch on, like ones started on the Mac.
+    @Test("S1 rascunho vindo de ideia nasce com PR único ligado") func ideaDraftSinglePROn() throws {
+        var box = FeatureIdeas()
+        try box.add(project: "Storefront", title: "Saved carts", idea: "Keep the cart.", device: "ipad-a", at: noon)
+        var drafts = FeatureDrafts()
+        _ = importIdeas(&box, into: &drafts, now: noon)
+        let d = try #require(drafts.active.first)
+        #expect(d.deliverable.singlePR == true)
+    }
+
+    @Test("S1 rascunho já iniciado sem o campo continua sem ele") func startedDraftKeepsNil() {
+        var d = FeatureDraft(id: "d1", project: "Storefront", description: "x", at: noon)
+        d.apply(.started(feature: "Carts", size: .medium), revision: d.revision, now: noon)
+        #expect(d.interviewStarted && d.deliverable.singlePR == nil)
+        applySinglePRDefault(&d)
+        #expect(d.deliverable.singlePR == nil)
+        // An unstarted draft that already has a value keeps it.
+        var off = FeatureDraft(id: "d2", project: "Storefront", description: "x", at: noon)
+        off.setSinglePR(false, now: noon)
+        applySinglePRDefault(&off)
+        #expect(off.deliverable.singlePR == false)
+    }
 }

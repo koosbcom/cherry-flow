@@ -65,8 +65,11 @@ enum SampleBoard {
         var book = DeliverableBook()
         for (feature, project) in small.map({ ($0.0, $0.1) }) + [("Checkout", "Storefront")] {
             let cards = board.of(project: project, feature: feature)
-            let d = Deliverable(id: feature, project: project, feature: feature, name: feature, promise: promises[feature] ?? "", steps: feature == "Gift cards" ? "1. Open the shop and choose a gift card of 10.\n2. Pay with the test card. You get a code by e-mail.\n3. Use the code in a new order. The total goes down by 10." : "",
+            var d = Deliverable(id: feature, project: project, feature: feature, name: feature, promise: promises[feature] ?? "", steps: feature == "Gift cards" ? "1. Open the shop and choose a gift card of 10.\n2. Pay with the test card. You get a code by e-mail.\n3. Use the code in a new order. The total goes down by 10." : "",
                                 link: feature == "Gift cards" ? "https://example.com/gift-cards" : "", rollout: (cards.first { $0.seen.title.hasSuffix("in production") } ?? cards.last)?.id)
+            // CF-289: the mode on the Deliverables screen: Wish list on with its PR, Refunds off, the others from before the mode.
+            if feature == "Wish list" { d.singlePR = true; d.singlePRs = ["acme/storefront": URL(string: "https://github.com/acme/storefront/pull/42")!] }
+            if feature == "Refunds" { d.singlePR = false }
             _ = book.save(d, board: board, dispatcher: dispatcher)
         }
         book.accept("Dark mode", now: now.addingTimeInterval(-86_400))
