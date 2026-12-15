@@ -42,6 +42,11 @@ public func agentRoute(_ r: URLRequest) -> AgentRequest? {
 public struct CherryWriter: Sendable {
     public init() {}
     public func move(card: String, toList list: String) -> URLRequest { request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top")], form: nil) }
+    /// CF-287: moves only while the card is still in `from` and, with `since` (a comment id), while the dispatcher has not
+    /// commented after it; CherryAgent answers 409 otherwise.
+    public func move(card: String, toList list: String, ifIn from: String, since: String? = nil) -> URLRequest {
+        request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top"), ("ifList", from)] + (since.map { [("ifNoNewerThan", $0)] } ?? []), form: nil)
+    }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
     public func edit(card: String, name: String? = nil, desc: String? = nil) -> URLRequest {

@@ -1121,6 +1121,11 @@
    "-": "English"
   }
  },
+ "SendBack": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Settings": {
   "%lld fallbacks": {
    "plural.one": "%lld fallback",

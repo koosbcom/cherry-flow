@@ -108,6 +108,7 @@ final class AppModel {
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
+    var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -437,7 +438,10 @@ final class AppModel {
     func topicColor(_ project: String, _ topic: String) -> Int { colorIndex[project + "\n" + topic] ?? 0 }
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
-    var allDecisions: [Decision] { snapshot.decisions.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) } }
+    var allDecisions: [Decision] {
+        let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
+        return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
+    }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }
     /// An answer for this card is on its way, or with the dispatcher.
@@ -722,6 +726,7 @@ final class AppModel {
         }
         followTests() // step 12: results follow the pins, wording and suggested scenarios start in the background
         followSinglePRs() // CF-277: a done task opens or updates its repo's single PR
+        followSendBacks() // CF-287: send-backs to the builder, followed until the dispatcher shows them
     }
 
     var deliverables: [Deliverable] {
@@ -1232,11 +1237,12 @@ final class AppModel {
         if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return }
         if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
+        let typed = commentDrafts[card] ?? ""
         Task {
             defer { busyCards.remove(card) }
             let r = await Web.load(CherryWriter().comment(card: card, text: text))
             if r.status == 200 {
-                commentDrafts[card] = nil
+                commentDrafts[card] = draftAfterSend(current: commentDrafts[card], sent: typed) // CF-287: a note added meanwhile stays
                 details[card]?.comments.insert(TrelloComment(at: Date(), text: text), at: 0)
                 commentsSeen[card] = nil
                 say(String(localized: "Comment added", table: "AppMessages", bundle: .cherry))
