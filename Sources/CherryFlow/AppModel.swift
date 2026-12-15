@@ -1484,6 +1484,8 @@ final class AppModel {
     @ObservationIgnored private var featureSaveFailed = false
     @ObservationIgnored private var calibration = Calibration()
     @ObservationIgnored private var sampleReopened: [String: DeliverableField] = [:]
+    @ObservationIgnored private var createdDeliverables: [String: String] = [:]
+    @ObservationIgnored private var deletingDrafts: Set<String> = []
     /// Files a helper said it could not open, by draft: ids of the files, for the amber line with Try again.
     private(set) var featureUnread: [String: [String]] = [:]
     /// Why a file was not attached, by draft id (the start screen's id too). Cleared by the next attach.
@@ -1593,6 +1595,48 @@ final class AppModel {
         )
     }
 
+    private struct BoardOrigin: Equatable {
+        let trello: String?
+        let book: String?
+        let feature: String?
+    }
+
+    private var currentBoardOrigin: BoardOrigin {
+        BoardOrigin(trello: trelloBoard, book: bookBoard, feature: featureBoard)
+    }
+
+    private func isOnBoard(_ origin: BoardOrigin) -> Bool {
+        currentBoardOrigin == origin
+    }
+
+    /// Finds the deliverable linked to `draft` (never a homonymous deliverable from another feature, and including an accepted one).
+    private func deliverableForDraft(_ draft: FeatureDraft) -> Deliverable? {
+        guard draft.phase == .created else { return nil }
+        if let savedID = createdDeliverables[draft.id],
+           let found = book.deliverables.first(where: { $0.id == savedID }) {
+            return found
+        }
+        let createdIDs = Set(draft.created.values)
+        if !createdIDs.isEmpty, let byCard = book.deliverables.first(where: { del in
+            if let rollout = del.rollout, createdIDs.contains(rollout) { return true }
+            if del.stages.contains(where: { $0.card.map(createdIDs.contains) == true }) { return true }
+            return !Set(del.cards.keys).isDisjoint(with: createdIDs)
+        }) {
+            return byCard
+        }
+        return book.deliverables.first { del in
+            guard sameName(del.project, draft.project),
+                  sameName(del.feature, draft.deliverable.feature),
+                  del.plannedAt != nil else { return false }
+            let hasOwnCards = del.rollout != nil || del.stages.contains(where: { $0.card != nil }) || !del.cards.isEmpty
+            guard !hasOwnCards else { return false }
+            return del.name == draft.deliverable.name
+                && del.promise == draft.deliverable.promise
+                && del.scenarios == draft.deliverable.scenarios
+                && (del.plannedAt ?? .distantPast) >= draft.createdAt
+        }
+    }
+
     /// Deletes a draft for good through CherryCore's ordered steps, discarding any open cards it created.
     func deleteFeatureDraft(_ id: String) async -> String? {
         let ctx = draftDeletionContext(id)
@@ -1601,8 +1645,18 @@ final class AppModel {
         if case .allowed(let cards, _) = draftDeletionCheck(ctx) { count = cards.count } else { count = 0 }
         let wasBusy = ctx.busy
         groupBusy = true
-        defer { groupBusy = wasBusy }
-        let effects = LiveDraftDeletionEffects(model: self, id: id, draft: ctx.drafts.draft(id), working: ctx.working != nil)
+        deletingDrafts.insert(id)
+        defer {
+            deletingDrafts.remove(id)
+            groupBusy = wasBusy
+        }
+        let effects = LiveDraftDeletionEffects(
+            model: self,
+            id: id,
+            draft: ctx.drafts.draft(id),
+            origin: currentBoardOrigin,
+            store: Web.store
+        )
         if let problem = await runDraftDeletion(ctx, effects: effects) { return problem }
         say(draftDeletedText(title: title, cards: count, sample: ctx.sample))
         return nil
@@ -1612,7 +1666,8 @@ final class AppModel {
         let model: AppModel
         let id: String
         let draft: FeatureDraft?
-        let working: Bool
+        let origin: BoardOrigin
+        let store: CardStore
 
         var currentDrafts: FeatureDrafts { model.featureDrafts }
 
@@ -1626,14 +1681,18 @@ final class AppModel {
         }
 
         func discard(_ cards: [String]) async -> String? {
-            let r = await Web.load(CherryWriter().discard(cards: cards))
+            let r = await Web.load(CherryWriter().discard(cards: cards), store: store)
             guard r.status == 200 else {
                 return String(localized: "Not deleted. \(model.agentError(r))", table: "AppMessages", bundle: .cherry)
+            }
+            guard model.isOnBoard(origin) else {
+                return refusalText(.boardUnread)
             }
             return nil
         }
 
         func markDiscarded(_ cards: [String]) {
+            guard model.isOnBoard(origin) else { return }
             model.justDiscarded.formUnion(cards)
             model.trello.value = model.trello.value.map { discarding($0, cards: Set(cards)) }
             model.rebuild()
@@ -1641,17 +1700,15 @@ final class AppModel {
         }
 
         func save(_ drafts: FeatureDrafts) throws {
-            model.editFeatureDrafts { $0 = drafts }
+            try model.persistDraftDeletion(drafts, draft: draft, origin: origin)
         }
 
         func deleteFiles() throws {
-            model.deleteFeatureFiles(id)
+            try model.removeFeatureFiles(id)
         }
 
         func clearState() {
-            if !working, let threads = draft?.threads.values {
-                for t in threads { model.settleHelper(t) }
-            }
+            guard model.isOnBoard(origin) else { return }
             model.featureTasks[id] = nil
             model.featureWork[id] = nil
             model.featureStep[id] = nil
@@ -1664,15 +1721,13 @@ final class AppModel {
             model.featureUnread[id] = nil
             model.featureFileProblems[id] = nil
             model.sampleReopened[id] = nil
+            model.createdDeliverables[id] = nil
             if model.draftToDelete == id { model.draftToDelete = nil }
-            if let draft, draft.phase == .created, !draft.deliverable.feature.isEmpty {
-                model.edit { $0.dropFeature(draft.deliverable.feature, in: draft.project) }
-                if model.topic == draft.deliverable.feature { model.topic = nil }
-                model.followDeliverables()
-            }
+            if draft?.phase == .created { model.followDeliverables() }
         }
 
         func closeFlow() {
+            guard model.isOnBoard(origin), model.featureShown == id else { return }
             model.featureShown = nil
             model.closeFeatureFlow()
         }
@@ -1683,7 +1738,7 @@ final class AppModel {
     private func featureFile(_ board: String) -> URL { featureDraftsFile(folder: AppModel.support, board: board) }
 
     private func openFeatureDrafts(_ board: String) {
-        featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]
+        featureDrafts = FeatureDrafts(); featureBoard = nil; featureShown = nil; featureOpen = false; lockProposals = [:]; createdDeliverables = [:]
         guard !sample else { return }
         do {
             let found = try loadFeatureDrafts(from: featureFile(board), now: Date())
@@ -1705,6 +1760,39 @@ final class AppModel {
         try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
         try saveFeatureDrafts(next, to: featureFile(board))
         featureDrafts = next
+    }
+
+    /// Persists the draft removal and, when the draft saved a deliverable in `book`, removes that deliverable too.
+    /// Writes to disk before mutating memory and propagates errors so deletion stops before touching files or announcing success.
+    private func persistDraftDeletion(_ updated: FeatureDrafts, draft: FeatureDraft?, origin: BoardOrigin) throws {
+        guard isOnBoard(origin) else { throw CocoaError(.fileWriteUnknown) }
+        let target = draft.flatMap(deliverableForDraft)
+        var nextBook = book
+        if let target { nextBook.remove(target.id) }
+        if !sample {
+            guard let fBoard = origin.feature else { throw CocoaError(.fileWriteUnknown) }
+            if target != nil { guard origin.book != nil else { throw CocoaError(.fileWriteUnknown) } }
+            let previousDrafts = featureDrafts
+            try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+            try saveFeatureDrafts(updated, to: featureFile(fBoard))
+            if target != nil, let bBoard = origin.book {
+                do {
+                    try JSONEncoder().encode(nextBook).write(to: bookFile(bBoard), options: .atomic)
+                } catch {
+                    try? saveFeatureDrafts(previousDrafts, to: featureFile(fBoard))
+                    throw error
+                }
+                bookSaveFailed = false
+            }
+            featureSaveFailed = false
+        }
+        featureDrafts = updated
+        if let target {
+            book = nextBook
+            notifier?.remove(["deliverable-\(target.id)"])
+            if pickedDeliverable == target.id { pickedDeliverable = nil }
+            if topic == target.feature { topic = nil }
+        }
     }
 
     /// Every change to drafts goes through here and is saved at once (decision 19).
@@ -2044,6 +2132,7 @@ final class AppModel {
                 featureProblems[id] = String(localized: "The cards were created. The deliverable is not saved yet, because the board is being read or \(d.deliverable.feature) already has one. Cherry Flow tries again.", table: "AppMessages", bundle: .cherry)
                 return
             }
+            createdDeliverables[id] = deliverable.id
             let made = orderForCreation(d.plan ?? FeaturePlan()).compactMap { ref in (d.plan?.cards.first { $0.ref == ref }).flatMap { c in d.created[ref].map { (id: $0, title: parseTitle(c.title).title, repo: c.repo) } } }
             vaultAdd(featureCreatedEvent(deliverable, cards: made, index: vaultIndex(d.project), at: Date()))
         }
@@ -2122,12 +2211,17 @@ final class AppModel {
         try? FileManager.default.removeItem(atPath: f.path)
     }
 
-    /// Deletes a draft's folder of copies.
-    func deleteFeatureFiles(_ draft: String) {
+    /// Deletes a draft's folder of copies, propagating errors other than a missing folder.
+    private func removeFeatureFiles(_ draft: String) throws {
         guard !sample else { return }
-        try? deleteFeatureFileFolder(base: AppModel.support, draft: draft)
+        try deleteFeatureFileFolder(base: AppModel.support, draft: draft)
         featureUnread[draft] = nil
         featureFileProblems[draft] = nil
+    }
+
+    /// Deletes a draft's folder of copies.
+    func deleteFeatureFiles(_ draft: String) {
+        try? removeFeatureFiles(draft)
     }
 
     /// The helper who gets files now: the interviewer until the lock, the planner after.
@@ -2232,19 +2326,25 @@ final class AppModel {
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
             guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.displayName)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
+            try Task.checkCancellation()
+            guard featureDraft(id) != nil else { throw CancellationError() }
             turn = talk.turns.count + 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
+            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(t); throw CancellationError() }
+            try Task.checkCancellation()
             thread = t
         } else {
             let name = draft.deliverable.feature.isEmpty ? String(draft.description.prefix(40)) : draft.deliverable.feature
             guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
             let said = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0, pick: pick) ?? [] } }
             guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+            if Task.isCancelled || featureDraft(id) == nil { settleHelper(t); throw CancellationError() }
             if let old = draft.threads[role] { settleHelper(old) }
             changeFeature(id) { $0.threads[role] = t }
             thread = t; turn = 1
         }
         let answer = try await featureAnswer(in: thread, turn: turn)
+        if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
         try Task.checkCancellation()
         switch parseFeatureReply(answer, expecting: expecting) {
         case .success(let reply):
@@ -2252,7 +2352,10 @@ final class AppModel {
             return reply
         case .failure(let problem):
             _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
+            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
+            try Task.checkCancellation()
             let second = try await featureAnswer(in: thread, turn: turn + 1)
+            if featureDraft(id) == nil || (Task.isCancelled && deletingDrafts.contains(id)) { settleHelper(thread); throw CancellationError() }
             try Task.checkCancellation()
             switch parseFeatureReply(second, expecting: expecting) {
             case .success(let reply):
