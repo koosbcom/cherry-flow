@@ -54,6 +54,14 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
     return d
 }
 
+/// The dispatcher's state the decision filter reads: waiting for approval on the asked head.
+private let live = ["CF-9": waiting()]
+
+/// Tests read the states first, like the app passes them.
+private func gatedDecisions(_ items: [Decision], states: [String: CardState], checks: [String: ApprovalCheck]) -> [Decision] {
+    CherryCore.gatedDecisions(items, checks: checks, states: states)
+}
+
 @Suite struct SendBackTests {
     @Test("CF-287 a PR that conflicts with main goes back to the builder and is never asked for approval") func conflictGoesBack() async throws {
         // The PR is read with gh before the ask shows.
@@ -68,10 +76,10 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         let d = approval("CF-9")
         let items = [d, other]
         func check(_ g: ApprovalGate) -> [String: ApprovalCheck] { ["CF-9": ApprovalCheck(ask: d.ask!, gate: g)] }
-        #expect(gatedDecisions(items, checks: check(.sendBack(dirty))).map(\.kind) == [.retryAgent])
-        #expect(gatedDecisions(items, checks: [:]).map(\.kind) == [.retryAgent])
-        #expect(gatedDecisions(items, checks: check(.wait)).map(\.kind) == [.retryAgent])
-        #expect(gatedDecisions(items, checks: check(.ask)).map(\.kind) == [.merge, .retryAgent])
+        #expect(gatedDecisions(items, states: live, checks: check(.sendBack(dirty))).map(\.kind) == [.retryAgent])
+        #expect(gatedDecisions(items, states: live, checks: [:]).map(\.kind) == [.retryAgent])
+        #expect(gatedDecisions(items, states: live, checks: check(.wait)).map(\.kind) == [.retryAgent])
+        #expect(gatedDecisions(items, states: live, checks: check(.ask)).map(\.kind) == [.merge, .retryAgent])
 
         // It goes to the builder's own thread, then a comment, then Building, which takes it out of Needs you.
         let w = World(waiting())
@@ -99,11 +107,14 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         let failed = approvalGate(.failure(SendBackProblem(message: "gh: not logged in")), askHead: "fb83cc2")
         #expect(failed == .failed("Cherry Flow could not check this pull request for conflicts: gh: not logged in"))
         let d = approval("CF-9")
-        let shown = gatedDecisions([d], checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: failed)])
+        let shown = gatedDecisions([d], states: live, checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: failed)])
         #expect(shown.count == 1 && shown[0].recommended == nil && shown[0].approvalProblem?.contains("not logged in") == true && shown[0].canSendBack)
+        // What a notification reads is the problem, never "ready to merge".
+        #expect(shown[0].question == "Cherry Flow could not check this pull request" && shown[0].reason.contains("not logged in"))
+        #expect(d.question == "This is ready to merge")
         // A check made for an earlier ask on the same card counts for nothing.
         let newer = approval("CF-9", ask: askText("0a1b2c3"), at: ago(1))
-        #expect(gatedDecisions([newer], checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: .ask)]).isEmpty)
+        #expect(gatedDecisions([newer], states: live, checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: .ask)]).isEmpty)
 
         #expect(approvalHead(ask) == "fb83cc2")
         #expect(isApprovalAsk(ask) && !isApprovalAsk("Verifier failed it 3 times"))
@@ -170,8 +181,11 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         let again = TrelloComment(at: ago(1), text: askText("0a1b2c3"))
         #expect(followHeld(held, state: waiting(phase: .approval, head: pushed), latestAsk: again) == .sendNow(ask: again))
         // The review failed, or the card finished: the note goes back to the user's box.
-        #expect(followHeld(held, state: waiting(phase: .asking, head: pushed), latestAsk: clicked) == .drop)
+        // A question on the way (a failed review of the new head) keeps it waiting for the next approval.
+        #expect(followHeld(held, state: waiting(phase: .asking, head: pushed), latestAsk: TrelloComment(at: ago(2), text: "Verifier failed it 3 times")) == .wait)
+        // Only a card that finished or stopped drops it: there is no approval left.
         #expect(followHeld(held, state: waiting(phase: .done, head: pushed), latestAsk: clicked) == .drop)
+        #expect(followHeld(held, state: waiting(phase: .stopped, head: pushed), latestAsk: clicked) == .drop)
         #expect(followHeld(held, state: nil, latestAsk: clicked) == .drop)
 
         // On the new approval the send-back takes the builder route, on the new head.
@@ -249,6 +263,51 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         #expect(followSentBack(sent, state: waiting(), thread: nil, now: noon.addingTimeInterval(20 * 60)) == .noPush)
     }
 
+    @Test("CF-287 a check counts only while the dispatcher waits for approval on the head it read") func checkFollowsHeadAndPhase() {
+        let d = approval("CF-9")
+        let ok = ["CF-9": ApprovalCheck(ask: d.ask!, gate: .ask, head: asked)]
+        #expect(gatedDecisions([d], states: live, checks: ok).count == 1)
+        // Head B reached the dispatcher (re-verifying in CI): the check of head A releases nothing, before any new read.
+        #expect(gatedDecisions([d], states: ["CF-9": waiting(phase: .ci, head: pushed)], checks: ok).isEmpty)
+        // Still in approval for a moment, but the dispatcher already has another head: hidden too.
+        #expect(gatedDecisions([d], states: ["CF-9": waiting(phase: .approval, head: pushed)], checks: ok).isEmpty)
+        // gh read another head than the dispatcher's: hidden.
+        #expect(gatedDecisions([d], states: live, checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: .ask, head: pushed)]).isEmpty)
+        // No state for the card: hidden.
+        #expect(gatedDecisions([d], states: [:], checks: ok).isEmpty)
+        // A failed check of the right ask on a moved head is hidden as well.
+        #expect(gatedDecisions([d], states: ["CF-9": waiting(phase: .ci, head: pushed)], checks: ["CF-9": ApprovalCheck(ask: d.ask!, gate: .failed("x"))]).isEmpty)
+    }
+
+    @Test("CF-287 the Mac shares its checks for the iPad; only checks that let an approval show, and only fresh ones") func shared() throws {
+        let d = approval("CF-9"), a = d.ask!
+        let checks = ["CF-9": ApprovalCheck(ask: a, gate: .ask, head: asked), "CF-2": ApprovalCheck(ask: a, gate: .sendBack(dirty), head: asked),
+                      "CF-3": ApprovalCheck(ask: a, gate: .failed("gh: offline"), head: nil), "CF-4": ApprovalCheck(ask: a, gate: .wait)]
+        let out = shareApprovalChecks(checks, readAt: ["CF-9": ago(2), "CF-2": ago(2), "CF-3": ago(2), "CF-4": ago(2)])
+        #expect(Set(out.keys) == ["CF-9", "CF-3"] && out["CF-3"]?.problem == "gh: offline" && out["CF-9"]?.problem == nil)
+        let back = try JSONDecoder().decode([String: SharedApprovalCheck].self, from: JSONEncoder().encode(out))
+        let read = sharedApprovalChecks(back, now: noon)
+        #expect(read["CF-9"] == ApprovalCheck(ask: a, gate: .ask, head: asked) && read["CF-3"]?.gate == .failed("gh: offline"))
+        #expect(gatedDecisions([d], states: live, checks: read).count == 1)
+        #expect(sharedApprovalChecks(back, now: noon.addingTimeInterval(sharedCheckLife)).isEmpty)
+    }
+
+    @Test("CF-287 a comment that failed is still written after the builder pushed, without telling the builder again") func commentAfterLanding() async throws {
+        let w = World(waiting())
+        let first = try await performSendBack(ask: ask, reason: .manual(note: "the note"), steps: steps(w, pr: clean, commentFails: true)).get()
+        let sent = SentBack(plan: first.plan, progress: first.progress, at: ago(5))
+        // The builder pushed before the retry: the dispatcher re-verifies, but the comment is still owed.
+        #expect(followSentBack(sent, state: waiting(phase: .ci, head: pushed), thread: nil, now: noon) == .landed)
+        let left = try #require(afterLanding(sent))
+        #expect(left.progress == SendBackProgress(told: true, commented: false, moved: true))
+        let w2 = World(waiting(phase: .ci, head: pushed))
+        let done = try await performSendBack(ask: nil, reason: .manual(note: ""), steps: steps(w2, pr: clean), progress: left.progress, earlier: left.plan).get()
+        let log2 = await w2.log
+        #expect(log2 == ["comment\n" + first.plan.cardComment] && log2[0].contains("> the note") && done.progress.complete)
+        // Nothing owed: nothing left to follow.
+        #expect(afterLanding(SentBack(plan: first.plan, progress: done.progress, at: ago(5))) == nil)
+    }
+
     @Test("CF-287 a send-back from approval is not a review send-back") func notCountedAsReview() throws {
         let fail = TrelloComment(at: ago(60), text: "Dispatcher | Verifier: FAIL (send-back 1/2). Findings sent to builder:\n1. `src/a.swift:3` **AC1.** Wrong order.")
         let before = reviewLoop(id: "id-CF-9", shortLink: "CF-9", state: waiting(), events: [], comments: [fail])
@@ -271,11 +330,19 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
 
     @Test("CF-287 the send-back screen offers the action wherever the approval shows, and only where it works") func screen() throws {
         let view = try sourceLines("Sources/CherryFlow/DecisionsView.swift").joined(separator: "\n")
+        // A held send-back shows on whatever decision the card has, with a way to cancel it.
+        #expect(view.contains("if model.heldSendBack(id) != nil { heldSendBack }") && view.contains("model.cancelHeld(id)"))
         // Shown next to a stage hand-off too, and gated on the board's support rather than on the decision alone.
         #expect(view.components(separatedBy: "if model.canSendBack(decision) { sendBackField }").count == 3)
         #expect(!view.contains("if decision.canSendBack"))
         let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
         #expect(glue.contains("func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }"))
+        // Every move is conditional on the column the app expects, and the move back is confirmed before the follow-up ends.
+        #expect(glue.contains("move(card: id, toList: building, ifIn: needs)") && glue.contains("move(card: id, toList: needs, ifIn: building)"))
+        #expect(!glue.contains("CherryWriter().move(card: id, toList: building)") && !glue.contains("CherryWriter().move(card: id, toList: needs)"))
+        // Notifications and the screen read the same filter.
+        let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
+        #expect(model.contains("board.decisions = gatedApprovals(snapshot.decisions)") && model.contains("let shown = gatedApprovals(snapshot.decisions)"))
     }
 
     @Test("CF-287 the send-back text is in SendBack.xcstrings, and the rest is machine-read English") func localized() throws {

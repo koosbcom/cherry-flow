@@ -71,29 +71,72 @@ public func approvalGate(_ read: Result<PRMergeState, SendBackProblem>?, askHead
     }
 }
 
-/// A gate and the ask it was worked out for.
+/// A gate, the ask it was worked out for, and the head gh read for it.
 public struct ApprovalCheck: Equatable, Sendable {
     public var ask: TrelloComment
     public var gate: ApprovalGate
-    public init(ask: TrelloComment, gate: ApprovalGate) { self.ask = ask; self.gate = gate }
+    /// The head gh read. Nil when gh could not read it.
+    public var head: String?
+    public init(ask: TrelloComment, gate: ApprovalGate, head: String? = nil) { self.ask = ask; self.gate = gate; self.head = head }
 }
 
-/// "Approve to ship" shows only with a check made for that very ask that found no conflict. A failed check shows the
-/// decision without its merge choice, so the user sees the problem and can check again or send it back. Others pass.
-public func gatedDecisions(_ items: [Decision], checks: [String: ApprovalCheck]) -> [Decision] {
+/// "Approve to ship" shows only with a check made for that very ask, while the dispatcher still waits for approval on the
+/// head that check read. A new head or another phase voids it at once, before any new read. A failed check shows the
+/// decision without its merge choice and under its own question, so the user (and a notification) sees the problem, never
+/// "ready to merge". Other decisions pass.
+public func gatedDecisions(_ items: [Decision], checks: [String: ApprovalCheck], states: [String: CardState]) -> [Decision] {
     items.compactMap { d in
         guard d.kind == .merge, let id = d.card?.id else { return d }
-        guard let c = checks[id], c.ask == d.ask else { return nil }
+        guard let c = checks[id], c.ask == d.ask, let state = states[id], state.phase == .approval else { return nil }
+        if let now = state.head, let read = c.head ?? approvalHead(c.ask.text), !sameHead(now, read) { return nil }
         switch c.gate {
         case .ask: return d
         case .failed(let why):
             var held = d
             held.recommended = nil
+            held.question = coreText("Cherry Flow could not check this pull request", table: "SendBack")
+            held.reason = why
             held.approvalProblem = why
             return held
         case .wait, .sendBack: return nil
         }
     }
+}
+
+/// What the Mac app shares with CherryAgent, so the iPad shows approvals under the same rule. Only checks that let an
+/// approval show are written; anything else hides it.
+public struct SharedApprovalCheck: Codable, Equatable, Sendable {
+    public var ask: TrelloComment
+    public var head: String?
+    /// Nil: the PR merges. Otherwise why it could not be checked.
+    public var problem: String?
+    /// When gh read it. An old one counts for nothing.
+    public var at: Date
+    public init(ask: TrelloComment, head: String?, problem: String?, at: Date) { self.ask = ask; self.head = head; self.problem = problem; self.at = at }
+}
+
+public func approvalChecksFile(folder: URL) -> URL { folder.appendingPathComponent("approval-checks.json") }
+
+/// How old a shared check may be. The Mac app reads a ready PR again every 5 minutes while it runs.
+public let sharedCheckLife: TimeInterval = 15 * 60
+
+public func shareApprovalChecks(_ checks: [String: ApprovalCheck], readAt: [String: Date]) -> [String: SharedApprovalCheck] {
+    var out: [String: SharedApprovalCheck] = [:]
+    for (id, c) in checks {
+        guard let at = readAt[id] else { continue }
+        switch c.gate {
+        case .ask: out[id] = SharedApprovalCheck(ask: c.ask, head: c.head, problem: nil, at: at)
+        case .failed(let why): out[id] = SharedApprovalCheck(ask: c.ask, head: c.head, problem: why, at: at)
+        case .wait, .sendBack: break
+        }
+    }
+    return out
+}
+
+/// The shared checks still young enough to count, as checks for `gatedDecisions`.
+public func sharedApprovalChecks(_ shared: [String: SharedApprovalCheck], now: Date) -> [String: ApprovalCheck] {
+    shared.filter { now.timeIntervalSince($0.value.at) < sharedCheckLife }
+        .mapValues { ApprovalCheck(ask: $0.ask, gate: $0.problem.map(ApprovalGate.failed) ?? .ask, head: $0.head) }
 }
 
 /// The head named in "approve to ship. Verifier PASS on 1a2b3c4; …".
@@ -275,6 +318,15 @@ public func followSentBack(_ s: SentBack, state: CardState?, thread: T3Thread?, 
     return now.timeIntervalSince(s.at) >= sentBackBlind ? .noPush : .wait
 }
 
+/// After a new head landed, what is still to do: the comment, if it never reached the card. The move is the dispatcher's
+/// now. Nil when nothing is left.
+public func afterLanding(_ s: SentBack) -> SentBack? {
+    guard !s.progress.commented else { return nil }
+    var left = s
+    left.progress.moved = true
+    return left
+}
+
 /// A send-back made after the head moved, waiting for the dispatcher to ask for approval of the new head.
 public struct HeldSendBack: Equatable, Sendable {
     public var reason: SendBackReason
@@ -287,7 +339,7 @@ public enum HeldStep: Equatable, Sendable {
     case wait
     /// A new approval ask is on the card: send it back now, on that head.
     case sendNow(ask: TrelloComment)
-    /// The card went elsewhere (a question, done, stopped): the note goes back to the user's box.
+    /// The card finished or stopped: there is no approval left to send back.
     case drop
 }
 
@@ -297,7 +349,8 @@ public func followHeld(_ h: HeldSendBack, state: CardState?, latestAsk: TrelloCo
     case .approval:
         guard let a = latestAsk, a.at > h.ask.at, isApprovalAsk(a.text) else { return .wait }
         return .sendNow(ask: a)
-    case .building, .ci, .verifying, .deciding, .starting: return .wait
+    // A question on the way (a failed review, a decider) keeps it: the card may still come back to approval.
+    case .building, .ci, .verifying, .deciding, .starting, .asking, .waiting: return .wait
     default: return .drop
     }
 }

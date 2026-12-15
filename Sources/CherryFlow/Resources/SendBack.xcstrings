@@ -12,6 +12,17 @@
         }
       }
     },
+    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box." : {
+      "comment" : "A held send-back dropped because the card finished or stopped. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ terminou ou parou antes de voltar ao builder. Sua nota está no campo de comentário do card."
+          }
+        }
+      }
+    },
     "%@ has a new commit that is being verified. It goes back to the builder as soon as that commit waits for approval." : {
       "comment" : "A send-back made after the head moved. Task title.",
       "localizations" : {
@@ -19,17 +30,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ tem um commit novo em verificação. Ele volta ao builder assim que esse commit esperar aprovação."
-          }
-        }
-      }
-    },
-    "%@ moved on before it could go back to the builder. Your note is still in its box." : {
-      "comment" : "A held send-back that was dropped. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ seguiu em frente antes de voltar ao builder. Sua nota continua no campo."
           }
         }
       }
@@ -52,6 +52,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A lista Building não está no quadro."
+          }
+        }
+      }
+    },
+    "Cherry Flow could not check this pull request" : {
+      "comment" : "Question of an approval whose conflict check failed, instead of 'ready to merge'.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow não conseguiu verificar este pull request"
           }
         }
       }
@@ -96,6 +107,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ainda falta: %@"
+          }
+        }
+      }
+    },
+    "The builder of %@ stopped without a new commit, but the card could not go back to Needs you: %@ It is tried again." : {
+      "comment" : "The builder pushed nothing and moving the card back failed. Task title, then the error.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O builder de %@ parou sem um commit novo, mas o card não conseguiu voltar para Needs you: %@ Será tentado de novo."
           }
         }
       }

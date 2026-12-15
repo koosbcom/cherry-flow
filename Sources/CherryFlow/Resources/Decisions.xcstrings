@@ -269,6 +269,17 @@
         }
       }
     },
+    "A send-back to the builder waits for this card's next approval." : {
+      "comment" : "A send-back made after the head moved, still waiting.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma devolução ao builder espera a próxima aprovação deste card."
+          }
+        }
+      }
+    },
     "A separate helper reads the card and the code, and answers only you. Nothing you write here goes on the card or to the builder." : {
       "localizations" : {
         "pt-BR" : {
@@ -435,6 +446,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pergunte outra coisa ao ajudante"
+          }
+        }
+      }
+    },
+    "Cancel it" : {
+      "comment" : "Cancels a waiting send-back; its note goes back into the box.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancelar"
           }
         }
       }

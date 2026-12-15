@@ -18,6 +18,8 @@ struct SendBackState {
     /// Send-backs made after the head moved, waiting for the approval of the new head.
     var held: [String: HeldSendBack] = [:]
     var notes: [String: String] = [:]
+    /// What was last written for CherryAgent.
+    var shared: [String: SharedApprovalCheck] = [:]
 }
 
 struct ApprovalRead {
@@ -36,6 +38,21 @@ extension AppModel {
     /// The checks the decision filter uses. A card whose send-back is under way has none, so its approval stays hidden.
     func approvalChecks() -> [String: ApprovalCheck] {
         sendBack15.checks.filter { id, c in sendBack15.handled[id] != c.ask && sendBack15.held[id] == nil && sendBack15.followed[id] == nil }
+    }
+
+    /// The decisions as the Mac shows and announces them: approvals only with a valid check for that ask and head.
+    func gatedApprovals(_ decisions: [Decision]) -> [Decision] {
+        gatesApprovals ? gatedDecisions(decisions, checks: approvalChecks(), states: files.value?.cards ?? [:]) : decisions
+    }
+
+    /// The send-back waiting for this card's next approval, if any.
+    func heldSendBack(_ card: String) -> HeldSendBack? { sendBack15.held[card] }
+
+    /// Drops a held send-back; its note goes back into the box.
+    func cancelHeld(_ card: String) {
+        guard let h = sendBack15.held.removeValue(forKey: card) else { return }
+        sendBack15.handled[card] = nil
+        if case .manual(let note) = h.reason, !note.isEmpty { sendBack15.notes[card] = note }
     }
 
     /// Whether this app reads PRs before showing approvals. The sample board and Trello show them as they are.
@@ -60,6 +77,7 @@ extension AppModel {
         let now = Date()
         followSentBacks(data, now)
         followHeld(data)
+        defer { shareChecks() }
         for d in snapshot.decisions where d.kind == .merge {
             guard let card = d.card, let ask = d.ask, let pr = card.pr else { continue }
             let id = card.id
@@ -77,8 +95,9 @@ extension AppModel {
                 if case .sendBack = gate, failures >= 2 {
                     gate = .failed(String(localized: "This pull request conflicts with main, and sending it back to the builder failed twice.", table: "SendBack", bundle: .cherry))
                 }
-                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: gate)
+                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: gate, head: try? read.get().headRefOid)
                 sendBack15.reads[id] = ApprovalRead(at: Date(), failures: failures)
+                shareChecks()
                 guard case .sendBack = gate else { return }
                 if await sendBack(card: id, title: card.title, pr: pr, ask: ask, reason: .conflict) { return }
                 // Read again shortly: the head may have moved, or the conflict cleared.
@@ -86,6 +105,14 @@ extension AppModel {
                 sendBack15.reads[id] = ApprovalRead(at: Date(), failures: failures + 1)
             }
         }
+    }
+
+    /// Writes the checks for CherryAgent, so the iPad shows approvals under the same rule. Only when they changed.
+    private func shareChecks() {
+        let shared = shareApprovalChecks(approvalChecks(), readAt: sendBack15.reads.mapValues(\.at))
+        guard shared != sendBack15.shared, let data = try? JSONEncoder().encode(shared) else { return }
+        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        if (try? data.write(to: approvalChecksFile(folder: AppModel.support), options: .atomic)) != nil { sendBack15.shared = shared }
     }
 
     private func due(_ r: ApprovalRead, _ gate: ApprovalGate, _ now: Date) -> Bool {
@@ -102,13 +129,17 @@ extension AppModel {
         for (id, s) in sendBack15.followed where !sendBack15.sending.contains(id) {
             guard case .builder(let thread) = s.plan.route else { sendBack15.followed[id] = nil; continue }
             switch followSentBack(s, state: data.cards[id], thread: t3.value?.threads[thread], now: now) {
-            case .landed: sendBack15.followed[id] = nil
+            case .landed:
+                // A comment that never reached the card is still written; the column is the dispatcher's now.
+                guard let left = afterLanding(s) else { sendBack15.followed[id] = nil; continue }
+                sendBack15.followed[id] = left
+                if let pr = data.cards[id]?.pr { Task { await finishSendBack(card: id, pr: pr, sent: left) } }
             case .wait:
                 if !s.progress.complete, let pr = data.cards[id]?.pr {
                     Task { await finishSendBack(card: id, pr: pr, sent: s) }
                 }
             case .noPush:
-                sendBack15.followed[id] = nil
+                // Followed until the card is really back: a failed move is tried again on the next look.
                 let title = task(id)?.title ?? id
                 Task { await bringBackApproval(card: id, title: title, head: s.plan.head) }
             }
@@ -128,9 +159,10 @@ extension AppModel {
                     if !(await sendBack(card: id, title: title, pr: pr, ask: ask, reason: h.reason)), case .manual(let note) = h.reason, !note.isEmpty { sendBack15.notes[id] = note }
                 }
             case .drop:
+                // Finished or stopped: there is no approval left. The note goes to the card's comment box, where it can still be sent.
                 sendBack15.held[id] = nil
-                if case .manual(let note) = h.reason, !note.isEmpty, (sendBack15.notes[id] ?? "").isEmpty { sendBack15.notes[id] = note }
-                say(String(localized: "\(task(id)?.title ?? id) moved on before it could go back to the builder. Your note is still in its box.", table: "SendBack", bundle: .cherry))
+                if case .manual(let note) = h.reason, !note.isEmpty, (commentDrafts[id] ?? "").isEmpty { commentDrafts[id] = note }
+                say(String(localized: "\(task(id)?.title ?? id) finished or stopped before it could go back to the builder. Your note is in the card's comment box.", table: "SendBack", bundle: .cherry))
             }
         }
     }
@@ -146,7 +178,7 @@ extension AppModel {
     }
 
     private func steps(card id: String, pr: URL) -> SendBackSteps {
-        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], runner = AppModel.toolRunner, folder = folder
+        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
             readState: { await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value },
@@ -160,9 +192,11 @@ extension AppModel {
                 return r.status == 200 ? nil : SendBackProblem(message: await self.agentError(r))
             },
             moveToBuilding: {
-                guard let building else { return SendBackProblem(message: String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)) }
-                let r = await Web.load(CherryWriter().move(card: id, toList: building))
-                return r.status == 200 ? nil : SendBackProblem(message: await self.agentError(r))
+                guard let building, let needs else { return SendBackProblem(message: String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)) }
+                // Only while the card is still in Needs you: CherryAgent checks it in the same write. A 409 means the
+                // dispatcher already gave it a newer column, which stays.
+                let r = await Web.load(CherryWriter().move(card: id, toList: building, ifIn: needs))
+                return r.status == 200 || r.status == 409 ? nil : SendBackProblem(message: await self.agentError(r))
             })
     }
 
@@ -202,21 +236,36 @@ extension AppModel {
         guard case .success(let outcome) = await performSendBack(ask: nil, reason: .manual(note: ""), steps: steps(card: id, pr: pr), progress: sent.progress, earlier: sent.plan),
               sendBack15.followed[id] != nil else { return }
         sendBack15.followed[id]?.progress = outcome.progress
-        if outcome.progress.complete { hurryTrello() }
+        if outcome.progress.complete {
+            // Landed already: nothing more to follow once the comment is on the card.
+            if sent.progress.moved, let state = files.value?.cards[id], followSentBack(sent, state: state, thread: nil, now: Date()) == .landed { sendBack15.followed[id] = nil }
+            hurryTrello()
+        }
     }
 
     /// The builder stopped without a new commit: the card goes back to Needs you, if the dispatcher still waits for approval
     /// of that commit, and its approval shows again.
     private func bringBackApproval(card id: String, title: String, head: String) async {
-        let folder = folder, needs = lists[.needsYou]
+        guard !sendBack15.sending.contains(id) else { return }
+        sendBack15.sending.insert(id)
+        defer { sendBack15.sending.remove(id) }
+        let folder = folder, needs = lists[.needsYou], building = lists[.building]
         let state = await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value
-        guard state?.phase == .approval, let h = state?.head, h.hasPrefix(head) || head.hasPrefix(h) else { return }
-        if let needs { _ = await Web.load(CherryWriter().move(card: id, toList: needs)) }
+        // The builder pushed after all, or the card left approval: nothing to bring back.
+        guard state?.phase == .approval, let h = state?.head, h.hasPrefix(head) || head.hasPrefix(h) else { sendBack15.followed[id] = nil; return }
+        guard let needs, let building else { say(String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)); return }
+        // Only from Building, where the send-back put it, in the same write.
+        let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building))
+        guard r.status == 200 || r.status == 409 else {
+            say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
+            return
+        }
+        sendBack15.followed[id] = nil
         sendBack15.handled[id] = nil
         if let c = sendBack15.checks[id], case .sendBack = c.gate {
             sendBack15.checks[id]?.gate = .failed(String(localized: "The builder stopped without resolving the conflicts with main.", table: "SendBack", bundle: .cherry))
         }
-        say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry))
+        if r.status == 200 { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
         hurryTrello()
     }
 }

@@ -22,8 +22,11 @@ public enum Author: Equatable, Sendable {
 
 public enum StoreError: Error, Equatable, Sendable {
     case noCard(String), noList(String), notAllowed(String), notEmpty, sqlite(String)
+    /// CF-287: a conditional move found the card in another list than the caller expected.
+    case moved(String)
     public var message: String {
         switch self {
+        case .moved(let id): "Card \(id) is no longer in the list it was expected in, so it was not moved."
         case .noCard(let id): "There is no card \(id)."
         case .noList(let id): "There is no list \(id)."
         case .notAllowed(let why): why
@@ -183,9 +186,12 @@ public final class Store {
     }
 
     /// Applies name, desc and idList in that order in one transaction, so a bad list or title leaves the card untouched.
-    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, by: Author) throws {
+    /// With `ifList`, nothing changes unless the card is in that list at the moment of the write (CF-287: the app never moves
+    /// a card over a column the dispatcher just gave it).
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, by: Author) throws {
         try db.transaction {
             let c = try need(idOrAlias)
+            if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
             let cleaned = try name.map(checkedName)
             let listName = try list.map(needList)
             if let cleaned { try applyName(c, cleaned, by: by) }
