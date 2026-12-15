@@ -132,6 +132,11 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var language: OutputLanguage?
     /// The language to pass to its prompts.
     public var outputLanguage: OutputLanguage { language ?? .en }
+    /// One PR per repo for the whole feature, copied from the draft at lock. Nil for older deliverables: one PR per task.
+    public var singlePR: Bool?
+    public var isSinglePR: Bool { singlePR == true }
+    /// The single PR of each repo, `owner/name` to its URL. Empty until one is opened.
+    public var singlePRs: [String: URL] = [:]
     /// Step 12: his results for the stage (or rollout) he is testing now.
     public var testRun: TestRun?
     /// Step 12: Haiku's wording for the plan, used while its key matches.
@@ -151,7 +156,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     /// From a locked draft. Lines filled with a default after "That's enough" stay marked suggested.
     public init(draft: DeliverableDraft, project: String, rollout: String?, estimate: FeatureEstimate?, at: Date, language: OutputLanguage? = nil) {
         self.init(project: project, feature: draft.feature, name: draft.name, promise: draft.promise, steps: draft.steps, link: draft.link, rollout: rollout)
-        self.language = language
+        self.language = language; singlePR = draft.singlePR
         scenarios = draft.scenarios; runsIn = draft.runsIn; outOfScope = draft.outOfScope; self.estimate = estimate; plannedAt = at
         suggested = Set(draft.defaulted.compactMap { f in [DeliverableField.steps: "steps", .link: "link"][f] })
     }
@@ -189,6 +194,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case scenarios, runsIn, outOfScope, estimate, plannedAt
         case stages, history
         case language
+        case singlePR, singlePRs
         case testRun, wording
     }
     /// Files written before step 4 have none of its fields.
@@ -210,6 +216,8 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         stages = try c.decodeIfPresent([Stage].self, forKey: .stages) ?? []
         history = try c.decodeIfPresent([Stage].self, forKey: .history) ?? []
         language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
+        singlePR = try c.decodeIfPresent(Bool.self, forKey: .singlePR)
+        singlePRs = try c.decodeIfPresent([String: URL].self, forKey: .singlePRs) ?? [:]
         testRun = try c.decodeIfPresent(TestRun.self, forKey: .testRun)
         wording = try c.decodeIfPresent(TestWording.self, forKey: .wording)
     }

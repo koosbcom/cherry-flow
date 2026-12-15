@@ -513,11 +513,13 @@ private func temporaryFolder() throws -> URL {
     @Test("S5 setSinglePR recusado depois do lock") func setSinglePRRefusedAfterLock() {
         var d = asking(question("q1", .promise))
         let r = d.revision
-        #expect(d.setSinglePR(false, now: noon.addingTimeInterval(3)))
+        let taken = d.setSinglePR(false, now: noon.addingTimeInterval(3))
+        #expect(taken)
         #expect(d.deliverable.singlePR == false && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(3))
         d.lock(now: noon)
         let locked = d.revision
-        #expect(!d.setSinglePR(true, now: noon.addingTimeInterval(9)))
+        let refused = !d.setSinglePR(true, now: noon.addingTimeInterval(9))
+        #expect(refused)
         #expect(d.deliverable.singlePR == false && d.revision == locked)
     }
 }
