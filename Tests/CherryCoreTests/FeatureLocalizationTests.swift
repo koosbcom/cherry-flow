@@ -89,6 +89,143 @@ import Testing
         #expect(missing == [], "keys used but not in Feature.xcstrings")
     }
 
+    /// Tokenizes Swift source (skipping comments and string literals) and reports any `creatingCards`, `sample`, or `groupBusy`
+    /// appearing in a condition, including conditions split across multiple lines.
+    static func forbiddenConditions(in lines: [String]) -> [String] {
+        enum Token: Equatable { case ident(String), op(String) }
+        let chars = Array(lines.joined(separator: "\n"))
+        var tokens: [(token: Token, line: Int)] = []
+        var i = 0, line = 1
+        func at(_ k: Int) -> Character? { k < chars.count ? chars[k] : nil }
+        func starts(_ s: String, _ k: Int) -> Bool {
+            let s = Array(s)
+            return k + s.count <= chars.count && Array(chars[k..<(k + s.count)]) == s
+        }
+        func isIdentStart(_ c: Character) -> Bool { c.isLetter || c == "_" }
+        func isIdent(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\n" { line += 1; i += 1; continue }
+            if c.isWhitespace { i += 1; continue }
+            if starts("//", i) { while i < chars.count, chars[i] != "\n" { i += 1 }; continue }
+            if starts("/*", i) {
+                var depth = 0
+                while i < chars.count {
+                    if chars[i] == "\n" { line += 1; i += 1 }
+                    else if starts("/*", i) { depth += 1; i += 2 }
+                    else if starts("*/", i) { depth -= 1; i += 2; if depth == 0 { break } }
+                    else { i += 1 }
+                }
+                continue
+            }
+            var hashes = 0
+            while at(i + hashes) == "#" { hashes += 1 }
+            if at(i + hashes) == "\"" {
+                i += hashes
+                let multiline = starts("\"\"\"", i)
+                i += multiline ? 3 : 1
+                let closing = (multiline ? "\"\"\"" : "\"") + String(repeating: "#", count: hashes)
+                let escape = "\\" + String(repeating: "#", count: hashes)
+                while i < chars.count {
+                    if starts(closing, i) { i += closing.count; break }
+                    if starts(escape, i) {
+                        i += escape.count
+                        if i < chars.count { if chars[i] == "\n" { line += 1 }; i += 1 }
+                        continue
+                    }
+                    if chars[i] == "\n" { line += 1 }
+                    i += 1
+                }
+                continue
+            }
+            if isIdentStart(c) {
+                var j = i
+                while j < chars.count, isIdent(chars[j]) { j += 1 }
+                tokens.append((.ident(String(chars[i..<j])), line))
+                i = j
+                continue
+            }
+            if let op = ["==", "!=", "&&", "||", "??", "?.", "->"].first(where: { starts($0, i) }) {
+                tokens.append((.op(op), line))
+                i += op.count
+                continue
+            }
+            tokens.append((.op(String(c)), line))
+            i += 1
+        }
+
+        let forbidden: Set<String> = ["creatingCards", "sample", "groupBusy"]
+        let condKeywords: Set<String> = ["if", "guard", "while", "switch", "where", "case"]
+        let boolOps: Set<String> = ["==", "!=", "&&", "||"]
+        var findings: [String] = []
+
+        for idx in tokens.indices {
+            guard case .ident(let kw) = tokens[idx].token, condKeywords.contains(kw) else { continue }
+            if kw == "where", idx + 1 < tokens.count, tokens[idx + 1].token == .op(":") { continue }
+            var paren = 0, bracket = 0
+            var j = idx + 1
+            while j < tokens.count {
+                let tok = tokens[j].token
+                if tok == .op("(") { paren += 1 }
+                else if tok == .op(")") { if paren == 0 && kw == "where" { break }; paren = max(0, paren - 1) }
+                else if tok == .op("[") { bracket += 1 }
+                else if tok == .op("]") { bracket = max(0, bracket - 1) }
+                else if paren == 0 && bracket == 0 {
+                    if kw == "guard" || kw == "case", tok == .ident("else") { break }
+                    if kw == "case", tok == .op(":") || tok == .op("}") || tok == .op(";") { break }
+                    if tok == .op("{") { break }
+                    if kw == "where", tok == .op(",") { break }
+                }
+                if case .ident(let name) = tok, forbidden.contains(name) {
+                    findings.append("line \(tokens[j].line): \(name) in \(kw) condition")
+                }
+                j += 1
+            }
+        }
+
+        for idx in tokens.indices {
+            guard case .ident(let name) = tokens[idx].token, forbidden.contains(name) else { continue }
+            var left = idx
+            while left >= 2, tokens[left - 1].token == .op("."), case .ident = tokens[left - 2].token { left -= 2 }
+            var before = left - 1
+            while before >= 0, tokens[before].token == .op("(") { before -= 1 }
+            if before >= 0, case .op(let op) = tokens[before].token, op == "!" || boolOps.contains(op) {
+                findings.append("line \(tokens[idx].line): \(name) in boolean/comparison expression")
+                continue
+            }
+            var after = idx + 1
+            while after < tokens.count, tokens[after].token == .op(")") { after += 1 }
+            if after < tokens.count, case .op(let op) = tokens[after].token, op == "?" || boolOps.contains(op) {
+                findings.append("line \(tokens[idx].line): \(name) in ternary/comparison expression")
+            }
+        }
+        return findings
+    }
+
+    @Test("S3 delete draft glue is localized and holds no own decisions") func deleteDraftGlue() throws {
+        let lines = try sourceLines("Sources/CherryFlow/AppModel.swift")
+        let from = try #require(lines.firstIndex { $0.contains("func deleteFeatureDraft") }, "AppModel.swift should define func deleteFeatureDraft")
+        let structLine = try #require(lines[from...].firstIndex { $0.contains(": DraftDeletionEffects") }, "Expected a DraftDeletionEffects struct after deleteFeatureDraft")
+        var depth = 0, opened = false, end = structLine
+        for i in structLine..<lines.count {
+            for c in lines[i] {
+                if c == "{" { depth += 1; opened = true }
+                else if c == "}" { depth -= 1 }
+            }
+            end = i
+            if opened && depth == 0 { break }
+        }
+        #expect(opened && depth == 0, "Expected matching closing brace for DraftDeletionEffects struct")
+        let glue = Array(lines[from...end])
+        #expect(unlocalizedLiterals(in: glue) == [])
+        #expect(untranslatedSentences(in: glue, allow: "Feature") == [])
+        #expect(!Self.forbiddenConditions(in: ["if ready,", "    ctx.sample {"]).isEmpty)
+        #expect(!Self.forbiddenConditions(in: ["guard", "    !groupBusy", "else { return nil }"]).isEmpty)
+        #expect(!Self.forbiddenConditions(in: ["let creating = work", "    == Self.creatingCards"]).isEmpty)
+        #expect(!Self.forbiddenConditions(in: ["switch work {", "case Self.creatingCards:", "    return nil", "}"]).isEmpty)
+        #expect(Self.forbiddenConditions(in: glue) == [], "AppModel delete-draft glue must leave creatingCards/sample/groupBusy decisions to CherryCore")
+    }
+
     /// Shared words looked up in Common.xcstrings, not Feature.
     static let commonKeys: Set<String> = ["Close"]
 }
