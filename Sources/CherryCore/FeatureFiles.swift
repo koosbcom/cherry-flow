@@ -50,6 +50,30 @@ public func featureFileFolder(base: URL, draft: String) -> URL {
     return base.appendingPathComponent("feature-files").appendingPathComponent(safe.isEmpty ? "draft" : safe, isDirectory: true)
 }
 
+/// Removes a draft's folder of copied files. Does nothing when the folder is already absent.
+public func deleteFeatureFileFolder(base: URL, draft: String) throws {
+    let folder = featureFileFolder(base: base, draft: draft)
+    do {
+        try FileManager.default.removeItem(at: folder)
+    } catch {
+        if isMissingFileError(error) { return }
+        throw error
+    }
+}
+
+private func isMissingFileError(_ error: Error) -> Bool {
+    if let cocoa = error as? CocoaError, cocoa.code == .fileNoSuchFile || cocoa.code == .fileReadNoSuchFile { return true }
+    if let posix = error as? POSIXError, posix.code == .ENOENT { return true }
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain &&
+        (ns.code == CocoaError.fileNoSuchFile.rawValue || ns.code == CocoaError.fileReadNoSuchFile.rawValue) {
+        return true
+    }
+    if ns.domain == NSPOSIXErrorDomain && ns.code == Int(POSIXErrorCode.ENOENT.rawValue) { return true }
+    if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError { return isMissingFileError(underlying) }
+    return false
+}
+
 /// A name for the copy that no file in the folder has yet (ignoring case, as the Mac's disks do): "brief 2.pdf" after "brief.pdf".
 /// Keeps the extension. Path separators become dashes; control characters and those the Finder or other desktops refuse are dropped,
 /// as are leading dots, so a copy is never hidden.
