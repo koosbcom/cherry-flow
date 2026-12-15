@@ -35,10 +35,22 @@ extension AppModel {
         worktrees15.lastRun = now
         guard !jobs.isEmpty else { return }
         worktrees15.busy = true
+        let from = folder, fromStore = store
         Task {
-            let results = await Task.detached(priority: .utility) {
-                jobs.map { ($0, removeCardWorktree(clone: $0.clone, card: $0.folderId, pr: $0.pr, runner: ProcessRunner())) }
-            }.value
+            // Right before each removal the card is read again on the same board and store; a failed read, an archived card
+            // or one no longer in Done defers it.
+            guard let reader = try? await trelloAccess().reader, folder == from, store == fromStore else { worktrees15.busy = false; return }
+            let confirm: @Sendable (String) async -> Bool = { card in
+                let read = await Web.load(reader.card(card), store: fromStore)
+                return cardStillDone(status: read.status, data: read.data)
+            }
+            var results: [(WorktreeJob, WorktreeCleanup)] = []
+            for job in jobs {
+                let result = await Task.detached(priority: .utility) {
+                    await removeCardWorktree(clone: job.clone, card: job.folderId, pr: job.pr, runner: ProcessRunner()) { await confirm(job.card) }
+                }.value
+                results.append((job, result))
+            }
             var noted = Set(UserDefaults.standard.stringArray(forKey: notedKey) ?? [])
             for (job, result) in results {
                 var done = false

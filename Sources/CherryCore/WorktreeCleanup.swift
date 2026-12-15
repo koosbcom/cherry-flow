@@ -21,6 +21,8 @@ public enum WorktreeCleanup: Equatable, Sendable {
     case locked(path: String)
     /// GitHub does not say the card's PR is merged (yet).
     case notMerged(path: String, state: String)
+    /// Right before removing, the board could not show the card still in Done.
+    case notConfirmed(path: String)
     /// Nothing tried: the card id or the clone path is not one to build a folder from.
     case refused(String)
     /// git or gh failed; the folder may still be there.
@@ -41,8 +43,15 @@ public func worktreeNext(_ result: WorktreeCleanup) -> WorktreeNext {
     switch result {
     case .removed, .absent, .notAWorktree, .otherBranch, .locked, .refused: .finished
     case .uncommitted(let path, let files): .note(worktreeKeptNote(path: path, files: files))
-    case .notMerged, .failed: .retry
+    case .notMerged, .notConfirmed, .failed: .retry
     }
+}
+
+/// A fresh read of one card (`TrelloReader.card`): true only when it answered, the card is open and in Done.
+public func cardStillDone(status: Int?, data: Data) -> Bool {
+    struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var list: L }
+    guard status == 200, let place = try? JSONDecoder().decode(Place.self, from: data) else { return false }
+    return !place.closed && ListKind(listName: place.list.name) == .done
 }
 
 /// One Done card whose worktree is due for cleanup.
@@ -93,65 +102,91 @@ func cloneFolder(_ clone: String, home: URL) -> URL? {
     return base.path == "/" || base.lastPathComponent.isEmpty ? nil : base
 }
 
-/// Removes one card's worktree. Never forces: it checks the PR is merged, the worktree is this card's, and nothing is left
-/// uncommitted, and git itself still refuses a folder with changes.
-public func removeCardWorktree(clone: String, card: String, pr: String, runner: CommandRunner, home: URL = defaultHome) -> WorktreeCleanup {
+/// Removes one card's worktree. Never forces. In order: GitHub says the PR is merged; then git's list, read after that answer,
+/// shows the folder as a worktree on `dsp/<card>`; nothing is left uncommitted; `confirm` (a fresh read of the board) says the
+/// card is still in Done; and git's entry is read once more and must be the very one checked. Only then `git worktree remove`.
+public func removeCardWorktree(clone: String, card: String, pr: String, runner: CommandRunner, home: URL = defaultHome,
+                               confirm: @Sendable () async -> Bool) async -> WorktreeCleanup {
     guard let folder = cardWorktreeFolder(clone: clone, card: card, home: home), let cloneURL = cloneFolder(clone, home: home) else {
         return .refused("card \(card), clone \(clone)")
     }
-    let files = FileManager.default, path = folder.path
+    let files = FileManager.default, path = folder.path, target = comparable(folder)
     var isDir: ObjCBool = false
     guard files.fileExists(atPath: cloneURL.path, isDirectory: &isDir), isDir.boolValue else {
         // No clone, so git has no entry to clean; a folder left there is not provably a worktree.
         return files.fileExists(atPath: path) ? .notAWorktree(path: path) : .absent(path: path)
     }
-    let list = runner.run(["git", "worktree", "list", "--porcelain", "-z"], in: cloneURL)
-    guard list.status == 0 else { return .failed(path: path, error: trimmed(list)) }
-    let entries = worktreeEntries(list.out), target = comparable(folder)
-    // The main worktree (the first entry) is the clone itself; it is never removed.
-    guard entries.first.map({ comparable($0.path) }) != target, comparable(cloneURL) != target else { return .refused("the clone itself") }
-    let exists = files.fileExists(atPath: path)
-    guard let entry = entries.dropFirst().first(where: { comparable($0.path) == target }) else {
-        return exists ? .notAWorktree(path: path) : .absent(path: path)
+    /// This path's entry in git's list now; nil entry when git does not list it. The clone's own path is refused.
+    func lookUp() -> Look {
+        let list = runner.run(["git", "worktree", "list", "--porcelain", "-z"], in: cloneURL)
+        guard list.status == 0 else { return .stop(.failed(path: path, error: trimmed(list))) }
+        let entries = worktreeEntries(list.out)
+        // The main worktree (the first entry) is the clone itself; it is never removed.
+        guard entries.first.map({ comparable($0.path) }) != target, comparable(cloneURL) != target else { return .stop(.refused("the clone itself")) }
+        return .entry(entries.dropFirst().first { comparable($0.path) == target })
+    }
+    func present() -> Bool { files.fileExists(atPath: path) }
+
+    // Nothing on disk and nothing in git: already clean, whatever GitHub says.
+    switch lookUp() {
+    case .stop(let r): return r
+    case .entry(nil) where !present(): return .absent(path: path)
+    case .entry: break
     }
 
-    // The merge, as GitHub sees it now, and the branch the card's PR came from.
-    let view = runner.run(["gh", "pr", "view", pr, "--json", "state,headRefName"], in: cloneURL)
-    struct PR: Decodable { var state: String; var headRefName: String? }
+    // The merge, as GitHub sees it now.
+    let view = runner.run(["gh", "pr", "view", pr, "--json", "state"], in: cloneURL)
+    struct PR: Decodable { var state: String }
     guard view.status == 0, let found = try? JSONDecoder().decode(PR.self, from: Data(view.out.utf8)) else {
         return .failed(path: path, error: view.status == 0 ? "unreadable gh pr view answer" : trimmed(view))
     }
     guard found.state == "MERGED" else { return .notMerged(path: path, state: found.state) }
-    // The worktree must be on this card's branch: `dsp/<card>`, or the PR's own branch when the card continued an existing PR.
-    let mine = Set(["refs/heads/dsp/\(card)"] + (found.headRefName.map { ["refs/heads/\($0)"] } ?? []))
-    guard let branch = entry.branch, mine.contains(branch) else { return .otherBranch(path: path, branch: entry.branch) }
 
-    guard exists else {
-        // Folder deleted by hand: only git's entry for it is left. A lock on it guards nothing now, so it goes with the entry.
-        if entry.locked {
-            let u = runner.run(["git", "worktree", "unlock", path], in: cloneURL)
-            guard u.status == 0 else { return .failed(path: path, error: trimmed(u)) }
+    // git's list read after that answer, so a worktree moved here meanwhile is seen. Only the card's own branch counts: a
+    // branch other cards may share (a PR's head) does not tie the folder to this card.
+    let checked: WorktreeEntry
+    switch lookUp() {
+    case .stop(let r): return r
+    case .entry(nil): return present() ? .notAWorktree(path: path) : .absent(path: path)
+    case .entry(let e?): checked = e
+    }
+    guard checked.branch == "refs/heads/dsp/\(card)" else { return .otherBranch(path: path, branch: checked.branch) }
+
+    let exists = present()
+    if exists {
+        guard !checked.locked else { return .locked(path: path) }
+        // Every change git can see, whatever the repo's config says about untracked files or the fs monitor.
+        let status = runner.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"], in: folder)
+        guard status.status == 0 else { return .failed(path: path, error: trimmed(status)) }
+        var changed = status.out.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
+        // Files git is told not to look at could hold edits it will not report: those are kept as changes too.
+        let flags = runner.run(["git", "ls-files", "-v", "-z"], in: folder)
+        guard flags.status == 0 else { return .failed(path: path, error: trimmed(flags)) }
+        for line in flags.out.split(separator: "\0") where line.count > 2 {
+            let tag = line.first!, name = String(line.dropFirst(2))
+            if tag == "S" { changed.append("skip-worktree \(name)") } else if tag.isLowercase { changed.append("assume-unchanged \(name)") }
         }
-        let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
-        return r.status == 0 ? .absent(path: path) : .failed(path: path, error: trimmed(r))
+        guard changed.isEmpty else { return .uncommitted(path: path, files: changed) }
     }
-    guard !entry.locked else { return .locked(path: path) }
 
-    // Every change git can see, whatever the repo's config says about untracked files or the fs monitor.
-    let status = runner.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"], in: folder)
-    guard status.status == 0 else { return .failed(path: path, error: trimmed(status)) }
-    var changed = status.out.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
-    // Files git is told not to look at could hold edits it will not report: those are kept as changes too.
-    let flags = runner.run(["git", "ls-files", "-v", "-z"], in: folder)
-    guard flags.status == 0 else { return .failed(path: path, error: trimmed(flags)) }
-    for line in flags.out.split(separator: "\0") where line.count > 2 {
-        let tag = line.first!, name = String(line.dropFirst(2))
-        if tag == "S" { changed.append("skip-worktree \(name)") } else if tag.isLowercase { changed.append("assume-unchanged \(name)") }
+    // The board, read now: the card may have left Done since the look that picked it.
+    guard await confirm() else { return .notConfirmed(path: path) }
+    // The entry once more, right before removing: same branch, same commit, same lock, folder still where it was.
+    switch lookUp() {
+    case .stop(let r): return r
+    case .entry(let e?) where e == checked && present() == exists: break
+    case .entry(let e): return .otherBranch(path: path, branch: e?.branch)
     }
-    guard changed.isEmpty else { return .uncommitted(path: path, files: changed) }
+
+    if !exists, checked.locked {
+        // Folder deleted by hand: only git's entry is left, and a lock on it guards nothing now, so it goes with the entry.
+        let u = runner.run(["git", "worktree", "unlock", path], in: cloneURL)
+        guard u.status == 0 else { return .failed(path: path, error: trimmed(u)) }
+    }
     let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
     guard r.status == 0 else { return .failed(path: path, error: trimmed(r)) }
-    return files.fileExists(atPath: path) ? .failed(path: path, error: "still on disk after git worktree remove") : .removed(path: path)
+    if !exists { return .absent(path: path) }
+    return present() ? .failed(path: path, error: "still on disk after git worktree remove") : .removed(path: path)
 }
 
 /// The card note when a worktree stays. English: it is written to the card.
@@ -161,9 +196,13 @@ public func worktreeKeptNote(path: String, files: [String]) -> String {
             + ["Commit or discard them, then run `git worktree remove \(path)`."]).joined(separator: "\n")
 }
 
+/// One look at git's list: this path's entry (nil when git does not list it), or why to stop.
+enum Look { case entry(WorktreeEntry?), stop(WorktreeCleanup) }
+
 /// One record of `git worktree list --porcelain -z`.
 struct WorktreeEntry: Equatable {
     var path: URL
+    var head: String?
     var branch: String?
     var locked = false
 }
@@ -175,6 +214,7 @@ func worktreeEntries(_ porcelain: String) -> [WorktreeEntry] {
     for field in porcelain.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) {
         if field.hasPrefix("worktree ") { out.append(WorktreeEntry(path: URL(fileURLWithPath: String(field.dropFirst("worktree ".count))))); continue }
         guard !out.isEmpty else { continue }
+        if field.hasPrefix("HEAD ") { out[out.count - 1].head = String(field.dropFirst("HEAD ".count)) }
         if field.hasPrefix("branch ") { out[out.count - 1].branch = String(field.dropFirst("branch ".count)) }
         if field == "locked" || field.hasPrefix("locked ") { out[out.count - 1].locked = true }
     }
