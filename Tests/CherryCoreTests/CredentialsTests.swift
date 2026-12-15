@@ -47,6 +47,16 @@ import Testing
         #expect(credentialNeeds(desc: desc("None")) == [])
     }
 
+    @Test("T2 F2 names that look like the legacy words are still names") func legacyLookalikes() {
+        #expect(credentialNeeds(desc: desc("KEYCHAIN_API, NONE, AWS_PROFILE_KEY")) == ["KEYCHAIN_API", "NONE", "AWS_PROFILE_KEY"])
+        #expect(credentialNeeds(desc: desc("none, Keychain `x`, KEYCHAIN_API")) == ["KEYCHAIN_API"])
+    }
+
+    @Test("T2 F3 a comma inside a backticked legacy item does not split it") func backtickedComma() {
+        #expect(credentialNeeds(desc: desc("Keychain `a, HIDDEN, b`, aws profile `p, OTHER, q`, API_TESTE")) == ["API_TESTE"])
+        #expect(credentialNeeds(desc: desc("aws profile `hml`,OUTRA")) == ["OUTRA"])
+    }
+
     @Test("T3 card que não pediu não recebe") func notAsked() throws {
         let v = try vault(["API_TESTE": "secret-1"])
         #expect(credentialGrant(project: project, list: "Doing", desc: desc("none"), vault: v) == .granted([:]))
@@ -132,6 +142,19 @@ import Testing
         v.failure = -25293
         #expect(throws: CredentialVaultError.failed(status: -25293)) { try index.sync(project: project, vault: v) }
         #expect(try index.names(project: project) == ["API_TESTE"])
+    }
+
+    @Test("T8 F4 concurrent saves for different projects all land") func concurrentSaves() async throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = CredentialIndex(url: credentialIndexURL(home: home))
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for i in 0..<32 { group.addTask { try index.save(project: "P\(i)", names: ["NAME_\(i)"]) } }
+            try await group.waitForAll()
+        }
+        let all = try index.load()
+        #expect(all.count == 32)
+        #expect(all["P7"] == ["NAME_7"])
     }
 
     @Test("T8 the memory vault creates, replaces and deletes") func memoryVault() throws {

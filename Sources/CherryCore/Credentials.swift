@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 // Credentials for agents: which names are valid, which ones a card asked for, how a vault answers, when a card gets
 // one, and the names-only index. No Keychain here: the app plugs its own vault in, tests use MemoryCredentialVault.
@@ -25,18 +30,29 @@ public func credentialNameProblem(_ name: String) -> String? {
     return nil
 }
 
-/// The credential names on the card's `Needs access:` line, in order and without repeats. `none`, the dispatcher's own
-/// `aws profile `…`` and `Keychain `…`` items, and tokens that are not valid names are left out.
+/// The credential names on the card's `Needs access:` line, in order and without repeats. The word `none`, the dispatcher's
+/// own `aws profile `…`` and `Keychain `…`` items (whole, commas inside the backticks included) and tokens that are not
+/// valid names are left out. A bare name such as `KEYCHAIN_API` or `NONE` is a name.
 public func credentialNeeds(desc: String) -> [String] {
     guard let m = desc.firstMatch(of: /(?m)^Needs access:[ \t]*(.*?)[ \t\r]*$/) else { return [] }
     var names: [String] = []
-    for raw in m.1.split(separator: ",") {
+    for raw in needsItems(String(m.1)) {
         let item = raw.trimmingCharacters(in: .whitespaces)
-        let lower = item.lowercased()
-        if item.isEmpty || lower == "none" || lower.hasPrefix("aws profile") || lower.hasPrefix("keychain") { continue }
+        if item == "none" || item.wholeMatch(of: /(?i:aws profile|keychain)[ \t]+`[^`]*`/) != nil { continue }
         if credentialNameProblem(item) == nil, !names.contains(item) { names.append(item) }
     }
     return names
+}
+
+/// Splits the `Needs access:` line on the commas outside backticks.
+private func needsItems(_ line: String) -> [String] {
+    var items: [String] = [], current = "", quoted = false
+    for ch in line {
+        if ch == "`" { quoted.toggle() }
+        if ch == ",", !quoted { items.append(current); current = "" } else { current.append(ch) }
+    }
+    items.append(current)
+    return items
 }
 
 /// What a vault says about one name. `failed` is the vault breaking (for example -25293), never "not saved".
@@ -151,6 +167,11 @@ public func credentialIndexURL(home: URL) -> URL {
 }
 
 /// `credential-names.json`: `{"<project>": ["NAME", …]}`. Names only, never values, so it can be read without the Keychain.
+public enum CredentialIndexError: Error, Equatable, Sendable {
+    /// The lock file at this path could not be opened or locked.
+    case cannotLock(String)
+}
+
 public struct CredentialIndex: Sendable {
     public let url: URL
     public init(url: URL) { self.url = url }
@@ -164,13 +185,24 @@ public struct CredentialIndex: Sendable {
     public func names(project: String) throws -> [String] { try load()[project] ?? [] }
 
     /// Replaces one project's names, sorted and without repeats; invalid names are dropped, and no names drops the project.
+    /// Read, change and write run under a lock on `<file>.lock`, so the app, CherryAgent and `cherry-flow run` saving at
+    /// once never drop each other's projects.
     public func save(project: String, names: [String]) throws {
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lockPath = folder.appendingPathComponent(url.lastPathComponent + ".lock").path
+        let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { throw CredentialIndexError.cannotLock(lockPath) }
+        defer { _ = close(fd) } // closing drops the lock
+        var locked = flock(fd, LOCK_EX)
+        while locked != 0 && errno == EINTR { locked = flock(fd, LOCK_EX) }
+        guard locked == 0 else { throw CredentialIndexError.cannotLock(lockPath) }
+
         var all = try load()
         let clean = Set(names.filter { credentialNameProblem($0) == nil }).sorted()
         all[project] = clean.isEmpty ? nil : clean
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try encoder.encode(all).write(to: url, options: .atomic)
     }
 
