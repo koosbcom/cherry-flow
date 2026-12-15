@@ -28,20 +28,26 @@ public struct SinglePRAsk: Equatable, Sendable {
     public init() {}
 }
 
-/// `Label: value` lines of a note, with the dispatcher's `Builder | ` prefix, bullets and markdown bold dropped. Labels lowercased.
+/// `Label: value` lines of a note, with the dispatcher's `Builder | ` prefix and bullets dropped. The label may be bold
+/// (`**Label:**` or `**Label**:`); the value is kept as written, so only `bare` takes markdown off it. Labels lowercased.
 private func noteLines(_ note: String) -> [(label: String, value: String)] {
     note.split(whereSeparator: \.isNewline).compactMap { raw in
         var line = String(raw)
         while let r = line.range(of: #"^\s*Builder \|\s?"#, options: .regularExpression) { line.removeSubrange(r) }
-        guard let m = line.firstMatch(of: /^\s*(?:[-*]\s+)?\*{0,2}([A-Za-z]+(?: [A-Za-z]+)?)\*{0,2}\s*:\s*\*{0,2}\s*(.*?)\s*$/) else { return nil }
-        let value = String(m.2).replacingOccurrences(of: #"\*+$"#, with: "", options: .regularExpression)
-        return (String(m.1).lowercased(), value.trimmingCharacters(in: .whitespaces))
+        guard let m = line.firstMatch(of: /^\s*(?:[-*]\s+)?(?:\*\*([A-Za-z]+(?: [A-Za-z]+)?)(?::\*\*|\*\*:)|([A-Za-z]+(?: [A-Za-z]+)?):)(.*)$/),
+              let label = m.1 ?? m.2 else { return nil }
+        return (String(label).lowercased(), String(m.3).trimmingCharacters(in: .whitespaces))
     }
 }
 
-/// The value without markdown bold or backticks around it.
+/// The value with markdown that wraps all of it taken off: `**x**`, `*x*` or `` `x` ``, as often as it is nested.
+/// A lone `*` or backtick is part of the value and stays.
 private func bare(_ value: some StringProtocol) -> String {
-    value.trimmingCharacters(in: CharacterSet(charactersIn: "`* ").union(.whitespaces))
+    var s = value.trimmingCharacters(in: .whitespaces)
+    while let mark = ["**", "*", "`"].first(where: { s.count > 2 * $0.count && s.hasPrefix($0) && s.hasSuffix($0) }) {
+        s = String(s.dropFirst(mark.count).dropLast(mark.count)).trimmingCharacters(in: .whitespaces)
+    }
+    return s
 }
 
 /// The whole value as `owner/repo#12@abc1234` (backticks or bold around it allowed), or nil: a cut-off SHA is not read.
@@ -52,8 +58,9 @@ private func ref(_ value: String) -> SinglePRRef? {
 
 /// `owner/repo: rest` as (repo, rest), or nil.
 private func repoValue(_ value: String) -> (repo: String, rest: String)? {
-    guard let m = bare(value).wholeMatch(of: /[`*]*([\w.-]+\/[\w.-]+)[`*]*\s*:\s*(.*)/) else { return nil }
-    return (String(m.1), bare(m.2))
+    guard let m = value.wholeMatch(of: /([^\s:]+)\s*:\s*(.*)/),
+          let repo = bare(m.1).wholeMatch(of: /[\w.-]+\/[\w.-]+/) else { return nil }
+    return (String(repo.0), bare(m.2))
 }
 
 /// The approval ask of a single PR prod card, or nil when the note has no `Single PR: <owner/repo>#<n>@<sha>` line.
