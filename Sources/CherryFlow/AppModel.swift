@@ -2728,14 +2728,14 @@ extension AppModel {
         }
     }
 
-    /// On Cherry Flow the fix card is created at once in To Do, on the feature branch when there is a local stage.
+    /// On Cherry Flow the fix card is created at once in To Do, on the feature branch when there is a local stage or a single PR.
     fileprivate func createStageFix(_ id: String, _ fix: String) {
         guard onCherry, let d = book.deliverables.first(where: { $0.id == id }) else { return }
         let lines = fix.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let title = lines.first?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { return }
         var desc = lines.dropFirst().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if desc.range(of: "(?m)^Topic:", options: .regularExpression) == nil { desc = "Topic: \(d.feature)\n" + desc }
-        if d.stages.contains(where: { $0.kind == .local && $0.decided != .skipped }) { desc = settingBase(desc, to: featureBranch(d.feature)) }
+        if let branch = stageFixBranch(d) { desc = settingBase(desc, to: branch) }
         Task { _ = await createTask(title: title, desc: desc, in: .toDo) }
     }
 
