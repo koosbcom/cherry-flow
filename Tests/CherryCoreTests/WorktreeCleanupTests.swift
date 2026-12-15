@@ -228,14 +228,47 @@ private let yes: @Sendable () async -> Bool = { true }
         #expect(exists(mine) && listed(clone).contains("storefront-dsp-CF-925"))
         #expect(!r.commands.contains { $0.starts(with: ["git", "worktree", "remove"]) })
         #expect(worktreeNext(.notConfirmed(path: mine.path)) == .retry)
-        // The fresh read: only an answered, open card in Done confirms.
-        func card(_ list: String, closed: Bool = false) -> Data { Data(#"{"closed":\#(closed),"list":{"id":"l1","name":"\#(list)"}}"#.utf8) }
-        #expect(cardStillDone(status: 200, data: card("Done")))
-        #expect(!cardStillDone(status: 200, data: card("Ready")))
-        #expect(!cardStillDone(status: 200, data: card("Done", closed: true)))
-        #expect(!cardStillDone(status: 500, data: card("Done")))
-        #expect(!cardStillDone(status: nil, data: Data()))
-        #expect(!cardStillDone(status: 200, data: Data("{}".utf8)))
+        // The fresh read: only an answered, open card in Done on the dispatcher's board confirms.
+        func card(_ list: String, closed: Bool = false, board: String = "b1") -> Data {
+            Data(#"{"closed":\#(closed),"idBoard":"\#(board)","list":{"id":"l1","name":"\#(list)"}}"#.utf8)
+        }
+        #expect(cardStillDone(status: 200, data: card("Done"), board: "b1"))
+        #expect(!cardStillDone(status: 200, data: card("Done", board: "b2"), board: "b1"))
+        #expect(!cardStillDone(status: 200, data: card("Done"), board: ""))
+        #expect(!cardStillDone(status: 200, data: card("Ready"), board: "b1"))
+        #expect(!cardStillDone(status: 200, data: card("Done", closed: true), board: "b1"))
+        #expect(!cardStillDone(status: 500, data: card("Done"), board: "b1"))
+        #expect(!cardStillDone(status: nil, data: Data(), board: "b1"))
+        #expect(!cardStillDone(status: 200, data: Data(#"{"closed":false,"list":{"id":"l1","name":"Done"}}"#.utf8), board: "b1"))
+        #expect(TrelloReader(boardID: "b1", key: "", token: "").card("c1").url?.absoluteString.contains("idBoard") == true)
+    }
+
+    @Test("CF-288 F8 a change made while the board answers keeps the worktree") func changedDuringConfirm() async throws {
+        let (root, clone) = try makeClone(worktrees: ["CF-926"])
+        let mine = root.appendingPathComponent("storefront-dsp-CF-926")
+        let r = Recorder()
+        let write: @Sendable () async -> Bool = {
+            try? "late\n".write(to: mine.appendingPathComponent("late.txt"), atomically: true, encoding: .utf8)
+            return true
+        }
+        #expect(await removeCardWorktree(clone: clone.path, card: "CF-926", pr: pr, runner: r, confirm: write)
+                == .uncommitted(path: mine.path, files: ["?? late.txt"]))
+        #expect(exists(mine.appendingPathComponent("late.txt")) && listed(clone).contains("storefront-dsp-CF-926"))
+        #expect(!r.commands.contains { $0.starts(with: ["git", "worktree", "remove"]) })
+    }
+
+    @Test("CF-288 F9 a folder deleted while the board answers ends absent, with no entry left") func deletedDuringConfirm() async throws {
+        let (root, clone) = try makeClone(worktrees: ["CF-927", "CF-928"])
+        let mine = root.appendingPathComponent("storefront-dsp-CF-927")
+        git("worktree", "lock", "../storefront-dsp-CF-927", in: clone)
+        // Locked worktree on disk: kept before the board is even asked.
+        #expect(await removeCardWorktree(clone: clone.path, card: "CF-927", pr: pr, runner: Recorder(), confirm: yes) == .locked(path: mine.path))
+        git("worktree", "unlock", "../storefront-dsp-CF-927", in: clone)
+        let delete: @Sendable () async -> Bool = { try? FileManager.default.removeItem(at: mine); return true }
+        let got = await removeCardWorktree(clone: clone.path, card: "CF-927", pr: pr, runner: Recorder(), confirm: delete)
+        #expect(got == .absent(path: mine.path), "\(got)")
+        #expect(!listed(clone).contains("storefront-dsp-CF-927"))
+        #expect(listed(clone).contains("storefront-dsp-CF-928"))
     }
 
     @Test("CF-288 F6 a locked worktree deleted by hand leaves no entry, a locked one still there is kept") func lockedWorktrees() async throws {

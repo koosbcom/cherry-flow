@@ -116,7 +116,7 @@ public final class Store {
     public func card(_ idOrAlias: String, shown: Bool = false) throws -> Data {
         let c = try need(idOrAlias), names = shown ? try shownNames() : [:]
         let r = try db.query("SELECT c.name, c.closed, c.list, l.name FROM cards c JOIN lists l ON l.id = c.list WHERE c.seq = ?", [.int(c.seq)])[0]
-        let object: [String: Any] = ["id": c.cf, "name": showingTitle(r[0].text ?? "", names), "closed": r[1].int == 1, "shortLink": c.short, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
+        let object: [String: Any] = ["id": c.cf, "name": showingTitle(r[0].text ?? "", names), "closed": r[1].int == 1, "shortLink": c.short, "idBoard": boardID, "list": ["id": r[2].text ?? "", "name": r[3].text ?? ""]]
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 

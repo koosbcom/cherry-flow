@@ -47,11 +47,12 @@ public func worktreeNext(_ result: WorktreeCleanup) -> WorktreeNext {
     }
 }
 
-/// A fresh read of one card (`TrelloReader.card`): true only when it answered, the card is open and in Done.
-public func cardStillDone(status: Int?, data: Data) -> Bool {
-    struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var list: L }
-    guard status == 200, let place = try? JSONDecoder().decode(Place.self, from: data) else { return false }
-    return !place.closed && ListKind(listName: place.list.name) == .done
+/// A fresh read of one card (`TrelloReader.card`): true only when it answered, the card is open, in Done, and on `board`, the
+/// board the dispatcher works on.
+public func cardStillDone(status: Int?, data: Data, board: String) -> Bool {
+    struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var idBoard: String; var list: L }
+    guard status == 200, !board.isEmpty, let place = try? JSONDecoder().decode(Place.self, from: data) else { return false }
+    return place.idBoard == board && !place.closed && ListKind(listName: place.list.name) == .done
 }
 
 /// One Done card whose worktree is due for cleanup.
@@ -102,9 +103,9 @@ func cloneFolder(_ clone: String, home: URL) -> URL? {
     return base.path == "/" || base.lastPathComponent.isEmpty ? nil : base
 }
 
-/// Removes one card's worktree. Never forces. In order: GitHub says the PR is merged; then git's list, read after that answer,
-/// shows the folder as a worktree on `dsp/<card>`; nothing is left uncommitted; `confirm` (a fresh read of the board) says the
-/// card is still in Done; and git's entry is read once more and must be the very one checked. Only then `git worktree remove`.
+/// Removes one card's worktree. Never forces. In order: GitHub says the PR is merged; git's list, read after that answer, shows
+/// the folder as a worktree on `dsp/<card>`; it is not locked; `confirm` (a fresh read of the board) says the card is still in
+/// Done; git's entry, read once more, is the very one checked; nothing is left uncommitted. Only then `git worktree remove`.
 public func removeCardWorktree(clone: String, card: String, pr: String, runner: CommandRunner, home: URL = defaultHome,
                                confirm: @Sendable () async -> Bool) async -> WorktreeCleanup {
     guard let folder = cardWorktreeFolder(clone: clone, card: card, home: home), let cloneURL = cloneFolder(clone, home: home) else {
@@ -152,40 +153,45 @@ public func removeCardWorktree(clone: String, card: String, pr: String, runner: 
     }
     guard checked.branch == "refs/heads/dsp/\(card)" else { return .otherBranch(path: path, branch: checked.branch) }
 
-    let exists = present()
-    if exists {
-        guard !checked.locked else { return .locked(path: path) }
-        // Every change git can see, whatever the repo's config says about untracked files or the fs monitor.
-        let status = runner.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"], in: folder)
-        guard status.status == 0 else { return .failed(path: path, error: trimmed(status)) }
-        var changed = status.out.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
-        // Files git is told not to look at could hold edits it will not report: those are kept as changes too.
-        let flags = runner.run(["git", "ls-files", "-v", "-z"], in: folder)
-        guard flags.status == 0 else { return .failed(path: path, error: trimmed(flags)) }
-        for line in flags.out.split(separator: "\0") where line.count > 2 {
-            let tag = line.first!, name = String(line.dropFirst(2))
-            if tag == "S" { changed.append("skip-worktree \(name)") } else if tag.isLowercase { changed.append("assume-unchanged \(name)") }
-        }
-        guard changed.isEmpty else { return .uncommitted(path: path, files: changed) }
-    }
+    // A lock someone set on a worktree still on disk is kept, and so is the folder.
+    guard !(present() && checked.locked) else { return .locked(path: path) }
 
     // The board, read now: the card may have left Done since the look that picked it.
     guard await confirm() else { return .notConfirmed(path: path) }
-    // The entry once more, right before removing: same branch, same commit, same lock, folder still where it was.
+    // The entry once more, after the board's answer: same branch, same commit, same lock. A changed or vanished entry is not ours.
     switch lookUp() {
     case .stop(let r): return r
-    case .entry(let e?) where e == checked && present() == exists: break
+    case .entry(let e?) where e == checked: break
     case .entry(let e): return .otherBranch(path: path, branch: e?.branch)
     }
 
-    if !exists, checked.locked {
-        // Folder deleted by hand: only git's entry is left, and a lock on it guards nothing now, so it goes with the entry.
-        let u = runner.run(["git", "worktree", "unlock", path], in: cloneURL)
-        guard u.status == 0 else { return .failed(path: path, error: trimmed(u)) }
+    guard present() else {
+        // The folder is gone (deleted by hand, even during the checks): only git's entry is left. A lock on it guards nothing
+        // now, so it goes with the entry.
+        if checked.locked {
+            let u = runner.run(["git", "worktree", "unlock", path], in: cloneURL)
+            guard u.status == 0 else { return .failed(path: path, error: trimmed(u)) }
+        }
+        let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
+        return r.status == 0 ? .absent(path: path) : .failed(path: path, error: trimmed(r))
     }
+    guard !checked.locked else { return .locked(path: path) }
+
+    // Last, right before removing: every change git can see, whatever the repo's config says about untracked files or the fs monitor.
+    let status = runner.run(["git", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=none"], in: folder)
+    guard status.status == 0 else { return .failed(path: path, error: trimmed(status)) }
+    var changed = status.out.split(separator: "\0").map(String.init).filter { !$0.isEmpty }
+    // Files git is told not to look at could hold edits it will not report: those are kept as changes too.
+    let flags = runner.run(["git", "ls-files", "-v", "-z"], in: folder)
+    guard flags.status == 0 else { return .failed(path: path, error: trimmed(flags)) }
+    for line in flags.out.split(separator: "\0") where line.count > 2 {
+        let tag = line.first!, name = String(line.dropFirst(2))
+        if tag == "S" { changed.append("skip-worktree \(name)") } else if tag.isLowercase { changed.append("assume-unchanged \(name)") }
+    }
+    guard changed.isEmpty else { return .uncommitted(path: path, files: changed) }
+
     let r = runner.run(["git", "worktree", "remove", path], in: cloneURL)
     guard r.status == 0 else { return .failed(path: path, error: trimmed(r)) }
-    if !exists { return .absent(path: path) }
     return present() ? .failed(path: path, error: "still on disk after git worktree remove") : .removed(path: path)
 }
 
@@ -212,7 +218,11 @@ struct WorktreeEntry: Equatable {
 func worktreeEntries(_ porcelain: String) -> [WorktreeEntry] {
     var out: [WorktreeEntry] = []
     for field in porcelain.split(separator: "\0", omittingEmptySubsequences: true).map(String.init) {
-        if field.hasPrefix("worktree ") { out.append(WorktreeEntry(path: URL(fileURLWithPath: String(field.dropFirst("worktree ".count))))); continue }
+        if field.hasPrefix("worktree ") {
+            // `isDirectory` given, so the URL does not depend on whether the folder is on disk right now.
+            out.append(WorktreeEntry(path: URL(fileURLWithPath: String(field.dropFirst("worktree ".count)), isDirectory: true)))
+            continue
+        }
         guard !out.isEmpty else { continue }
         if field.hasPrefix("HEAD ") { out[out.count - 1].head = String(field.dropFirst("HEAD ".count)) }
         if field.hasPrefix("branch ") { out[out.count - 1].branch = String(field.dropFirst("branch ".count)) }
