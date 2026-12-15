@@ -113,7 +113,11 @@ private struct DecisionCard: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                if let stage = model.book.waitingStage(card: id) { StageHandoff(deliverable: stage) } else {
+                if let problem = decision.approvalProblem { approvalProblem(problem) }
+                if let stage = model.book.waitingStage(card: id) {
+                    StageHandoff(deliverable: stage)
+                    if model.canSendBack(decision) { sendBackField }
+                } else {
                 if model.canAsk(decision) { HelperPanel(decision: decision) }
                 if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let review {
@@ -137,7 +141,7 @@ private struct DecisionCard: View {
                     }
                 }
                 if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
-                if decision.canSendBack { sendBackField }
+                if model.canSendBack(decision) { sendBackField }
                 }
             }
             .padding(.horizontal, 34).padding(.vertical, 30)
@@ -214,9 +218,18 @@ private struct DecisionCard: View {
     }
 
     /// CF-287: "approve to ship" can go back to the builder, with a note it gets as material.
+    /// CF-287: the PR could not be checked for conflicts, so the merge choice is held back until it can.
+    private func approvalProblem(_ problem: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(problem).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            Button(String(localized: "Check again", table: "Decisions", bundle: .cherry)) { model.recheckApproval(id) }.buttonStyle(.glass)
+        }
+    }
+
     private var sendBackField: some View {
         let note = Binding(get: { model.sendBack15.notes[id] ?? "" }, set: { model.sendBack15.notes[id] = $0 })
         let sending = model.sendBack15.sending.contains(id)
+        let tooLong = sendBackNoteProblem(note.wrappedValue)
         return VStack(alignment: .leading, spacing: 8) {
             Text("Send back to the builder", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             Text("For a conflict or anything else to fix. The builder continues in its thread and the reviewer checks the new commit. Review rounds are not used up.", tableName: "Decisions", bundle: .cherry)
@@ -228,8 +241,9 @@ private struct DecisionCard: View {
                     .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 21))
                     .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
                 Button(String(localized: "Send back", table: "Decisions", bundle: .cherry)) { model.sendBack(decision) }
-                    .buttonStyle(.glass).controlSize(.large).disabled(sending)
+                    .buttonStyle(.glass).controlSize(.large).disabled(sending || tooLong != nil)
             }
+            if let tooLong { notes([tooLong]) }
         }
     }
 

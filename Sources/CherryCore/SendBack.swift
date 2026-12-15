@@ -2,7 +2,9 @@ import Foundation
 
 // CF-287: a card waiting for "approve to ship" can go back to its builder. The dispatcher never reads comments while a
 // card waits for approval, but it re-verifies as soon as the PR's head moves. So the app hands the builder the work in its
-// own thread and takes the card out of Needs you; the builder's push is what brings the verifier back.
+// own thread and takes the card out of Needs you; the builder's push is what brings the verifier back. The app follows
+// each send-back until the dispatcher shows it took effect: a new head, or a builder that stopped without one, which
+// brings the approval back.
 //
 // Counting rule: a send-back from approval is not a review send-back. The dispatcher counts `sendBacks` only when a
 // verifier FAILs (engine.mjs, "Verifier: FAIL (send-back n/2)"), and the app counts review rounds from those comments
@@ -41,25 +43,56 @@ public func readPRMergeState(_ pr: URL, runner: CommandRunner, in dir: URL = Fil
 
 public struct SendBackProblem: Error, Equatable, Sendable { public var message: String; public init(message: String) { self.message = message } }
 
+/// Two heads name the same commit, one of them maybe cut to 7 characters as the ask shows it.
+func sameHead(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasPrefix(b) || b.hasPrefix(a)) }
+
 /// What to do with an "approve to ship" ask once the PR's merge state was read, or not.
 public enum ApprovalGate: Equatable, Sendable {
-    /// Not read yet, or GitHub is still working it out: the ask is not shown.
+    /// Not read yet, GitHub is still working it out, or the head moved (the dispatcher re-verifies): not shown.
     case wait
     /// Shown as "approve to ship".
     case ask
     /// The PR conflicts with its base: it goes back to the builder and is never shown as ready.
     case sendBack(PRMergeState)
+    /// The check could not be made. Shown without the merge choice, with the reason and a way to check again.
+    case failed(String)
 }
 
-/// A read that failed shows the ask anyway, so a broken `gh` never hides a card from the user.
-public func approvalGate(_ read: Result<PRMergeState, SendBackProblem>?) -> ApprovalGate {
+/// The gate for one ask. A read for another head than the one asked on never opens it.
+public func approvalGate(_ read: Result<PRMergeState, SendBackProblem>?, askHead: String?) -> ApprovalGate {
     switch read {
     case nil: return .wait
-    case .failure: return .ask
+    case .failure(let p): return .failed(coreText("Cherry Flow could not check this pull request for conflicts: %@", table: "SendBack", p.message))
     case .success(let s):
-        if s.state != "OPEN" { return .ask } // merged or closed: the dispatcher closes the card by itself
+        if s.state != "OPEN" { return .wait } // merged or closed: the dispatcher closes the card by itself
+        if let askHead, !sameHead(askHead, s.headRefOid) { return .wait }
         if s.conflicts { return .sendBack(s) }
         return s.known ? .ask : .wait
+    }
+}
+
+/// A gate and the ask it was worked out for.
+public struct ApprovalCheck: Equatable, Sendable {
+    public var ask: TrelloComment
+    public var gate: ApprovalGate
+    public init(ask: TrelloComment, gate: ApprovalGate) { self.ask = ask; self.gate = gate }
+}
+
+/// "Approve to ship" shows only with a check made for that very ask that found no conflict. A failed check shows the
+/// decision without its merge choice, so the user sees the problem and can check again or send it back. Others pass.
+public func gatedDecisions(_ items: [Decision], checks: [String: ApprovalCheck]) -> [Decision] {
+    items.compactMap { d in
+        guard d.kind == .merge, let id = d.card?.id else { return d }
+        guard let c = checks[id], c.ask == d.ask else { return nil }
+        switch c.gate {
+        case .ask: return d
+        case .failed(let why):
+            var held = d
+            held.recommended = nil
+            held.approvalProblem = why
+            return held
+        case .wait, .sendBack: return nil
+        }
     }
 }
 
@@ -78,44 +111,194 @@ public enum SendBackReason: Equatable, Sendable {
     case manual(note: String)
 }
 
+/// The longest note that goes to the builder. The card comment and the builder's prompt stay readable under it.
+public let sendBackNoteLimit = 2_000
+
+/// The note as it is sent: one kind of line break, so every line gets quoted, and trimmed.
+public func normalizedNote(_ note: String) -> String {
+    var s = note.replacingOccurrences(of: "\r\n", with: "\n")
+    for brk in ["\r", "\u{2028}", "\u{2029}", "\u{85}", "\u{0B}", "\u{0C}"] { s = s.replacingOccurrences(of: brk, with: "\n") }
+    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Why a note cannot be sent, or nil. Checked before anything is sent, so nothing is ever cut.
+public func sendBackNoteProblem(_ note: String) -> String? {
+    let n = normalizedNote(note).count
+    return n > sendBackNoteLimit ? coreText("The note is %lld characters long; the most is %lld.", table: "SendBack", n, sendBackNoteLimit) : nil
+}
+
 public struct SendBackPlan: Equatable, Sendable {
     public enum Route: Equatable, Sendable {
-        /// The card still waits for approval on the head it was asked on: the app sends `builderMessage` to this thread
-        /// and moves the card to Building. The dispatcher re-verifies once the builder pushes.
+        /// The card still waits for approval on the head it was asked on: the builder is told in this thread, and the
+        /// card moves to Building. The dispatcher re-verifies once the builder pushes.
         case builder(thread: String)
-        /// The head moved, or the dispatcher already left approval: `cardComment` is an `override:` that the dispatcher
-        /// gives the builder as soon as it re-verifies (or at once, while it builds or verifies).
-        case override
+        /// The head moved before the click: the dispatcher verifies it first. The send-back waits for the approval of
+        /// the new head and then takes the builder route, so it never races a review.
+        case later
     }
     public var route: Route
     /// Posted on the card as the user. Never starts with the dispatcher's signature, so it is not counted as a review.
     public var cardComment: String
-    /// The builder's turn, for `.builder`; empty for `.override`, where the comment carries it.
+    /// The builder's turn.
     public var builderMessage: String
+    /// The head the send-back was made for.
+    public var head: String
     /// The approval ask the user saw is out of date: drop it.
-    public var staleDecision: Bool
+    public var staleDecision: Bool { route == .later }
 }
-
-/// The longest note that goes to the builder. The dispatcher cuts comments it relays at a few thousand characters.
-public let sendBackNoteLimit = 2_000
 
 /// Plans a send-back, or says why it cannot happen now. `current` is the PR as `gh` just read it.
 public func sendBackPlan(state: CardState?, ask: String?, current: PRMergeState, reason: SendBackReason) -> Result<SendBackPlan, SendBackProblem> {
     guard let state else { return .failure(SendBackProblem(message: coreText("The dispatcher does not follow this card.", table: "SendBack"))) }
     guard let builder = state.builder, !builder.isEmpty else { return .failure(SendBackProblem(message: coreText("This card has no builder thread to go back to.", table: "SendBack"))) }
     guard current.state == "OPEN" else { return .failure(SendBackProblem(message: coreText("The pull request is no longer open.", table: "SendBack"))) }
+    if case .manual(let note) = reason, let p = sendBackNoteProblem(note) { return .failure(SendBackProblem(message: p)) }
     let asked = state.head ?? ask.flatMap(approvalHead)
-    // The dispatcher keeps the full head; the ask shows 7 characters.
-    let moved = asked.map { !current.headRefOid.hasPrefix($0) && !$0.hasPrefix(current.headRefOid) } ?? true
-    let text = builderText(pr: state.pr, current: current, reason: reason)
+    let moved = asked.map { !sameHead($0, current.headRefOid) } ?? true
+    let comment = cardText(current: current, reason: reason), text = builderText(pr: state.pr, current: current, reason: reason)
     switch state.phase {
     case .approval where !moved:
-        return .success(SendBackPlan(route: .builder(thread: builder), cardComment: cardText(current: current, reason: reason), builderMessage: text, staleDecision: false))
-    case .approval, .building, .ci, .verifying:
-        // The dispatcher reads `override:` in building, ci and verifying. In approval with a moved head it re-verifies first.
-        return .success(SendBackPlan(route: .override, cardComment: "override: " + text, builderMessage: "", staleDecision: true))
+        return .success(SendBackPlan(route: .builder(thread: builder), cardComment: comment, builderMessage: text, head: current.headRefOid))
+    case .approval, .building, .ci, .verifying, .deciding:
+        return .success(SendBackPlan(route: .later, cardComment: comment, builderMessage: text, head: current.headRefOid))
     default:
         return .failure(SendBackProblem(message: coreText("The card is no longer waiting for approval.", table: "SendBack")))
+    }
+}
+
+/// The steps of one send-back that are done, so a retry repeats only what is missing and never tells the builder twice.
+public struct SendBackProgress: Equatable, Sendable {
+    public var told = false
+    public var commented = false
+    public var moved = false
+    public init(told: Bool = false, commented: Bool = false, moved: Bool = false) { self.told = told; self.commented = commented; self.moved = moved }
+    public var complete: Bool { told && commented && moved }
+}
+
+/// What the app can do for a send-back, as closures so tests run it without `gh`, T3 or CherryAgent.
+public struct SendBackSteps: Sendable {
+    public var readPR: @Sendable () async -> Result<PRMergeState, SendBackProblem>
+    /// The dispatcher's state for the card, read again right before each change.
+    public var readState: @Sendable () async -> CardState?
+    /// Gives the builder its turn in its own thread. Nil when it went.
+    public var tellBuilder: @Sendable (_ thread: String, _ text: String) async -> SendBackProblem?
+    public var comment: @Sendable (_ text: String) async -> SendBackProblem?
+    public var moveToBuilding: @Sendable () async -> SendBackProblem?
+
+    public init(readPR: @escaping @Sendable () async -> Result<PRMergeState, SendBackProblem>,
+                readState: @escaping @Sendable () async -> CardState?,
+                tellBuilder: @escaping @Sendable (String, String) async -> SendBackProblem?,
+                comment: @escaping @Sendable (String) async -> SendBackProblem?,
+                moveToBuilding: @escaping @Sendable () async -> SendBackProblem?) {
+        self.readPR = readPR; self.readState = readState; self.tellBuilder = tellBuilder; self.comment = comment; self.moveToBuilding = moveToBuilding
+    }
+}
+
+public struct SendBackOutcome: Equatable, Sendable {
+    public var plan: SendBackPlan
+    public var progress: SendBackProgress
+    /// What is still missing after the builder had its turn: retried alone on the next look.
+    public var warnings: [String]
+}
+
+/// Reads the PR and the dispatcher's state again, plans, then acts. The builder is told first: if that fails nothing
+/// changes and the card still waits for approval. The card moves to Building only while the dispatcher still waits for
+/// approval on the same head; once it moved on, the dispatcher owns the column. A conflict the app found only acts on
+/// the head it was asked on. With `progress` and the `earlier` plan from a try that told the builder, only the missing
+/// steps run.
+public func performSendBack(ask: String?, reason: SendBackReason, steps: SendBackSteps, progress: SendBackProgress = SendBackProgress(),
+                            earlier: SendBackPlan? = nil) async -> Result<SendBackOutcome, SendBackProblem> {
+    let plan: SendBackPlan
+    if progress.told, let earlier {
+        plan = earlier
+    } else {
+        let current: PRMergeState
+        switch await steps.readPR() {
+        case .success(let s): current = s
+        case .failure(let p): return .failure(SendBackProblem(message: coreText("The pull request could not be read: %@", table: "SendBack", p.message)))
+        }
+        switch sendBackPlan(state: await steps.readState(), ask: ask, current: current, reason: reason) {
+        case .success(let p): plan = p
+        case .failure(let p): return .failure(p)
+        }
+        if reason == .conflict {
+            guard current.conflicts else { return .failure(SendBackProblem(message: coreText("The pull request no longer conflicts with main.", table: "SendBack"))) }
+            guard case .builder = plan.route else { return .failure(SendBackProblem(message: coreText("The pull request's head moved; the dispatcher verifies it again.", table: "SendBack"))) }
+        }
+    }
+    var done = progress, warnings: [String] = []
+    guard case .builder(let thread) = plan.route else { return .success(SendBackOutcome(plan: plan, progress: done, warnings: [])) }
+    if !done.told {
+        if let p = await steps.tellBuilder(thread, plan.builderMessage) { return .failure(p) }
+        done.told = true
+    }
+    if !done.commented {
+        if let p = await steps.comment(plan.cardComment) { warnings.append(p.message) } else { done.commented = true }
+    }
+    if !done.moved {
+        let s = await steps.readState()
+        if s?.phase == .approval, s?.head.map({ sameHead($0, plan.head) }) ?? true {
+            if let p = await steps.moveToBuilding() { warnings.append(p.message) } else { done.moved = true }
+        } else {
+            done.moved = true // the dispatcher moved on (a new head, or the card left approval) and moves the card itself
+        }
+    }
+    return .success(SendBackOutcome(plan: plan, progress: done, warnings: warnings))
+}
+
+/// A send-back the builder got, followed until the dispatcher shows it took effect.
+public struct SentBack: Equatable, Sendable {
+    public var plan: SendBackPlan
+    public var progress: SendBackProgress
+    public var at: Date
+    public init(plan: SendBackPlan, progress: SendBackProgress, at: Date) { self.plan = plan; self.progress = progress; self.at = at }
+}
+
+public enum SentBackStep: Equatable, Sendable {
+    /// The builder is still on it.
+    case wait
+    /// A new head reached the dispatcher, or the card left approval: nothing more to follow.
+    case landed
+    /// The builder stopped and pushed nothing: the card goes back to Needs you and the approval shows again.
+    case noPush
+}
+
+/// How long a builder thread may stay quiet before the approval comes back. With no T3 reading, the longer one.
+public let sentBackQuiet: TimeInterval = 10 * 60, sentBackBlind: TimeInterval = 45 * 60
+
+public func followSentBack(_ s: SentBack, state: CardState?, thread: T3Thread?, now: Date) -> SentBackStep {
+    guard let state, state.phase == .approval, state.head.map({ sameHead($0, s.plan.head) }) ?? true else { return .landed }
+    if let thread {
+        if thread.active { return .wait }
+        return now.timeIntervalSince(max(thread.updatedAt, s.at)) >= sentBackQuiet ? .noPush : .wait
+    }
+    return now.timeIntervalSince(s.at) >= sentBackBlind ? .noPush : .wait
+}
+
+/// A send-back made after the head moved, waiting for the dispatcher to ask for approval of the new head.
+public struct HeldSendBack: Equatable, Sendable {
+    public var reason: SendBackReason
+    /// The ask the user clicked on, now out of date.
+    public var ask: TrelloComment
+    public init(reason: SendBackReason, ask: TrelloComment) { self.reason = reason; self.ask = ask }
+}
+
+public enum HeldStep: Equatable, Sendable {
+    case wait
+    /// A new approval ask is on the card: send it back now, on that head.
+    case sendNow(ask: TrelloComment)
+    /// The card went elsewhere (a question, done, stopped): the note goes back to the user's box.
+    case drop
+}
+
+public func followHeld(_ h: HeldSendBack, state: CardState?, latestAsk: TrelloComment?) -> HeldStep {
+    guard let state else { return .drop }
+    switch state.phase {
+    case .approval:
+        guard let a = latestAsk, a.at > h.ask.at, isApprovalAsk(a.text) else { return .wait }
+        return .sendNow(ask: a)
+    case .building, .ci, .verifying, .deciding, .starting: return .wait
+    default: return .drop
     }
 }
 
@@ -127,7 +310,7 @@ private func cardText(current: PRMergeState, reason: SendBackReason) -> String {
     case .conflict:
         return "Sent back to the builder before approval: the PR conflicts with main (mergeable \(current.mergeable), merge state \(current.mergeStateStatus) on \(head)). Resolve the conflicts with main. This is not a review send-back."
     case .manual(let note):
-        let n = cleanNote(note)
+        let n = normalizedNote(note)
         return "Sent back to the builder from approval (on \(head)). This is not a review send-back." + (n.isEmpty ? "" : "\nNote:\n" + quoted(n))
     }
 }
@@ -140,18 +323,12 @@ private func builderText(pr: URL?, current: PRMergeState, reason: SendBackReason
     case .conflict:
         lines.append("What to do: resolve the conflicts with main. Merge origin/main into your branch, fix every conflict, run the Verify commands again, and push to the same branch.")
     case .manual(let note):
-        let n = cleanNote(note)
+        let n = normalizedNote(note)
         if current.conflicts { lines.append("The PR also conflicts with main: resolve the conflicts with main as part of this.") }
         lines.append(n.isEmpty ? "Sergio sent it back without a note. Read the PR again, fix what is wrong, and push to the same branch." : "Sergio's note, quoted:\n" + quoted(n))
     }
     lines.append("Push to the same branch: the dispatcher verifies the new head again. End with the same RESULT line as before.")
     return lines.joined(separator: "\n")
-}
-
-/// Trimmed and cut, so a note never grows past what the dispatcher relays.
-func cleanNote(_ note: String) -> String {
-    let t = note.trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.count > sendBackNoteLimit ? String(t.prefix(sendBackNoteLimit)) + "…" : t
 }
 
 /// Every line quoted, so no line of the note can pass for a RESULT, VERDICT, override or CARD NOTE line.
@@ -161,66 +338,6 @@ private func quoted(_ s: String) -> String {
 
 private func firstLine(_ s: String) -> String {
     s.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
-}
-
-/// What the app can do for a send-back, as closures so tests run it without `gh`, T3 or CherryAgent.
-public struct SendBackSteps: Sendable {
-    public var readPR: @Sendable () async -> Result<PRMergeState, SendBackProblem>
-    /// Gives the builder its turn in its own thread. Nil when it went.
-    public var tellBuilder: @Sendable (_ thread: String, _ text: String) async -> SendBackProblem?
-    public var comment: @Sendable (_ text: String) async -> SendBackProblem?
-    public var moveToBuilding: @Sendable () async -> SendBackProblem?
-
-    public init(readPR: @escaping @Sendable () async -> Result<PRMergeState, SendBackProblem>,
-                tellBuilder: @escaping @Sendable (String, String) async -> SendBackProblem?,
-                comment: @escaping @Sendable (String) async -> SendBackProblem?,
-                moveToBuilding: @escaping @Sendable () async -> SendBackProblem?) {
-        self.readPR = readPR; self.tellBuilder = tellBuilder; self.comment = comment; self.moveToBuilding = moveToBuilding
-    }
-}
-
-public struct SendBackOutcome: Equatable, Sendable {
-    public var plan: SendBackPlan
-    /// What went wrong after the builder already had its turn. The send-back stands.
-    public var warnings: [String]
-}
-
-/// Reads the PR again, plans, then acts. On the builder route the builder is told first: if that fails nothing else
-/// changes and the card still waits for approval. A conflict found by the app only acts on the head it was asked on.
-public func performSendBack(state: CardState?, ask: String?, reason: SendBackReason, steps: SendBackSteps) async -> Result<SendBackOutcome, SendBackProblem> {
-    let current: PRMergeState
-    switch await steps.readPR() {
-    case .success(let s): current = s
-    case .failure(let p): return .failure(SendBackProblem(message: coreText("The pull request could not be read: %@", table: "SendBack", p.message)))
-    }
-    let plan: SendBackPlan
-    switch sendBackPlan(state: state, ask: ask, current: current, reason: reason) {
-    case .success(let p): plan = p
-    case .failure(let p): return .failure(p)
-    }
-    if reason == .conflict {
-        guard current.conflicts else { return .failure(SendBackProblem(message: coreText("The pull request no longer conflicts with main.", table: "SendBack"))) }
-        guard case .builder = plan.route else { return .failure(SendBackProblem(message: coreText("The pull request's head moved; the dispatcher verifies it again.", table: "SendBack"))) }
-    }
-    switch plan.route {
-    case .override:
-        if let p = await steps.comment(plan.cardComment) { return .failure(p) }
-        return .success(SendBackOutcome(plan: plan, warnings: []))
-    case .builder(let thread):
-        if let p = await steps.tellBuilder(thread, plan.builderMessage) { return .failure(p) }
-        var warnings: [String] = []
-        if let p = await steps.comment(plan.cardComment) { warnings.append(p.message) }
-        if let p = await steps.moveToBuilding() { warnings.append(p.message) }
-        return .success(SendBackOutcome(plan: plan, warnings: warnings))
-    }
-}
-
-/// "Approve to ship" decisions show only once their PR was read and does not conflict. Other decisions pass through.
-public func gatedDecisions(_ items: [Decision], gates: [String: ApprovalGate]) -> [Decision] {
-    items.filter { d in
-        guard d.kind == .merge, let id = d.card?.id else { return true }
-        return gates[id] == .ask
-    }
 }
 
 extension Decision {

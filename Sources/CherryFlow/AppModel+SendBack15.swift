@@ -1,77 +1,137 @@
 import CherryCore
 import Foundation
 
-// CF-287: an "approve to ship" ask shows only once its PR was read with gh. A PR that conflicts with main goes back to the
-// builder by itself; any other can go back by hand, with a note. See Sources/CherryCore/SendBack.swift for the route.
+// CF-287: an "approve to ship" ask shows only once its PR was read with gh for that very ask. A PR that conflicts with
+// main goes back to the builder by itself; any other can go back by hand, with a note. Each send-back is followed until
+// the dispatcher shows it took effect. See Sources/CherryCore/SendBack.swift for the rules.
 
 struct SendBackState {
     /// Card id to the ask its PR was read for, and what that read said.
     var checks: [String: ApprovalCheck] = [:]
+    var reads: [String: ApprovalRead] = [:]
     /// Cards whose send-back is on its way.
     var sending: Set<String> = []
-    /// Card id to the ask already sent back, so a decision that was handled stays hidden until a new ask comes.
+    /// Card id to the ask already sent back, so that decision stays hidden.
     var handled: [String: TrelloComment] = [:]
+    /// Send-backs the builder got, followed until a new head lands or the builder stops without one.
+    var followed: [String: SentBack] = [:]
+    /// Send-backs made after the head moved, waiting for the approval of the new head.
+    var held: [String: HeldSendBack] = [:]
     var notes: [String: String] = [:]
 }
 
-struct ApprovalCheck {
-    var ask: TrelloComment
-    var gate: ApprovalGate
+struct ApprovalRead {
     var at: Date
     var reading = false
-    /// Conflicts this app could not send back. After two, the ask shows, so a card is never hidden for good.
+    /// Conflicts this app could not send back. After two, the decision shows the problem instead.
     var failures = 0
 }
 
-/// GitHub may still be working out whether a PR merges; its answer is read again after this.
+/// GitHub may still be working out whether a PR merges; a failed check is tried again after this too.
 private let approvalReread: TimeInterval = 20
 /// A ready PR is read again after this, in case main moved on and it conflicts now.
 private let approvalRecheck: TimeInterval = 300
 
 extension AppModel {
-    /// The decision filter: no "approve to ship" before its PR was read, none for a conflicting PR, none already sent back.
-    func approvalGates() -> [String: ApprovalGate] {
-        var gates: [String: ApprovalGate] = [:]
-        for (id, c) in sendBack15.checks where sendBack15.handled[id] != c.ask { gates[id] = c.gate }
-        return gates
+    /// The checks the decision filter uses. A card whose send-back is under way has none, so its approval stays hidden.
+    func approvalChecks() -> [String: ApprovalCheck] {
+        sendBack15.checks.filter { id, c in sendBack15.handled[id] != c.ask && sendBack15.held[id] == nil && sendBack15.followed[id] == nil }
     }
 
     /// Whether this app reads PRs before showing approvals. The sample board and Trello show them as they are.
     var gatesApprovals: Bool { onCherry && !sample }
 
-    /// Runs after each look at the board: reads the PR of every new "approve to ship" ask, and sends a conflict back.
+    /// Cards whose approval must not be announced: sent back, or about to be.
+    var approvalsHeldBack: Set<String> {
+        var ids = Set(sendBack15.followed.keys).union(sendBack15.held.keys)
+        for (id, c) in sendBack15.checks { if case .sendBack = c.gate { ids.insert(id) } }
+        return ids
+    }
+
+    /// The decision screen offers the send-back where it works: an approval on Cherry Flow, or the sample board.
+    func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }
+
+    /// "Check again" on an approval whose PR could not be checked.
+    func recheckApproval(_ card: String) { sendBack15.reads[card]?.at = .distantPast; followApprovals() }
+
+    /// Runs after each look at the board.
     func followApprovals() {
         guard gatesApprovals, let data = files.value else { return }
         let now = Date()
+        followSentBacks(data, now)
+        followHeld(data)
         for d in snapshot.decisions where d.kind == .merge {
             guard let card = d.card, let ask = d.ask, let pr = card.pr else { continue }
-            if sendBack15.handled[card.id] == ask { continue }
-            let old = sendBack15.checks[card.id]
-            if let old, old.ask == ask, !due(old, now) { continue }
-            let failures = old?.ask == ask ? old!.failures : 0
-            sendBack15.checks[card.id] = ApprovalCheck(ask: ask, gate: old?.ask == ask ? old!.gate : .wait, at: now, reading: true, failures: failures)
-            let id = card.id, state = data.cards[id], runner = AppModel.toolRunner
+            let id = card.id
+            if sendBack15.handled[id] == ask || sendBack15.held[id] != nil || sendBack15.followed[id] != nil { continue }
+            let same = sendBack15.checks[id]?.ask == ask
+            if same, let r = sendBack15.reads[id], let c = sendBack15.checks[id], !due(r, c.gate, now) { continue }
+            let failures = same ? sendBack15.reads[id]?.failures ?? 0 : 0
+            if !same { sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: .wait) }
+            sendBack15.reads[id] = ApprovalRead(at: now, reading: true, failures: failures)
+            let askHead = data.cards[id]?.head ?? approvalHead(ask.text), runner = AppModel.toolRunner
             Task {
                 let read = await Task.detached { readPRMergeState(pr, runner: runner) }.value
-                var gate = approvalGate(read)
                 guard sendBack15.checks[id]?.ask == ask else { return }
-                if case .sendBack = gate, failures >= 2 { gate = .ask }
-                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: gate, at: Date(), failures: failures)
+                var gate = approvalGate(read, askHead: askHead)
+                if case .sendBack = gate, failures >= 2 {
+                    gate = .failed(String(localized: "This pull request conflicts with main, and sending it back to the builder failed twice.", table: "SendBack", bundle: .cherry))
+                }
+                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: gate)
+                sendBack15.reads[id] = ApprovalRead(at: Date(), failures: failures)
                 guard case .sendBack = gate else { return }
-                if await sendBack(card: id, title: card.title, pr: pr, state: state, ask: ask, reason: .conflict) { return }
+                if await sendBack(card: id, title: card.title, pr: pr, ask: ask, reason: .conflict) { return }
                 // Read again shortly: the head may have moved, or the conflict cleared.
-                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: .wait, at: Date(), failures: failures + 1)
+                sendBack15.checks[id] = ApprovalCheck(ask: ask, gate: .wait)
+                sendBack15.reads[id] = ApprovalRead(at: Date(), failures: failures + 1)
             }
         }
     }
 
-    /// A PR still being worked out is read again soon; one shown as ready is read again now and then, since main moves on.
-    private func due(_ c: ApprovalCheck, _ now: Date) -> Bool {
-        if c.reading { return false }
-        switch c.gate {
-        case .wait: return now.timeIntervalSince(c.at) >= approvalReread
-        case .ask: return now.timeIntervalSince(c.at) >= approvalRecheck
+    private func due(_ r: ApprovalRead, _ gate: ApprovalGate, _ now: Date) -> Bool {
+        if r.reading { return false }
+        switch gate {
+        case .wait, .failed: return now.timeIntervalSince(r.at) >= approvalReread
+        case .ask: return now.timeIntervalSince(r.at) >= approvalRecheck
         case .sendBack: return false
+        }
+    }
+
+    /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
+    private func followSentBacks(_ data: DispatcherData, _ now: Date) {
+        for (id, s) in sendBack15.followed where !sendBack15.sending.contains(id) {
+            guard case .builder(let thread) = s.plan.route else { sendBack15.followed[id] = nil; continue }
+            switch followSentBack(s, state: data.cards[id], thread: t3.value?.threads[thread], now: now) {
+            case .landed: sendBack15.followed[id] = nil
+            case .wait:
+                if !s.progress.complete, let pr = data.cards[id]?.pr {
+                    Task { await finishSendBack(card: id, pr: pr, sent: s) }
+                }
+            case .noPush:
+                sendBack15.followed[id] = nil
+                let title = task(id)?.title ?? id
+                Task { await bringBackApproval(card: id, title: title, head: s.plan.head) }
+            }
+        }
+    }
+
+    private func followHeld(_ data: DispatcherData) {
+        for (id, h) in sendBack15.held where !sendBack15.sending.contains(id) {
+            switch CherryCore.followHeld(h, state: data.cards[id], latestAsk: latestAsk(comments[id] ?? [])) {
+            case .wait: break
+            case .sendNow(let ask):
+                guard let pr = data.cards[id]?.pr else { break }
+                sendBack15.held[id] = nil
+                let title = task(id)?.title ?? id
+                Task {
+                    // Not sent after all: the note goes back to its box, and the new approval shows with the action.
+                    if !(await sendBack(card: id, title: title, pr: pr, ask: ask, reason: h.reason)), case .manual(let note) = h.reason, !note.isEmpty { sendBack15.notes[id] = note }
+                }
+            case .drop:
+                sendBack15.held[id] = nil
+                if case .manual(let note) = h.reason, !note.isEmpty, (sendBack15.notes[id] ?? "").isEmpty { sendBack15.notes[id] = note }
+                say(String(localized: "\(task(id)?.title ?? id) moved on before it could go back to the builder. Your note is still in its box.", table: "SendBack", bundle: .cherry))
+            }
         }
     }
 
@@ -79,20 +139,17 @@ extension AppModel {
     func sendBack(_ decision: Decision) {
         guard let card = decision.card else { return }
         let note = sendBack15.notes[card.id] ?? ""
+        if let problem = sendBackNoteProblem(note) { say(problem); return }
         if sample { sendBack15.notes[card.id] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
-        guard onCherry, let pr = card.pr else { say(String(localized: "Only a card with a pull request on Cherry Flow can go back to the builder.", table: "SendBack", bundle: .cherry)); return }
-        let state = files.value?.cards[card.id], ask = decision.ask
-        Task { await sendBack(card: card.id, title: card.title, pr: pr, state: state, ask: ask, reason: .manual(note: note)) }
+        guard onCherry, let pr = card.pr, let ask = decision.ask else { say(String(localized: "Only a card with a pull request on Cherry Flow can go back to the builder.", table: "SendBack", bundle: .cherry)); return }
+        Task { await sendBack(card: card.id, title: card.title, pr: pr, ask: ask, reason: .manual(note: note)) }
     }
 
-    @discardableResult
-    private func sendBack(card id: String, title: String, pr: URL, state: CardState?, ask: TrelloComment?, reason: SendBackReason) async -> Bool {
-        guard !sendBack15.sending.contains(id) else { return false }
-        sendBack15.sending.insert(id)
-        defer { sendBack15.sending.remove(id) }
-        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], runner = AppModel.toolRunner
-        let steps = SendBackSteps(
+    private func steps(card id: String, pr: URL) -> SendBackSteps {
+        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], runner = AppModel.toolRunner, folder = folder
+        return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
+            readState: { await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value },
             tellBuilder: { thread, text in
                 guard let helper, let node else { return SendBackProblem(message: String(localized: "t3ctl or node was not found, so the builder could not be told.", table: "SendBack", bundle: .cherry)) }
                 do { _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }; return nil }
@@ -107,14 +164,27 @@ extension AppModel {
                 let r = await Web.load(CherryWriter().move(card: id, toList: building))
                 return r.status == 200 ? nil : SendBackProblem(message: await self.agentError(r))
             })
-        switch await performSendBack(state: state, ask: ask?.text, reason: reason, steps: steps) {
+    }
+
+    @discardableResult
+    private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, reason: SendBackReason) async -> Bool {
+        guard !sendBack15.sending.contains(id) else { return false }
+        sendBack15.sending.insert(id)
+        defer { sendBack15.sending.remove(id) }
+        switch await performSendBack(ask: ask.text, reason: reason, steps: steps(card: id, pr: pr)) {
         case .success(let outcome):
-            if let ask { sendBack15.handled[id] = ask }
+            sendBack15.handled[id] = ask
             if case .manual = reason { sendBack15.notes[id] = nil }
+            if outcome.plan.route == .later {
+                sendBack15.held[id] = HeldSendBack(reason: reason, ask: ask)
+                say(String(localized: "\(title) has a new commit that is being verified. It goes back to the builder as soon as that commit waits for approval.", table: "SendBack", bundle: .cherry))
+                return true
+            }
+            sendBack15.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: Date())
             let what = reason == .conflict
                 ? String(localized: "\(title) conflicts with main, so it went back to the builder.", table: "SendBack", bundle: .cherry)
                 : String(localized: "\(title) went back to the builder.", table: "SendBack", bundle: .cherry)
-            say(([what] + outcome.warnings).joined(separator: " "))
+            say(([what] + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
             hurryTrello()
             return true
         case .failure(let p):
@@ -122,5 +192,31 @@ extension AppModel {
             if reason != .conflict { say(String(localized: "Not sent back. \(p.message)", table: "SendBack", bundle: .cherry)) }
             return false
         }
+    }
+
+    /// The comment or the move failed after the builder was told: only those are tried again.
+    private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {
+        guard !sendBack15.sending.contains(id) else { return }
+        sendBack15.sending.insert(id)
+        defer { sendBack15.sending.remove(id) }
+        guard case .success(let outcome) = await performSendBack(ask: nil, reason: .manual(note: ""), steps: steps(card: id, pr: pr), progress: sent.progress, earlier: sent.plan),
+              sendBack15.followed[id] != nil else { return }
+        sendBack15.followed[id]?.progress = outcome.progress
+        if outcome.progress.complete { hurryTrello() }
+    }
+
+    /// The builder stopped without a new commit: the card goes back to Needs you, if the dispatcher still waits for approval
+    /// of that commit, and its approval shows again.
+    private func bringBackApproval(card id: String, title: String, head: String) async {
+        let folder = folder, needs = lists[.needsYou]
+        let state = await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value
+        guard state?.phase == .approval, let h = state?.head, h.hasPrefix(head) || head.hasPrefix(h) else { return }
+        if let needs { _ = await Web.load(CherryWriter().move(card: id, toList: needs)) }
+        sendBack15.handled[id] = nil
+        if let c = sendBack15.checks[id], case .sendBack = c.gate {
+            sendBack15.checks[id]?.gate = .failed(String(localized: "The builder stopped without resolving the conflicts with main.", table: "SendBack", bundle: .cherry))
+        }
+        say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry))
+        hurryTrello()
     }
 }

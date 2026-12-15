@@ -433,7 +433,7 @@ final class AppModel {
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
-        let shown = gatesApprovals ? gatedDecisions(snapshot.decisions, gates: approvalGates()) : snapshot.decisions // CF-287
+        let shown = gatesApprovals ? gatedDecisions(snapshot.decisions, checks: approvalChecks()) : snapshot.decisions // CF-287
         return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
@@ -932,9 +932,13 @@ final class AppModel {
             freeBytes = (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
         }
         let saved = try? FileManager.default.attributesOfItem(atPath: base.appendingPathComponent("state.json").path)[.modificationDate] as? Date
+        // CF-287: an approval is announced only once its PR was checked; one that goes back to the builder never is.
+        var board = snapshot
+        if gatesApprovals { board.decisions = gatedDecisions(snapshot.decisions, checks: approvalChecks()) }
         let found = watcher.look(Sighting(
             now: at, awakeSince: awakeSince, dispatcher: files.problem == nil ? files.value : nil, stateSaved: saved, faults: faults, freeBytes: freeBytes,
-            board: trello.value == nil ? nil : snapshot, t3Settled: t3.value != nil || t3.problem != nil, answered: Set(sent.keys).union(outbox.items.map(\.id))))
+            board: trello.value == nil ? nil : board, t3Settled: t3.value != nil || t3.problem != nil,
+            answered: Set(sent.keys).union(outbox.items.map(\.id)).union(gatesApprovals ? approvalsHeldBack : [])))
         notifier.remove(found.remove)
         for alert in found.show { notifier.show(alert) }
         if let newest = watcher.newestWaiting, newest > trelloBegun { hurryTrello() } // its text is on the board by now
