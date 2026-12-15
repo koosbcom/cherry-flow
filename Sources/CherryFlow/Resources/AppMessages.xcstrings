@@ -509,6 +509,26 @@
         }
       }
     },
+    "And %lld more files could not be attached.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E mais %lld arquivos não puderam ser anexados."
+          }
+        }
+      }
+    },
+    "And 1 more file could not be attached.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E mais 1 arquivo não pôde ser anexado."
+          }
+        }
+      }
+    },
     "Answer sent. The dispatcher reads it within a minute.": {
       "localizations": {
         "pt-BR": {
@@ -719,6 +739,26 @@
         }
       }
     },
+    "Could not prepare chat files: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível preparar os arquivos do chat: %@"
+          }
+        }
+      }
+    },
+    "Could not remove %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível remover %@."
+          }
+        }
+      }
+    },
     "Could not replace %@.": {
       "localizations": {
         "pt-BR": {
@@ -893,6 +933,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Estimando a partir de cartões anteriores"
+          }
+        }
+      }
+    },
+    "Expected a folder at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Era esperada uma pasta em %@."
           }
         }
       }
@@ -1303,6 +1353,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Prontas"
+          }
+        }
+      }
+    },
+    "Refusing to use symbolic link at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recusando usar link simbólico em %@."
           }
         }
       }

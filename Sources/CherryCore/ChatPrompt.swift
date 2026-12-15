@@ -357,9 +357,19 @@ private func jsonStringLiteral(_ value: String) -> String {
     return "\"\""
 }
 
-/// JSON string literal with Unicode line/paragraph separators escaped too so metadata stays on one line.
+/// JSON string literal with C1 controls (including U+0085 NEL) and Unicode line/paragraph separators
+/// escaped too so untrusted attachment metadata always stays on a single line.
 private func escapedPromptJSONString(_ value: String) -> String {
-    jsonStringLiteral(value)
-        .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-        .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    let encoded = jsonStringLiteral(value)
+    var escaped = ""
+    escaped.reserveCapacity(encoded.count)
+    for scalar in encoded.unicodeScalars {
+        let v = scalar.value
+        if v == 0x0085 || v == 0x2028 || v == 0x2029 || (v >= 0x007F && v <= 0x009F) {
+            escaped += String(format: "\\u%04X", v)
+        } else {
+            escaped.unicodeScalars.append(scalar)
+        }
+    }
+    return escaped
 }

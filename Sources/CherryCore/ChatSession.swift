@@ -317,13 +317,19 @@ public struct ChatSession: Equatable, Sendable {
             .appendingPathComponent("attachments", isDirectory: true)
     }
 
-    /// Removes `<support>/chat/<session>` only if `<support>/chat` is a real directory (not a symlink).
+    /// Removes `<support>/chat/<session>` only if both `<support>/chat` and `<session>` are real directories (never symlinks).
     public static func removeSessionFolderIfSafe(support: URL, session: String) throws {
         let chatDir = support.appendingPathComponent("chat", isDirectory: true)
         var chatStat = stat()
-        guard lstat(chatDir.path, &chatStat) == 0 else { return }
-        guard (chatStat.st_mode & S_IFMT) == S_IFDIR else { return }
+        guard lstat(chatDir.path, &chatStat) == 0, (chatStat.st_mode & S_IFMT) == S_IFDIR else { return }
         let folder = sessionFolder(support: support, session: session)
+        var sessionStat = stat()
+        if lstat(folder.path, &sessionStat) != 0 {
+            // Gone already is done; any other failure (a locked parent) must stay pending for a retry.
+            if errno == ENOENT { return }
+            throw ChatStorageError(message: coreText("Could not remove %@.", table: "AppMessages", folder.lastPathComponent))
+        }
+        guard (sessionStat.st_mode & S_IFMT) == S_IFDIR else { return }
         try FileManager.default.removeItem(at: folder)
     }
 
@@ -461,18 +467,22 @@ public struct ChatSession: Equatable, Sendable {
 
         var copiedAttachments: [ChatAttachment] = []
         var turnCommitted = false
+        var validatedSessionDir = false
         var createdSessionFolder = false
+        var createdAttachmentsFolder = false
         defer {
             if !turnCommitted {
                 let revoked = (owner?.isCurrent == false)
-                for copied in copiedAttachments {
-                    try? FileManager.default.removeItem(atPath: copied.path)
+                if !copiedAttachments.isEmpty || createdAttachmentsFolder {
+                    cleanupDiscardedTurnAttachments(
+                        copied: copiedAttachments,
+                        removeEmptyAttachmentsDir: createdAttachmentsFolder,
+                        support: material.support,
+                        session: activeSessionID
+                    )
                 }
-                _ = rmdir(attachmentsDir.path)
-                if revoked && !isResume {
-                    try? FileManager.default.removeItem(at: sessionDir)
-                } else if createdSessionFolder && !isResume && !sessionStarted {
-                    try? FileManager.default.removeItem(at: sessionDir)
+                if validatedSessionDir && ((revoked && !isResume) || (createdSessionFolder && !isResume && !sessionStarted)) {
+                    try? Self.removeSessionFolderIfSafe(support: material.support, session: activeSessionID)
                 }
             }
         }
@@ -480,9 +490,10 @@ public struct ChatSession: Equatable, Sendable {
         let sessionExistedBefore = pathExistsWithoutFollowingSymlinks(sessionDir)
         do {
             try writeTurnFiles(chatFiles(material), to: filesDir, support: material.support, session: activeSessionID)
+            validatedSessionDir = true
             createdSessionFolder = !sessionExistedBefore
         } catch {
-            problem = "Could not prepare chat files: \(error.localizedDescription)"
+            problem = coreText("Could not prepare chat files: %@", table: "AppMessages", error.localizedDescription)
             return nil
         }
 
@@ -492,10 +503,12 @@ public struct ChatSession: Equatable, Sendable {
         }
 
         if !attachments.isEmpty {
+            let attachmentsExistedBefore = pathExistsWithoutFollowingSymlinks(attachmentsDir)
             do {
                 try ensureSafeChatSubdirectory(attachmentsDir, under: material.support, session: activeSessionID)
+                createdAttachmentsFolder = !attachmentsExistedBefore
             } catch {
-                problem = "Could not prepare chat files: \(error.localizedDescription)"
+                problem = coreText("Could not prepare chat files: %@", table: "AppMessages", error.localizedDescription)
                 return nil
             }
         }
@@ -1017,16 +1030,57 @@ private func pathExistsWithoutFollowingSymlinks(_ url: URL) -> Bool {
     return lstat(url.path, &st) == 0
 }
 
+/// Safely removes discarded turn copies and (when created by this turn and now empty) `attachments`,
+/// walking `chat/<session>/files` with `openat(..., O_NOFOLLOW)` so no symlinked parent can ever be traversed.
+private func cleanupDiscardedTurnAttachments(
+    copied: [ChatAttachment],
+    removeEmptyAttachmentsDir: Bool,
+    support: URL,
+    session: String
+) {
+    let supportFD = open(support.path, O_RDONLY | O_DIRECTORY)
+    guard supportFD >= 0 else { return }
+    defer { close(supportFD) }
+
+    let chatFD = openat(supportFD, "chat", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard chatFD >= 0 else { return }
+    defer { close(chatFD) }
+
+    let sessionFD = openat(chatFD, safeSessionSegment(session), O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard sessionFD >= 0 else { return }
+    defer { close(sessionFD) }
+
+    let filesFD = openat(sessionFD, "files", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+    guard filesFD >= 0 else { return }
+    defer { close(filesFD) }
+
+    if !copied.isEmpty {
+        let attachmentsFD = openat(filesFD, "attachments", O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        if attachmentsFD >= 0 {
+            defer { close(attachmentsFD) }
+            for item in copied {
+                let name = URL(fileURLWithPath: item.path).lastPathComponent
+                guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { continue }
+                _ = unlinkat(attachmentsFD, name, 0)
+            }
+        }
+    }
+
+    if removeEmptyAttachmentsDir {
+        _ = unlinkat(filesFD, "attachments", AT_REMOVEDIR)
+    }
+}
+
 /// Ensures every directory component under `<support>/chat/<session>/...` is a real directory, never a symlink.
 private func ensureRealDirectorySegment(_ dir: URL) throws {
     var st = stat()
     if lstat(dir.path, &st) == 0 {
         let kind = st.st_mode & S_IFMT
         if kind == S_IFLNK {
-            throw ChatStorageError(message: "Refusing to use symbolic link at \(dir.lastPathComponent).")
+            throw ChatStorageError(message: coreText("Refusing to use symbolic link at %@.", table: "AppMessages", dir.lastPathComponent))
         }
         if kind != S_IFDIR {
-            throw ChatStorageError(message: "Expected a folder at \(dir.lastPathComponent).")
+            throw ChatStorageError(message: coreText("Expected a folder at %@.", table: "AppMessages", dir.lastPathComponent))
         }
         return
     }
@@ -1037,7 +1091,7 @@ private func ensureRealDirectorySegment(_ dir: URL) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     var created = stat()
     guard lstat(dir.path, &created) == 0, (created.st_mode & S_IFMT) == S_IFDIR else {
-        throw ChatStorageError(message: "Refusing to use symbolic link at \(dir.lastPathComponent).")
+        throw ChatStorageError(message: coreText("Refusing to use symbolic link at %@.", table: "AppMessages", dir.lastPathComponent))
     }
 }
 

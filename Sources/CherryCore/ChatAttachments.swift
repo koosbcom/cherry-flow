@@ -90,18 +90,59 @@ public struct ChatAttachmentStageResult: Equatable, Sendable {
         self.errors = errors
     }
 
-    /// All distinct refusal messages from this batch, joined line by line, or nil when all files were accepted.
+    /// Concise, height-bounded summary of distinct refusals in this batch, or nil when all files were accepted.
+    /// Up to 4 distinct messages are listed verbatim; larger batches surface prioritized refusal categories plus a count.
     public var problem: String? {
         guard !errors.isEmpty else { return nil }
         var seen: Set<String> = []
-        var lines: [String] = []
+        var distinct: [(error: ChatAttachmentError, message: String)] = []
         for error in errors {
             let text = error.message
             if seen.insert(text).inserted {
-                lines.append(text)
+                distinct.append((error, text))
             }
         }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        guard !distinct.isEmpty else { return nil }
+
+        let maxDirectLines = 4
+        if distinct.count <= maxDirectLines {
+            return distinct.map(\.message).joined(separator: "\n")
+        }
+
+        // Prioritize size and count limits first, then one representative of each remaining refusal kind,
+        // filling up to 3 concrete lines plus a localized "+N more" summary line.
+        let maxFeatured = maxDirectLines - 1
+        var chosenIndices: [Int] = []
+        var usedIndices: Set<Int> = []
+
+        func pickFirst(where predicate: (ChatAttachmentError) -> Bool) {
+            guard chosenIndices.count < maxFeatured else { return }
+            if let idx = distinct.indices.first(where: { !usedIndices.contains($0) && predicate(distinct[$0].error) }) {
+                chosenIndices.append(idx)
+                usedIndices.insert(idx)
+            }
+        }
+
+        pickFirst { if case .tooLarge = $0 { return true }; return false }
+        pickFirst { if case .tooMany = $0 { return true }; return false }
+        pickFirst { if case .isDirectory = $0 { return true }; return false }
+        pickFirst { if case .unreadable = $0 { return true }; return false }
+        pickFirst { if case .copyFailed = $0 { return true }; return false }
+
+        for idx in distinct.indices where chosenIndices.count < maxFeatured {
+            if usedIndices.insert(idx).inserted {
+                chosenIndices.append(idx)
+            }
+        }
+
+        var lines = chosenIndices.map { distinct[$0].message }
+        let remaining = distinct.count - lines.count
+        if remaining == 1 {
+            lines.append(coreText("And 1 more file could not be attached.", table: "AppMessages"))
+        } else if remaining > 1 {
+            lines.append(coreText("And %lld more files could not be attached.", table: "AppMessages", Int64(remaining)))
+        }
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -173,16 +214,16 @@ public func stageChatAttachments(
     var errors: [ChatAttachmentError] = []
 
     for url in urls {
-        if staged.count >= maxFilesPerMessage {
-            let limitError = ChatAttachmentError.tooMany(limit: maxFilesPerMessage)
-            if !errors.contains(limitError) {
-                errors.append(limitError)
-            }
-            continue
-        }
         switch validateChatAttachment(url, maxFileBytes: maxFileBytes) {
         case .success(let attachment):
-            staged.append(attachment)
+            if staged.count >= maxFilesPerMessage {
+                let limitError = ChatAttachmentError.tooMany(limit: maxFilesPerMessage)
+                if !errors.contains(limitError) {
+                    errors.append(limitError)
+                }
+            } else {
+                staged.append(attachment)
+            }
         case .failure(let error):
             errors.append(error)
         }

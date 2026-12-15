@@ -213,11 +213,13 @@ struct ChatPanel: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color.amber)
                 .accessibilityHidden(true)
-            Text(text)
-                .font(.system(size: 13))
-                .foregroundStyle(Color.amber)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            ViewThatFits(in: .vertical) {
+                problemBannerText(text)
+                ScrollView {
+                    problemBannerText(text)
+                }
+            }
+            .frame(maxHeight: 120)
             Spacer(minLength: 0)
             if let dismiss {
                 Button(action: dismiss) {
@@ -235,6 +237,15 @@ struct ChatPanel: View {
         .overlay(alignment: .top) { divider }
         .accessibilityElement(children: dismiss == nil ? .combine : .contain)
         .accessibilityLabel(String(localized: "Problem: \(text)", table: "Shell", bundle: .cherry))
+    }
+
+    private func problemBannerText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
     }
 
     private var composer: some View {
