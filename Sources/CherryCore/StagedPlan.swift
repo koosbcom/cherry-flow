@@ -116,14 +116,14 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     case .prod where singlePR != nil:
         let b = singlePR ?? ""
         place = "in \(environment ?? "production")"
-        goal = "Merge each repo's approved PR from `\(b)`, deploy the merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario works."
+        goal = "Merge each repo's approved single PR, deploy the merge commit \(place)\(url.map { " (\($0))" } ?? "") and show each scenario works."
         rules = """
-        - First, before any push: `gh pr view <n> --json autoMergeRequest,isInMergeQueue` on each repo's open PR from `\(b)`; if one is on auto-merge or queued, end `RESULT: BLOCKED decision: single PR changed`. Then merge the base in (no rebase or force push), push, wait for checks. Conflict: `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read-only: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. Note: `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`, per task `Task: <card id> <title> | commits: <shas> | review: <summary>`. End `RESULT: BLOCKED decision: approve single PR`.
-        - On `approve <owner/repo>@<sha>, …`, check every PR before merging any: `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest,isInMergeQueue`, and `mergeQueue.configuration.mergeMethod` (`gh api graphql`). Head not approved, `CHANGES_REQUESTED`, failed check, queued, auto-merge, or a queue method not `MERGE`: end `RESULT: BLOCKED decision: single PR changed`.
-        - Then per repo `gh pr ready <n>`, `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt`. `mergeCommit`'s second parent must be the approved SHA. Write `Merged: <owner/repo>#<n>@<merge sha>`.
-        - Use `--merge`, never `--admin`, `--squash` or `--rebase`. Any failure: merge no more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
-        - Write `Rollback:`, deploy exactly the merge SHA, write `Pinned: <owner/repo>@<merge sha>`.
-        - On an answer starting `changes:`: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
+        - First, before any push, per repo: `<base>` = `gh repo view --json defaultBranchRef`; `gh pr list --head \(b) --base <base> --state open` must list exactly one PR `<n>`, with `gh pr view <n> --json autoMergeRequest,isInMergeQueue` showing neither; else end `RESULT: BLOCKED decision: single PR changed`. Merge the base in (no rebase/force push), push, wait for checks. Conflict: `Conflict: <repo>: <files>`, end `RESULT: BLOCKED decision: single PR conflict`. Read-only: `Rules: <repo>: dismiss stale <on|off>, last push approval <on|off>`. Note: `Single PR: <owner/repo>#<n>@<head sha>`, `PR link: <url>`, `Checks: <repo>: <green|red>`, per task `Task: <card id> <title> | commits: <shas> | review: <summary>`. End `RESULT: BLOCKED decision: approve single PR`.
+        - On `approve <owner/repo>@<sha>, …`, use only each `Single PR:` line's `<n>`; check every PR before merging any: `gh pr view <n> --json headRefOid,reviewDecision,statusCheckRollup,state,autoMergeRequest,isInMergeQueue,baseRefName`, and `mergeQueue.configuration.mergeMethod` (`gh api graphql`). base not `<base>`, head not approved, `CHANGES_REQUESTED`, failed check, queued/auto-merge, a queue method not `MERGE`: end `RESULT: BLOCKED decision: single PR changed`.
+        - Per repo: `gh pr ready <n>`, `gh pr merge <n> --merge --match-head-commit <sha>`, wait up to 60 min for `mergedAt`. `mergeCommit`'s second parent must be the approved SHA. Write `Merged: <owner/repo>#<n>@<merge sha>`.
+        - `--merge` only, never `--admin`, `--squash` or `--rebase`. On failure: merge no more, deploy nothing, end `RESULT: BLOCKED decision: single PR merge failed`.
+        - Write `Rollback:`, deploy exactly the merge SHA, then `Pinned: <owner/repo>@<merge sha>`.
+        - On `changes:` answers: merge nothing, end `RESULT: BLOCKED decision: changes requested`.
         - App code only; migrations, Terraform, secrets, IAM, flags: `RESULT: QUESTION`.
         """
     case .prod:
@@ -152,7 +152,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
 
     ## How
     \(rules)
-    \(singlePR != nil ? "- Only after the deploy, write a `CARD NOTE:` block with the lines below and end with `RESULT: STAGE READY`; other exits end with their BLOCKED line." : "- Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.")
+    \(singlePR != nil ? "- Only after the deploy, write a `CARD NOTE:` block with the lines below, end `RESULT: STAGE READY`." : "- Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.")
     - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
 
     ## Acceptance criteria

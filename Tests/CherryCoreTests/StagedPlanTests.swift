@@ -142,7 +142,8 @@ private func single(_ on: Set<StageKind>, _ flag: Bool? = true) -> DeliverableDr
         for s in ["\nSingle PR: on\n", "gh pr ready", "--match-head-commit", "reviewDecision", "statusCheckRollup", "mergedAt", "mergeCommit",
                   "RESULT: BLOCKED decision: approve single PR", "RESULT: BLOCKED decision: single PR changed", "RESULT: BLOCKED decision: single PR conflict",
                   "RESULT: BLOCKED decision: changes requested", "`changes:`", "Merged:", "Rollback:", "Pinned:", "Conflict:", "Rules:", "Task:", "Checks:",
-                  "gh pr merge <n> --merge --match-head-commit <sha>", "feature/saved-cart"] {
+                  "gh pr merge <n> --merge --match-head-commit <sha>", "feature/saved-cart",
+                  "gh pr list --head feature/saved-cart --base <base> --state open", "--base", "baseRefName", "defaultBranchRef"] {
             #expect(prod.desc.contains(s), "missing \(s)")
         }
         let admin = prod.desc.components(separatedBy: "\n").filter { $0.contains("--admin") }
