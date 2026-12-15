@@ -2,3 +2,6 @@
 # None: what this screen sends to the helpers (answers, planner requests, findings) is built in AppModel.swift and CherryCore.
 # CF-229: sentences in the CherryCore files this table covers that stay English.
 Dropped in the interview: # stored stage reason prefix, read back and sent in English; the screen translates it through coreText
+# CF-301: credential rules in CardContract.swift, sent to the planner, the card-draft helper and the chat agent.
+`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`); other access keeps the aws profile `x` / Keychain `x` forms. # card contract rule in agent prompts; the planner writes cards in English
+Commands that need a credential run as `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- <command>` and read it as `"$NAME"`; the value is never pasted, echoed or written to the card. Output shows `••••` in its place. # card contract rule in agent prompts; the command line is run as written

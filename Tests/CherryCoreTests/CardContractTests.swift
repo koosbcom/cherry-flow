@@ -142,4 +142,17 @@ Depends on: D1 CF-10 merged
         #expect(toDoContractRules.contains("real cards"))
         #expect(toDoContractRules.contains("8,000"))
     }
+
+    @Test("T2 regras do contrato: toDoContractRules holds the credential line") func credentialRule() {
+        #expect(toDoContractRules.contains(#""$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- <command>"#))
+        #expect(toDoContractRules.contains(#""$NAME""#))
+        #expect(toDoContractRules.contains("never pasted, echoed or written to the card"))
+        #expect(toDoContractRules.contains("••••"))
+    }
+
+    @Test("T3 card válido continua válido: a card with Needs access: API_TESTE passes") func needsAccessName() {
+        let desc = validDesc.replacingOccurrences(of: "Depends on: D1 CF-10 merged", with: "Depends on: D1 CF-10 merged\nNeeds access: API_TESTE")
+        #expect(desc.contains("Needs access: API_TESTE"))
+        #expect(toDoProblems(title: validTitle, desc: desc, cardExists: { $0 == "CF-10" }) == nil)
+    }
 }

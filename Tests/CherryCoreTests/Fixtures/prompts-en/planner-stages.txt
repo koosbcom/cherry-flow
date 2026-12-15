@@ -35,6 +35,9 @@ Locked test changes: none
 ## Definition of Done
 ## Open questions
 
+- `Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`); other access keeps the aws profile `x` / Keychain `x` forms.
+- Commands that need a credential run as `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- <command>` and read it as `"$NAME"`; the value is never pasted, echoed or written to the card. Output shows `••••` in its place.
+
 Rules
 - You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout.
 - Read the repos' code, specs and history to make the cards concrete. Never read or print secrets.

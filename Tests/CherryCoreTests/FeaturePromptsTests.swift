@@ -297,4 +297,17 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
         let s = try #require(h.range(of: "Same?")), o = try #require(h.range(of: "Other?"))
         #expect(s.lowerBound < o.lowerBound)
     }
+
+    @Test("T1 prompt do planner teaches credentials by bare name and cherry-flow run") func plannerCredentials() {
+        let prompts = [
+            plannerPrompt(project: "Storefront", deliverable: deliverable, research: [], repos: ["acme/storefront"], existing: [], history: []),
+            taskDraftPrompt(project: "Storefront", repo: "acme/storefront", request: "Call the payments sandbox.", cards: []),
+        ]
+        for p in prompts {
+            #expect(p.contains(#"Cherry Flow/bin/cherry-flow" run --card"#))
+            #expect(p.contains("`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`)"))
+            #expect(p.contains("other access keeps the aws profile `x` / Keychain `x` forms"))
+            #expect(p.contains(#"read it as `"$NAME"`"#))
+        }
+    }
 }

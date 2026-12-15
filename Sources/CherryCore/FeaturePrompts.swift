@@ -612,6 +612,9 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     ## Definition of Done
     ## Open questions
 
+    - \(needsAccessRule)
+    - \(credentialRunRule)
+
     Rules
     - \(readOnly)
     - Read the repos' code, specs and history to make the cards concrete. Never read or print secrets.

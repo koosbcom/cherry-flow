@@ -1,5 +1,11 @@
 import Foundation
 
+/// How a card names what it needs on its `Needs access:` line.
+public let needsAccessRule = "`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`); other access keeps the aws profile `x` / Keychain `x` forms."
+
+/// How an agent uses a Cherry Flow credential. The CLI path is fixed because a thread's PATH is not.
+public let credentialRunRule = #"Commands that need a credential run as `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- <command>` and read it as `"$NAME"`; the value is never pasted, echoed or written to the card. Output shows `••••` in its place."#
+
 /// The To Do card contract as a short plain-English list, for agent prompts.
 public let toDoContractRules: String = """
 - A title that starts with `[Project]` followed by what the card does.
@@ -7,6 +13,7 @@ public let toDoContractRules: String = """
 - An `## Acceptance criteria` section (its own heading line).
 - A `Depends on:` line naming real cards (such as `D1 CF-12`), or `Depends on: none`.
 - A description of at most 8,000 characters.
+- \(credentialRunRule)
 """
 
 /// Why a card can't go to To Do, or nil when the dispatcher can work from it.
