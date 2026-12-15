@@ -2283,7 +2283,7 @@ extension AppModel {
     private var projectsFile: URL { AppModel.support.appendingPathComponent("projects.json") }
 
     /// GUI apps get a short PATH; git and gh live in Homebrew's folders.
-    private static var toolRunner: ProcessRunner {
+    static var toolRunner: ProcessRunner { // also used by AppModel+SinglePR14.swift
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         return ProcessRunner(environment: env)

@@ -123,6 +123,8 @@ private struct DeliverableDetail: View {
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
                     if let on = d.singlePR { SinglePRMode(on: on, links: d.singlePRs) }
+                    // CF-277: gh failed on the single PR. Shown here whatever the panel or the complaint shows.
+                    if let problem = model.singlePRProblem(d.id) { Text(verbatim: problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints(locale: .current, settings: model.projectBook.projects[d.project]), id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
@@ -212,7 +214,7 @@ private struct HowToTry: View {
                     if model.starting.contains(d.id) || d.job?.kind == .finish { Waiting(text: String(localized: "A helper is looking for the link and the steps", table: "Deliverables", bundle: .cherry)) }
                     else if d.url == nil || d.steps.isEmpty { Button { model.askToFinish(d.id) } label: { Text("Ask a helper for what is missing", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass) }
                 }
-                if d.complaint == nil, let problem = model.jobProblems[d.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if d.complaint == nil, let problem = model.helperProblem(d.id) { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
             }
         }
     }
@@ -242,7 +244,7 @@ private struct ComplaintView: View {
             } else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .fix {
                 Waiting(text: String(localized: "A helper is looking for the cause and writes the fix card", table: "Deliverables", bundle: .cherry))
             } else {
-                if let problem = model.jobProblems[deliverable.id] { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if let problem = model.helperProblem(deliverable.id) { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 Button { model.askForFix(deliverable.id) } label: { Text("Ask a helper to write the fix card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
             }
         }

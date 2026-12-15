@@ -50,6 +50,12 @@ private func commitsByPR() -> FakeRunner {
     }
 }
 
+/// Answers commits for `gh pr view`, and `other` for every other command.
+private func commitsOr(_ other: @escaping ([String]) -> CommandResult) -> FakeRunner {
+    let commits = commitsByPR()
+    return FakeRunner { args in args.starts(with: ["gh", "pr", "view"]) ? commits.answer(args) : other(args) }
+}
+
 /// Counts how many works run at once.
 private actor Overlap {
     var now = 0, most = 0
@@ -75,18 +81,29 @@ private actor Overlap {
 
     @Test("S2 tarefas montadas do dispatcher com commits e revisão de cada uma") func tasksFromDispatcher() async throws {
         let runner = commitsByPR()
-        let tasks = try await singlePRTasks(for: garden(), repo: app, dispatcher: dispatcher(), titles: ["GA-1": "Cart table, from Trello"], runner: runner)
+        // GA-1 failed a first review, then passed after the fix; GA-2 was let through by Sergio after a FAIL.
+        let comments = ["GA-1": [TrelloComment(at: ago(40), text: "Dispatcher | Verifier: FAIL (send-back 1/3). Findings sent to builder:\nF1. missing index"),
+                                 TrelloComment(at: ago(11), text: "Dispatcher | Verifier PASS and every check green. Merged the PR.")],
+                        "GA-2": [TrelloComment(at: ago(35), text: "Dispatcher | Verifier: FAIL (send-back 3/3). Findings sent to builder:\nF1. naming"),
+                                 TrelloComment(at: ago(31), text: "Sergio: ship it")]]
+        let tasks = try await singlePRTasks(for: garden(), repo: app, dispatcher: dispatcher(), titles: ["GA-1": "Cart table, from Trello"],
+                                            comments: comments, runner: runner)
         #expect(tasks.map(\.card) == ["GA-2", "GA-1"])
         #expect(tasks.map(\.title) == ["Cart screen", "Cart table, from Trello"])
         #expect(tasks.map(\.pr) == [URL(string: "https://github.com/acme/garden-app/pull/9"), URL(string: "https://github.com/acme/garden-app/pull/7")])
         #expect(tasks[0].commits == [SinglePRCommit(sha: "9aaaaaaaa", subject: "test: pr 9 (red)"), SinglePRCommit(sha: "9bbbbbbbb", subject: "feat: pr 9")])
         #expect(tasks[1].commits.map(\.subject) == ["test: pr 7 (red)", "feat: pr 7"])
         #expect(tasks.map(\.reviews) == [1, 2])
-        #expect(tasks[0].verdict == "approve")
-        #expect(tasks[1].verdict == "approve, 1 finding fixed")
-        #expect(tasks[0].verdict != tasks[1].verdict)
+        #expect(tasks[0].verdict == "FAIL")
+        #expect(tasks[1].verdict == "PASS, 1 finding fixed")
+        // No recorded verdict: none is made up.
+        let bare = try await singlePRTasks(for: garden(), repo: app, dispatcher: dispatcher(), titles: [:], runner: commitsByPR())
+        #expect(bare.map(\.verdict) == [nil, nil])
         // Only the two task PRs were read, each in its own repo: no stage card, no other repo, no unfinished task.
         #expect(runner.commands.map { $0[3] }.sorted() == ["7", "9"])
+        // The api repo gets only its own task.
+        let apiTasks = try await singlePRTasks(for: garden(), repo: api, dispatcher: dispatcher(), titles: [:], runner: commitsByPR())
+        #expect(apiTasks.map(\.card) == ["GA-3"])
         #expect(runner.commands.allSatisfy { $0.contains(app) })
         #expect(!runner.commands.contains { $0.contains("merge") })
     }
@@ -122,6 +139,47 @@ private actor Overlap {
         let url = URL(string: "https://github.com/acme/garden-app/pull/42")!
         #expect(recordSinglePR(&d, repo: app, result: .success(url)) == nil)
         #expect(d.singlePRs == [app: url])
+    }
+
+    @Test("S2 PR aberto com corpo não atualizado guarda o link e mostra o erro") func bodyFailureKeepsNewLink() async {
+        // No saved PR: gh finds none, opens one, then the body edit fails.
+        let gh = FakeRunner { args in
+            if args.starts(with: ["gh", "pr", "list"]) { return ok("[]") }
+            if args.starts(with: ["gh", "repo", "view"]) { return ok(#"{"defaultBranchRef":{"name":"main"}}"#) }
+            if args.starts(with: ["gh", "pr", "create"]) { return ok("https://github.com/acme/garden-app/pull/42\n") }
+            if args.starts(with: ["gh", "pr", "edit"]) { return CommandResult(status: 1, out: "", err: "HTTP 502") }
+            return ok(#"{"commits":[]}"#)
+        }
+        var d = garden()
+        let result: Result<URL, Error>
+        do { result = .success(try await singlePRSyncRepo(d, repo: app, branch: "feature/saved-cart", dispatcher: dispatcher(), titles: [:], runner: gh)) }
+        catch { result = .failure(error) }
+        let message = recordSinglePR(&d, repo: app, result: result)
+        #expect(d.singlePRs[app] == URL(string: "https://github.com/acme/garden-app/pull/42"))
+        #expect(message?.contains("HTTP 502") == true)
+    }
+
+    @Test("S2 PR salvo é reusado e a primeira abertura usa a branch planejada") func savedPRAndPlannedBranch() async throws {
+        // The feature was renamed after the cards were planned: the saved PR is edited, nothing is looked up by branch.
+        var d = garden()
+        d.feature = "Saved basket"
+        d.singlePRs = [app: URL(string: "https://github.com/acme/garden-app/pull/42")!]
+        let gh = commitsOr { _ in ok() }
+        let url = try await singlePRSyncRepo(d, repo: app, branch: "feature/saved-cart", dispatcher: dispatcher(), titles: [:], runner: gh)
+        #expect(url == URL(string: "https://github.com/acme/garden-app/pull/42"))
+        #expect(!gh.commands.contains { $0.starts(with: ["gh", "pr", "list"]) || $0.starts(with: ["gh", "pr", "create"]) })
+        #expect(gh.commands.contains { $0.starts(with: ["gh", "pr", "edit", "42"]) })
+        // The first opening reads the branch from the cards' Base line.
+        #expect(singlePRPlannedBranch(["Topic: Saved cart\nRepo: acme/garden-app\nBase: feature/saved-cart\n"]) == "feature/saved-cart")
+        #expect(singlePRPlannedBranch(["Repo: acme/garden-app"]) == nil)
+    }
+
+    @Test("S2 card descartado não abre nem entra no PR") func droppedCardLeftOut() async throws {
+        var d = garden()
+        d.cards["GA-2"]?.stage = .dropped
+        #expect(singlePRStep(for: d, doneCards: ["GA-2"], seen: [], repos: repos).isEmpty)
+        let tasks = try await singlePRTasks(for: d, repo: app, dispatcher: dispatcher(), titles: [:], runner: commitsByPR())
+        #expect(tasks.map(\.card) == ["GA-1"])
     }
 
     @Test("S2 erro do gh vira problema sem perder o link") func errorKeepsLink() {

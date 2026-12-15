@@ -17,21 +17,40 @@ private func stageCards(_ d: Deliverable) -> Set<String> {
     Set(d.stages.compactMap(\.card) + d.history.compactMap(\.card) + [d.rollout].compactMap { $0 })
 }
 
+/// A task card of `d`: not a stage card, and not discarded on the board (the dispatcher may still say done).
+private func isTask(_ id: String, of d: Deliverable, stages: Set<String>) -> Bool {
+    guard let seen = d.cards[id], seen.stage != .dropped else { return false }
+    return !stages.contains(id)
+}
+
 /// What to do now: for every repo where a task of `d` reached done since `seen`, an `.ensure` and an `.updateBody`, repos
 /// in name order. `repos` gives each card's `owner/name` (the dispatcher's `CardState.repo`). Empty with the mode off, so
 /// a repo with no finished task gets no PR.
 public func singlePRStep(for d: Deliverable, doneCards: Set<String>, seen: Set<String>, repos: [String: String]) -> [SinglePRAction] {
     guard d.isSinglePR else { return [] }
     let stages = stageCards(d)
-    let fresh = doneCards.subtracting(seen).filter { d.cards[$0] != nil && !stages.contains($0) }
+    let fresh = doneCards.subtracting(seen).filter { isTask($0, of: d, stages: stages) }
     let touched = Set(fresh.compactMap { repos[$0] }.filter { !$0.isEmpty })
     return touched.sorted().flatMap { [SinglePRAction.ensure(repo: $0), .updateBody(repo: $0)] }
 }
 
-/// The review verdict of a finished task, from its ledger. Goes to the PR body on GitHub, so it stays English.
-func singlePRVerdict(_ state: CardState) -> String? {
-    guard state.verifier != nil || state.reviews != nil || !state.ledger.isEmpty else { return nil }
-    var parts = ["approve"]
+/// The last verifier result the dispatcher wrote on the card: "Verifier PASS …", "Verifier: FAIL (send-back …)", or the
+/// scoped review's "Scoped verifier PASS …". Nil when no comment says.
+public func recordedVerdict(_ comments: [TrelloComment]) -> String? {
+    var found: String?
+    for c in comments.sorted(by: { $0.at < $1.at }) {
+        let line = c.text.prefix { $0 != "\n" }
+        guard line.hasPrefix("Dispatcher | "), let m = line.firstMatch(of: /(?i:verifier):? (PASS|FAIL)\b/) else { continue }
+        found = String(m.1)
+    }
+    return found
+}
+
+/// The review verdict of a finished task: the recorded one, with the ledger's counts after it. Nil when nothing was
+/// recorded. Goes to the PR body on GitHub, so it stays English.
+func singlePRVerdict(_ state: CardState, recorded: String?) -> String? {
+    guard let recorded else { return nil }
+    var parts = [recorded]
     let fixed = state.ledger.filter { $0.status == "fixed" }.count, open = state.ledger.filter(\.isOpen).count
     if fixed > 0 { parts.append(fixed == 1 ? "1 finding fixed" : "\(fixed) findings fixed") }
     if open > 0 { parts.append(open == 1 ? "1 finding left open" : "\(open) findings left open") }
@@ -40,11 +59,12 @@ func singlePRVerdict(_ state: CardState) -> String? {
 
 /// The finished tasks of `d` in `repo`, in the order they finished, each with its own PR's commits and its review. Stage
 /// cards, other repos' tasks and unfinished ones are left out. `titles` (card id to title) wins over the deliverable's.
+/// `comments` (card id to its Trello comments) give each task's recorded verdict.
 public func singlePRTasks(for d: Deliverable, repo: String, dispatcher: DispatcherData, titles: [String: String],
-                          runner: any CommandRunner) async throws -> [SinglePRTask] {
+                          comments: [String: [TrelloComment]] = [:], runner: any CommandRunner) async throws -> [SinglePRTask] {
     let stages = stageCards(d)
     let done = d.cards.keys.compactMap { id -> (String, CardState)? in
-        guard !stages.contains(id), let s = dispatcher.cards[id], s.phase == .done, s.repo == repo else { return nil }
+        guard isTask(id, of: d, stages: stages), let s = dispatcher.cards[id], s.phase == .done, s.repo == repo else { return nil }
         return (id, s)
     }.sorted { a, b in
         // Finished first comes first; a missing time goes last, then card id breaks ties.
@@ -59,7 +79,7 @@ public func singlePRTasks(for d: Deliverable, repo: String, dispatcher: Dispatch
         let number = s.pr.flatMap { Int($0.lastPathComponent) }
         let commits = try number.map { try singlePRTaskCommits(repo: repo, pr: $0, runner: runner) } ?? []
         return SinglePRTask(card: id, title: titles[id] ?? d.cards[id]?.title ?? id, pr: s.pr, commits: commits,
-                            reviews: s.reviews, verdict: singlePRVerdict(s))
+                            reviews: s.reviews, verdict: singlePRVerdict(s, recorded: recordedVerdict(comments[id] ?? [])))
     }
 }
 
@@ -87,6 +107,9 @@ public func recordSinglePR(_ d: inout Deliverable, repo: String, result: Result<
         d.singlePRs[repo] = url
         return nil
     case .failure(let error):
+        var error = error
+        // The PR is open but its body could not be written: keep the link, still report the failure.
+        if case let SinglePRSyncError.bodyNotUpdated(url, cause) = error { d.singlePRs[repo] = url; error = cause }
         let detail: String = switch error as? SinglePRError {
         case .gh(_, _, let message)?: message
         case .unreadable(_, let output)?: output
@@ -100,14 +123,32 @@ public func recordSinglePR(_ d: inout Deliverable, repo: String, result: Result<
 /// The PR number at the end of a GitHub PR URL.
 public func singlePRNumber(_ url: URL) -> Int? { Int(url.lastPathComponent) }
 
-/// The whole update of one repo: open or find the PR, then write the body from the finished tasks. Returns the PR's URL.
-public func singlePRSyncRepo(_ d: Deliverable, repo: String, dispatcher: DispatcherData, titles: [String: String],
-                             runner: any CommandRunner) async throws -> URL {
-    let branch = featureBranch(d.feature)
-    let tasks = try await singlePRTasks(for: d, repo: repo, dispatcher: dispatcher, titles: titles, runner: runner)
+/// The PR is open (its URL is known) but writing its body failed with `cause`.
+public enum SinglePRSyncError: Error {
+    case bodyNotUpdated(URL, cause: Error)
+}
+
+/// The branch the feature's cards were planned on: the first `Base: feature/…` line in their descriptions. The feature
+/// may be renamed later, while the cards keep their base.
+public func singlePRPlannedBranch(_ descs: [String]) -> String? {
+    for desc in descs {
+        for line in desc.split(whereSeparator: \.isNewline) {
+            if let m = line.firstMatch(of: /^Base:\s*(feature\/\S+)\s*$/) { return String(m.1) }
+        }
+    }
+    return nil
+}
+
+/// The whole update of one repo: the PR saved for the repo, or else the one found or opened on `branch`; then its body
+/// from the finished tasks. Returns the PR's URL; a failed body update throws `SinglePRSyncError.bodyNotUpdated`.
+public func singlePRSyncRepo(_ d: Deliverable, repo: String, branch: String, dispatcher: DispatcherData, titles: [String: String],
+                             comments: [String: [TrelloComment]] = [:], runner: any CommandRunner) async throws -> URL {
+    let tasks = try await singlePRTasks(for: d, repo: repo, dispatcher: dispatcher, titles: titles, comments: comments, runner: runner)
     let body = singlePRBody(feature: d.feature, branch: branch, tasks: tasks)
-    let url = try singlePREnsure(repo: repo, branch: branch, feature: d.feature, body: body, runner: runner)
-    guard let number = singlePRNumber(url) else { throw SinglePRError.unreadable(command: ["gh", "pr", "create"], output: url.absoluteString) }
-    try singlePRUpdateBody(repo: repo, number: number, body: body, runner: runner)
+    let saved = d.singlePRs[repo].flatMap { url in singlePRNumber(url).map { (url, $0) } }
+    let url = try saved?.0 ?? singlePREnsure(repo: repo, branch: branch, feature: d.feature, body: body, runner: runner)
+    guard let number = saved?.1 ?? singlePRNumber(url) else { throw SinglePRError.unreadable(command: ["gh", "pr", "create"], output: url.absoluteString) }
+    do { try singlePRUpdateBody(repo: repo, number: number, body: body, runner: runner) }
+    catch { throw SinglePRSyncError.bodyNotUpdated(url, cause: error) }
     return url
 }
