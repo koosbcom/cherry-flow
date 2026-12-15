@@ -94,12 +94,16 @@ public struct ChatAttachmentStageResult: Equatable, Sendable {
     /// Up to 4 distinct messages are listed verbatim; larger batches surface prioritized refusal categories plus a count.
     public var problem: String? {
         guard !errors.isEmpty else { return nil }
-        var seen: Set<String> = []
-        var distinct: [(error: ChatAttachmentError, message: String)] = []
+        // One entry per distinct message, with how many refused files share it.
+        var indexByMessage: [String: Int] = [:]
+        var distinct: [(error: ChatAttachmentError, message: String, count: Int)] = []
         for error in errors {
             let text = error.message
-            if seen.insert(text).inserted {
-                distinct.append((error, text))
+            if let index = indexByMessage[text] {
+                distinct[index].count += 1
+            } else {
+                indexByMessage[text] = distinct.count
+                distinct.append((error, text, 1))
             }
         }
         guard !distinct.isEmpty else { return nil }
@@ -136,7 +140,8 @@ public struct ChatAttachmentStageResult: Equatable, Sendable {
         }
 
         var lines = chosenIndices.map { distinct[$0].message }
-        let remaining = distinct.count - lines.count
+        // Count every refused file left out, repeats of one message included.
+        let remaining = errors.count - chosenIndices.reduce(0) { $0 + distinct[$1].count }
         if remaining == 1 {
             lines.append(coreText("And 1 more file could not be attached.", table: "AppMessages"))
         } else if remaining > 1 {

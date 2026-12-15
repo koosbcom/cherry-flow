@@ -974,6 +974,19 @@ private final class FlagBox: @unchecked Sendable {
         #expect(problem == "Não foi possível preparar os arquivos do chat: Recusando usar link simbólico em chat.")
     }
 
+    @Test("CF-285 F11 the summary counts every refused file left out, repeated messages included")
+    func summaryCountsRepeatedRefusals() throws {
+        let limit = ChatAttachmentLimits.maxFileBytes
+        let errors: [ChatAttachmentError] = ["a.log", "b.log", "c.log", "d.log", "debug.log", "debug.log"].map {
+            .tooLarge(name: $0, bytes: limit + 1, limit: limit)
+        }
+        let result = ChatAttachmentStageResult(attachments: [], errors: errors)
+        let problem = try #require(result.problem)
+        let lines = problem.split(separator: "\n").map(String.init)
+        #expect(lines.count == 4)
+        #expect(lines.last == "And 3 more files could not be attached.")
+    }
+
     @Test("CF-285 F8 ChatPrompt machine-read fixture covers all English prompt sentences with reasons")
     func chatPromptMachineReadFixtureIsComplete() throws {
         let fixture = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ChatPrompt.txt")
