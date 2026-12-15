@@ -1179,5 +1179,22 @@
   "probe": {
    "-": "English"
   }
+ },
+ "SinglePR": {
+  "All tasks share one PR per repo; it is merged only at the production rollout.": {
+   "-": "All tasks share one PR per repo; it is merged only at the production rollout."
+  },
+  "Single PR": {
+   "-": "Single PR"
+  },
+  "Single PR: off": {
+   "-": "Single PR: off"
+  },
+  "Single PR: on": {
+   "-": "Single PR: on"
+  },
+  "probe": {
+   "-": "English"
+  }
  }
 }

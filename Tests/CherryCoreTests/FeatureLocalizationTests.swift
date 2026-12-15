@@ -85,8 +85,15 @@ import Testing
                 .replacingOccurrences(of: "%%", with: "%").replacingOccurrences(of: #"\""#, with: "\"")
         }
         let blanked = Set(keys.map(blank))
-        let missing = used.filter { !blanked.contains(blank($0)) && !Self.commonKeys.contains($0) }
+        let missing = used.filter { !blanked.contains(blank($0)) && !Self.commonKeys.contains($0) && !Self.singlePRKeys.contains($0) }
         #expect(missing == [], "keys used but not in Feature.xcstrings")
+        // CF-276: the exempted keys are looked up in SinglePR, and that catalog has them.
+        let flow = try sourceLines("Sources/CherryFlow/FeatureFlowView.swift").joined(separator: "\n")
+        let singlePR = try catalogStrings()["SinglePR"] ?? [:]
+        for key in Self.singlePRKeys {
+            #expect(flow.contains("Text(\"\(key)\", tableName: \"SinglePR\", bundle: .cherry)"), "\(key) is not read from SinglePR")
+            #expect(singlePR[key] != nil, "\(key) is not in SinglePR.xcstrings")
+        }
     }
 
     /// Tokenizes Swift source (skipping comments and string literals) and reports any `creatingCards`, `sample`, or `groupBusy`
@@ -271,6 +278,8 @@ import Testing
         let lines = try sourceLines("Sources/CherryFlow/FeatureFlowView.swift")
         #expect(!lines.contains { $0.contains("Nothing was created yet") })
     }
+    /// CF-276: the single PR toggle's label, looked up in SinglePR.xcstrings, not Feature.
+    static let singlePRKeys: Set<String> = ["Single PR"]
 
     /// Shared words looked up in Common.xcstrings, not Feature.
     static let commonKeys: Set<String> = ["Close"]

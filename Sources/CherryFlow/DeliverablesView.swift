@@ -122,6 +122,7 @@ private struct DeliverableDetail: View {
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel) }
+                    if let on = d.singlePR { SinglePRMode(on: on, links: d.singlePRs) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
                     ForEach(d.hints(locale: .current, settings: model.projectBook.projects[d.project]), id: \.self) { Text($0).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let c = d.complaint { ComplaintView(deliverable: d, complaint: c) }
@@ -628,6 +629,23 @@ struct StageHandoff: View {
                 (pins ? Text("Choose on \(deliverable.name)", tableName: "Deliverables", bundle: .cherry) : Text("Test and approve", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
             }
             .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
+        }
+    }
+}
+
+/// CF-276: whether the deliverable runs in single PR mode, and the single PR of each repo once opened (`owner/repo`).
+/// Deliverables locked before the mode existed have no value and show nothing.
+struct SinglePRMode: View {
+    let on: Bool
+    let links: [String: URL]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(singlePRModeShown(on)).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.soft)
+                .help(singlePRExplanation())
+            ForEach(links.keys.sorted(), id: \.self) { repo in
+                if let url = links[repo] { Link(destination: url) { Text(verbatim: repo) }.font(.system(size: 13)) }
+            }
         }
     }
 }

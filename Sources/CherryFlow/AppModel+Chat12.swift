@@ -35,8 +35,10 @@ extension AppModel {
         }
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
         let epoch = chatEpoch
-        chat.problem = nil
-        chat.working = true
+        // The question shows at once as a pending turn and the field empties (CF-272); `ask` answers that same turn.
+        let before = chat.turns.count
+        chat.begin(text, context: context)
+        chatDraft = ""
 
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
         let reader = try? await trelloAccess().reader
@@ -44,9 +46,8 @@ extension AppModel {
         guard epoch == chatEpoch else { return }
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
-        let before = chat.turns.count
         var session = chat
-        await session.ask(text, context: context, material: material, decisions: snapshot.decisions, run: ChatReadyRunner(ProcessRunner()))
+        let outcome = await session.ask(text, context: context, material: material, decisions: snapshot.decisions, run: ChatReadyRunner(ProcessRunner()))
         guard epoch == chatEpoch else { return } // New chat revoked its owner, so it wrote nothing
         // Proposals applied or settled while the turn ran keep their live state, not the copy's.
         let live = Dictionary(chat.turns.flatMap(\.proposals).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -65,7 +66,7 @@ extension AppModel {
         }
         chat = session
         if chat.id != nil { chatProjectAsked = project }
-        if chat.problem == nil { chatDraft = "" }
+        chatDraft = CherryCore.chatDraft(after: outcome, current: chatDraft)
     }
 
     /// The canned reply of `--sample`: no runner, no files. It edits the card on screen, else the first sample card.
@@ -74,13 +75,12 @@ extension AppModel {
         let project = shown.project ?? target?.project
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
         let epoch = chatEpoch
-        chat.problem = nil
-        chat.working = true
+        chat.begin(text, context: context)
+        chatDraft = ""
         try? await Task.sleep(for: .seconds(1))
         guard epoch == chatEpoch else { return }
-        chat.turns.append(SampleChat.turn(question: text, context: context, snapshot: chatCardSnapshot(target)))
+        chat.finish(SampleChat.turn(question: text, context: context, snapshot: chatCardSnapshot(target)))
         chat.working = false
-        chatDraft = ""
     }
 
     /// What the screen shows now, resolved as the screens resolve it: the deliverable or decision on view, not the raw selection.

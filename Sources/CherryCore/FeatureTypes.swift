@@ -33,6 +33,9 @@ public struct AcceptanceScenario: Codable, Equatable, Sendable {
     public init(id: String, text: String) { self.id = id; self.text = text }
 }
 
+/// What a draft the app creates from now on starts with for `DeliverableDraft.singlePR`.
+public let singlePRByDefault = true
+
 /// The deliverable as the interview builds it. Turned into a `Deliverable` when the feature is created.
 public struct DeliverableDraft: Codable, Equatable, Sendable {
     /// The feature name, written as every card's `Topic:` line.
@@ -48,10 +51,15 @@ public struct DeliverableDraft: Codable, Equatable, Sendable {
     public var defaulted: Set<DeliverableField>
     /// Step 8: local, dev and prod, each on or off with why it was dropped. Nil for drafts started before step 8, which keep `runsIn`.
     public var stages: [StageChoice]?
+    /// One PR per repo for the whole feature instead of one per task. Nil for drafts saved before this mode existed: they keep
+    /// one PR per task. New drafts start at `singlePRByDefault`.
+    public var singlePR: Bool?
     public init(feature: String = "", name: String = "", promise: String = "", scenarios: [AcceptanceScenario] = [], runsIn: RunsIn? = nil,
-                outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = [], stages: [StageChoice]? = nil) {
+                outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = [], stages: [StageChoice]? = nil,
+                singlePR: Bool? = nil) {
         self.feature = feature; self.name = name; self.promise = promise; self.scenarios = scenarios; self.runsIn = runsIn
         self.outOfScope = outOfScope; self.steps = steps; self.link = link; self.defaulted = defaulted; self.stages = stages
+        self.singlePR = singlePR
     }
 }
 

@@ -487,4 +487,39 @@ private func temporaryFolder() throws -> URL {
         #expect(line == "local, prod (production) · off: dev")
         #expect(stagesText([StageChoice(kind: .dev, on: false, reason: "no staging yet", environment: "staging")]) == "none · off: dev (staging): no staging yet")
     }
+
+    @Test("S1 lock grava o modo PR único ligado") func lockKeepsSinglePROn() {
+        var d = asking(question("q1", .promise))
+        d.setSinglePR(true, now: noon)
+        d.lock(now: noon)
+        #expect(d.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).isSinglePR)
+        d.deliverable.stages = defaultStageChoices(nil)
+        let staged = d.createdDeliverable(rollout: nil, stageCards: [.prod: "CF-11"], settings: nil, at: noon)
+        #expect(staged.singlePR == true && staged.isSinglePR)
+    }
+
+    @Test("S5 lock grava o modo PR único desligado") func lockKeepsSinglePROff() {
+        var d = asking(question("q1", .promise))
+        d.setSinglePR(false, now: noon)
+        d.lock(now: noon)
+        let made = d.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon)
+        #expect(made.singlePR == false && !made.isSinglePR)
+        // A draft from before this card keeps nil through the lock.
+        var old = asking(question("q1", .promise))
+        old.lock(now: noon)
+        #expect(old.deliverable.singlePR == nil && old.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).singlePR == nil)
+    }
+
+    @Test("S5 setSinglePR recusado depois do lock") func setSinglePRRefusedAfterLock() {
+        var d = asking(question("q1", .promise))
+        let r = d.revision
+        let taken = d.setSinglePR(false, now: noon.addingTimeInterval(3))
+        #expect(taken)
+        #expect(d.deliverable.singlePR == false && d.revision == r + 1 && d.touchedAt == noon.addingTimeInterval(3))
+        d.lock(now: noon)
+        let locked = d.revision
+        let refused = !d.setSinglePR(true, now: noon.addingTimeInterval(9))
+        #expect(refused)
+        #expect(d.deliverable.singlePR == false && d.revision == locked)
+    }
 }

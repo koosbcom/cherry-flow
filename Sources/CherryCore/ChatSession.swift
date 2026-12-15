@@ -179,7 +179,7 @@ public struct ChatProposalStore: Equatable, Sendable {
     }
 }
 
-/// One completed question-and-answer turn in a chat session.
+/// One question-and-answer turn in a chat session. `pending` while the agent is still answering the question.
 public struct ChatTurn: Equatable, Identifiable, Sendable {
     public var id: String
     public var question: String
@@ -187,6 +187,9 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
     public var answer: String?
     public var blocks: [ExplainBlock]?
     public var proposals: [ChatProposalItem]
+    public var pending: Bool
+    /// Set when the turn got a reply but reported a problem (a proposal withheld for a bad shape): the turn shows as failed.
+    public var problem: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -194,7 +197,9 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         context: ChatScreenContext,
         answer: String? = nil,
         blocks: [ExplainBlock]? = nil,
-        proposals: [ChatProposalItem] = []
+        proposals: [ChatProposalItem] = [],
+        pending: Bool = false,
+        problem: String? = nil
     ) {
         self.id = id
         self.question = question
@@ -202,7 +207,30 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         self.answer = answer
         self.blocks = blocks
         self.proposals = proposals
+        self.pending = pending
+        self.problem = problem
     }
+}
+
+/// How one `ask` ended: the pending turn got its answer; got an answer but the turn reported a problem (a proposal withheld
+/// for a bad shape), so the turn stays and its question also goes back to the draft; or it was dropped and its question goes back.
+public enum ChatTurnOutcome: Equatable, Sendable {
+    case answered
+    case answeredWithProblem(question: String)
+    case failed(question: String)
+}
+
+/// The text field after a turn ends (CF-272): a question whose turn reported a problem comes back so it is not lost,
+/// ahead of anything typed since.
+public func chatDraft(after outcome: ChatTurnOutcome, current: String) -> String {
+    let question: String
+    switch outcome {
+    case .answered: return current
+    case .answeredWithProblem(let q), .failed(let q): question = q
+    }
+    let typed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    if typed.isEmpty || typed == question { return question }
+    return question + " " + typed
 }
 
 /// One in-app chat conversation, kept on a single agent session until `newChat()`.
@@ -277,31 +305,86 @@ public struct ChatSession: Equatable, Sendable {
     /// Sends one question with the current screen context, reusing the session id after turn 1,
     /// running at most one fix request on a bad shape or refused proposal, and saving all proposals
     /// to `<support>/chat/proposals.json` before returning.
+    /// The question shows at once as a pending turn and is answered in place, so it never shows twice. On failure the pending
+    /// turn is dropped and the outcome carries its question back for the draft.
+    @discardableResult
     public mutating func ask(
         _ question: String,
         context: ChatScreenContext,
         material: ChatMaterial,
         decisions: [Decision] = [],
         run: any CommandRunner
-    ) async {
+    ) async -> ChatTurnOutcome {
+        // The pending bubble must be the question asked: one that does not match is replaced, so no answer lands on another question.
+        if pendingTurn?.question != question || pendingTurn?.context != context { begin(question, context: context) }
         working = true
         problem = nil
+        defer { working = false }
+        guard let reply = await answer(question, context: context, material: material, decisions: decisions, run: run) else {
+            return .failed(question: dropPending() ?? question)
+        }
+        finish(reply)
+        return problem == nil ? .answered : .answeredWithProblem(question: question)
+    }
+
+    /// The turn still waiting for its answer, if any.
+    public var pendingTurn: ChatTurn? { turns.last { $0.pending } }
+
+    /// Shows the question as a pending turn before the agent is asked. Returns the turn's id.
+    @discardableResult
+    public mutating func begin(_ question: String, context: ChatScreenContext) -> String {
+        _ = dropPending()
+        let turn = ChatTurn(question: question, context: context, pending: true)
+        turns.append(turn)
+        working = true
+        problem = nil
+        return turn.id
+    }
+
+    /// Gives the pending turn its answer, blocks and proposals (it keeps its id, question and context). With no pending turn it adds `reply`.
+    public mutating func finish(_ reply: ChatTurn) {
+        guard let index = turns.lastIndex(where: { $0.pending }) else {
+            var turn = reply
+            turn.pending = false
+            turns.append(turn)
+            return
+        }
+        turns[index].answer = reply.answer
+        turns[index].blocks = reply.blocks
+        turns[index].proposals = reply.proposals
+        turns[index].problem = reply.problem
+        turns[index].pending = false
+    }
+
+    /// Removes the pending turn and returns its question, so the caller can put it back in the draft.
+    public mutating func dropPending() -> String? {
+        guard let index = turns.lastIndex(where: { $0.pending }) else { return nil }
+        return turns.remove(at: index).question
+    }
+
+    /// Runs the agent for one question and saves proposals. Nil when the turn failed (`problem` says why).
+    private mutating func answer(
+        _ question: String,
+        context: ChatScreenContext,
+        material: ChatMaterial,
+        decisions: [Decision],
+        run: any CommandRunner
+    ) async -> ChatTurn? {
         let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
         let activeStore = ChatProposalStore(support: material.support, sessionTag: sessionTag, owner: owner)
         store = activeStore
         if supportChanged {
             storeClearedForCurrentSession = false
         }
-        defer { working = false }
 
         // Discard any leftover proposals from an earlier session before starting a fresh conversation.
-        if !sessionStarted && turns.isEmpty && !storeClearedForCurrentSession {
+        if !sessionStarted && turns.allSatisfy(\.pending) && !storeClearedForCurrentSession {
             do {
                 try activeStore.clear()
                 storeClearedForCurrentSession = true
             } catch {
                 problem = "Could not clear stored proposals: \(error.localizedDescription)"
-                return
+                return nil
             }
         }
 
@@ -321,7 +404,7 @@ public struct ChatSession: Equatable, Sendable {
         } catch {
             problem = "Could not prepare chat files: \(error.localizedDescription)"
             cleanupUnusedSessionFolder()
-            return
+            return nil
         }
 
         let dirs = readDirectories(filesFolder: filesDir, material: material)
@@ -342,7 +425,7 @@ public struct ChatSession: Equatable, Sendable {
         case .failure(let failure):
             problem = failure.message
             cleanupUnusedSessionFolder()
-            return
+            return nil
         }
 
         // Claude accepted this session ID; keep using it on subsequent turns even if this turn fails to save.
@@ -379,7 +462,7 @@ public struct ChatSession: Equatable, Sendable {
                 fixDecoded = decoded
             case .failure(let failure):
                 problem = failure.message
-                return
+                return nil
             }
 
             let fixedEval = evaluateReply(
@@ -413,14 +496,14 @@ public struct ChatSession: Equatable, Sendable {
                 }
             } else {
                 problem = remainingShapeProblem ?? "The chat agent's reply could not be read."
-                return
+                return nil
             }
         } else if !firstEval.hasContent {
             let details = firstEval.reply.problems.isEmpty
                 ? "The chat agent's reply could not be read."
                 : firstEval.reply.problems.joined(separator: "; ")
             problem = details
-            return
+            return nil
         }
 
         let turnItems = disambiguateIDs(chosenItems, existing: turns)
@@ -429,17 +512,18 @@ public struct ChatSession: Equatable, Sendable {
             try activeStore.save(allProposals)
         } catch {
             problem = "Could not save chat proposals: \(error.localizedDescription)"
-            return
+            return nil
         }
 
-        turns.append(ChatTurn(
+        problem = remainingShapeProblem
+        return ChatTurn(
             question: question,
             context: context,
             answer: chosenReply.answer,
             blocks: chosenReply.blocks,
-            proposals: turnItems
-        ))
-        problem = remainingShapeProblem
+            proposals: turnItems,
+            problem: remainingShapeProblem
+        )
     }
 
     /// Discards the conversation, drops the session id, invalidates prior proposals,

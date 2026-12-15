@@ -1281,6 +1281,17 @@ private struct DeliverablePanel: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
+                // CF-276: next to the stages; only drafts started since the mode exists carry it.
+                if let on = draft.deliverable.singlePR {
+                    Toggle(isOn: Binding(get: { on }, set: { model.setFeatureSinglePR(draft.id, $0) })) {
+                        Text("Single PR", tableName: "SinglePR", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    }
+                    .toggleStyle(.switch).controlSize(.small)
+                    .disabled(draft.locked)
+                    .help(singlePRExplanation())
+                    .accessibilityHint(singlePRExplanation())
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                }
                 Text(working ? String(localized: "Lines can be reopened once the interviewer has written.", table: "Feature", bundle: .cherry)
                      : String(localized: "Click a filled line to change it. The interviewer asks again only what it affects.", table: "Feature", bundle: .cherry))
                     .font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
