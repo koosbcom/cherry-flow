@@ -1458,3 +1458,116 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(FileManager.default.fileExists(atPath: store.fileURL.path))
     }
 }
+
+@Suite struct ChatPendingTurnTests {
+    private let board = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12")
+
+    @Test("CF-272 the question shows as a pending turn at once, then the same turn gets its answer with no duplicate")
+    func pendingTurnGetsItsAnswer() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope([
+            "answer": "CF-12 waits on test data.",
+            "proposals": [["id": "p1", "kind": "comment", "card": "CF-12", "after": "Noted.", "why": "Record it"]],
+        ])
+        var live = ChatSession(support: support)
+        let id = live.begin("Why is CF-12 stuck?", context: board)
+        // While the agent answers, the question is already in the chat and the panel shows it working.
+        #expect(live.turns.count == 1)
+        #expect(live.turns[0].id == id)
+        #expect(live.turns[0].question == "Why is CF-12 stuck?")
+        #expect(live.turns[0].pending)
+        #expect(live.turns[0].answer == nil)
+        #expect(live.working)
+        #expect(live.pendingTurn?.id == id)
+
+        var copy = live // the app asks on a copy
+        let outcome = await copy.ask("Why is CF-12 stuck?", context: board, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        #expect(outcome == .answered)
+        #expect(copy.turns.count == 1)
+        #expect(copy.turns[0].id == id)
+        #expect(!copy.turns[0].pending)
+        #expect(copy.turns[0].answer == "CF-12 waits on test data.")
+        #expect(copy.turns[0].proposals.map(\.id) == ["p1"])
+        #expect(copy.pendingTurn == nil)
+        #expect(!copy.working)
+        // The saved proposals file still holds the turn's proposals.
+        #expect(try ChatProposalStore(support: support).load().map(\.id) == ["p1"])
+    }
+
+    @Test("CF-272 ask without begin still adds one answered turn")
+    func askWithoutBegin() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope(["answer": "Fine.", "proposals": []])
+        var session = ChatSession(support: support)
+        await session.ask("Hello", context: board, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply), echoReply(reply)]))
+        await session.ask("Again", context: board, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        #expect(session.turns.map(\.question) == ["Hello", "Again"])
+        #expect(session.turns.allSatisfy { !$0.pending })
+    }
+
+    @Test("CF-272 a failed turn is not kept as an answered turn and its question goes back to the draft")
+    func failedTurnRestoresDraft() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope(["answer": "First answer.", "proposals": []])
+        var live = ChatSession(support: support)
+        await live.ask("First", context: board, material: sampleMaterial(support: support), run: FakeChatRunner([echoReply(reply)]))
+        let before = live.turns
+
+        live.begin("Second question", context: board)
+        #expect(live.turns.count == 2)
+        var copy = live
+        let outcome = await copy.ask("Second question", context: board, material: sampleMaterial(support: support),
+                                     run: FakeChatRunner([{ _, _ in CommandResult(status: 1, out: "", err: "offline") }]))
+        #expect(outcome == .failed(question: "Second question"))
+        #expect(copy.turns == before)
+        #expect(copy.pendingTurn == nil)
+        #expect(copy.problem != nil)
+        #expect(!copy.working)
+        #expect(chatDraft(after: outcome, current: "") == "Second question")
+        #expect(chatDraft(after: outcome, current: "and more") == "Second question and more")
+        #expect(chatDraft(after: .answered, current: "") == "")
+        #expect(chatDraft(after: .answered, current: "next") == "next")
+    }
+
+    @Test("CF-272 New chat while a turn is pending leaves the new chat empty")
+    func newChatDuringPendingTurn() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let reply = replyEnvelope([
+            "answer": "Proposed.",
+            "proposals": [["id": "p1", "kind": "editText", "card": "CF-12", "before": "Old description.", "after": "New description.", "why": "Clearer"]],
+        ])
+        let owner = ChatOwner()
+        var live = ChatSession(support: support)
+        live.owner = owner
+        live.begin("Rewrite CF-12", context: board)
+        var copy = live
+        let runner = FakeChatRunner([{ args, dir in
+            // New chat pressed while the agent was answering.
+            owner.revoke()
+            return echoReply(reply)(args, dir)
+        }])
+        live.owner = ChatOwner()
+        live.newChat()
+        #expect(live.turns.isEmpty)
+        #expect(!live.working)
+        await copy.ask("Rewrite CF-12", context: board, material: sampleMaterial(support: support), run: runner)
+        // The old turn's copy is never published (the app's epoch check) and it wrote no proposals file.
+        #expect(live.turns.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: ChatProposalStore(support: support).fileURL.path))
+    }
+
+    @Test("CF-272 finish fills the pending turn, as the sample reply does")
+    func finishFillsPendingTurn() {
+        var session = ChatSession()
+        let id = session.begin("Sample question", context: board)
+        session.finish(ChatTurn(question: "Sample question", context: board, answer: "Canned answer."))
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].id == id)
+        #expect(session.turns[0].answer == "Canned answer.")
+        #expect(!session.turns[0].pending)
+    }
+}
