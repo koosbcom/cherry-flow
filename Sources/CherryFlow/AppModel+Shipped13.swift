@@ -12,12 +12,52 @@ extension AppModel {
             if let s = d.stuck, s.trouble == .pinsDiffer, let card = s.stage.card, pinsDifferIn(cardTexts(card)) == nil, !shipped13.asked.contains(card) {
                 shipped13.asked.insert(card); loadDetails(card)
             }
+            if d.isSinglePR, let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }), let card = prod.card {
+                let needsAsk = prod.decided == nil && d.cards[card]?.stage == .needsYou && pendingRollout(comments: cardComments(card)) == nil
+                if needsAsk, details[card] == nil, !shipped13.asked.contains(card) {
+                    shipped13.asked.insert(card)
+                    loadDetails(card) { ok in
+                        if !ok { self.shipped13.asked.remove(card) }
+                    }
+                }
+                if d.passed(prod) {
+                    let texts = cardTexts(card)
+                    let raw = stageNote(card)
+                    if let summary = mergedProdNote(stageNote: raw, comments: texts),
+                       prod.note != summary,
+                       prod.note == nil || rolloutMerged(note: prod.note ?? "") != rolloutMerged(note: summary) {
+                        edit { $0.keepSinglePRProdNote(d.id, card: card, comments: texts, stageNote: raw) }
+                    }
+                    let currentNote = book.deliverables.first(where: { $0.id == d.id })?.stages.last(where: { $0.kind == .prod && $0.card == card })?.note ?? prod.note
+                    let persisted = rolloutMerged(note: currentNote ?? "")
+                    // Complete once every merged repo has its deploy pin; until then the final comments are read again
+                    // every few minutes, so a repo deployed later still lands in the kept note.
+                    let due = shipped13.askedRolloutMerged[card].map { Date().timeIntervalSince($0) >= 300 } ?? true
+                    if !rolloutMergedComplete(persisted), due {
+                        shipped13.askedRolloutMerged[card] = Date()
+                        loadDetails(card) { ok in
+                            if !ok {
+                                self.shipped13.askedRolloutMerged[card] = nil
+                            } else {
+                                self.keepStageNotes()
+                            }
+                        }
+                    }
+                }
+            }
             for card in d.stagesWithoutNote {
-                let note = stageNote(card)
-                if note.isEmpty {
-                    if details[card] == nil, !shipped13.asked.contains(card) { shipped13.asked.insert(card); loadDetails(card) }
+                let rawNote = stageNote(card)
+                if rawNote.isEmpty {
+                    if details[card] == nil, !shipped13.asked.contains(card) {
+                        shipped13.asked.insert(card)
+                        loadDetails(card) { ok in
+                            if ok { self.keepStageNotes() }
+                        }
+                    }
                     continue
                 }
+                let isSingleProd = d.isSinglePR && d.stages.contains(where: { $0.kind == .prod && $0.card == card })
+                let note = isSingleProd ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
                 edit { $0.keepNote(d.id, card: card, text: note) }
             }
         }
@@ -89,6 +129,9 @@ extension AppModel {
 struct Shipped13State {
     /// Stage cards whose comments were asked for once, to find a note or a pins question.
     var asked: Set<String> = []
+    /// Completed single-PR prod cards whose final comments were refreshed to persist `Merged:` and deploy `Pinned:`.
+    /// Each one maps to when it was last read, so an incomplete one is read again after a pause.
+    var askedRolloutMerged: [String: Date] = [:]
     var mainHead: String?
     var checkedAt = Date.distantPast
 }

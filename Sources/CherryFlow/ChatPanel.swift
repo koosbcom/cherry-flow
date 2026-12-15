@@ -97,6 +97,14 @@ struct ChatPanel: View {
             default: droppingFiles = false
             }
         }
+        .dismissOnOutsideClick(
+            id: "chat-panel",
+            isPresented: { model.chatOpen && !model.featureOpen && !model.addingProject },
+            kind: .overlay,
+            zOrder: PanelLayer.chat
+        ) {
+            model.chatOpen = false
+        }
     }
 
     private var header: some View {

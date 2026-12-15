@@ -773,6 +773,13 @@ private struct VaultMoveSheet: View {
             .padding(16)
         }
         .frame(width: 520, height: 420)
+        .dismissOnOutsideClick(
+            id: "vault-move-sheet",
+            kind: .sheet,
+            zOrder: PanelLayer.sheet,
+            canDismiss: { !running },
+            dismiss: done
+        )
         .onAppear(perform: recheck)
         .onChange(of: mode) { _, _ in recheck() }
     }
