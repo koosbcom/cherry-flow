@@ -63,4 +63,39 @@ import Testing
         let made = off.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon)
         #expect(made.isSinglePR == false && made.singlePR == false)
     }
+    // CF-294: the locked strip shows the mode as text, not a mini switch.
+    @Test("S5 faixa travada mostra PR único desligado") func stripShowsOff() throws {
+        var d = FeatureDraft(id: "d1", project: "Storefront", description: "x", at: noon)
+        applySinglePRDefault(&d)
+        let taken = d.setSinglePR(false, now: noon)
+        #expect(taken)
+        d.lock(now: noon)
+        #expect(singlePRStripText(d) == "Single PR: off")
+        #expect(withCoreText(try catalogHook("pt-BR")) { singlePRStripText(d) } == "PR único: desligado")
+        #expect(d.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).isSinglePR == false)
+        var empty = FeatureDraft(id: "d2", project: "Storefront", description: "x", at: noon)
+        empty.apply(.started(feature: "Carts", size: .medium), revision: empty.revision, now: noon)
+        empty.lock(now: noon)
+        #expect(singlePRStripText(empty) == nil)
+    }
+
+    @Test("S1 faixa travada mostra PR único ligado") func stripShowsOn() throws {
+        var d = FeatureDraft(id: "d1", project: "Storefront", description: "x", at: noon)
+        applySinglePRDefault(&d)
+        d.deliverable.singlePR = true
+        d.lock(now: noon)
+        #expect(singlePRStripText(d) == "Single PR: on")
+        #expect(withCoreText(try catalogHook("pt-BR")) { singlePRStripText(d) } == "PR único: ligado")
+    }
+
+    @Test("S5 faixa travada sem texto fora do catálogo") func stripNoBareText() throws {
+        let lines = try sourceLines("Sources/CherryFlow/PlanReviewView.swift")
+        let start = try #require(lines.firstIndex { $0.contains("private struct PinnedDeliverable") })
+        let end = try #require(lines[start...].firstIndex { $0.contains("private func whole(") })
+        let strip = Array(lines[start..<end])
+        #expect(!strip.contains { $0.contains("Toggle(") })
+        #expect(strip.contains { $0.contains("singlePRStripText(draft)") })
+        #expect(unlocalizedLiterals(in: strip) == [])
+        #expect(untranslatedSentences(in: strip, allow: "SinglePR") == [])
+    }
 }
