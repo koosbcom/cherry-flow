@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
             DispatchQueue.main.async { for window in NSApp.windows where window.canBecomeMain { window.close() } }
         }
+        _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -70,6 +71,13 @@ private struct MenuLabel: View {
 enum Launch {
     static func main() {
         Localization.installCoreText()
+        // `--fly-probe-still`: Reduce Motion on for this process only, the way `-reduceMotion YES` does, before AppKit or SwiftUI
+        // read it, so every view sees it as with the system setting on. The system setting itself is left alone (CF-335).
+        if CommandLine.arguments.contains("--fly-probe"), CommandLine.arguments.contains("--fly-probe-still") {
+            var args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+            args["reduceMotion"] = true
+            UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+        }
         if CommandLine.arguments.contains("--l10n-probe") {
             print(Localization.probe().joined(separator: "\n"))
             exit(0)

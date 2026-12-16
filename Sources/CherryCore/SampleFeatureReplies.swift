@@ -171,3 +171,29 @@ public enum SampleFeature {
         return FeaturePlan(cards: cards, research: [], checkChanges: [])
     }
 }
+
+extension SampleFeature {
+    /// A planned feature with `cards` cards, ready for Create on the sample board: build cards in waves of four, then the
+    /// end-to-end card, then the rollout. For `--fly-probe` (CF-335), which times the Create sequence on a big feature.
+    public static func manyCards(_ cards: Int, project: String, repo: String, at: Date) -> FeatureDraft {
+        var draft = FeatureDraft(id: "fly-probe", project: project, description: "Saved carts across devices", at: at, language: .en)
+        draft.deliverable = deliverable(draft, language: .en)
+        let topic = draft.deliverable.feature, ids = draft.deliverable.scenarios.map(\.id)
+        let builders = max(cards, 3) - 2
+        func card(_ n: Int, deps: [Int], scenarios: [String], e2e: Bool = false, rollout: Bool = false) -> CardDraft {
+            let title = e2e ? "End-to-end tests for saved carts" : rollout ? "Saved carts in production" : "Saved carts, part \(n)"
+            let depends = deps.isEmpty ? "none" : deps.map { "D\($0) {{D\($0)}}" }.joined(separator: ", ")
+            let desc = "Topic: \(topic)\nRepo: \(repo)\nType: feature\nDepends on: \(depends)\n\n## Goal\n\(title).\n\n"
+                + "## Acceptance criteria\n- A unit test covers part \(n)"
+            return CardDraft(ref: "D\(n)", title: "[\(project)] \(title)", repo: repo, desc: desc, dependsOn: deps.map { "D\($0)" },
+                             scenarios: scenarios, isEndToEnd: e2e, isRollout: rollout, size: .small)
+        }
+        var plan: [CardDraft] = (1...builders).map { n in card(n, deps: n > 4 ? [n - 4] : [], scenarios: ids) }
+        plan.append(card(builders + 1, deps: Array(1...builders), scenarios: ids, e2e: true))
+        plan.append(card(builders + 2, deps: [builders + 1], scenarios: [], rollout: true))
+        draft.plan = FeaturePlan(cards: plan)
+        draft.locked = true
+        draft.phase = .review
+        return draft
+    }
+}

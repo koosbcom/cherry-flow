@@ -215,6 +215,7 @@ final class AppModel {
             // `--sample --open-card sample-39` opens that card's panel, for screenshots of the panel.
             let args = CommandLine.arguments
             if let i = args.firstIndex(of: "--open-card"), i + 1 < args.count { screen = .board; openTask = args[i + 1] }
+            if let n = FlyProbe.cards { openFlyProbe(n) }
             return
         }
         // Answers that were on their way when the app quit. They are announced, never sent late.
@@ -1562,6 +1563,17 @@ final class AppModel {
         showWindow()
     }
 
+    /// `--fly-probe`: the sample board gets a planned feature of `cards` cards, and the flow opens on its review (CF-335).
+    private func openFlyProbe(_ cards: Int) {
+        let project = snapshot.tasks.first(where: { $0.repo != nil })?.project ?? "Storefront"
+        let repo = featureRepos(project).first ?? "acme/storefront"
+        var d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
+        // `--fly-probe-refuse`: a plan the check blocks, so Create fails and the probe must say so and stop.
+        if CommandLine.arguments.contains("--fly-probe-refuse") { d.plan?.cards[0].repo = "nowhere/none" }
+        editFeatureDrafts { $0.save(d) }
+        openFeatureFlow(d.id)
+    }
+
     /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.
     func closeFeatureFlow() {
         featureOpen = false
@@ -2116,6 +2128,7 @@ final class AppModel {
 
     /// What B's checks find. Blocking ones keep the plan from being created; the others are warnings ("May need a person").
     func planProblems(_ d: FeatureDraft, plan: FeaturePlan? = nil) -> [PlanProblem] {
+        FlyProbe.tally("planProblems")
         guard let plan = plan ?? d.plan else { return [] }
         let existing = Set(snapshot.tasks.flatMap { [$0.id, $0.shortLink] })
         return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: Set(featureRepos(d.project)), existing: existing)
