@@ -981,6 +981,11 @@
    "-": "English"
   }
  },
+ "AutoMerge": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Common": {
   "probe": {
    "-": "English"
