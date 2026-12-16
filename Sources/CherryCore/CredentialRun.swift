@@ -38,7 +38,7 @@ public func credentialRunPlan(card: String, list: String, project: String, vault
         }
         // An environment variable is a C string: a NUL byte would cut the value, so it never reaches a command.
         if let name = values.keys.sorted().first(where: { values[$0]!.utf8.contains(0) }) {
-            return .refuse(code: 4, message: "Credential \(name) holds a NUL byte, which an environment variable cannot carry. Nothing ran.")
+            return .refuse(code: 4, message: SecretMasker.mask("Credential \(name) holds a NUL byte, which an environment variable cannot carry. Nothing ran.", secrets: Array(values.values)))
         }
         var env = baseEnv
         for name in known.values.joined() { env[name] = nil }
@@ -92,22 +92,33 @@ public struct ProcessMaskedSpawner: MaskedSpawner {
         // Close-on-exec everywhere: the child keeps only the dup2 copies on 1 and 2.
         for fd in outFDs + errFDs { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
 
+        func closePipes() { for fd in outFDs + errFDs where fd >= 0 { _ = close(fd) } }
         #if canImport(Darwin)
         var actions: posix_spawn_file_actions_t?
         #else
         var actions = posix_spawn_file_actions_t()
         #endif
-        posix_spawn_file_actions_init(&actions)
+        guard posix_spawn_file_actions_init(&actions) == 0 else {
+            closePipes()
+            return fail("Could not set up the command's output. Nothing ran.", 126)
+        }
         defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_adddup2(&actions, outFDs[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, errFDs[1], 2)
+        // If a redirect cannot be set up, the child would write straight to our stdout or stderr, unmasked: run nothing.
+        guard posix_spawn_file_actions_adddup2(&actions, outFDs[1], 1) == 0,
+              posix_spawn_file_actions_adddup2(&actions, errFDs[1], 2) == 0 else {
+            closePipes()
+            return fail("Could not set up the command's output. Nothing ran.", 126)
+        }
 
         let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
         let envp: [UnsafeMutablePointer<CChar>?] = env.keys.sorted().map { strdup("\($0)=\(env[$0]!)") } + [nil]
-        defer { (argv + envp).forEach { free($0) } }
+        // What execvp does for a file the kernel cannot run (no #! line): hand it to /bin/sh, same arguments and environment.
+        let shellArgv: [UnsafeMutablePointer<CChar>?] = (["sh", path] + args.dropFirst()).map { strdup($0) } + [nil]
+        defer { (argv + envp + shellArgv).forEach { free($0) } }
 
         var pid = pid_t()
-        let started = posix_spawn(&pid, path, &actions, nil, argv, envp)
+        var started = posix_spawn(&pid, path, &actions, nil, argv, envp)
+        if started == ENOEXEC { started = posix_spawn(&pid, "/bin/sh", &actions, nil, shellArgv, envp) }
         _ = close(outFDs[1]); _ = close(errFDs[1])
         guard started == 0 else {
             _ = close(outFDs[0]); _ = close(errFDs[0])
