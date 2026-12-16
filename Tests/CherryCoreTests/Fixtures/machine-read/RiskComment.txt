@@ -1,1 +1,13 @@
 # CF-318: the risk comment body, written to the PR on GitHub in the language set for the repo. Each line: <string> # <reason>.
+Rated commit `\()` · \() · merge reaches \() # risk comment on the PR, English repo; riskBodyHash finds this line by its start
+Eligible: merges when \() # auto-merge row of the risk comment on the PR, English repo
+Not eligible: \() # auto-merge row of the risk comment on the PR, English repo
+Merged at \() # auto-merge row of the risk comment on the PR, English repo
+Paused after revert of #\() # auto-merge row of the risk comment on the PR, English repo
+Not for this PR (\()) # auto-merge row of the risk comment on the PR, English repo
+Off for this repo # auto-merge row of the risk comment on the PR, English repo
+Importers: \() direct, \() total (\()) # signals details of the risk comment on the PR, English repo
+No signal found. # signals details of the risk comment on the PR, English repo
+AI judge evidence # judge details of the risk comment on the PR, English repo
+No evidence from the AI judge. # judge details of the risk comment on the PR, English repo
+Neither the rules nor the AI judge can see: # blind spots details of the risk comment on the PR, English repo
