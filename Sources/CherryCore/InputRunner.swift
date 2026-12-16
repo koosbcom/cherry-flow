@@ -29,7 +29,7 @@ public struct ProcessInputRunner: InputCommandRunner {
         if badEnv || args.contains(where: { $0.utf8.contains(0) }) || dir.path.utf8.contains(0) {
             return fail("An argument or the environment holds a NUL byte, which a process cannot receive. Nothing ran.", 126)
         }
-        guard let path = Self.executablePath(program, searchPath: env["PATH"]) else {
+        guard let path = Self.executablePath(program, searchPath: env["PATH"], in: dir) else {
             return fail("Could not find \(program) on PATH. Nothing ran.", 127)
         }
 
@@ -149,11 +149,13 @@ public struct ProcessInputRunner: InputCommandRunner {
         }
     }
 
-    /// The program as `execvp` would find it on the child's PATH: a name with "/" is used as is.
-    private static func executablePath(_ program: String, searchPath: String?) -> String? {
+    /// The program as `execvp` would find it on the child's PATH: a name with "/" is used as is. Empty and relative
+    /// PATH entries are read from `dir`, the child's working folder, not from the caller's.
+    static func executablePath(_ program: String, searchPath: String?, in dir: URL) -> String? {
         if program.contains("/") { return program }
-        for dir in (searchPath ?? "/usr/bin:/bin").split(separator: ":", omittingEmptySubsequences: false) {
-            let candidate = (dir.isEmpty ? "." : String(dir)) + "/" + program
+        for entry in (searchPath ?? "/usr/bin:/bin").split(separator: ":", omittingEmptySubsequences: false) {
+            let base = entry.isEmpty ? dir.path : entry.hasPrefix("/") ? String(entry) : dir.path + "/" + entry
+            let candidate = base + "/" + program
             var isDir: ObjCBool = false
             if access(candidate, X_OK) == 0, FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue { return candidate }
         }

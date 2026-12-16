@@ -95,4 +95,14 @@ final class RecordingInputRunner: InputCommandRunner, @unchecked Sendable {
         #expect(r.status == 0)
         #expect(r.out == "done\n")
     }
+
+    @Test func processInputRunnerReadsRelativePathEntriesFromItsFolder() {
+        let bin = URL(fileURLWithPath: "/bin")
+        let r = ProcessInputRunner(environment: ["PATH": "."]).run(["cat"], input: Data("xyz".utf8), in: bin)
+        #expect(r.status == 0)
+        #expect(r.out == "xyz")
+        for searchPath in [".", "", ":"] {
+            #expect(ProcessInputRunner.executablePath("cat", searchPath: searchPath, in: bin) == "/bin/./cat" || ProcessInputRunner.executablePath("cat", searchPath: searchPath, in: bin) == "/bin/cat")
+        }
+    }
 }
