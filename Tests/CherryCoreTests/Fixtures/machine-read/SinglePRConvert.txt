@@ -1,0 +1,2 @@
+# Text the single PR conversion writes to the vault log. It stays English whatever the app's language. Each line: <string> # <reason>.
+\(after.feature): converted to one PR per repo on \(c.branch) # vault event message, read by later sessions

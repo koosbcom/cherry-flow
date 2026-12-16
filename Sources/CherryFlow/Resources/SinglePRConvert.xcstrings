@@ -1,0 +1,199 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "probe": {
+      "comment": "Probe: the language this table is read in.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "Convert to single PR…": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converter para PR único…"
+          }
+        }
+      }
+    },
+    "Ship %@ as one PR per repo?": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entregar %@ com um PR por repositório?"
+          }
+        }
+      }
+    },
+    "Convert": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converter"
+          }
+        }
+      }
+    },
+    "This deliverable already ships as one PR per repo.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta entrega já sai com um PR por repositório."
+          }
+        }
+      }
+    },
+    "This deliverable is already accepted.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta entrega já foi aceita."
+          }
+        }
+      }
+    },
+    "This deliverable has no stages, so there is no production stage to replace.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta entrega não tem etapas, então não há etapa de produção para trocar."
+          }
+        }
+      }
+    },
+    "A deliverable with a local stage can't be converted here.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma entrega com etapa Local não pode ser convertida aqui."
+          }
+        }
+      }
+    },
+    "There is no production stage card to replace.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não há cartão da etapa de produção para trocar."
+          }
+        }
+      }
+    },
+    "Its production stage has already started, so it can't be replaced.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A etapa de produção já começou, então não pode ser trocada."
+          }
+        }
+      }
+    },
+    "The description of card %@ is not on the board yet. Try again in a moment.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A descrição do cartão %@ ainda não está no quadro. Tente de novo daqui a pouco."
+          }
+        }
+      }
+    },
+    "Every unfinished task builds on %@, and nothing reaches the base branch before the production rollout.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toda tarefa não concluída é construída em %@, e nada chega à branch base antes do rollout de produção."
+          }
+        }
+      }
+    },
+    "The production stage card is replaced by one that merges one PR per repo after you approve it.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cartão da etapa de produção é trocado por um que faz o merge de um PR por repositório depois que você aprova."
+          }
+        }
+      }
+    },
+    "Already started, so their PRs stay on their base until you move them to %@: %@": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Já começaram, então os PRs delas ficam na base atual até você movê-los para %@: %@"
+          }
+        }
+      }
+    },
+    "%@ now ships as one PR per repo.": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ agora sai com um PR por repositório."
+          }
+        }
+      }
+    },
+    "The conversion stopped: %@": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conversão parou: %@"
+          }
+        }
+      }
+    },
+    "Converted, but these cards still need the Base line: %@": {
+      "comment": "Converting a running deliverable to the single PR mode.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convertida, mas estes cartões ainda precisam da linha Base: %@"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

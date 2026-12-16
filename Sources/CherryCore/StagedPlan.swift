@@ -39,9 +39,11 @@ public func restartCards(_ d: Deliverable, fix: String?, project: String, settin
 }
 
 /// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
-func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int) -> [CardDraft] {
+func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int,
+                          branch named: String? = nil) -> [CardDraft] {
     guard let choices = d.stages else { return [] }
-    let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature), single = d.singlePR == true
+    // `named`: the branch the cards already use, when it is not the feature's own name.
+    let on = Set(choices.filter(\.on).map(\.kind)), branch = named ?? featureBranch(d.feature), single = d.singlePR == true
     var out: [CardDraft] = []
     var next = firstRef
     func ref() -> String { defer { next += 1 }; return "D\(next)" }

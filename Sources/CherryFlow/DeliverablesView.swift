@@ -123,6 +123,8 @@ private struct DeliverableDetail: View {
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel && model.singlePRRolloutChoice(d) == nil) }
                     if let on = d.singlePR { SinglePRMode(on: on, links: d.singlePRs) }
+                    // A deliverable locked with one PR per task can still switch while its production stage has not started.
+                    if d.singlePR != true, d.acceptedAt == nil, !d.stages.isEmpty, let preview = model.singlePRConversionPreview(d) { SinglePRConvertRow(deliverable: d, preview: preview) }
                     if let merged = model.singlePRMerged(d) { SinglePRMergedBox(merged: merged) }
                     // CF-277: gh failed on the single PR. Shown here whatever the panel or the complaint shows.
                     if let problem = model.singlePRProblem(d.id) { Text(verbatim: problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -690,6 +692,31 @@ struct SinglePRMode: View {
     }
 }
 
+
+/// Converts a running deliverable to one PR per repo, after a confirmation that says what changes.
+private struct SinglePRConvertRow: View {
+    let deliverable: Deliverable
+    let preview: Result<SinglePRConversion, SinglePRConversionProblem>
+    @Environment(AppModel.self) private var model
+    @State private var asking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { asking = true } label: { Text(verbatim: singlePRConvertButton()) }
+                .buttonStyle(.glass)
+                .disabled(model.singlePRConverting.contains(deliverable.id) || (try? preview.get()) == nil)
+            if case .failure(let p) = preview {
+                Text(verbatim: singlePRConvertProblemText(p)).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .confirmationDialog(Text(verbatim: singlePRConvertTitle(deliverable.name)), isPresented: $asking) {
+            Button(singlePRConvertConfirm()) { model.convertToSinglePR(deliverable.id) }
+            Button(role: .cancel) {} label: { Text("Cancel", tableName: "Common", bundle: .cherry) }
+        } message: {
+            if case .success(let c) = preview { Text(verbatim: model.singlePRConversionSummary(c)) }
+        }
+    }
+}
 
 /// CF-279: shown on the deliverable after the single PR is merged and deployed (`Merged:` and `Pinned:` deploy commit).
 private struct SinglePRMergedBox: View {
