@@ -74,9 +74,15 @@ struct CredentialsView: View {
                     .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(rows, id: \.self) { name in row(name) }
+            // Scrolls inside the sheet, so a long list keeps the form and Close in reach.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(rows, id: \.self) { name in row(name) }
+                }
+                .padding(.trailing, 8)
             }
+            .frame(maxHeight: 320)
+            .fixedSize(horizontal: false, vertical: rows.count <= 6)
         }
     }
 
@@ -99,12 +105,13 @@ struct CredentialsView: View {
             if replacing == name {
                 HStack {
                     SecureField(String(localized: "New value", table: "Credentials", bundle: .cherry), text: draftValue)
-                        .textFieldStyle(.roundedBorder).focused($focus, equals: .replace)
+                        .textFieldStyle(.roundedBorder).focused($focus, equals: .replace).disabled(busy)
                         .onSubmit { replace(name) }
                     Button(String(localized: "Cancel", table: "Common", bundle: .cherry)) {
                         model.credentials16.screen?.draftValue = ""
                         replacing = nil
                     }
+                    .disabled(busy)
                     Button(String(localized: "Save", table: "Common", bundle: .cherry)) { replace(name) }
                         .keyboardShortcut(.defaultAction).disabled(busy || draftValue.wrappedValue.isEmpty)
                 }
@@ -118,9 +125,9 @@ struct CredentialsView: View {
             Text("Add a credential", tableName: "Credentials", bundle: .cherry).font(.headline)
             TextField(String(localized: "Name, such as API_TOKEN", table: "Credentials", bundle: .cherry), text: draftName)
                 .textFieldStyle(.roundedBorder).font(.system(size: 14, design: .monospaced)).focused($focus, equals: .name)
-                .autocorrectionDisabled().onSubmit { focus = .value }
+                .autocorrectionDisabled().disabled(busy).onSubmit { focus = .value }
             SecureField(String(localized: "Value", table: "Credentials", bundle: .cherry), text: draftValue)
-                .textFieldStyle(.roundedBorder).focused($focus, equals: .value)
+                .textFieldStyle(.roundedBorder).focused($focus, equals: .value).disabled(busy)
                 .onSubmit { if canAdd { add() } }
             HStack {
                 Spacer()

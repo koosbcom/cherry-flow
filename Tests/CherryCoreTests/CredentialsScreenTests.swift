@@ -202,4 +202,77 @@ import Testing
         }
         #expect(s.problem?.hasPrefix("<") == true)
     }
+
+    @Test("F1 add never overwrites a name the vault holds, even when the list came from an empty index") func addChecksVault() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        vault.failure = -25293
+        var s = screen(vault, home: home)
+        s.load()
+        #expect(s.rows == [])
+        #expect(s.keychainFailed)
+
+        // Still failing: the names cannot be read, so nothing is written and the status shows.
+        s.draftName = "API_TESTE"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem?.contains("-25293") == true)
+        #expect(s.draftValue == "")
+
+        // The Keychain recovers: the vault still says the name is saved, so add refuses it.
+        vault.failure = nil
+        s.draftName = "API_TESTE"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem?.contains("API_TESTE") == true)
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value("old-value"))
+        #expect(s.rows == ["API_TESTE"])
+        #expect(s.draftValue == "")
+    }
+
+    @Test("F2 replace does not make again a name deleted since the list was read") func replaceDeleted() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        try vault.delete(project: project, name: "API_TESTE")
+        s.draftValue = secret
+        s.replace(name: "API_TESTE")
+        #expect(s.problem?.contains("API_TESTE") == true)
+        #expect(s.problem?.contains(secret) == false)
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .notFound)
+        #expect(s.rows == [])
+        #expect(s.draftValue == "")
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == [])
+    }
+
+    @Test("F3 the index keeps names saved elsewhere after the sheet loaded") func indexFromVault() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        try vault.save(project: project, name: "OUTRA", value: "other")
+        s.draftName = "NOVA"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem == nil)
+        #expect(s.rows == ["API_TESTE", "NOVA", "OUTRA"])
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE", "NOVA", "OUTRA"])
+
+        try vault.save(project: project, name: "MAIS", value: "more")
+        s.draftValue = secret
+        s.replace(name: "API_TESTE")
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE", "MAIS", "NOVA", "OUTRA"])
+
+        try vault.save(project: project, name: "ZETA", value: "z")
+        s.delete(name: "NOVA")
+        #expect(s.rows == ["API_TESTE", "MAIS", "OUTRA", "ZETA"])
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE", "MAIS", "OUTRA", "ZETA"])
+    }
 }

@@ -41,44 +41,48 @@ public struct CredentialsScreen: Sendable {
         }
     }
 
-    /// Saves a new name with the draft value. A name already saved is refused: use `replace(name:)`.
+    /// Saves a new name with the draft value. A name the vault already holds is refused: use `replace(name:)`. The vault's
+    /// own names are read first, so a list that is out of date (or shown from the index after a failure) never overwrites.
     public mutating func add() {
         defer { draftValue = "" }
         let name = draftName.trimmingCharacters(in: .whitespaces)
         if let why = credentialNameProblem(name) { problem = why; return }
-        if rows.contains(name) {
+        guard !draftValue.isEmpty else { problem = coreText("Type a value to save.", table: "Credentials"); return }
+        guard let saved = currentNames() else { return }
+        if saved.contains(name) {
+            rows = saved
             problem = coreText("%@ is already saved. Use Replace value… to change it.", table: "Credentials", name)
             return
         }
-        guard !draftValue.isEmpty else { problem = coreText("Type a value to save.", table: "Credentials"); return }
         do {
             try vault.save(project: project, name: name, value: draftValue)
         } catch {
             fail(error)
             return
         }
-        rows = (rows + [name]).sorted()
         draftName = ""
-        problem = nil
-        keychainFailed = false
-        saveIndex()
+        refresh(after: saved + [name])
     }
 
-    /// Gives a saved name the draft value. The list stays the same.
+    /// Gives a name the vault still holds the draft value. A name deleted since the list was read is not made again.
     public mutating func replace(name: String) {
         defer { draftValue = "" }
         if let why = credentialNameProblem(name) { problem = why; return }
         guard !draftValue.isEmpty else { problem = coreText("Type a value to save.", table: "Credentials"); return }
+        guard let saved = currentNames() else { return }
+        guard saved.contains(name) else {
+            rows = saved
+            saveIndex()
+            problem = coreText("%@ is no longer saved. Add it again to give it a value.", table: "Credentials", name)
+            return
+        }
         do {
             try vault.save(project: project, name: name, value: draftValue)
         } catch {
             fail(error)
             return
         }
-        if !rows.contains(name) { rows = (rows + [name]).sorted() }
-        problem = nil
-        keychainFailed = false
-        saveIndex()
+        refresh(after: saved)
     }
 
     /// Removes the name from the vault, the list and the index.
@@ -91,7 +95,34 @@ public struct CredentialsScreen: Sendable {
             fail(error)
             return
         }
-        rows.removeAll { $0 == name }
+        refresh(after: rows.filter { $0 != name })
+    }
+
+    /// The vault's names for the project, sorted. Nil when the vault failed: the problem says so and nothing is written.
+    private mutating func currentNames() -> [String]? {
+        do {
+            return try vault.names(project: project).sorted()
+        } catch {
+            fail(error)
+            return nil
+        }
+    }
+
+    /// After a change the vault took: the list and the index come from the vault's names again, so names saved
+    /// elsewhere meanwhile are kept. When that read fails, the list shows `expected` and the index is left as it was.
+    private mutating func refresh(after expected: [String]) {
+        do {
+            rows = try vault.names(project: project).sorted()
+        } catch CredentialVaultError.failed(let status) {
+            rows = Set(expected).sorted()
+            keychainFailed = true
+            problem = coreText("Saved, but the Keychain failed reading the names again (status %@). Open the sheet again to refresh.", table: "Credentials", String(status))
+            return
+        } catch {
+            rows = Set(expected).sorted()
+            fail(error)
+            return
+        }
         problem = nil
         keychainFailed = false
         saveIndex()
