@@ -35,6 +35,11 @@ extension AppModel {
         if !h.note.isEmpty { sendBack15.notes[card] = h.note }
     }
 
+    /// CF-312: the card was marked delivered. This board's send-backs for it are no longer followed or held.
+    func forgetSendBacks(_ card: String, board: String, builder: String?) {
+        updateLedger { $0.delivered(card, board: board, builder: builder) }
+    }
+
     /// The decision screen offers the send-back where it works: an approval on Cherry Flow, or the sample board.
     func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }
 
@@ -90,7 +95,8 @@ extension AppModel {
 
     /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
     private func followSentBacks(_ data: DispatcherData, _ now: Date) {
-        for (id, s) in sendBack15.ledger.followed where due(id, now) {
+        let here = "\(store)" // CF-312 F10: another board's entries under the same card id are left alone
+        for (id, s) in sendBack15.ledger.followed where due(id, now) && sendBackEntryHere(s.board, current: here) {
             guard case .builder(let thread) = s.plan.route else { updateLedger { $0.followed[id] = nil }; continue }
             switch followSentBack(s, state: data.cards[id], thread: t3.value?.threads[thread], now: now) {
             case .landed:
@@ -106,7 +112,8 @@ extension AppModel {
     }
 
     private func followHeld(_ data: DispatcherData, _ now: Date) {
-        for (id, h) in sendBack15.ledger.held where due(id, now) {
+        let here = "\(store)" // CF-312 F10: another board's held send-back is neither sent, dropped nor put in a draft here
+        for (id, h) in sendBack15.ledger.held where due(id, now) && sendBackEntryHere(h.board, current: here) {
             switch CherryCore.followHeld(h, state: data.cards[id], latestAsk: latestAsk(comments[id] ?? [])) {
             case .wait: break
             case .sendNow(let ask):
@@ -182,10 +189,12 @@ extension AppModel {
 
     /// One send-back, from a click or from a held one whose approval came. A held one stays held until the builder has it.
     private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {
-        guard !sendBack15.sending.contains(id) else { return }
+        // CF-312: never on a card being marked delivered, or already Done that way.
+        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         let wasHeld = sendBack15.ledger.held[id] != nil
+        let board = "\(store)" // CF-312: the entries name their board, so a same-id card elsewhere is not touched
         var steps = steps(card: id, pr: pr, since: ask.id)
         // The follow-up is saved before the card leaves Needs you.
         steps.record = { plan, progress in
@@ -193,7 +202,7 @@ extension AppModel {
                 self.updateLedger {
                     $0.held[id] = nil
                     $0.handled[id] = ask
-                    $0.followed[id] = SentBack(plan: plan, progress: progress, at: $0.followed[id]?.at ?? Date())
+                    $0.followed[id] = SentBack(plan: plan, progress: progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
                 }
             }
         }
@@ -203,14 +212,14 @@ extension AppModel {
             sendBack15.retryAt[id] = nil
             if outcome.plan.route == .later {
                 // Asked on an older head, or the card is busy with a question: it waits for the next approval ask.
-                updateLedger { $0.held[id] = HeldSendBack(note: note, ask: ask); $0.handled[id] = ask }
+                updateLedger { $0.held[id] = HeldSendBack(note: note, ask: ask, board: board); $0.handled[id] = ask }
                 if !wasHeld { say(String(localized: "\(title) is not waiting for approval of this commit any more. It goes back to the builder, in the same thread, as soon as the dispatcher asks for approval again.", table: "SendBack", bundle: .cherry)) }
                 return
             }
             updateLedger {
                 $0.held[id] = nil
                 $0.handled[id] = ask
-                $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: $0.followed[id]?.at ?? Date())
+                $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
             }
             say(([String(localized: "\(title) went back to the builder.", table: "SendBack", bundle: .cherry)]
                  + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
@@ -229,7 +238,8 @@ extension AppModel {
 
     /// The comment or the move failed after the builder was told: only those are tried again.
     private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {
-        guard !sendBack15.sending.contains(id) else { return }
+        // CF-312: never on a card being marked delivered, or already Done that way.
+        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         var steps = steps(card: id, pr: pr, since: sendBack15.ledger.handled[id]?.id)
