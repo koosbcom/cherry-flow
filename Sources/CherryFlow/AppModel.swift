@@ -446,6 +446,8 @@ final class AppModel {
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }
     /// An answer for this card is on its way, or with the dispatcher.
+    /// CF-312: the card was marked delivered, so its answer is no longer followed.
+    func forgetAnswer(_ card: String) { sent[card] = nil }
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
     func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }

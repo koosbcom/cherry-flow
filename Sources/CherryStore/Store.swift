@@ -189,7 +189,8 @@ public final class Store {
     /// With `ifList`, nothing changes unless the card is in that list at the moment of the write (CF-287: the app never moves
     /// a card over a column the dispatcher just gave it). With `ifNoNewerThan` (a comment id, "c12"), nothing changes if the
     /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
-    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, by: Author) throws {
+    /// With `comment` (CF-312), the comment is added in the same transaction as the move: both happen or neither does.
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
         try db.transaction {
             let c = try need(idOrAlias)
             if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
@@ -203,6 +204,7 @@ public final class Store {
             if let cleaned { try applyName(c, cleaned, by: by) }
             if let desc { try applyDesc(c, desc, by: by) }
             if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
+            if let comment { try applyComment(c, comment, by: by, at: stamp()) }
         }
     }
 
@@ -232,11 +234,13 @@ public final class Store {
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
         let c = try need(idOrAlias), when = at.map { $0.timeIntervalSince1970 } ?? stamp()
-        try db.transaction {
-            try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(c.seq), .real(when), .text(by.raw), .text(text)])
-            try db.run("UPDATE cards SET active = ? WHERE seq = ?", [.real(stamp()), .int(c.seq)])
-            try log(c.cf, "comment", by, text)
-        }
+        try db.transaction { try applyComment(c, text, by: by, at: when) }
+    }
+
+    private func applyComment(_ c: StoredCard, _ text: String, by: Author, at when: Double) throws {
+        try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(c.seq), .real(when), .text(by.raw), .text(text)])
+        try db.run("UPDATE cards SET active = ? WHERE seq = ?", [.real(stamp()), .int(c.seq)])
+        try log(c.cf, "comment", by, text)
     }
 
     /// At the top of the list, like the dispatcher asks Trello for.

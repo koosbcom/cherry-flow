@@ -5,10 +5,10 @@ import Foundation
 // tool, command or agent route moves a card, and CherryAgent takes a write only as the user or the dispatcher.
 //
 // How it stops the agents: the dispatcher stops tracking a card that someone moved to Done by hand (engine.mjs, tick:
-// "moved to Done by hand; stop tracking"), so it resumes no thread and asks nothing more. The move goes first and only
-// while the card is still in Needs you and the dispatcher has not commented since the ask shown; the comment comes
-// after, signed ("Marked delivered | …"), so even a dispatcher tick that still saw the card in Needs you reads it as a
-// bot's comment and never as an answer.
+// "moved to Done by hand; stop tracking"), so it resumes no thread and asks nothing more. The move and the comment are
+// one write, made only while the card is still in Needs you and the dispatcher has not commented since the comments
+// were read; the comment is signed ("Marked delivered | …"), so even a dispatcher tick that still saw the card in
+// Needs you reads it as a bot's comment and never as an answer.
 
 /// The longest reason the user can type. The comment stays short.
 public let deliveredReasonLimit = 500
@@ -37,45 +37,78 @@ public func deliveredComment(reason: String, at: Date, timeZone: TimeZone = .cur
     return text
 }
 
+/// What the comments read just before the write allow. `since` is the newest comment seen: the write is refused if the
+/// dispatcher comments after it, while comments it already made (a status line, a nudge) do not stop the delivery.
+public enum DeliveryCheck: Equatable, Sendable {
+    case go(since: String?)
+    case refuse(String)
+}
+
+/// Checks the card's comments, read fresh, against the decision on screen.
+public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?) -> DeliveryCheck {
+    let latest = latestAsk(comments)
+    let same: Bool
+    if let a = latest?.id, let b = shown?.id { same = a == b } else { same = latest?.at == shown?.at }
+    if !same {
+        return .refuse(coreText("The dispatcher asked something new on this card, so nothing was done. Look at it again.", table: "MarkDelivered"))
+    }
+    // The dispatcher already took an answer and resumed an agent: that agent owns the card now.
+    let after = comments.filter { c in shown.map { c.at > $0.at } ?? true }
+    if after.contains(where: { $0.text.hasPrefix("Dispatcher | Got Sergio's answer") }) {
+        return .refuse(coreText("The dispatcher already passed an answer on and resumed the card, so nothing was done.", table: "MarkDelivered"))
+    }
+    func number(_ id: String?) -> Int64? { id.flatMap { $0.hasPrefix("c") ? Int64($0.dropFirst()) : nil } }
+    let newest = comments.compactMap { c in number(c.id).map { ($0, c.id!) } }.max { $0.0 < $1.0 }?.1
+    return .go(since: newest ?? shown?.id)
+}
+
 /// What the app can do, as closures so tests run it without CherryAgent.
 public struct DeliveredSteps: Sendable {
-    /// Moves the card from Needs you to Done, only if it is still in Needs you and the dispatcher has not commented since
-    /// the ask (CherryAgent's `ifList` and `ifNoNewerThan`). The HTTP status, nil when nothing answered, and the error.
-    public var moveToDone: @Sendable () async -> (status: Int?, error: String)
-    public var comment: @Sendable (_ text: String) async -> SendBackProblem?
+    /// The card's comments, read again right before the write. Nil when they could not be read.
+    public var readComments: @Sendable () async -> [TrelloComment]?
+    /// One write: the card moves from Needs you to Done and gets the comment, both or neither, and only while it is still in
+    /// Needs you and the dispatcher has not commented after `since` (CherryAgent's `ifList` and `ifNoNewerThan`). The
+    /// HTTP status, nil when nothing answered, and the error.
+    public var deliver: @Sendable (_ since: String?, _ comment: String) async -> (status: Int?, error: String)
 
-    public init(moveToDone: @escaping @Sendable () async -> (status: Int?, error: String), comment: @escaping @Sendable (String) async -> SendBackProblem?) {
-        self.moveToDone = moveToDone; self.comment = comment
+    public init(readComments: @escaping @Sendable () async -> [TrelloComment]?, deliver: @escaping @Sendable (String?, String) async -> (status: Int?, error: String)) {
+        self.readComments = readComments; self.deliver = deliver
     }
 }
 
-public struct DeliveredOutcome: Equatable, Sendable {
-    /// The comment, posted or still owed.
-    public var comment: String
-    public var commented: Bool
-}
-
-/// Moves the card to Done, then posts the comment. If the move fails nothing changed; a comment that failed is owed and
-/// posted later, because the card is already Done.
+/// Reads the comments, checks them, then moves the card and posts the comment in one write. Nothing is retried by
+/// itself: when no answer came back, the user looks at the card, and a second try on a card already Done is refused,
+/// so the comment is never posted twice.
 public func performMarkDelivered(_ decision: Decision, reason: String, now: Date, timeZone: TimeZone = .current,
-                                 steps: DeliveredSteps) async -> Result<DeliveredOutcome, SendBackProblem> {
+                                 steps: DeliveredSteps) async -> Result<String, SendBackProblem> {
     guard decision.canMarkDelivered else { return .failure(SendBackProblem(message: coreText("Only a card that waits in Needs you can be marked delivered.", table: "MarkDelivered"))) }
     if let p = deliveredReasonProblem(reason) { return .failure(SendBackProblem(message: p)) }
-    let moved = await steps.moveToDone()
-    switch moved.status {
-    case 200: break
-    case 409: return .failure(SendBackProblem(message: coreText("The card changed since this decision was shown, so nothing was done. Look at it again.", table: "MarkDelivered")))
-    default: return .failure(SendBackProblem(message: coreText("The card was not moved to Done: %@", table: "MarkDelivered", moved.error)))
+    guard let comments = await steps.readComments() else { return .failure(SendBackProblem(message: coreText("The card's comments could not be read, so nothing was done.", table: "MarkDelivered"))) }
+    let since: String?
+    switch deliveryCheck(comments: comments, shown: decision.ask) {
+    case .refuse(let why): return .failure(SendBackProblem(message: why))
+    case .go(let s): since = s
     }
     let text = deliveredComment(reason: reason, at: now, timeZone: timeZone)
-    return .success(DeliveredOutcome(comment: text, commented: await steps.comment(text) == nil))
+    let r = await steps.deliver(since, text)
+    switch r.status {
+    case 200: return .success(text)
+    case 409: return .failure(SendBackProblem(message: coreText("The card changed since this decision was shown, so nothing was done. Look at it again.", table: "MarkDelivered")))
+    case nil: return .failure(SendBackProblem(message: coreText("CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.", table: "MarkDelivered")))
+    default: return .failure(SendBackProblem(message: coreText("The card was not moved to Done: %@", table: "MarkDelivered", r.error)))
+    }
+}
+
+/// A send-back must not start on a card being marked delivered, or already marked: the builder would be told to go on
+/// with a card that is Done.
+public func sendBackBlocked(_ card: String, delivering: Set<String>, delivered: Set<String>) -> Bool {
+    delivering.contains(card) || delivered.contains(card)
 }
 
 extension SendBackLedger {
     /// A card marked delivered: no send-back is followed or held for it any more, so nothing tells its builder to go on or
-    /// moves it out of Done. Owed comments stay; `comment` is added to them when it did not reach the card.
-    public mutating func delivered(_ card: String, owing comment: String? = nil) {
+    /// moves it out of Done. Owed comments stay.
+    public mutating func delivered(_ card: String) {
         finish(card); held[card] = nil; handled[card] = nil
-        if let comment { owed[card, default: []].append(comment) }
     }
 }

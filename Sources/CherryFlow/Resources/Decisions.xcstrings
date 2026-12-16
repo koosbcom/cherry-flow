@@ -400,6 +400,17 @@
         }
       }
     },
+    "Answered, still in Needs you" : {
+      "comment" : "Heading over cards answered from the Decisions screen that still wait in Needs you; each can be marked delivered.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respondidos, ainda em Precisa de você"
+          }
+        }
+      }
+    },
     "Answering does not help" : {
       "localizations" : {
         "pt-BR" : {

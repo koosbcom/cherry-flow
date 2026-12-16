@@ -12,13 +12,35 @@
         }
       }
     },
-    "%@ moved to Done. Its comment is posted on a later look.": {
-      "comment": "The card moved, but its comment failed and is retried. Task title.",
+    "A send-back of this card is under way. Wait until it is done.": {
+      "comment": "Mark as delivered waits for a send-back in progress.",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ foi para Concluído. O comentário será postado numa próxima verificação."
+            "value": "Uma devolução deste card está em andamento. Espere terminar."
+          }
+        }
+      }
+    },
+    "An answer to this card is about to be sent. Undo it first, or wait until it is sent.": {
+      "comment": "Mark as delivered waits for an answer in the outbox.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma resposta a este card está para ser enviada. Desfaça antes, ou espere até ela ser enviada."
+          }
+        }
+      }
+    },
+    "CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.": {
+      "comment": "Mark as delivered: no answer from CherryAgent.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent não respondeu, então não se sabe se o card foi movido. Olhe o card antes de tentar de novo."
           }
         }
       }
@@ -74,6 +96,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "O card não foi movido para Concluído: %@"
+          }
+        }
+      }
+    },
+    "The card's comments could not be read, so nothing was done.": {
+      "comment": "Mark as delivered refused: the fresh read failed.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os comentários do card não puderam ser lidos, então nada foi feito."
+          }
+        }
+      }
+    },
+    "The dispatcher already passed an answer on and resumed the card, so nothing was done.": {
+      "comment": "Mark as delivered refused: an agent was already resumed.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher já repassou uma resposta e retomou o card, então nada foi feito."
+          }
+        }
+      }
+    },
+    "The dispatcher asked something new on this card, so nothing was done. Look at it again.": {
+      "comment": "Mark as delivered refused: a newer question is on the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher perguntou algo novo neste card, então nada foi feito. Olhe de novo."
           }
         }
       }

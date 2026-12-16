@@ -38,29 +38,102 @@ private func list(_ s: Store) throws -> String? {
     return all.first { (($0["cards"] as? [[String: Any]]) ?? []).contains { $0["id"] as? String == "CF-1" } }?["id"] as? String
 }
 
+private extension URLRequest {
+    /// A PUT that carries a comment and no move.
+    func withComment() -> URLRequest {
+        var r = self
+        r.httpMethod = "PUT"
+        r.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        r.httpBody = Data("comment=Marked%20delivered%20%7C%20x".utf8)
+        return r
+    }
+}
+
 private func ask(_ s: Store) throws -> TrelloComment { try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10)))) }
 
 @Suite struct MarkDeliveredStoreTests {
-    @Test("S1 S2 the app's requests move the card to Done and post one comment as the user, with the reason") func delivered() async throws {
-        let s = try board(), router = Router(store: s, dispatcher: { nil })
+    /// The app's steps against this router, as AppModel+Delivered16 makes them.
+    private func steps(_ router: Router) -> DeliveredSteps {
+        DeliveredSteps(
+            readComments: { let r = try! route(router, CherryWriter().comments(card: "CF-1")); return r.status == 200 ? try? decodeComments(r.body) : nil },
+            deliver: { since, text in let r = try! route(router, CherryWriter().move(card: "CF-1", toList: "l-done", ifIn: "l-need", since: since, comment: text)); return (r.status, "") })
+    }
+
+    private func decision(_ s: Store) throws -> Decision {
         var d = Decision(kind: .question)
         d.card = TaskItem(id: "CF-1", shortLink: "CF-1", url: URL(string: "cherryflow://card/CF-1")!, project: "Garden", title: "Water schedule", list: .needsYou, status: "", running: false)
         d.ask = try ask(s)
-        let since = d.ask?.id
-        let steps = DeliveredSteps(
-            moveToDone: { let r = try! route(router, CherryWriter().move(card: "CF-1", toList: "l-done", ifIn: "l-need", since: since)); return (r.status, "") },
-            comment: { text in try! route(router, CherryWriter().comment(card: "CF-1", text: text)).status == 200 ? nil : SendBackProblem(message: "no") })
-        let out = try await performMarkDelivered(d, reason: "Already on main.", now: noon, timeZone: TimeZone(identifier: "UTC")!, steps: steps).get()
-        #expect(try list(s) == "l-done" && out.commented)
-        let comments = try JSONSerialization.jsonObject(with: s.comments("CF-1", limit: 10)) as? [[String: Any]] ?? []
-        let mine = comments.filter { (($0["data"] as? [String: Any])?["text"] as? String)?.hasPrefix(deliveredSignature) == true }
+        return d
+    }
+
+    private func delivery(_ s: Store) throws -> [String] {
+        let comments = try JSONSerialization.jsonObject(with: s.comments("CF-1", limit: 50)) as? [[String: Any]] ?? []
+        return comments.compactMap { ($0["data"] as? [String: Any])?["text"] as? String }.filter { $0.hasPrefix(deliveredSignature) }
+    }
+
+    @Test("S1 S2 the app's write moves the card to Done and posts one comment as the user, with the reason") func delivered() async throws {
+        let s = try board(), router = Router(store: s, dispatcher: { nil })
+        // A status comment the dispatcher made after the ask does not stop it (F2).
+        try s.comment("CF-1", "Dispatcher | Dispatcher error 3x while waiting: timeout. Still retrying.", by: .dispatcher, at: noon.addingTimeInterval(-300))
+        _ = try await performMarkDelivered(try decision(s), reason: "Already on main.", now: noon, timeZone: TimeZone(identifier: "UTC")!, steps: steps(router)).get()
+        #expect(try list(s) == "l-done")
+        let mine = try delivery(s)
         #expect(mine.count == 1)
-        let text = (mine.first?["data"] as? [String: Any])?["text"] as? String ?? ""
-        #expect(text.contains("on 2026-12-08 at 12:00 (+00:00)") && text.hasSuffix("Reason:\n> Already on main."))
-        // Written as the user, in the card's history.
+        #expect(mine.first?.contains("on 2026-12-08 at 12:00 (+00:00)") == true && mine.first?.hasSuffix("Reason:\n> Already on main.") == true)
         let log = try s.changes(since: noon.addingTimeInterval(-60))
         #expect(log.contains { $0.kind == "move" && $0.author == "user" && $0.detail == "to Done" })
         #expect(log.contains { $0.kind == "comment" && $0.author == "user" && $0.detail.hasPrefix(deliveredSignature) })
+    }
+
+    @Test("F3 the move and the comment are one write: refused means neither, and a second try never posts twice") func atomic() async throws {
+        let s = try board(), router = Router(store: s, dispatcher: { nil })
+        let shown = try ask(s)
+        try s.comment("CF-1", "Dispatcher | Sergio ask: Verifier asks: which branch?\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon)
+        let refused = try route(router, CherryWriter().move(card: "CF-1", toList: "l-done", ifIn: "l-need", since: shown.id, comment: "Marked delivered | x"))
+        let where0 = try list(s), none = try delivery(s)
+        #expect(refused.status == 409 && where0 == "l-need" && none.isEmpty)
+        // Delivered once; the same click again, as after a lost answer, is refused and adds nothing.
+        let d = try decision(s)
+        _ = try await performMarkDelivered(d, reason: "", now: noon, steps: steps(router)).get()
+        let again = await performMarkDelivered(d, reason: "", now: noon, steps: steps(router))
+        if case .success = again { Issue.record("a second delivery must be refused") }
+        let once = try delivery(s), where1 = try list(s)
+        #expect(once.count == 1 && where1 == "l-done")
+        // A comment rides only on a move.
+        #expect(try route(router, URLRequest(url: URL(string: "http://cherry-agent/1/cards/CF-1?name=x")!).withComment()).status == 400)
+    }
+
+    /// The two rules of the dispatcher's tick that decide whether a card waiting for Sergio resumes, as written in
+    /// ~/OpenBot/scripts/dispatcher/lib/engine.mjs (tick) and core.mjs (humanComments, SIGNED), read on 2026-12-16:
+    /// a card in Done that the dispatcher did not finish stops being tracked; otherwise the newest unsigned comment after
+    /// the ask is an answer that resumes an agent.
+    private func tick(listSeen: String?, comments: Data, askAt: Date, phase: inout String) -> String {
+        if phase == "stopped" { return "skipped" }
+        if listSeen == "l-done" { phase = "stopped"; return "stopped" }
+        let rows = (try? JSONSerialization.jsonObject(with: comments) as? [[String: Any]]) ?? []
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let human = rows.filter { r in
+            let text = (r["data"] as? [String: Any])?["text"] as? String ?? "", date = (r["date"] as? String).flatMap(f.date(from:)) ?? .distantPast
+            return date > askAt && text.firstMatch(of: /^\s*[^|\n]{2,40} \|/) == nil
+        }
+        return human.isEmpty ? "waiting" : "resumed"
+    }
+
+    @Test("F6 S3 AC3 after delivery the dispatcher resumes nothing and asks nothing, also in a tick that began before it") func dispatcherTick() async throws {
+        let s = try board(), router = Router(store: s, dispatcher: { nil })
+        let askAt = noon.addingTimeInterval(-600)
+        var phase = "asking"
+        // A tick reads the lists first: the card is still in Needs you. The delivery lands before it reads the comments.
+        let seen = try list(s)
+        _ = try await performMarkDelivered(try decision(s), reason: "retry", now: noon, steps: steps(router)).get()
+        #expect(tick(listSeen: seen, comments: try s.comments("CF-1", limit: 50), askAt: askAt, phase: &phase) == "waiting")
+        // The next tick sees Done and stops following the card; later ticks skip it, so no ask is ever posted.
+        #expect(tick(listSeen: try list(s), comments: try s.comments("CF-1", limit: 50), askAt: askAt, phase: &phase) == "stopped")
+        #expect(tick(listSeen: try list(s), comments: try s.comments("CF-1", limit: 50), askAt: askAt, phase: &phase) == "skipped")
+        // The model is not trivially quiet: an unsigned comment from Sergio would have resumed the card.
+        var other = "asking"
+        try s.comment("CF-1", "go on", by: .user, at: noon.addingTimeInterval(1))
+        #expect(tick(listSeen: "l-need", comments: try s.comments("CF-1", limit: 50), askAt: askAt, phase: &other) == "resumed")
     }
 
     @Test("S3 a card the dispatcher commented on after the ask shown is not moved") func dispatcherMovedOn() throws {

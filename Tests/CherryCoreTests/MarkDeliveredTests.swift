@@ -23,10 +23,12 @@ private actor World {
     func add(_ s: String) { log.append(s) }
 }
 
-private func steps(_ w: World, move status: Int? = 200, commentFails: Bool = false) -> DeliveredSteps {
+private let shownAsk = TrelloComment(at: ago(30), text: "Dispatcher | Sergio ask: Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
+
+private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: Int? = 200) -> DeliveredSteps {
     DeliveredSteps(
-        moveToDone: { await w.add("move Done"); return (status, status == 200 ? "" : "refused") },
-        comment: { text in await w.add("comment " + text); return commentFails ? SendBackProblem(message: "CherryAgent did not answer.") : nil })
+        readComments: { await w.add("read"); return comments },
+        deliver: { since, text in await w.add("deliver since=\(since ?? "-") " + text); return (status, status == 200 ? "" : "refused") })
 }
 
 @Suite struct MarkDeliveredTests {
@@ -36,12 +38,11 @@ private func steps(_ w: World, move status: Int? = 200, commentFails: Bool = fal
         #expect(!decision(nil).canMarkDelivered) // a decision with no card, such as the access digest
     }
 
-    @Test("S1 AC2 marking moves the card to Done first, then posts one comment") func movesThenComments() async throws {
+    @Test("S1 AC2 F3 marking reads the comments, then moves the card and posts one comment in a single write") func oneWrite() async throws {
         let w = World()
-        let out = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, timeZone: utc, steps: steps(w)).get()
+        let text = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, timeZone: utc, steps: steps(w)).get()
         let log = await w.log
-        #expect(log.count == 2 && log[0] == "move Done" && log[1].hasPrefix("comment Marked delivered |"))
-        #expect(out.commented && log[1] == "comment " + out.comment)
+        #expect(log == ["read", "deliver since=c41 " + text] && text.hasPrefix("Marked delivered |"))
     }
 
     @Test("S2 the comment carries the date and the reason, when one was typed") func commentText() {
@@ -61,30 +62,53 @@ private func steps(_ w: World, move status: Int? = 200, commentFails: Bool = fal
         }
     }
 
+    @Test("F2 a dispatcher status comment after the ask does not block; the write waits only on comments after the read") func statusComment() async throws {
+        let status = TrelloComment(at: ago(10), text: "Dispatcher | Dispatcher error 3x while waiting: timeout. Still retrying.", id: "c44")
+        let mine = TrelloComment(at: ago(5), text: "Looks done to me.", id: "c45")
+        #expect(deliveryCheck(comments: [mine, status, shownAsk], shown: decision(.needsYou).ask) == .go(since: "c45"))
+        let w = World()
+        let text = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w, comments: [status, shownAsk])).get()
+        #expect(await w.log == ["read", "deliver since=c44 " + text])
+    }
+
+    @Test("F2 S3 a newer question, or an answer the dispatcher already passed on, refuses before any write") func refusedOnFreshRead() async {
+        let newer = TrelloComment(at: ago(2), text: "Dispatcher | Sergio ask: Verifier asks: which branch?", id: "c50")
+        let resumed = TrelloComment(at: ago(3), text: "Dispatcher | Got Sergio's answer; resuming building.", id: "c49")
+        guard case .refuse(let a) = deliveryCheck(comments: [newer, shownAsk], shown: shownAsk), case .refuse(let b) = deliveryCheck(comments: [resumed, shownAsk], shown: shownAsk) else {
+            Issue.record("expected refusals"); return
+        }
+        #expect(a == "The dispatcher asked something new on this card, so nothing was done. Look at it again.")
+        #expect(b == "The dispatcher already passed an answer on and resumed the card, so nothing was done.")
+        for comments in [[newer, shownAsk], [resumed, shownAsk], nil] {
+            let w = World()
+            if case .success = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w, comments: comments)) { Issue.record("should refuse") }
+            #expect(await w.log == ["read"])
+        }
+    }
+
     @Test("S3 AC3 once Done, no decision is shown for the card and its send-backs stop") func noResume() {
-        // The board builds decisions from Needs you only, and a Done card offers nothing.
         #expect(!decision(.done).canMarkDelivered)
         var l = SendBackLedger()
         let plan = SendBackPlan(route: .builder(thread: "thread-build-7"), cardComment: "Sent back", builderMessage: "fix", head: "fb83cc2")
         l.followed["CF-9"] = SentBack(plan: plan, progress: SendBackProgress(told: true, commented: true, moved: true), at: ago(5))
         l.held["CF-8"] = HeldSendBack(note: "n", ask: TrelloComment(at: ago(9), text: "approve to ship."))
         l.handled["CF-8"] = TrelloComment(at: ago(9), text: "approve to ship.")
-        l.delivered("CF-9")
-        l.delivered("CF-8", owing: "Marked delivered | …")
+        l.delivered("CF-9"); l.delivered("CF-8")
         #expect(l.followed.isEmpty && l.held.isEmpty && l.handled.isEmpty)
-        #expect(l.owed == ["CF-8": ["Marked delivered | …"]])
     }
 
-    @Test("S3 a card the dispatcher moved on is left alone: no comment") func movedOn() async {
+    @Test("F3 a card the dispatcher moved on, or no answer, changes nothing and is never retried by itself") func noRetry() async {
         let w = World()
-        let r = await performMarkDelivered(decision(.needsYou), reason: "done", now: noon, steps: steps(w, move: 409))
-        #expect(await w.log == ["move Done"])
+        let r = await performMarkDelivered(decision(.needsYou), reason: "done", now: noon, steps: steps(w, status: 409))
         guard case .failure(let p) = r else { Issue.record("expected a refusal"); return }
         #expect(p.message == "The card changed since this decision was shown, so nothing was done. Look at it again.")
+        #expect(await w.log.count == 2)
         let w2 = World()
-        let down = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w2, move: nil))
-        #expect(await w2.log == ["move Done"])
-        if case .failure(let p2) = down { #expect(p2.message == "The card was not moved to Done: refused") } else { Issue.record("expected a failure") }
+        let lost = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w2, status: nil))
+        #expect(await w2.log.count == 2) // one write, no second comment
+        if case .failure(let p2) = lost { #expect(p2.message.hasPrefix("CherryAgent did not answer")) } else { Issue.record("expected a failure") }
+        let w3 = World()
+        if case .failure(let p3) = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w3, status: 500)) { #expect(p3.message == "The card was not moved to Done: refused") }
     }
 
     @Test("S5 a card outside Needs you, or a reason too long, changes nothing") func refusedBeforeAnything() async {
@@ -97,24 +121,32 @@ private func steps(_ w: World, move status: Int? = 200, commentFails: Bool = fal
         #expect(deliveredReasonProblem(String(repeating: "a", count: deliveredReasonLimit)) == nil)
     }
 
-    @Test("AC2 a comment that fails is owed, not lost: the card is already Done") func commentOwed() async throws {
-        let w = World()
-        let out = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w, commentFails: true)).get()
-        #expect(!out.commented && out.comment.hasPrefix(deliveredSignature))
-        var l = SendBackLedger()
-        l.delivered("CF-9", owing: out.commented ? nil : out.comment)
-        #expect(l.owed["CF-9"] == [out.comment])
+    @Test("F5 a send-back cannot start on a card being marked delivered, or marked") func sendBackSerialized() async throws {
+        #expect(sendBackBlocked("CF-9", delivering: ["CF-9"], delivered: []))
+        #expect(sendBackBlocked("CF-9", delivering: [], delivered: ["CF-9"]))
+        #expect(!sendBackBlocked("CF-9", delivering: ["CF-8"], delivered: ["CF-7"]))
+        // Both send-back entries (a click or a held one, and a retry of missing steps) check it before telling the builder.
+        let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        let guardLine = "guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: delivered16.marking, delivered: markedDelivered) else { return }"
+        for entry in ["private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {", "private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {"] {
+            let body = try #require(glue.components(separatedBy: entry).dropFirst().first)
+            #expect(body.split(separator: "\n").prefix(3).contains { $0.contains(guardLine) }, "\(entry)")
+        }
+        // And the delivery waits while a send-back is under way.
+        let delivered = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
+        #expect(delivered.contains("if sendBack15.sending.contains(id) { return String(localized: \"A send-back of this card is under way."))
     }
 
-    @Test("AC1 AC3 the screen offers it for Needs you only, and the move depends on the ask shown") func appGlue() throws {
+    @Test("F1 F4 the action stays reachable for answered cards, waits for an answer in flight, and is pinned to one store") func appGlue() throws {
         let view = try sourceLines("Sources/CherryFlow/DecisionsView.swift").joined(separator: "\n")
-        #expect(view.components(separatedBy: "if model.canMarkDelivered(decision) { deliveredField }").count == 2)
+        #expect(view.contains("if model.canMarkDelivered(decision) { DeliveredField(decision: decision) }"))
+        #expect(view.contains("if !waiting.isEmpty { AnsweredStillWaiting(decisions: waiting) }"))
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
-        #expect(glue.contains("guard d.canMarkDelivered, let id = d.card?.id else { return false }"))
-        #expect(glue.contains("CherryWriter().move(card: id, toList: done, ifIn: needs, since: since)"))
-        #expect(!glue.contains("CherryWriter().move(card: id, toList: done)"))
-        #expect(glue.contains("forgetSendBacks(id, owing: outcome.commented ? nil : outcome.comment)"))
-        // Nothing an agent reaches offers it (CherryStoreTests' MarkDeliveredStoreTests shows the refusals).
+        #expect(glue.contains("return onCherry && !markedDelivered.contains(id)") && !glue.contains("!answered(id)"))
+        #expect(glue.contains("if outbox.items.contains(where: { $0.id == id })"))
+        #expect(glue.contains("CherryWriter().comments(card: id), store: pinned") && glue.contains("since: since, comment: text), store: pinned"))
+        #expect(glue.contains("if store == pinned { forgetSendBacks(id); forgetAnswer(id) }"))
+        #expect(!glue.contains("CherryWriter().comment(card:") && !glue.contains("toList: done)"))
         #expect(!(try sourceLines("Sources/CherryStore/MCP.swift").joined().lowercased().contains("deliver")))
     }
 
