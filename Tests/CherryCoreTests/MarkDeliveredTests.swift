@@ -202,6 +202,23 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(afterA.followed.isEmpty && afterA.held.isEmpty && afterA.handled.isEmpty)
     }
 
+    @Test("F10 a refresh of board B neither drops nor sends board A's held send-back") func refreshLeavesOtherBoard() throws {
+        let askA = TrelloComment(at: ago(9), text: "approve to ship.", id: "c1")
+        var ledger = SendBackLedger()
+        ledger.held["CF-1"] = HeldSendBack(note: "keep the old API", ask: askA, board: "board-a"); ledger.handled["CF-1"] = askA
+        // B's CF-1 is stopped after its delivery: on board A that would drop the held send-back, on board B it is not looked at.
+        #expect(followHeld(ledger.held["CF-1"]!, state: CardState(shortLink: "CF-1", repo: "acme/garden", phase: .stopped), latestAsk: nil) == .drop)
+        #expect(!sendBackEntryHere("board-a", current: "board-b"))
+        #expect(sendBackEntryHere("board-a", current: "board-a") && sendBackEntryHere(nil, current: "board-b"))
+        // Both refresh loops check it before acting, so A's entry, note and draft stay as they were.
+        let sb = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        #expect(sb.contains("for (id, h) in sendBack15.ledger.held where due(id, now) && sendBackEntryHere(h.board, current: here) {"))
+        #expect(sb.contains("for (id, s) in sendBack15.ledger.followed where due(id, now) && sendBackEntryHere(s.board, current: here) {"))
+        let followHeldBody = try #require(sb.components(separatedBy: "private func followHeld(_ data: DispatcherData, _ now: Date) {").dropFirst().first)
+        let firstLines = followHeldBody.split(separator: "\n").prefix(3).joined(separator: "\n")
+        #expect(firstLines.contains("let here = \"\\(store)\"") && firstLines.contains("sendBackEntryHere(h.board, current: here)"))
+    }
+
     @Test("F8 the builder stopped is the one of the board receiving the Done write") func stopOnSameBoard() throws {
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
         // The click needs the board on screen read from the current folder and store; the folder is pinned with the store.

@@ -95,7 +95,8 @@ extension AppModel {
 
     /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
     private func followSentBacks(_ data: DispatcherData, _ now: Date) {
-        for (id, s) in sendBack15.ledger.followed where due(id, now) {
+        let here = "\(store)" // CF-312 F10: another board's entries under the same card id are left alone
+        for (id, s) in sendBack15.ledger.followed where due(id, now) && sendBackEntryHere(s.board, current: here) {
             guard case .builder(let thread) = s.plan.route else { updateLedger { $0.followed[id] = nil }; continue }
             switch followSentBack(s, state: data.cards[id], thread: t3.value?.threads[thread], now: now) {
             case .landed:
@@ -111,7 +112,8 @@ extension AppModel {
     }
 
     private func followHeld(_ data: DispatcherData, _ now: Date) {
-        for (id, h) in sendBack15.ledger.held where due(id, now) {
+        let here = "\(store)" // CF-312 F10: another board's held send-back is neither sent, dropped nor put in a draft here
+        for (id, h) in sendBack15.ledger.held where due(id, now) && sendBackEntryHere(h.board, current: here) {
             switch CherryCore.followHeld(h, state: data.cards[id], latestAsk: latestAsk(comments[id] ?? [])) {
             case .wait: break
             case .sendNow(let ask):

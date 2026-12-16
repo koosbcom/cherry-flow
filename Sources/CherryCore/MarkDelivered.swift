@@ -120,6 +120,10 @@ public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, boar
     return coreText("This card was already sent back to the builder. Wait until the send-back is done, or cancel it.", table: "MarkDelivered")
 }
 
+/// CF-312 F10: whether a refresh of `current` may act on a send-back entry recorded on `board`. Another board's entry is
+/// left as it is; one saved before boards were recorded is followed as before.
+public func sendBackEntryHere(_ board: String?, current: String) -> Bool { board.map { $0 == current } ?? true }
+
 /// Whether a followed send-back belongs to this board: made on it, or, saved before boards were recorded, sent to this
 /// board's builder thread for the card (T3 thread ids are unique).
 func sentBackHere(_ s: SentBack, board: String, builder: String?) -> Bool {
