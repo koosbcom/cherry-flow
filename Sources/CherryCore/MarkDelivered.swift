@@ -45,7 +45,7 @@ public enum DeliveryCheck: Equatable, Sendable {
 }
 
 /// Checks the card's comments, read fresh, against the decision on screen. `readsReplies` is false only where the
-/// dispatcher ignores replies (an approval, which only a merge ends).
+/// dispatcher ignores replies: an approval, which only a merge ends, and a stopped card, which it skips.
 public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?, readsReplies: Bool = true) -> DeliveryCheck {
     let latest = latestAsk(comments)
     let same: Bool
@@ -90,7 +90,7 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
     if let p = deliveredReasonProblem(reason) { return .failure(SendBackProblem(message: p)) }
     guard let comments = await steps.readComments() else { return .failure(SendBackProblem(message: coreText("The card's comments could not be read, so nothing was done.", table: "MarkDelivered"))) }
     let since: String?
-    switch deliveryCheck(comments: comments, shown: decision.ask, readsReplies: decision.card?.phase != .approval) {
+    switch deliveryCheck(comments: comments, shown: decision.ask, readsReplies: ![.approval, .stopped].contains(decision.card?.phase)) {
     case .refuse(let why): return .failure(SendBackProblem(message: why))
     case .go(let s): since = s
     }
@@ -102,6 +102,13 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
     case nil: return .failure(SendBackProblem(message: coreText("CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.", table: "MarkDelivered"), unknownOutcome: true))
     default: return .failure(SendBackProblem(message: coreText("The card was not moved to Done: %@", table: "MarkDelivered", r.error)))
     }
+}
+
+/// CF-312 F8: why a delivery waits for a send-back whose builder was already told, or nil. The builder works on the card
+/// until the send-back lands, so it is not closed under it.
+public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String) -> String? {
+    guard let f = ledger.followed[card], f.progress.told else { return nil }
+    return coreText("This card was already sent back to the builder. Wait until the send-back is done, or cancel it.", table: "MarkDelivered")
 }
 
 /// What a board read says about a delivery whose answer never came: true when the card is in Done, false when it is

@@ -166,6 +166,17 @@
         }
       }
     },
+    "This card was already sent back to the builder. Wait until the send-back is done, or cancel it.": {
+      "comment": "Mark as delivered waits: the card was sent back and its builder was already told.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card já foi devolvido ao builder. Espere a devolução terminar, ou cancele-a."
+          }
+        }
+      }
+    },
     "probe": {
       "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations": {

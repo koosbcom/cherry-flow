@@ -268,8 +268,9 @@ private struct DeliveredField: View {
     private var id: String { decision.card?.id ?? "" }
 
     var body: some View {
-        let reason = Binding(get: { model.delivered16.reasons[id] ?? "" }, set: { model.delivered16.reasons[id] = $0 })
-        let marking = model.delivered16.marking.contains(id)
+        let key = model.deliveredKey(id, on: model.store)
+        let reason = Binding(get: { model.delivered16.reasons[key] ?? "" }, set: { model.delivered16.reasons[key] = $0 })
+        let marking = model.delivered16.marking.contains(key)
         let tooLong = deliveredReasonProblem(reason.wrappedValue)
         let wait = model.deliveryWait(decision)
         VStack(alignment: .leading, spacing: 8) {

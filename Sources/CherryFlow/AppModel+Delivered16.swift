@@ -6,9 +6,9 @@ import Foundation
 // shown. See Sources/CherryCore/MarkDelivered.swift for the rules.
 
 struct DeliveredState {
-    /// The optional reason typed for each card.
+    /// The optional reason typed for each card, by store.
     var reasons: [String: String] = [:]
-    /// Cards being marked delivered, on the current store.
+    /// Cards being marked delivered, by store.
     var marking: Set<String> = []
     /// Cards moved to Done, by store, so the action is not offered again before that board is read once more.
     var marked: Set<String> = []
@@ -29,12 +29,15 @@ extension AppModel {
     /// Cards marked delivered on the current store.
     var markedDelivered: Set<String> { onThisStore(delivered16.marked) }
 
+    /// Cards being marked delivered on the current store.
+    var deliveringHere: Set<String> { onThisStore(delivered16.marking) }
+
     /// Cards a send-back must leave alone: marked delivered, or maybe delivered while the board has not said yet.
     var deliveryHolds: Set<String> { markedDelivered.union(onThisStore(delivered16.unsure.keys)) }
 
     /// Why a reply to this card cannot start now, or nil.
     func deliveryBusy(_ card: String) -> String? {
-        delivered16.marking.contains(card) ? String(localized: "This card is being marked delivered.", table: "MarkDelivered", bundle: .cherry) : nil
+        delivered16.marking.contains(deliveredKey(card, on: store)) ? String(localized: "This card is being marked delivered.", table: "MarkDelivered", bundle: .cherry) : nil
     }
 
     /// The board on screen was read from the store requests now go to; after a switch it waits for the new board.
@@ -51,6 +54,7 @@ extension AppModel {
         guard let id = d.card?.id else { return nil }
         if outbox.items.contains(where: { $0.id == id }) { return String(localized: "An answer to this card is about to be sent. Undo it first, or wait until it is sent.", table: "MarkDelivered", bundle: .cherry) }
         if sendBack15.sending.contains(id) { return String(localized: "A send-back of this card is under way. Wait until it is done.", table: "MarkDelivered", bundle: .cherry) }
+        if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id) { return told }
         return nil
     }
 
@@ -64,12 +68,12 @@ extension AppModel {
     }
 
     func markDelivered(_ decision: Decision) {
-        guard canMarkDelivered(decision), let card = decision.card, !delivered16.marking.contains(card.id) else { return }
+        guard canMarkDelivered(decision), let card = decision.card, !delivered16.marking.contains(deliveredKey(card.id, on: store)) else { return }
         if let wait = deliveryWait(decision) { say(wait); return }
-        let reason = delivered16.reasons[card.id] ?? ""
+        let reason = delivered16.reasons[deliveredKey(card.id, on: store)] ?? ""
         if let problem = deliveredReasonProblem(reason) { say(problem); return }
         if sample {
-            delivered16.reasons[card.id] = nil
+            delivered16.reasons[deliveredKey(card.id, on: store)] = nil
             say(String(localized: "Sample board: \(card.title) would move to Done", table: "MarkDelivered", bundle: .cherry))
             return
         }
@@ -89,15 +93,15 @@ extension AppModel {
                 let r = await Web.load(CherryWriter().move(card: id, toList: done, ifIn: needs, since: since, comment: text), store: pinned)
                 return (r.status, r.status == 200 ? "" : await self.agentError(r))
             })
-        delivered16.marking.insert(id)
+        delivered16.marking.insert(deliveredKey(id, on: pinned))
         Task {
-            defer { delivered16.marking.remove(id) }
+            defer { delivered16.marking.remove(deliveredKey(id, on: pinned)) }
             let result = await performMarkDelivered(decision, reason: reason, now: Date(), steps: steps)
             let key = deliveredKey(id, on: pinned)
             switch result {
             case .success:
                 delivered16.marked.insert(key)
-                delivered16.reasons[id] = nil
+                delivered16.reasons[key] = nil
                 // The local follow-ups belong to that board; after a switch they name other cards.
                 if store == pinned { forgetSendBacks(id); forgetAnswer(id) }
                 say(String(localized: "\(card.title) is marked delivered and moved to Done", table: "MarkDelivered", bundle: .cherry))

@@ -102,6 +102,74 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(await w2.log.count == 2)
     }
 
+    @Test("F1 a stopped card with an old reply is delivered") func stoppedOldReply() async {
+        let reply = TrelloComment(at: ago(5), text: "Looks done to me, close it.", id: "c45")
+        var stopped = decision(.needsYou); stopped.card?.phase = .stopped
+        let w = World()
+        let r = await performMarkDelivered(stopped, reason: "", now: noon, steps: steps(w, comments: [reply, shownAsk]))
+        if case .failure(let p) = r { Issue.record("a stopped card must go ahead: \(p.message)") }
+        let log = await w.log
+        #expect(log.first == "read" && (log.last ?? "").hasPrefix("deliver since=c45 "))
+        // The check itself goes ahead for it, and still refuses the same reply on a card that is not stopped.
+        #expect(deliveryCheck(comments: [reply, shownAsk], shown: shownAsk, readsReplies: false) == .go(since: "c45"))
+        var asking = decision(.needsYou); asking.card?.phase = .asking
+        let w2 = World()
+        if case .success = await performMarkDelivered(asking, reason: "", now: noon, steps: steps(w2, comments: [reply, shownAsk])) { Issue.record("must refuse") }
+        #expect(await w2.log == ["read"])
+    }
+
+    @Test("F4 a reason or a marking flag on one store is not seen on another store with the same card id") func keyedByStore() throws {
+        let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
+        #expect(glue.contains("func deliveredKey(_ card: String, on store: CardStore) -> String { \"\\(store)|\\(card)\" }"))
+        // The same key, built for two stores holding CF-1, differs, so a reason or flag stored under one is absent on the other.
+        func key(_ card: String, _ store: CardStore) -> String { "\(store)|\(card)" }
+        var state = (reasons: [String: String](), marking: Set<String>())
+        let a = CardStore.cherry(socket: "/tmp/a.sock"), b = CardStore.cherry(socket: "/tmp/b.sock")
+        state.reasons[key("CF-1", a)] = "done on a"; state.marking.insert(key("CF-1", a))
+        #expect(state.reasons[key("CF-1", b)] == nil && !state.marking.contains(key("CF-1", b)) && key("CF-1", a) != key("CF-1", b))
+        // Every read and write of the two uses that key: the current store, or the pinned one inside the delivery.
+        for use in ["delivered16.marking.contains(deliveredKey(card, on: store))", "delivered16.marking.contains(deliveredKey(card.id, on: store))",
+                    "delivered16.reasons[deliveredKey(card.id, on: store)] ?? \"\"", "delivered16.marking.insert(deliveredKey(id, on: pinned))",
+                    "defer { delivered16.marking.remove(deliveredKey(id, on: pinned)) }", "let key = deliveredKey(id, on: pinned)", "delivered16.reasons[key] = nil",
+                    "var deliveringHere: Set<String> { onThisStore(delivered16.marking) }"] {
+            #expect(glue.contains(use), "\(use)")
+        }
+        let bare = glue.split(separator: "\n").filter { $0.contains("delivered16.reasons[") || $0.contains("delivered16.marking.") }
+            .filter { !$0.contains("deliveredKey(") && !$0.contains("reasons[key]") && !$0.contains("onThisStore(") }
+        #expect(bare.isEmpty, "\(bare)")
+        let view = try sourceLines("Sources/CherryFlow/DecisionsView.swift").joined(separator: "\n")
+        #expect(view.contains("let key = model.deliveredKey(id, on: model.store)") && view.contains("model.delivered16.marking.contains(key)") && !view.contains("delivered16.reasons[id]"))
+    }
+
+    @Test("F8 a send-back that told the builder, then got a 409 on the move, refuses the delivery and leaves all as it was") func sendBackTold() async throws {
+        let head = "fb83cc2a1b2c3d4e5f60718293a4b5c6d7e8f901", pr = URL(string: "https://github.com/acme/garden/pull/59")!
+        let state = CardState(shortLink: "CF-9", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: head)
+        let w = World()
+        let sb = SendBackSteps(
+            readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: head)) },
+            readState: { state },
+            tellBuilder: { thread, _ in await w.add("builder " + thread); return nil },
+            comment: { _ in await w.add("comment"); return nil },
+            // CherryAgent answered 409 on the move to Building: the app's step reports the dispatcher moved on.
+            moveToBuilding: { await w.add("move Building 409"); return sendBackMove(status: 409) == .failed ? SendBackProblem(message: "x") : nil })
+        let out = try await performSendBack(ask: "approve to ship. Verifier PASS on fb83cc2; all checks: pass.", note: "", steps: sb).get()
+        let log = await w.log
+        #expect(out.progress.told && log.contains("move Building 409"))
+        var ledger = SendBackLedger()
+        ledger.followed["CF-9"] = SentBack(plan: out.plan, progress: out.progress, at: ago(1))
+        let before = ledger, writes = await w.log.count
+        // The delivery is refused before anything is read or written; the ledger and the card stay as they were.
+        #expect(deliveryWaitForSendBack(ledger, card: "CF-9") == "This card was already sent back to the builder. Wait until the send-back is done, or cancel it.")
+        let after = await w.log.count
+        #expect(ledger == before && after == writes)
+        // Not yet told, or no send-back: nothing to wait for.
+        var untold = SendBackLedger(); untold.followed["CF-9"] = SentBack(plan: out.plan, progress: SendBackProgress(), at: ago(1))
+        #expect(deliveryWaitForSendBack(untold, card: "CF-9") == nil && deliveryWaitForSendBack(SendBackLedger(), card: "CF-9") == nil)
+        let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
+        #expect(glue.contains("if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id) { return told }"))
+        #expect(glue.contains("if let wait = deliveryWait(decision) { say(wait); return }"))
+    }
+
     @Test("F5 a delivery with no answer is settled only by a board read begun after it") func reconcile() async {
         #expect(deliveryReconciled(list: .done, readBegun: ago(2), triedAt: ago(1)) == nil)
         #expect(deliveryReconciled(list: .done, readBegun: nil, triedAt: ago(1)) == nil)
@@ -154,7 +222,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(!sendBackBlocked("CF-9", delivering: ["CF-8"], delivered: ["CF-7"]))
         // Both send-back entries (a click or a held one, and a retry of missing steps) check it before telling the builder.
         let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
-        let guardLine = "guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: delivered16.marking, delivered: deliveryHolds) else { return }"
+        let guardLine = "guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }"
         for entry in ["private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {", "private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {"] {
             let body = try #require(glue.components(separatedBy: entry).dropFirst().first)
             #expect(body.split(separator: "\n").prefix(3).contains { $0.contains(guardLine) }, "\(entry)")

@@ -188,7 +188,7 @@ extension AppModel {
     /// One send-back, from a click or from a held one whose approval came. A held one stays held until the builder has it.
     private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {
         // CF-312: never on a card being marked delivered, or already Done that way.
-        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: delivered16.marking, delivered: deliveryHolds) else { return }
+        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         let wasHeld = sendBack15.ledger.held[id] != nil
@@ -236,7 +236,7 @@ extension AppModel {
     /// The comment or the move failed after the builder was told: only those are tried again.
     private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {
         // CF-312: never on a card being marked delivered, or already Done that way.
-        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: delivered16.marking, delivered: deliveryHolds) else { return }
+        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         var steps = steps(card: id, pr: pr, since: sendBack15.ledger.handled[id]?.id)
