@@ -2,15 +2,17 @@ import Foundation
 import Testing
 @testable import CherryCore
 
-// Serialized: the login keychain's kSecMatchLimitAll search can return only part of the items while another thread
-// adds or deletes in the same service (status 0, too few items), so T2 and T4 would flake if run in parallel.
-@Suite(.serialized) struct KeychainCredentialVaultTests {
+// Not serialized on purpose: the vault's lock must keep listings whole while the other tests write in parallel.
+@Suite struct KeychainCredentialVaultTests {
     @Test("T5 mapeamento de status")
     func statusMapping() {
         #expect(credentialLookup(status: -25300, data: nil) == .notFound)
         #expect(credentialLookup(status: -25293, data: nil) == .failed(status: -25293))
         #expect(credentialLookup(status: 0, data: Data("abc".utf8)) == .value("abc"))
         #expect(credentialLookup(status: 0, data: nil) == .failed(status: credentialDecodeStatus))
+        // A leading U+FEFF is part of the value; malformed UTF-8 is still refused.
+        #expect(credentialLookup(status: 0, data: Data("\u{FEFF}abc".utf8)) == .value("\u{FEFF}abc"))
+        #expect(credentialLookup(status: 0, data: Data([0x61, 0xFF])) == .failed(status: credentialDecodeStatus))
     }
 
     #if canImport(Security)
@@ -20,36 +22,40 @@ import Testing
 
     private func project(_ tag: String) -> String { "Test \(tag) \(UUID().uuidString)" }
 
-    private func cleanUp(_ items: [(String, String)]) throws {
-        for (project, name) in items { try vault.delete(project: project, name: name) }
-        for (project, name) in items { #expect(vault.lookup(project: project, name: name) == .notFound) }
+    /// Deletes every item and checks each one is gone, recording each failure instead of stopping at the first.
+    private func cleanUp(_ items: [(String, String)]) {
+        for (project, name) in items {
+            do { try vault.delete(project: project, name: name) } catch { Issue.record(error, "delete \(name)") }
+        }
+        for (project, name) in items { #expect(vault.lookup(project: project, name: name) == .notFound, "\(name)") }
     }
 
     @Test("T1 grava e lê valor livre")
     func savesFreeText() throws {
         let p = project("T1")
-        defer { try? cleanUp([(p, "API_KEY")]) }
+        defer { cleanUp([(p, "API_KEY")]) }
         let value = #"senha "com" \barra ção"#
         try vault.save(project: p, name: "API_KEY", value: value)
         #expect(vault.lookup(project: p, name: "API_KEY") == .value(value))
-        try cleanUp([(p, "API_KEY")])
+        let bom = "\u{FEFF}" + value
+        try vault.save(project: p, name: "API_KEY", value: bom)
+        #expect(vault.lookup(project: p, name: "API_KEY") == .value(bom))
     }
 
     @Test("T2 troca o valor")
     func replacesValue() throws {
         let p = project("T2")
-        defer { try? cleanUp([(p, "TOKEN")]) }
+        defer { cleanUp([(p, "TOKEN")]) }
         try vault.save(project: p, name: "TOKEN", value: "first")
         try vault.save(project: p, name: "TOKEN", value: "second")
         #expect(vault.lookup(project: p, name: "TOKEN") == .value("second"))
         #expect(try vault.names(project: p) == ["TOKEN"])
-        try cleanUp([(p, "TOKEN")])
     }
 
     @Test("T3 apaga")
     func deletes() throws {
         let p = project("T3")
-        defer { try? cleanUp([(p, "TOKEN")]) }
+        defer { cleanUp([(p, "TOKEN")]) }
         try vault.save(project: p, name: "TOKEN", value: "x")
         try vault.delete(project: p, name: "TOKEN")
         #expect(vault.lookup(project: p, name: "TOKEN") == .notFound)
@@ -60,14 +66,53 @@ import Testing
 
     @Test("T4 nomes sem valores e limpeza")
     func namesOnlyForProject() throws {
-        let a = project("T4a"), b = project("T4b"), nested = a + "/sub"
-        let items = [(a, "ONE"), (a, "TWO"), (b, "THREE"), (nested, "FOUR")]
-        defer { try? cleanUp(items) }
+        // `mark` ends in U+0600, which fuses with the following "/" into one Character.
+        let a = project("T4a"), b = project("T4b"), nested = a + "/sub", mark = project("T4c") + "\u{0600}"
+        let items = [(a, "ONE"), (a, "TWO"), (b, "THREE"), (nested, "FOUR"), (mark, "FIVE")]
+        defer { cleanUp(items) }
         for (p, n) in items { try vault.save(project: p, name: n, value: "v-\(n)") }
         #expect(try vault.names(project: a) == ["ONE", "TWO"])
         #expect(try vault.names(project: b) == ["THREE"])
         #expect(try vault.names(project: nested) == ["FOUR"])
-        try cleanUp(items)
+        #expect(try vault.names(project: mark) == ["FIVE"])
+    }
+
+    @Test("a name with a slash never reaches another project's item")
+    func slashNameStaysInItsProject() throws {
+        let shelf = project("Shelf")
+        let items = [(shelf + "/Sub", "API_KEY")]
+        defer { cleanUp(items) }
+        try vault.save(project: shelf + "/Sub", name: "API_KEY", value: "kept")
+        #expect(vault.lookup(project: shelf, name: "Sub/API_KEY") == .notFound)
+        #expect(throws: CredentialVaultError.invalidName("Sub/API_KEY")) { try vault.delete(project: shelf, name: "Sub/API_KEY") }
+        #expect(vault.lookup(project: shelf + "/Sub", name: "API_KEY") == .value("kept"))
+    }
+
+    @Test("writes in another project leave a listing whole")
+    func listingSurvivesOtherWriters() async throws {
+        let listed = project("Listed"), busy = project("Busy")
+        let mine = ["A1", "A2", "A3", "A4"]
+        let items = mine.map { (listed, $0) } + (0..<4).map { (busy, "B\($0)") }
+        defer { cleanUp(items) }
+        for n in mine { try vault.save(project: listed, name: n, value: "v") }
+        let vault = self.vault
+        let lists = try await withThrowingTaskGroup(of: [String]?.self) { group in
+            for w in 0..<4 {
+                group.addTask {
+                    for i in 0..<15 {
+                        try vault.save(project: busy, name: "B\(w)", value: "\(i)")
+                        try vault.delete(project: busy, name: "B\(w)")
+                    }
+                    return nil
+                }
+            }
+            for _ in 0..<30 { group.addTask { try vault.names(project: listed) } }
+            var lists: [[String]] = []
+            for try await list in group { if let list { lists.append(list) } }
+            return lists
+        }
+        #expect(lists.count == 30)
+        #expect(lists.allSatisfy { $0 == mine }, "\(lists.filter { $0 != mine })")
     }
 
     @Test("invalid name is refused before the Keychain")
