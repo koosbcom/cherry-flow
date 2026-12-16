@@ -1,0 +1,13 @@
+#!/usr/bin/env node
+// A stand-in for the AI judge's `claude`, for the step-14 kit's end-to-end test; cherry-risk finds it through
+// CHERRY_RISK_CLAUDE. It reads the prompt on stdin, appends {argv, cwd} as one JSON line to $FAKE_CLAUDE_LOG, and
+// prints the `--output-format json` envelope with a small, two-way verdict.
+import { appendFileSync, readFileSync } from "node:fs";
+
+try { readFileSync(0); } catch { /* no stdin */ }
+if (process.env.FAKE_CLAUDE_LOG) {
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }) + "\n");
+}
+const verdict = { blastRadius: "small", door: "two-way",
+                  why: "one date helper with a single importer; reverting the commit undoes it", evidence: [] };
+process.stdout.write(JSON.stringify({ type: "result", is_error: false, result: JSON.stringify(verdict) }) + "\n");
