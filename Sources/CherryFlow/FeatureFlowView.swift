@@ -584,7 +584,8 @@ private struct ActionBar: View {
     let ns: Namespace.ID
     @Environment(AppModel.self) private var model
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var still: Bool { reduceMotion || FlyProbe.still }
     @State private var reopening = false
     @State private var confirming = false
 
@@ -596,11 +597,13 @@ private struct ActionBar: View {
         .frame(minHeight: 44)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
-        .animation(Motion.a(Motion.morph, still), value: ui.create)
+        .animation(still ? nil : Motion.morph, value: ui.create) // Reduce Motion: Create becomes the pill at once (CF-335)
         .task(id: draft?.id) {
             guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
             FlyProbe.pending = false
-            await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen })
+            // Its own task: the bar goes away when the flow closes, and the probe goes on after that.
+            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen },
+                                       openBoard: { model.screen = .board; model.openTask = nil }, screen: { model.screen }) }
         }
     }
 
@@ -778,7 +781,7 @@ private struct ActionBar: View {
             let flight = CreateFlight(refs: refs, reduceMotion: still)
             ui.landed = 0
             ui.launch = nil
-            withAnimation(Motion.a(Motion.morph, still)) { ui.create = CreateRun(flight: flight) }
+            withAnimation(still ? nil : Motion.morph) { ui.create = CreateRun(flight: flight) } // Reduce Motion: no animation at all
             FlyProbe.mark()
             if flight.animated { try? await Task.sleep(for: .milliseconds(300)) } // the pill takes its place first
             guard ui.create?.closed == false else { return }
@@ -808,7 +811,8 @@ private struct CreatedPill: View {
     let fallback: Int
     let ns: Namespace.ID
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var still: Bool { reduceMotion || FlyProbe.still }
 
     var body: some View {
         let n = ui.create != nil ? ui.landed : fallback

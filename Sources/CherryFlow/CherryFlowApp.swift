@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
             DispatchQueue.main.async { for window in NSApp.windows where window.canBecomeMain { window.close() } }
         }
+        _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

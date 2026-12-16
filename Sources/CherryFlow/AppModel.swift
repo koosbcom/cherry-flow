@@ -1550,7 +1550,9 @@ final class AppModel {
     private func openFlyProbe(_ cards: Int) {
         let project = snapshot.tasks.first(where: { $0.repo != nil })?.project ?? "Storefront"
         let repo = featureRepos(project).first ?? "acme/storefront"
-        let d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
+        var d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
+        // `--fly-probe-refuse`: a plan the check blocks, so Create fails and the probe must say so and stop.
+        if CommandLine.arguments.contains("--fly-probe-refuse") { d.plan?.cards[0].repo = "nowhere/none" }
         editFeatureDrafts { $0.save(d) }
         openFeatureFlow(d.id)
     }

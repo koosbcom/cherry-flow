@@ -105,7 +105,7 @@ struct PlanReviewView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollClipDisabled(ui.creating) // the cards fly out of it into the pill; set on Create, so the board is not redrawn when they leave
+        .modifier(UnclipWhenCardsLeave())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { ui.boardFrame = $0 }
     }
 }
@@ -365,7 +365,8 @@ private struct WaveBoard: View {
     /// When the first appearance has landed; no dependency lines (and no anchor preferences) before that.
     let settleAfter: Double
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var still: Bool { reduceMotion || FlyProbe.still }
     @State private var appeared = false
     @State private var settled = false
     @State private var hovered: String?
@@ -445,6 +446,13 @@ private struct WaveBoard: View {
         }
         return out
     }
+}
+
+/// The review stays clipped while the cards are saved, and lets them out only when they leave for the pill. A modifier of its
+/// own reads `launch`, so letting them out does not redraw the board (CF-335).
+private struct UnclipWhenCardsLeave: ViewModifier {
+    @Environment(FlowUI.self) private var ui
+    func body(content: Content) -> some View { content.scrollClipDisabled(ui.launch != nil) }
 }
 
 /// After Create a card shrinks and flies into the "in To Do" pill: scale, offset and opacity only, so nothing is laid out again
