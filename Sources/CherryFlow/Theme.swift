@@ -208,6 +208,7 @@ struct TopicTag: View {
             .onChange(of: buttonFocused) { _, now in if !focusTip { showFull = now && cut } }
             .popover(isPresented: $showFull, arrowEdge: .bottom) {
                 Text(verbatim: topic).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 320, alignment: .leading).padding(12)
+                    .keepsOpenAcrossApps()
             }
     }
 }

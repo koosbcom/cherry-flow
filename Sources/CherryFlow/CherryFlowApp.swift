@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
+        MenuBarItem.shared.install(model: AppModel.shared)
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -23,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Always on screen, so it can open the window for everyone else.
 /// The menu bar glyph: two cherries with their stems and a leaf, like the app icon. A template image, so macOS tints it
 /// for light and dark menu bars. Drawn in 18 × 18 points with y up; the shape was checked at 1× and 2× (2026-12-11).
 @MainActor enum MenuGlyph {
@@ -54,16 +54,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         image.accessibilityDescription = "Cherry Flow"
         return image
     }()
-}
-
-private struct MenuLabel: View {
-    let model: AppModel
-    @Environment(\.openWindow) private var openWindow
-    @ViewBuilder var body: some View {
-        if model.warnings.isEmpty { Image(nsImage: MenuGlyph.image) } else { Image(systemName: "exclamationmark.triangle.fill") }
-        Text(verbatim: model.loaded ? model.menuDecisions.count.formatted() : "?")
-            .onAppear { model.openMain = { openWindow(id: "main") } }
-    }
 }
 
 /// Runs before SwiftUI builds the app, so the CoreText hook is in place before any text, and the probe
@@ -101,15 +91,6 @@ struct CherryFlowApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands { GoCommands(model: model) }
-
-        MenuBarExtra {
-            MenuPanel()
-                .environment(model)
-                .preferredColorScheme(.dark)
-        } label: {
-            MenuLabel(model: model)
-        }
-        .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView().environment(model).preferredColorScheme(.dark)

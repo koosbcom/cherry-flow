@@ -206,21 +206,30 @@ import Testing
         #expect(stack.panels.isEmpty)
     }
 
-    @Test("Click outside the app closes any open panel one at a time (MenuPanel, sheet, ChatPanel, TaskDetail)")
-    func outsideAppClickClosesOnePanelAtATime() {
+    @Test("Clicking another program keeps every panel open, and a click back in Cherry Flow still closes the topmost (CF-350)")
+    func switchingAppsKeepsPanelsOpen() {
         var stack = PanelDismissStack()
         stack.open(id: "task-detail", windowID: mainWindow, zOrder: 10, frame: taskFrame)
         stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
+        stack.open(id: "group-edit-sheet", windowID: sheetWindow, zOrder: 25, presentation: .sheet(parentWindowID: mainWindow))
         stack.open(id: "menu-panel", windowID: menuWindow, zOrder: 30, presentation: .transientWindow, frame: menuFrame)
 
-        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "menu-panel", consumeEvent: false))
-        #expect(stack.panels.map(\.id) == ["task-detail", "chat-panel"])
+        // Several clicks in other programs close nothing.
+        for _ in 0..<3 { #expect(stack.apply(.outsideAppClick) == .ignore) }
+        #expect(stack.panels.count == 4)
 
-        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "chat-panel", consumeEvent: false))
-        #expect(stack.panels.map(\.id) == ["task-detail"])
+        // Back in Cherry Flow, a click outside the panels closes only the topmost one.
+        #expect(stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 80, y: 400))) == .dismiss(panelID: "menu-panel", consumeEvent: true))
+        #expect(stack.panels.count == 3)
+        // Escape still closes the next one.
+        #expect(stack.apply(.escape(windowID: sheetWindow)) == .dismiss(panelID: "group-edit-sheet", consumeEvent: true))
+        #expect(stack.panels.map(\.id).sorted() == ["chat-panel", "task-detail"])
+    }
 
-        #expect(stack.apply(.outsideAppClick) == .dismiss(panelID: "task-detail", consumeEvent: false))
-        #expect(stack.panels.isEmpty)
+    @Test("A popover refuses AppKit's close while another program is active, and closes normally inside Cherry Flow (CF-350)")
+    func popoverStaysOpenWhileAppInactive() {
+        #expect(popoverMayClose(appIsActive: false) == false)
+        #expect(popoverMayClose(appIsActive: true) == true)
     }
 
     @Test("Transient window (MenuPanel) stays open on inside clicks and status bar clicks, closes on clicks in main window")

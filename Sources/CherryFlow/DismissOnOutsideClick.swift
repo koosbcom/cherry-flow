@@ -148,7 +148,6 @@ final class PanelDismissCoordinator {
     private var entries: [UUID: Entry] = [:]
     private var nextSequence = 0
     private var localMonitor: Any?
-    private var globalMonitor: Any?
 
     func register(
         token: UUID,
@@ -237,18 +236,7 @@ final class PanelDismissCoordinator {
             localMonitor = nil
         }
 
-        if needsMonitors, globalMonitor == nil {
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.handleOutsideAppClick()
-                }
-            }
-        } else if !needsMonitors, let monitor = globalMonitor {
-            NSEvent.removeMonitor(monitor)
-            globalMonitor = nil
-        }
+        // No global monitor: a click in another program never closes a panel (CF-350).
     }
 
     private func windowID(_ window: NSWindow) -> Int {
@@ -432,15 +420,6 @@ final class PanelDismissCoordinator {
                 DispatchQueue.main.async { action() }
             }
             return consumeEvent ? nil : event
-        }
-    }
-
-    private func handleOutsideAppClick() {
-        let (panels, actions, _) = snapshot()
-        guard !panels.isEmpty else { return }
-        if case .dismiss(let panelID, _) = decidePanelDismiss(panels: panels, input: .outsideAppClick),
-           let action = actions[panelID] {
-            DispatchQueue.main.async { action() }
         }
     }
 }

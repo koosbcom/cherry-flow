@@ -125,7 +125,8 @@ public enum PanelDismissInput: Equatable, Sendable {
         isStatusBarWindow: Bool = false,
         isAuxPopupWindow: Bool = false
     )
-    /// A mouse-down outside the app (desktop or another application).
+    /// A mouse-down outside the app (desktop or another application). Never closes a panel: switching apps keeps
+    /// every panel open until the user is back in Cherry Flow and clicks outside it there (CF-350).
     case outsideAppClick
     /// Escape pressed while `windowID` is the active window.
     case escape(
@@ -161,9 +162,8 @@ public func decidePanelDismiss(panels: [OpenPanel], input: PanelDismissInput) ->
 
     switch input {
     case .outsideAppClick:
-        guard let top = ordered.first else { return .ignore }
-        guard !top.hasModalChild, top.canDismiss else { return .ignore }
-        return .dismiss(panelID: top.id, consumeEvent: false)
+        // Clicking another program only moves focus away; the user is not done with the panel (CF-350).
+        return .ignore
 
     case .localClick(let windowID, let location, let isStandardWindowButton, let isStatusBarWindow, let isAuxPopupWindow):
         if isStandardWindowButton || isStatusBarWindow || isAuxPopupWindow {
@@ -298,4 +298,10 @@ public struct PanelDismissStack: Equatable, Sendable {
         }
         return outcome
     }
+}
+
+/// Whether AppKit may close a popover it is about to close on its own (a click outside it, or its window losing key).
+/// While Cherry Flow is not the active app the close came from switching to another program, so the popover stays (CF-350).
+public func popoverMayClose(appIsActive: Bool) -> Bool {
+    appIsActive
 }

@@ -404,7 +404,8 @@ struct FeatureFlowView: View {
         .help(String(localized: "\(count) files for the helpers", table: "Feature", bundle: .cherry))
         .accessibilityLabel(String(localized: "\(count) files", table: "Feature", bundle: .cherry))
         .popover(isPresented: $showFiles, arrowEdge: .bottom) {
-            if let d { FeatureFilesBox(draft: d) } else { StartFiles().padding(18).frame(width: 380, alignment: .leading) }
+            Group { if let d { FeatureFilesBox(draft: d) } else { StartFiles().padding(18).frame(width: 380, alignment: .leading) } }
+                .keepsOpenAcrossApps()
         }
         .animation(Motion.a(Motion.snap, still), value: count)
     }
