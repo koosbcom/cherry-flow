@@ -296,6 +296,42 @@ import Darwin
         // Every read that fed an index write found the lock taken by someone else (this screen's own write).
         #expect(vault.heldDuringIndexReads == [true, true, true])
     }
+
+    @Test("F9 replace of a name gone, then a Keychain failure on the refresh, shows the status and claims no save") func replaceGoneThenKeychainFails() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        // load sees the name; replace's check finds it gone; the refresh that follows fails.
+        let vault = ScriptedNamesVault([.success(["API_TESTE"]), .success([]), .failure(.failed(status: -25293))])
+        var s = CredentialsScreen(project: project, vault: vault, index: CredentialIndex(url: credentialIndexURL(home: home)))
+        s.load()
+        #expect(s.rows == ["API_TESTE"])
+        s.draftValue = secret
+        s.replace(name: "API_TESTE")
+        #expect(s.problem?.contains("-25293") == true)
+        #expect(s.problem?.contains("no longer saved") == false)
+        #expect(s.problem?.contains("Saved") == false)
+        #expect(s.problem?.contains(secret) == false)
+        #expect(s.keychainFailed)
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE"])
+        #expect(s.draftValue == "")
+        #expect(vault.inner.lookup(project: project, name: "API_TESTE") == .notFound)
+    }
+}
+
+/// Answers names() from a script, one entry per call (the last one repeats): a list, or a Keychain status to throw.
+private final class ScriptedNamesVault: CredentialVault, @unchecked Sendable {
+    let inner = MemoryCredentialVault()
+    private let lock = NSLock()
+    private var script: [Result<[String], CredentialVaultError>]
+    init(_ script: [Result<[String], CredentialVaultError>]) { self.script = script }
+
+    func names(project: String) throws -> [String] {
+        let next = lock.withLock { script.count > 1 ? script.removeFirst() : script[0] }
+        return try next.get()
+    }
+    func lookup(project: String, name: String) -> CredentialLookup { inner.lookup(project: project, name: name) }
+    func save(project: String, name: String, value: String) throws { try inner.save(project: project, name: name, value: value) }
+    func delete(project: String, name: String) throws { try inner.delete(project: project, name: name) }
 }
 
 /// Records, for each names() read, whether the index lock was already held, by trying a non-blocking lock on it.

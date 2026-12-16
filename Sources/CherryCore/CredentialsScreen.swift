@@ -70,8 +70,11 @@ public struct CredentialsScreen: Sendable {
         guard !draftValue.isEmpty else { problem = coreText("Type a value to save.", table: "Credentials"); return }
         guard let saved = currentNames() else { return }
         guard saved.contains(name) else {
-            refresh(after: saved)
-            problem = coreText("%@ is no longer saved. Add it again to give it a value.", table: "Credentials", name)
+            // Nothing was saved here: a Keychain failure on the refresh shows its status, not "no longer saved" (F9).
+            refresh(after: saved, changed: false)
+            if !keychainFailed, problem == nil {
+                problem = coreText("%@ is no longer saved. Add it again to give it a value.", table: "Credentials", name)
+            }
             return
         }
         do {
@@ -108,14 +111,18 @@ public struct CredentialsScreen: Sendable {
 
     /// After a change the vault took: the list and the index come from the vault's names again, so names saved
     /// elsewhere meanwhile are kept. When that read fails, the list shows `expected` and the index is left as it was.
-    private mutating func refresh(after expected: [String]) {
+    /// `changed` is false when the vault was not written (Replace found the name gone): then no message claims a save.
+    private mutating func refresh(after expected: [String], changed: Bool = true) {
         switch readNamesIntoIndex() {
         case .names(let names, let indexed):
             rows = names
-            problem = indexed ? nil : coreText("Saved, but the names list could not be updated.", table: "Credentials")
+            problem = indexed ? nil : changed
+                ? coreText("Saved, but the names list could not be updated.", table: "Credentials")
+                : coreText("The names index could not be updated.", table: "Credentials")
             keychainFailed = false
         case .failed(CredentialVaultError.failed(let status)):
             rows = Set(expected).sorted()
+            guard changed else { fail(CredentialVaultError.failed(status: status)); return }
             keychainFailed = true
             problem = coreText("Saved, but the Keychain failed reading the names again (status %@). Open the sheet again to refresh.", table: "Credentials", String(status))
         case .failed(let error):
