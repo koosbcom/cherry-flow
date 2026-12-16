@@ -151,6 +151,8 @@ public final class Router: @unchecked Sendable {
             guard list != nil || name != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList, name or desc.") }
             let comment = form["comment"].flatMap { $0.isEmpty ? nil : $0 }
             if comment != nil, list == nil { throw BadRequest(message: "A comment goes with a move only; post it on its own otherwise.") }
+            // CF-312: the combined write is the user's "Mark as delivered"; nobody else makes it.
+            if comment != nil, a != .user { throw StoreError.notAllowed("Only the user moves a card and comments on it in one write.") }
             try store.updateCard(id, name: name, desc: desc, toList: list, ifList: field("ifList"), ifNoNewerThan: field("ifNoNewerThan"), comment: comment, by: a)
             return HTTPResponse(status: 200, body: try store.card(id, shown: app))
         }

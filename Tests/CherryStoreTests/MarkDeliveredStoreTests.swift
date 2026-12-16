@@ -136,6 +136,46 @@ private func ask(_ s: Store) throws -> TrelloComment { try #require(latestAsk(tr
         #expect(tick(listSeen: "l-need", comments: try s.comments("CF-1", limit: 50), askAt: askAt, phase: &other) == "resumed")
     }
 
+    @Test("F6 S3 a tick already in flight can neither resume the card nor ask on it once it is delivered") func tickInFlight() async throws {
+        let s = try board(), router = Router(store: s, dispatcher: { nil })
+        var d = try decision(s); d.card?.phase = .asking
+        // A reply the dispatcher has not taken yet: delivering now would let the tick resume an agent, so it is refused.
+        try s.comment("CF-1", "Looks done, close it.", by: .user, at: noon.addingTimeInterval(-60))
+        if case .success = await performMarkDelivered(d, reason: "", now: noon, steps: steps(router)) { Issue.record("must wait for the dispatcher") }
+        #expect(try list(s) == "l-need")
+        // The dispatcher takes it and asks again; now the delivery goes through.
+        try s.comment("CF-1", "Dispatcher | Got Sergio's answer; resuming building.", by: .dispatcher, at: noon.addingTimeInterval(-50))
+        try s.comment("CF-1", "Dispatcher | Sergio ask: Builder asks: still a no-op. Close it?\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-40))
+        d = try decision(s); d.card?.phase = .asking
+        let seen = try list(s) // the tick read the lists before the delivery
+        _ = try await performMarkDelivered(d, reason: "", now: noon, steps: steps(router)).get()
+        let now1 = try list(s), marked = try s.markedDelivered("CF-1")
+        #expect(seen == "l-need" && now1 == "l-done" && marked)
+        // What that tick could still try, as the dispatcher: post an ask, an error note, or move the card to resume it.
+        let ask = try route(router, CherryWriter().comment(card: "CF-1", text: "Dispatcher | Sergio ask: anything else?"), author: "dispatcher")
+        let resume = try route(router, CherryWriter().move(card: "CF-1", toList: "l-build"), author: "dispatcher")
+        #expect(ask.status == 403 && resume.status == 403)
+        #expect(throws: StoreError.self) { try s.comment("CF-1", "Dispatcher | Dispatcher error 3x while waiting.", by: .dispatcher) }
+        #expect(throws: StoreError.self) { try s.move("CF-1", toList: "l-build", by: .dispatcher) }
+        let comments = try decodeComments(s.comments("CF-1", limit: 50))
+        let now2 = try list(s)
+        #expect(latestAsk(comments)?.text.hasPrefix("Builder asks: still a no-op") == true && now2 == "l-done")
+        // Moving it back to Ready by hand gives it back to the dispatcher.
+        try s.move("CF-1", toList: "l-todo", by: .user)
+        #expect(try !s.markedDelivered("CF-1"))
+        #expect(try route(router, CherryWriter().comment(card: "CF-1", text: "Dispatcher | Ready: no open questions."), author: "dispatcher").status == 200)
+    }
+
+    @Test("F7 only the user makes the combined delivery write; the dispatcher is refused") func onlyUser() throws {
+        let s = try board(), router = Router(store: s, dispatcher: { nil })
+        let r = try route(router, CherryWriter().move(card: "CF-1", toList: "l-done", ifIn: "l-need", since: nil, comment: "Marked delivered | x"), author: "dispatcher")
+        let stayed = try list(s), none = try delivery(s)
+        #expect(r.status == 403 && stayed == "l-need" && none.isEmpty)
+        // The dispatcher's own moves, without a comment, work as before.
+        #expect(try route(router, CherryWriter().move(card: "CF-1", toList: "l-done"), author: "dispatcher").status == 200)
+        #expect(try !s.markedDelivered("CF-1")) // not a user delivery, so the dispatcher keeps the card
+    }
+
     @Test("S3 a card the dispatcher commented on after the ask shown is not moved") func dispatcherMovedOn() throws {
         let s = try board(), router = Router(store: s, dispatcher: { nil })
         let shown = try ask(s)

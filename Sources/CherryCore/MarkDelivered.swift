@@ -44,8 +44,9 @@ public enum DeliveryCheck: Equatable, Sendable {
     case refuse(String)
 }
 
-/// Checks the card's comments, read fresh, against the decision on screen.
-public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?) -> DeliveryCheck {
+/// Checks the card's comments, read fresh, against the decision on screen. `readsReplies` is false only where the
+/// dispatcher ignores replies (an approval, which only a merge ends).
+public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?, readsReplies: Bool = true) -> DeliveryCheck {
     let latest = latestAsk(comments)
     let same: Bool
     if let a = latest?.id, let b = shown?.id { same = a == b } else { same = latest?.at == shown?.at }
@@ -57,7 +58,11 @@ public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?) -> D
     if after.contains(where: { $0.text.hasPrefix("Dispatcher | Got Sergio's answer") }) {
         return .refuse(coreText("The dispatcher already passed an answer on and resumed the card, so nothing was done.", table: "MarkDelivered"))
     }
-    func number(_ id: String?) -> Int64? { id.flatMap { $0.hasPrefix("c") ? Int64($0.dropFirst()) : nil } }
+    // A reply the dispatcher has not taken yet would resume an agent in a tick that already saw the card in Needs you.
+    if readsReplies, after.contains(where: { !looksSigned($0.text) }) {
+        return .refuse(coreText("A reply on this card still waits for the dispatcher, and it would resume the card. Mark it delivered once the dispatcher has taken it.", table: "MarkDelivered"))
+    }
+        func number(_ id: String?) -> Int64? { id.flatMap { $0.hasPrefix("c") ? Int64($0.dropFirst()) : nil } }
     let newest = comments.compactMap { c in number(c.id).map { ($0, c.id!) } }.max { $0.0 < $1.0 }?.1
     return .go(since: newest ?? shown?.id)
 }
@@ -85,7 +90,7 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
     if let p = deliveredReasonProblem(reason) { return .failure(SendBackProblem(message: p)) }
     guard let comments = await steps.readComments() else { return .failure(SendBackProblem(message: coreText("The card's comments could not be read, so nothing was done.", table: "MarkDelivered"))) }
     let since: String?
-    switch deliveryCheck(comments: comments, shown: decision.ask) {
+    switch deliveryCheck(comments: comments, shown: decision.ask, readsReplies: decision.card?.phase != .approval) {
     case .refuse(let why): return .failure(SendBackProblem(message: why))
     case .go(let s): since = s
     }
@@ -94,9 +99,16 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
     switch r.status {
     case 200: return .success(text)
     case 409: return .failure(SendBackProblem(message: coreText("The card changed since this decision was shown, so nothing was done. Look at it again.", table: "MarkDelivered")))
-    case nil: return .failure(SendBackProblem(message: coreText("CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.", table: "MarkDelivered")))
+    case nil: return .failure(SendBackProblem(message: coreText("CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.", table: "MarkDelivered"), unknownOutcome: true))
     default: return .failure(SendBackProblem(message: coreText("The card was not moved to Done: %@", table: "MarkDelivered", r.error)))
     }
+}
+
+/// What a board read says about a delivery whose answer never came: true when the card is in Done, false when it is
+/// elsewhere, nil while no read begun after the try has come in (the write may still have committed).
+public func deliveryReconciled(list: ListKind?, readBegun: Date?, triedAt: Date) -> Bool? {
+    guard let readBegun, readBegun > triedAt else { return nil }
+    return list == .done
 }
 
 /// A send-back must not start on a card being marked delivered, or already marked: the builder would be told to go on

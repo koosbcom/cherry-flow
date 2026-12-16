@@ -43,7 +43,12 @@ public func readPRMergeState(_ pr: URL, runner: CommandRunner, in dir: URL = Fil
     return .success(s)
 }
 
-public struct SendBackProblem: Error, Equatable, Sendable { public var message: String; public init(message: String) { self.message = message } }
+public struct SendBackProblem: Error, Equatable, Sendable {
+    public var message: String
+    /// CF-312: no answer came, so the write may have committed.
+    public var unknownOutcome = false
+    public init(message: String, unknownOutcome: Bool = false) { self.message = message; self.unknownOutcome = unknownOutcome }
+}
 
 /// Two heads name the same commit, one of them maybe cut to 7 characters as the ask shows it.
 func sameHead(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasPrefix(b) || b.hasPrefix(a)) }

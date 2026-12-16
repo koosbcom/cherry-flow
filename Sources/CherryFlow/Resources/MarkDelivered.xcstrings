@@ -12,6 +12,17 @@
         }
       }
     },
+    "A reply on this card still waits for the dispatcher, and it would resume the card. Mark it delivered once the dispatcher has taken it.": {
+      "comment": "Mark as delivered refused: an unread human reply would resume the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma resposta neste card ainda espera o dispatcher, e ela retomaria o card. Marque como entregue depois que o dispatcher a pegar."
+          }
+        }
+      }
+    },
     "A send-back of this card is under way. Wait until it is done.": {
       "comment": "Mark as delivered waits for a send-back in progress.",
       "localizations": {
@@ -45,17 +56,6 @@
         }
       }
     },
-    "Done is not on the board.": {
-      "comment": "The Done list is missing.",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Concluído não está no quadro."
-          }
-        }
-      }
-    },
     "Only a card that waits in Needs you can be marked delivered.": {
       "comment": "Mark as delivered refused: the card is not in Needs you.",
       "localizations": {
@@ -74,6 +74,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Quadro de exemplo: %@ iria para Concluído"
+          }
+        }
+      }
+    },
+    "The board is being read again. Try in a moment.": {
+      "comment": "Mark as delivered refused: the board on screen is from another store or not read yet.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O quadro está sendo lido de novo. Tente daqui a pouco."
           }
         }
       }
@@ -140,6 +151,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "O motivo tem %lld caracteres; o máximo é %lld."
+          }
+        }
+      }
+    },
+    "This card is being marked delivered.": {
+      "comment": "A reply or comment refused while the card is being marked delivered.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card está sendo marcado como entregue."
           }
         }
       }
