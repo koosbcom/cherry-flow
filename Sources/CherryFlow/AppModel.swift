@@ -109,6 +109,7 @@ final class AppModel {
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
+    var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()

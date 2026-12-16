@@ -1,0 +1,4 @@
+# CF-312: English sentences in MarkDelivered.swift that stay English, because the dispatcher and later agents read the card.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+
+\() Sergio marked this card delivered from Decisions on \(). The work is already done; nothing more is built on this card. # card comment after Mark as delivered

@@ -143,6 +143,7 @@ private struct DecisionCard: View {
                 if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
                 if model.canSendBack(decision) { sendBackField }
                 }
+                if model.canMarkDelivered(decision) { deliveredField }
             }
             .padding(.horizontal, 34).padding(.vertical, 30)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,6 +249,28 @@ private struct DecisionCard: View {
                     .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
                 Button(String(localized: "Send back", table: "Decisions", bundle: .cherry)) { model.sendBack(decision) }
                     .buttonStyle(.glass).controlSize(.large).disabled(sending || tooLong != nil)
+            }
+            if let tooLong { notes([tooLong]) }
+        }
+    }
+
+    /// CF-312: closes a card whose work is already done. The card goes to Done and the dispatcher stops following it.
+    private var deliveredField: some View {
+        let reason = Binding(get: { model.delivered16.reasons[id] ?? "" }, set: { model.delivered16.reasons[id] = $0 })
+        let marking = model.delivered16.marking.contains(id)
+        let tooLong = deliveredReasonProblem(reason.wrappedValue)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Mark as delivered", tableName: "Decisions", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            Text("When the work is already done. The card moves to Done, gets a comment from you, and no agent picks it up again.", tableName: "Decisions", bundle: .cherry)
+                .font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                TextField(String(localized: "Reason (optional)", table: "Decisions", bundle: .cherry), text: reason, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...3)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(Color.black.opacity(0.42), in: .rect(cornerRadius: 21))
+                    .overlay { RoundedRectangle(cornerRadius: 21).strokeBorder(Color.white.opacity(0.34)) }
+                Button(String(localized: "Mark as delivered", table: "Decisions", bundle: .cherry)) { model.markDelivered(decision) }
+                    .buttonStyle(.glass).controlSize(.large).disabled(marking || tooLong != nil)
             }
             if let tooLong { notes([tooLong]) }
         }

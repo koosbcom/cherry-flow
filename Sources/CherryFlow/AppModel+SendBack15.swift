@@ -35,6 +35,12 @@ extension AppModel {
         if !h.note.isEmpty { sendBack15.notes[card] = h.note }
     }
 
+    /// CF-312: the card was marked delivered. Its send-backs are no longer followed or held, and a comment that did not
+    /// reach the card is owed, posted on a later look.
+    func forgetSendBacks(_ card: String, owing comment: String?) {
+        updateLedger { $0.delivered(card, owing: comment) }
+    }
+
     /// The decision screen offers the send-back where it works: an approval on Cherry Flow, or the sample board.
     func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }
 
