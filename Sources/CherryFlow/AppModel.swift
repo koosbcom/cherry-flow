@@ -111,6 +111,7 @@ final class AppModel {
     var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
+    var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -430,6 +431,7 @@ final class AppModel {
         if load != reviewLoad { reviewLoad = load }
         snapshot = next
         loaded = trello.value != nil
+        refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
     }
 
@@ -443,6 +445,7 @@ final class AppModel {
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
+            + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } } // CF-308
         return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
@@ -983,6 +986,7 @@ final class AppModel {
         case .copyAndOpen(let text): answer(text, typed: false, to: decision)
         case .openPR(let url): open(url)
         case .openCard: open(card.url)
+        case .openCredentials(let project): openCredentials(project: project) // CF-308
         }
     }
 

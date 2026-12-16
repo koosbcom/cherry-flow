@@ -44,6 +44,17 @@ extension AppModel {
         credentials16 = CredentialsState()
     }
 
+    /// CF-308: the cards in To Do that wait for a credential name, as access decisions on the Decisions screen. Read again at
+    /// each board update and after the sheet saves or deletes. Names only: the index holds no values. No notification.
+    func refreshCredentialWaits() {
+        guard canOpenCredentials else { credentialWaits16 = []; return }
+        let toDo = snapshot.tasks.filter { $0.list == .toDo }
+        let descs = Dictionary((trello.value ?? []).flatMap(\.cards).map { ($0.id, $0.desc) }, uniquingKeysWith: { a, _ in a })
+        let index = CredentialIndex(url: credentialIndexURL(home: FileManager.default.homeDirectoryForCurrentUser))
+        let waits = credentialWaits(tasks: toDo.map { ($0, descs[$0.id] ?? "") }, index: index)
+        if waits != credentialWaits16 { credentialWaits16 = waits }
+    }
+
     func saveNewCredential() async { await runCredentials { $0.add() } }
     func replaceCredential(_ name: String) async { await runCredentials { $0.replace(name: name) } }
     func deleteCredential(_ name: String) async { await runCredentials { $0.delete(name: name) } }
@@ -56,6 +67,7 @@ extension AppModel {
         credentials16.busy = true
         credentials16.screen?.draftValue = ""
         let done = await credentialsWorker.run(start, action)
+        refreshCredentialWaits() // CF-308: a save or delete changed the index, open sheet or not
         // The sheet may have been closed, or opened again, while the helper ran: that sheet's state is not this one's.
         guard credentials16.session == session, credentials16.screen != nil else { return }
         credentials16.screen = done

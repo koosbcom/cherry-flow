@@ -50,6 +50,7 @@ extension Router {
         case .copyAndOpen(let text): out["action"] = "reply"; out["text"] = text
         case .openPR(let url): out["action"] = "openPR"; out["url"] = url.absoluteString
         case .openCard: out["action"] = "openCard"
+        case .openCredentials(let project): out["action"] = "openCredentials"; out["project"] = project // CF-308: the Mac app opens it
         }
         return out
     }

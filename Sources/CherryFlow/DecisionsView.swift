@@ -119,7 +119,7 @@ private struct DecisionCard: View {
                     if model.canSendBack(decision) { sendBackField }
                 } else {
                 if model.canAsk(decision) { HelperPanel(decision: decision) }
-                if case .no(let why) = decision.answer, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if case .no(let why) = decision.answer, !why.isEmpty, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let review {
                     ReviewChooser(decision: decision, review: review) { text in picked = own + "review"; model.answer(text, typed: false, to: decision) }
                         .modifier(Choice(decided: onItsWay, chosen: picked == own + "review", still: still))
@@ -179,7 +179,11 @@ private struct DecisionCard: View {
 
     private let own = "\u{0}own"
     private var recommended: DecisionOption? { decision.recommended.flatMap { decision.offers($0) ? $0 : nil } }
-    private func pick(_ option: DecisionOption) { picked = option.label; model.choose(option, for: decision) }
+    private func pick(_ option: DecisionOption) {
+        // CF-308: a card waiting for a credential name opens its project's credentials sheet; the decision goes once the name is saved.
+        if case .openCredentials(let project) = option.action { model.openCredentials(project: project); return }
+        picked = option.label; model.choose(option, for: decision)
+    }
 
     @ViewBuilder private func ownAnswer(_ window: AnswerWindow) -> some View {
         if onItsWay, picked == own, let sentText {
