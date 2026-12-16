@@ -180,7 +180,7 @@ struct TaskDetail: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 10) {
                     Text(task.project).font(.system(size: 13, weight: .semibold))
-                    if let topic = task.topic { TopicTag(project: task.project, topic: topic) }
+                    if let topic = task.topic { TopicTag(project: task.project, topic: topic, focusTip: true) }
                     Spacer()
                     Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 }
@@ -212,11 +212,11 @@ struct TaskDetail: View {
                 }
                 .controlSize(.large)
             }
-            .padding(24)
+            .padding(CardPanelLayout.padding)
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20))
-        .frame(width: 410)
+        .frame(width: CardPanelLayout.width)
         .frame(maxHeight: .infinity)
         .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
         .pane()
@@ -260,9 +260,10 @@ private struct CardExtras: View {
         VStack(alignment: .leading, spacing: 14) {
             let moves = model.moves(for: task)
             if !moves.isEmpty {
-                HStack(spacing: 8) {
+                // Wraps onto more rows when the labels don't fit on one, so no label is cut (CF-313).
+                FlowLayout(spacing: 8) {
                     ForEach(moves, id: \.self) { kind in
-                        Button(String(localized: "Move to \(kind.title)", table: "Shell", bundle: .cherry)) { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy)
+                        Button(String(localized: "Move to \(kind.title)", table: "Shell", bundle: .cherry)) { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy).fixedSize()
                     }
                 }
             }

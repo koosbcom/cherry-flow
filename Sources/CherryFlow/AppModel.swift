@@ -203,6 +203,9 @@ final class AppModel {
             book = SampleBoard.book(lists: s.lists, dispatcher: s.dispatcher, now: now)
             rebuild()
             boardCards = featureCards(s.lists, dispatcher: s.dispatcher, features: book.features)
+            // `--sample --open-card sample-39` opens that card's panel, for screenshots of the panel.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--open-card"), i + 1 < args.count { screen = .board; openTask = args[i + 1] }
             return
         }
         // Answers that were on their way when the app quit. They are announced, never sent late.

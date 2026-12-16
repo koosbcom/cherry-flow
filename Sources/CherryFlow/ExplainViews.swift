@@ -571,7 +571,7 @@ struct FactsStrip: View {
             Chip(symbol: nil, text: facts.project, strong: true)
                 .accessibilityLabel(Text("Project \(facts.project)", tableName: "Deliverables", bundle: .cherry))
             if let feature = facts.feature, !feature.isEmpty {
-                TopicTag(project: facts.project, topic: feature)
+                TopicTag(project: facts.project, topic: feature, focusTip: true)
                     .accessibilityLabel(Text("Feature \(feature)", tableName: "Deliverables", bundle: .cherry))
             }
             if let deliverable = facts.deliverable, !deliverable.isEmpty {
