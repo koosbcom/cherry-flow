@@ -80,7 +80,10 @@ private final class KeepOpenPopoverDelegate: NSObject, NSPopoverDelegate {
                 let inside = popoverWindow?.frame.contains(point) == true
                 let sinceClick = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
                     .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
-                if self.hold.appBecameActive(secondsSinceMouseDown: sinceClick, overOwnWindow: overOwn, insidePopover: inside) {
+                // ⌘Tab produces both a key press and a modifier change.
+                let sinceKey = [CGEventType.keyDown, .flagsChanged]
+                    .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
+                if self.hold.appBecameActive(secondsSinceMouseDown: sinceClick, secondsSinceKeyDown: sinceKey, overOwnWindow: overOwn, insidePopover: inside) {
                     self.stopWatching()
                     popover.performClose(nil)
                 }

@@ -246,20 +246,43 @@ import Testing
         // The click that brings the app back lands outside the popover: it closes on that first click.
         var hold = PopoverHold()
         #expect(hold.shouldClose(appIsActive: false) == false)
-        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, overOwnWindow: true, insidePopover: false) == true)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, secondsSinceKeyDown: .infinity, overOwnWindow: true, insidePopover: false) == true)
         #expect(hold.shouldClose(appIsActive: true) == true)
 
         // ⌘Tab or the Dock: no click just now, even with the pointer over a Cherry Flow window, the popover stays and still closes on the next click outside.
         hold = PopoverHold()
         _ = hold.shouldClose(appIsActive: false)
-        #expect(hold.appBecameActive(secondsSinceMouseDown: 40, overOwnWindow: true, insidePopover: false) == false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 40, secondsSinceKeyDown: 0.05, overOwnWindow: true, insidePopover: false) == false)
         #expect(hold.heldOpen)
         #expect(hold.localMouseDown(insidePopover: false) == true)
 
         // The click back lands on the popover itself: it stays.
         hold = PopoverHold()
         _ = hold.shouldClose(appIsActive: false)
-        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, overOwnWindow: true, insidePopover: true) == false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, secondsSinceKeyDown: .infinity, overOwnWindow: true, insidePopover: true) == false)
+        #expect(hold.heldOpen)
+    }
+
+    @Test("F3 a ⌘Tab return just after a click keeps the held popover open (CF-350)")
+    func popoverCmdTabAfterRecentClickStaysHeld() {
+        var hold = PopoverHold()
+        _ = hold.shouldClose(appIsActive: false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.18, secondsSinceKeyDown: 0.05, overOwnWindow: true, insidePopover: false) == false)
+        #expect(hold.heldOpen)
+    }
+
+    @Test("F3 a click back newer than the last key press still closes the held popover (CF-350)")
+    func popoverClickBackNewerThanKeyCloses() {
+        var hold = PopoverHold()
+        _ = hold.shouldClose(appIsActive: false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.05, secondsSinceKeyDown: 5, overOwnWindow: true, insidePopover: false) == true)
+    }
+
+    @Test("F3 a ⌘Tab return with no recent click keeps the held popover open (CF-350)")
+    func popoverCmdTabWithoutClickStaysHeld() {
+        var hold = PopoverHold()
+        _ = hold.shouldClose(appIsActive: false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 30, secondsSinceKeyDown: 0.05, overOwnWindow: true, insidePopover: false) == false)
         #expect(hold.heldOpen)
     }
 

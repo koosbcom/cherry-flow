@@ -338,8 +338,9 @@ public struct PopoverHold: Equatable, Sendable {
     /// Cherry Flow became active again. A mouse-down moments ago with the pointer over one of its windows means the user
     /// came back with a click (macOS may activate only once the button is up); outside the popover that click closes it.
     /// Without one (⌘Tab, the Dock) the popover stays. Returns true when the app must close the popover now.
-    public mutating func appBecameActive(secondsSinceMouseDown: Double, overOwnWindow: Bool, insidePopover: Bool) -> Bool {
-        guard secondsSinceMouseDown < Self.returnClickWindow, overOwnWindow else { return false }
+    /// A key press newer than the mouse-down (⌘Tab) means the user came back from the keyboard: the popover stays.
+    public mutating func appBecameActive(secondsSinceMouseDown: Double, secondsSinceKeyDown: Double, overOwnWindow: Bool, insidePopover: Bool) -> Bool {
+        guard secondsSinceMouseDown < Self.returnClickWindow, secondsSinceMouseDown < secondsSinceKeyDown, overOwnWindow else { return false }
         return localMouseDown(insidePopover: insidePopover)
     }
 
