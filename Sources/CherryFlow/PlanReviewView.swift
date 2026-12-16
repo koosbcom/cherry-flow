@@ -221,7 +221,7 @@ private struct PinnedDeliverable: View {
         .surface(23, id: "deliverable", in: lock, morph: true)
         .help(String(localized: "The locked deliverable. Click to read all of it.", table: "Feature", bundle: .cherry))
         .accessibilityHint(String(localized: "Shows the whole deliverable", table: "Feature", bundle: .cherry))
-        .popover(isPresented: $full, arrowEdge: .bottom) { whole(d) }
+        .popover(isPresented: $full, arrowEdge: .bottom) { whole(d).keepsOpenAcrossApps() }
         .animation(Motion.a(Motion.snap, still), value: created)
         .task {
             try? await Task.sleep(for: .milliseconds(still ? 0 : 300)) // while the panel seals into the strip

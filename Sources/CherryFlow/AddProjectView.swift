@@ -942,7 +942,7 @@ private struct AddProjectActionBar: View {
             }
             .buttonStyle(.plain)
             .help(String(localized: "Show what stops the lock", table: "AddProject", bundle: .cherry))
-            .popover(isPresented: Bindable(ui).showProblems, arrowEdge: .top) { ProblemsPopover(problems: ui.problems) }
+            .popover(isPresented: Bindable(ui).showProblems, arrowEdge: .top) { ProblemsPopover(problems: ui.problems).keepsOpenAcrossApps() }
         } else if d.sheet == nil {
             missing(String(localized: "The sheet comes once the folders are read", table: "AddProject", bundle: .cherry))
         } else if model.projectQuestion != nil {

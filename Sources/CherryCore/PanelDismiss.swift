@@ -125,7 +125,8 @@ public enum PanelDismissInput: Equatable, Sendable {
         isStatusBarWindow: Bool = false,
         isAuxPopupWindow: Bool = false
     )
-    /// A mouse-down outside the app (desktop or another application).
+    /// A mouse-down outside the app (desktop or another application). Never closes a panel: switching apps keeps
+    /// every panel open until the user is back in Cherry Flow and clicks outside it there (CF-350).
     case outsideAppClick
     /// Escape pressed while `windowID` is the active window.
     case escape(
@@ -161,9 +162,8 @@ public func decidePanelDismiss(panels: [OpenPanel], input: PanelDismissInput) ->
 
     switch input {
     case .outsideAppClick:
-        guard let top = ordered.first else { return .ignore }
-        guard !top.hasModalChild, top.canDismiss else { return .ignore }
-        return .dismiss(panelID: top.id, consumeEvent: false)
+        // Clicking another program only moves focus away; the user is not done with the panel (CF-350).
+        return .ignore
 
     case .localClick(let windowID, let location, let isStandardWindowButton, let isStatusBarWindow, let isAuxPopupWindow):
         if isStandardWindowButton || isStatusBarWindow || isAuxPopupWindow {
@@ -297,5 +297,56 @@ public struct PanelDismissStack: Equatable, Sendable {
             close(id: panelID)
         }
         return outcome
+    }
+}
+
+/// Keeps a popover open while the user is in another program, and closes it on the first click outside it once they
+/// are back in Cherry Flow (CF-350). AppKit asks to close a popover when its window loses key; after a refused close it
+/// does not ask again on the first click back, and that click only activates the app (it never arrives as a mouse-down),
+/// so the app decides when it becomes active, and closes the popover itself.
+public struct PopoverHold: Equatable, Sendable {
+    /// True after a close was refused because another program was active.
+    public private(set) var heldOpen = false
+    private var releasing = false
+
+    public init() {}
+
+    /// AppKit asks to close the popover. Returns whether it may.
+    public mutating func shouldClose(appIsActive: Bool) -> Bool {
+        if releasing {
+            releasing = false
+            return true
+        }
+        guard appIsActive else {
+            heldOpen = true
+            return false
+        }
+        return true
+    }
+
+    /// A mouse-down in one of Cherry Flow's windows. Returns true when the app must close the popover now.
+    public mutating func localMouseDown(insidePopover: Bool) -> Bool {
+        guard heldOpen, !insidePopover else { return false }
+        heldOpen = false
+        releasing = true
+        return true
+    }
+
+    /// Clicks older than this when the app becomes active did not bring it back.
+    public static let returnClickWindow: Double = 1
+
+    /// Cherry Flow became active again. A mouse-down moments ago with the pointer over one of its windows means the user
+    /// came back with a click (macOS may activate only once the button is up); outside the popover that click closes it.
+    /// Without one (⌘Tab, the Dock) the popover stays. Returns true when the app must close the popover now.
+    /// A key press newer than the mouse-down (⌘Tab) means the user came back from the keyboard: the popover stays.
+    public mutating func appBecameActive(secondsSinceMouseDown: Double, secondsSinceKeyDown: Double, overOwnWindow: Bool, insidePopover: Bool) -> Bool {
+        guard secondsSinceMouseDown < Self.returnClickWindow, secondsSinceMouseDown < secondsSinceKeyDown, overOwnWindow else { return false }
+        return localMouseDown(insidePopover: insidePopover)
+    }
+
+    /// The popover closed, whatever the reason.
+    public mutating func closed() {
+        heldOpen = false
+        releasing = false
     }
 }
