@@ -57,16 +57,29 @@ public struct CredentialRunSource: Equatable, Sendable {
     public var index: URL
     /// False when the caller named the socket: then no value is read, so a CherryAgent the caller picked can never get one out.
     public var keychain: Bool
+    /// With a caller's socket, the account's own names index: its names leave the environment too, whatever the caller's index says.
+    public var accountIndex: URL?
 }
 
 /// The account's own CherryAgent and support folder, with the Keychain. With `CHERRY_FLOW_SOCKET` set (tests, CF-309), that
 /// socket and the index under the caller's `HOME`, with no Keychain: every card that asks for a name is refused as not saved,
 /// and a card that asks for none runs as usual.
 public func credentialRunSource(env: [String: String], ownerHome: URL) -> CredentialRunSource {
+    let own = credentialIndexURL(home: ownerHome)
     if let socket = env["CHERRY_FLOW_SOCKET"], !socket.isEmpty {
         let home = env["HOME"].map { URL(fileURLWithPath: $0) } ?? ownerHome
-        return CredentialRunSource(socket: socket, index: credentialIndexURL(home: home), keychain: false)
+        return CredentialRunSource(socket: socket, index: credentialIndexURL(home: home), keychain: false, accountIndex: own)
     }
     return CredentialRunSource(socket: ownerHome.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path,
-                               index: credentialIndexURL(home: ownerHome), keychain: true)
+                               index: own, keychain: true, accountIndex: nil)
+}
+
+/// The environment `run` starts from: `env` without every name the account's own index holds, when the source has one. Nil
+/// when that index exists and cannot be read: then nothing runs, as when the run's own index cannot be read.
+public func credentialRunEnv(_ env: [String: String], source: CredentialRunSource) -> [String: String]? {
+    guard let url = source.accountIndex else { return env }
+    guard let known = try? CredentialIndex(url: url).load() else { return nil }
+    var clean = env
+    for name in known.values.joined() { clean[name] = nil }
+    return clean
 }

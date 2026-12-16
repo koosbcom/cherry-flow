@@ -209,7 +209,8 @@ private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'
         var env = ProcessInfo.processInfo.environment
         env["API_TESTE"] = value
         env["PATH"] = "/usr/bin:/bin"
-        let r = hub.run(b, ["sh", "-c", #"test -z "${API_TESTE+x}""#], vault: vault, baseEnv: env)
+        env["HOME"] = hub.home.path
+        let r = hub.run(b, ["sh", "-c", #"test -z "${API_TESTE+x}" && test "$HOME" = "$1""#, "sh", hub.home.path], vault: vault, baseEnv: env)
         #expect(r.code == 0, "stderr: \(r.err)")
         #expect(r.out.isEmpty && r.err.isEmpty)
         #expect(vault.lookups.isEmpty) // a card that asks for nothing never reaches the vault
@@ -321,11 +322,18 @@ private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'
         let vault = KeychainCredentialVault(service: "Cherry Flow credentials test")
         let project = "Teste\(UUID().uuidString.prefix(8))"
         defer { try? vault.delete(project: project, name: "API_TESTE") }
+        let a = try hub.card("[\(project)] Call the test API", needs: "API_TESTE")
+        #expect(hub.toDoing(a) == 409)
         var s = screen(project, hub, vault: vault)
         add("API_TESTE", value, on: &s)
         #expect(s.rows == ["API_TESTE"])
         #expect(try hub.index.names(project: project) == ["API_TESTE"])
         #expect(vault.lookup(project: project, name: "API_TESTE") == .value(value))
+        #expect(hub.toDoing(a) == 200)
+        #expect(try hub.waiting().isEmpty)
+        let posted = try #require(hub.write("POST", "/1/cards/\(a)/actions/comments", form: ["text": "Saved API_TESTE for \(project)."]))
+        #expect(posted.status == 200)
+        #expect(!(try hub.everything(cards: [a])).contains(value))
         #expect(!(try String(contentsOf: hub.index.url, encoding: .utf8)).contains(value))
         s.delete(name: "API_TESTE")
         #expect(s.problem == nil)
