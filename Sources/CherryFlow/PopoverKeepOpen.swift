@@ -44,15 +44,70 @@ private struct PopoverKeepOpenAnchor: NSViewRepresentable {
 }
 
 /// Answers `popoverShouldClose` itself while the app is inactive and passes every other message to SwiftUI's delegate.
+/// After a refused close it watches Cherry Flow's own clicks, because AppKit does not ask again on the first click back.
 private final class KeepOpenPopoverDelegate: NSObject, NSPopoverDelegate {
     nonisolated(unsafe) static var key: UInt8 = 0
     weak var inner: NSPopoverDelegate?
+    private var hold = PopoverHold()
+    private var monitor: Any?
+    private var activation: NSObjectProtocol?
 
     init(inner: NSPopoverDelegate?) { self.inner = inner }
 
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        guard popoverMayClose(appIsActive: NSApp.isActive) else { return false }
+        guard hold.shouldClose(appIsActive: NSApp.isActive) else {
+            watchClicks(popover)
+            return false
+        }
         return inner?.popoverShouldClose?(popover) ?? true
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        hold.closed()
+        stopWatching()
+        inner?.popoverDidClose?(notification)
+    }
+
+    private func watchClicks(_ popover: NSPopover) {
+        guard monitor == nil else { return }
+        // The click that brings the app back only activates it and never reaches the monitor below.
+        activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self, weak popover] _ in
+            MainActor.assumeIsolated {
+                guard let self, let popover, popover.isShown else { return }
+                let point = NSEvent.mouseLocation
+                let popoverWindow = popover.contentViewController?.view.window
+                let overOwn = NSApp.windows.contains { $0.isVisible && $0.frame.contains(point) }
+                let inside = popoverWindow?.frame.contains(point) == true
+                let sinceClick = [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown]
+                    .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
+                if self.hold.appBecameActive(secondsSinceMouseDown: sinceClick, overOwnWindow: overOwn, insidePopover: inside) {
+                    self.stopWatching()
+                    popover.performClose(nil)
+                }
+            }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self, weak popover] event in
+            MainActor.assumeIsolated {
+                guard let self, let popover, popover.isShown else {
+                    self?.stopWatching()
+                    return event
+                }
+                let inside = event.window != nil && event.window === popover.contentViewController?.view.window
+                if self.hold.localMouseDown(insidePopover: inside) {
+                    self.stopWatching()
+                    // After the click is delivered, as AppKit's own close would be.
+                    DispatchQueue.main.async { popover.performClose(nil) }
+                }
+                return event
+            }
+        }
+    }
+
+    private func stopWatching() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let activation { NotificationCenter.default.removeObserver(activation) }
+        activation = nil
     }
 
     override func responds(to selector: Selector!) -> Bool {

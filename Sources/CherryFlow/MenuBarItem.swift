@@ -36,18 +36,31 @@ final class MenuBarItem: NSObject {
     }
 
     private func open() {
-        guard let model, let button = item?.button, let buttonWindow = button.window else { return }
+        guard let model else { return }
         let panel = self.panel ?? makePanel(model: model)
         self.panel = panel
-        panel.layoutIfNeeded()
+        place(panel)
+        // Becomes key without bringing the main window forward, so Escape and the buttons work at once.
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// Sizes the panel to its content and hangs it under the item. Runs on open and whenever the content changes size,
+    /// for example when the board is read while the panel is open.
+    private func place(_ panel: NSPanel) {
+        guard let button = item?.button, let buttonWindow = button.window else { return }
+        panel.contentView?.layoutSubtreeIfNeeded()
         let size = panel.contentView?.fittingSize ?? panel.frame.size
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? .zero
         var x = anchor.minX
         if x + size.width > screen.maxX - 8 { x = screen.maxX - 8 - size.width }
-        panel.setFrame(NSRect(x: max(x, screen.minX + 8), y: anchor.minY - 6 - size.height, width: size.width, height: size.height), display: true)
-        // Becomes key without bringing the main window forward, so Escape and the buttons work at once.
-        panel.makeKeyAndOrderFront(nil)
+        let frame = NSRect(x: max(x, screen.minX + 8), y: anchor.minY - 6 - size.height, width: size.width, height: size.height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    private func contentChangedSize() {
+        guard let panel, panel.isVisible else { return }
+        place(panel)
     }
 
     private func makePanel(model: AppModel) -> NSPanel {
@@ -70,9 +83,11 @@ final class MenuBarItem: NSObject {
         effect.layer?.cornerRadius = 14
         effect.layer?.masksToBounds = true
 
-        let hosting = NSHostingView(rootView: MenuPanel(close: { [weak self] in self?.close() })
+        let hosting = SizingHostingView(rootView: AnyView(MenuPanel(close: { [weak self] in self?.close() })
             .environment(model)
-            .preferredColorScheme(.dark))
+            .preferredColorScheme(.dark)))
+        // Wait for SwiftUI to finish this layout pass before resizing the window around it.
+        hosting.onResize = { [weak self] in DispatchQueue.main.async { self?.contentChangedSize() } }
         hosting.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
         hosting.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(hosting)
@@ -95,6 +110,16 @@ final class MenuBarItem: NSObject {
         } onChange: { [weak self] in
             Task { @MainActor in self?.refreshLabel() }
         }
+    }
+}
+
+/// Tells the item when SwiftUI's content wants a new size, so the open panel grows or shrinks with it.
+private final class SizingHostingView: NSHostingView<AnyView> {
+    var onResize: (() -> Void)?
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onResize?()
     }
 }
 

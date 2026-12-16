@@ -226,10 +226,49 @@ import Testing
         #expect(stack.panels.map(\.id).sorted() == ["chat-panel", "task-detail"])
     }
 
-    @Test("A popover refuses AppKit's close while another program is active, and closes normally inside Cherry Flow (CF-350)")
+    @Test("A popover refuses AppKit's close while another program is active, and the first click outside it back in Cherry Flow closes it (CF-350)")
     func popoverStaysOpenWhileAppInactive() {
-        #expect(popoverMayClose(appIsActive: false) == false)
-        #expect(popoverMayClose(appIsActive: true) == true)
+        var hold = PopoverHold()
+        // Switching to another program: the close is refused.
+        #expect(hold.shouldClose(appIsActive: false) == false)
+        #expect(hold.heldOpen)
+        // Back in Cherry Flow: a click inside the popover keeps it.
+        #expect(hold.localMouseDown(insidePopover: true) == false)
+        // The first click outside it closes it, even before the app reports itself active.
+        #expect(hold.localMouseDown(insidePopover: false) == true)
+        #expect(hold.shouldClose(appIsActive: false) == true)
+        hold.closed()
+        #expect(hold == PopoverHold())
+    }
+
+    @Test("Coming back to Cherry Flow: a click outside the popover closes it at once, a click on it or ⌘Tab keeps it (CF-350)")
+    func popoverOnReturnToTheApp() {
+        // The click that brings the app back lands outside the popover: it closes on that first click.
+        var hold = PopoverHold()
+        #expect(hold.shouldClose(appIsActive: false) == false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, overOwnWindow: true, insidePopover: false) == true)
+        #expect(hold.shouldClose(appIsActive: true) == true)
+
+        // ⌘Tab or the Dock: no click just now, even with the pointer over a Cherry Flow window, the popover stays and still closes on the next click outside.
+        hold = PopoverHold()
+        _ = hold.shouldClose(appIsActive: false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 40, overOwnWindow: true, insidePopover: false) == false)
+        #expect(hold.heldOpen)
+        #expect(hold.localMouseDown(insidePopover: false) == true)
+
+        // The click back lands on the popover itself: it stays.
+        hold = PopoverHold()
+        _ = hold.shouldClose(appIsActive: false)
+        #expect(hold.appBecameActive(secondsSinceMouseDown: 0.2, overOwnWindow: true, insidePopover: true) == false)
+        #expect(hold.heldOpen)
+    }
+
+    @Test("A popover that was never held open leaves clicks to AppKit and closes normally while the app is active (CF-350)")
+    func popoverClosesNormallyInsideTheApp() {
+        var hold = PopoverHold()
+        #expect(hold.localMouseDown(insidePopover: false) == false)
+        #expect(hold.shouldClose(appIsActive: true) == true)
+        #expect(hold.heldOpen == false)
     }
 
     @Test("Transient window (MenuPanel) stays open on inside clicks and status bar clicks, closes on clicks in main window")
