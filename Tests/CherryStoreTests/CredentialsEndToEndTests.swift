@@ -279,9 +279,7 @@ private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'
         for code in [shown.code, socketGiven.code] { #expect(code != 127) }
     }
 
-    @Test("Binário real: run pelo CherryAgent temporário",
-          .disabled("cherry-flow run takes no caller CHERRY_FLOW_SOCKET or HOME since CF-305 (f92dbd4): it reads the card from the account's own agent.sock, so it cannot reach a temporary CherryAgent without live data. Needs a decision before it can run."))
-    func realBinaryRun() throws {
+    @Test("Binário real: run pelo CherryAgent temporário") func realBinaryRun() throws {
         let binary = try cherryFlowBinary()
         let hub = try Hub(); defer { hub.stop() }
         let vault = MemoryCredentialVault()
@@ -294,11 +292,25 @@ private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'
         #expect(try installCLILink(bundleBinary: binary, home: hub.home))
         let link = quoted(cherryFlowCLIURL(home: hub.home).path)
         let env = ["PATH": "/usr/bin:/bin", "HOME": hub.home.path, "CHERRY_FLOW_SOCKET": hub.socket, "API_TESTE": value]
+
+        // S3 through the real binary: the card that asks for nothing runs, without API_TESTE.
         let s3 = try shell("\(link) run --card \(b) -- sh -c 'test -z \"${API_TESTE+x}\"'", env: env)
         #expect(s3.code == 0, "stderr: \(s3.err)")
-        let s5 = try shell("\(link) run --card \(c) -- true", env: env)
+
+        // S5 through the real binary: the waiting card is refused (3) and runs nothing.
+        let s5 = try shell("\(link) run --card \(c) -- sh -c 'echo ran'", env: env)
         #expect(s5.code == 3)
-        #expect(s5.err.contains("waits for access"))
+        #expect(s5.out.isEmpty)
+        #expect(s5.err == "Credentials go only to a card in Doing; this one is in To Do. Nothing ran.\n")
+
+        // In Doing, a name the vault does not hold gives the wait message. With CHERRY_FLOW_SOCKET set the binary reads no
+        // Keychain, so the name in the index alone moves the card and the run still waits.
+        try hub.index.save(project: "Teste", names: ["API_TESTE", "OUTRA_TESTE"])
+        #expect(hub.toDoing(c) == 200)
+        let waits = try shell("\(link) run --card \(c) -- true", env: env)
+        #expect(waits.code == 3)
+        #expect(waits.err == "Credential OUTRA_TESTE is not saved for project Teste yet. The card waits for access.\n")
+        for code in [s3.code, s5.code, waits.code] { #expect(code != 127) }
     }
 
     #if canImport(Security)

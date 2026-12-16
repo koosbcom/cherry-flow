@@ -93,4 +93,14 @@ private final class Calls: @unchecked Sendable {
         #expect(code == 3 && spawner.calls.isEmpty)
         #expect(String(decoding: err, as: UTF8.self) == "Credentials go only to a card in Doing; this one is in To Do. Nothing ran.\n")
     }
+
+    @Test("CF-309 CHERRY_FLOW_SOCKET leva a run ao socket dado, sem Keychain") func source() {
+        let owner = URL(fileURLWithPath: "/Users/someone")
+        let own = credentialRunSource(env: ["HOME": "/tmp/caller"], ownerHome: owner)
+        #expect(own == CredentialRunSource(socket: "/Users/someone/Library/Application Support/Cherry Flow/agent.sock",
+                                           index: credentialIndexURL(home: owner), keychain: true))
+        let given = credentialRunSource(env: ["HOME": "/tmp/caller", "CHERRY_FLOW_SOCKET": "/tmp/caller/agent.sock"], ownerHome: owner)
+        #expect(given == CredentialRunSource(socket: "/tmp/caller/agent.sock", index: credentialIndexURL(home: URL(fileURLWithPath: "/tmp/caller")), keychain: false))
+        #expect(credentialRunSource(env: ["CHERRY_FLOW_SOCKET": ""], ownerHome: owner).keychain)
+    }
 }
