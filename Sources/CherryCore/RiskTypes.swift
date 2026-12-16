@@ -262,19 +262,30 @@ public struct RiskEvaluation: Codable, Equatable, Sendable {
     }
 }
 
+/// Drops the fraction of a second, since the state files keep whole seconds.
+func wholeSecond(_ d: Date) -> Date { Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.down)) }
+
 /// Auto-merge paused for a repo after PR `pr` was reverted by `revertPr`.
+/// `at` keeps whole seconds so a pause reads back from risk-state.json exactly as it was saved.
 public struct RiskPause: Codable, Equatable, Sendable {
-    public var at: Date
+    public var at: Date { didSet { if at != wholeSecond(at) { at = wholeSecond(at) } } }
     public var pr: Int
     public var revertPr: Int
-    public init(at: Date, pr: Int, revertPr: Int) { self.at = at; self.pr = pr; self.revertPr = revertPr }
+    public init(at: Date, pr: Int, revertPr: Int) { self.at = wholeSecond(at); self.pr = pr; self.revertPr = revertPr }
+
+    private enum Keys: String, CodingKey { case at, pr, revertPr }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        self.init(at: try c.decode(Date.self, forKey: .at), pr: try c.decode(Int.self, forKey: .pr), revertPr: try c.decode(Int.self, forKey: .revertPr))
+    }
 }
 
-/// A pause holds until someone resumes after it started.
+/// A pause holds until someone resumes after it started. Both times are compared in whole seconds,
+/// so the answer is the same before and after the state is saved and read back.
 public func pauseActive(_ p: RiskPause?, resumedAt: Date?) -> Bool {
     guard let p else { return false }
     guard let resumedAt else { return true }
-    return resumedAt < p.at
+    return wholeSecond(resumedAt) < wholeSecond(p.at)
 }
 
 /// The risk comment posted on a PR, so it is edited rather than posted again.
