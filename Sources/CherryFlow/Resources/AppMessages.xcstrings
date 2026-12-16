@@ -499,6 +499,16 @@
         }
       }
     },
+    "A file that is not a link is at %@, so agents may run an old cherry-flow. Move it away and reopen the app.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Há um arquivo que não é link em %@, então os agentes podem rodar um cherry-flow antigo. Tire-o de lá e abra o app de novo."
+          }
+        }
+      }
+    },
     "An answer for this card is already on its way.": {
       "localizations": {
         "pt-BR": {
@@ -725,6 +735,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível encontrar um nome de arquivo livre."
+          }
+        }
+      }
+    },
+    "Could not link the cherry-flow command at %@: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível criar o link do comando cherry-flow em %@: %@"
           }
         }
       }
@@ -1717,6 +1737,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Os cartões foram criados. A entrega ainda não foi salva, porque o board está sendo lido ou %@ já tem uma. O Cherry Flow tenta de novo."
+          }
+        }
+      }
+    },
+    "The cherry-flow command is missing from the app. Rebuild it with scripts/build-app.sh.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O comando cherry-flow não está no app. Gere o app de novo com scripts/build-app.sh."
           }
         }
       }

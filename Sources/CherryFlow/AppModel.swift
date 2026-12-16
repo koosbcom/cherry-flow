@@ -108,7 +108,10 @@ final class AppModel {
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
+    var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
+    var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
+    var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
@@ -229,6 +232,7 @@ final class AppModel {
         }
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         clearChatAtLaunch()
+        installCLILinkAtLaunch()
         startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -444,6 +448,7 @@ final class AppModel {
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         loaded = trello.value != nil
+        refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
     }
 
@@ -456,6 +461,11 @@ final class AppModel {
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
+        // CF-308: a credential wait stays while the name is missing, whatever answer to an older question is still on its way.
+        menuDecisions + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } }
+    }
+    /// The dispatcher's open questions, which the menu bar shows: credential waits show on the Decisions screen only (CF-308).
+    var menuDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
         return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
@@ -473,7 +483,7 @@ final class AppModel {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
             problem.map { p in good.map { String(localized: "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))", table: "AppMessages", bundle: .cherry) } ?? "\(name): \(p)" }
         }
-        return warnings + [line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [cliLink16, line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
     }
 
     // MARK: Asking the helper
@@ -999,6 +1009,7 @@ final class AppModel {
         case .copyAndOpen(let text): answer(text, typed: false, to: decision)
         case .openPR(let url): open(url)
         case .openCard: open(card.url)
+        case .openCredentials(let project): openCredentials(project: project) // CF-308
         }
     }
 

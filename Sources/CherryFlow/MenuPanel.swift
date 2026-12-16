@@ -7,7 +7,7 @@ struct MenuPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let all = model.allDecisions, stuck = model.snapshot.stuck().count
+        let all = model.menuDecisions, stuck = model.snapshot.stuck().count
         let headline = !model.loaded ? String(localized: "The board has not been read", table: "Shell", bundle: .cherry) : all.isEmpty ? String(localized: "Nothing needs you", table: "Shell", bundle: .cherry) : String(localized: "\(all.count) decisions need you", table: "Shell", bundle: .cherry)
         VStack(alignment: .leading, spacing: 16) {
             Text(headline).font(.system(size: 22, weight: .semibold))

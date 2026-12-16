@@ -24,8 +24,11 @@ public enum StoreError: Error, Equatable, Sendable {
     case noCard(String), noList(String), notAllowed(String), notEmpty, sqlite(String)
     /// CF-287: a conditional move found the card in another list than the caller expected.
     case moved(String)
+    /// CF-304: a move to Doing for a card whose `Needs access:` names a credential the project has not saved yet.
+    case waitsForAccess(project: String, names: [String])
     public var message: String {
         switch self {
+        case .waitsForAccess(let project, let names): "Waits for access: \(names.joined(separator: ", ")) (a Cherry Flow credential not saved for \(project) yet)."
         case .moved(let id): "Card \(id) is no longer in the list it was expected in, so it was not moved."
         case .noCard(let id): "There is no card \(id)."
         case .noList(let id): "There is no list \(id)."
@@ -56,10 +59,15 @@ public struct Change: Equatable, Sendable {
 public final class Store {
     let db: DB
     private let now: () -> Date
+    /// CF-304: the names index (`credentialIndexURL(home:)`), names only. Nil: no gate, as before.
+    private let credentials: CredentialIndex?
+    /// How many times the names index was read; tests check a request reads it once, before any write.
+    private(set) var credentialReads = 0
 
-    public init(path: String, now: @escaping () -> Date = Date.init) throws {
+    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil) throws {
         db = try DB(path: path)
         self.now = now
+        credentials = credentialIndex.map(CredentialIndex.init(url:))
         try db.exec("""
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -172,7 +180,7 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction { try refuseOnDelivered(c, by: by); try applyMove(c, toList: list, listName: name, by: by) }
+        try db.transaction { try refuseOnDelivered(c, by: by); try checkAccess(c, listName: name); try applyMove(c, toList: list, listName: name, by: by) }
     }
 
     public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
@@ -191,6 +199,8 @@ public final class Store {
     /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
     /// With `comment` (CF-312), the comment is added in the same transaction as the move: both happen or neither does.
     func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
+        // SQLite keeps a text only up to its first NUL, so the credential check and the write both take that stored text.
+        let desc = desc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
         try db.transaction {
             let c = try need(idOrAlias)
             try refuseOnDelivered(c, by: by)
@@ -202,6 +212,7 @@ public final class Store {
             }
             let cleaned = try name.map(checkedName)
             let listName = try list.map(needList)
+            if let listName { try checkAccess(c, listName: listName, name: cleaned, desc: desc) }
             if let cleaned { try applyName(c, cleaned, by: by) }
             if let desc { try applyDesc(c, desc, by: by) }
             if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
@@ -228,9 +239,40 @@ public final class Store {
         try log(c.cf, "description", by, desc)
     }
 
+    /// Callers run `checkAccess` once, before their first write, so the index is read once per request.
     private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
         try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
         try log(c.cf, "move", by, "to \(listName)")
+    }
+
+    /// CF-304: refuses a move to Doing (or Building) while the card waits for a credential name. `name` and `desc` are the
+    /// values the same request is about to write, so the check runs before any of them is written.
+    private func checkAccess(_ c: StoredCard, listName: String, name: String? = nil, desc: String? = nil) throws {
+        guard listName == "Doing" || ListKind(listName: listName) == .building, credentials != nil else { return }
+        let row = try db.query("SELECT name, desc FROM cards WHERE seq = ?", [.int(c.seq)]).first
+        let title = try name.map { storingTitle($0, try shownNames()) } ?? row?[0].text ?? ""
+        if let wait = waitingNames(name: title, desc: desc ?? row?[1].text ?? "") { throw StoreError.waitsForAccess(project: wait.project, names: wait.names) }
+    }
+
+    /// The credential names the card asks for that the index lacks for its project, or nil when it may go on. An index that
+    /// can't be read counts as empty, so the card waits rather than starting without its access.
+    private func waitingNames(name: String, desc: String) -> (project: String, names: [String])? {
+        guard let credentials else { return nil }
+        let project = parseTitle(name).project
+        credentialReads += 1
+        let names = (try? credentials.missing(project: project, desc: desc)) ?? credentialNeeds(desc: desc)
+        return names.isEmpty ? nil : (project, names)
+    }
+
+    /// CF-304: the cards in To Do that wait for a credential name, for the app's warning. Names only, never values.
+    public func waitingForAccess() throws -> [(card: String, project: String, names: [String])] {
+        let rows = try db.query("""
+            SELECT c.seq, c.name, c.desc FROM cards c JOIN lists l ON l.id = c.list
+            WHERE l.name = ? AND l.closed = 0 AND c.closed = 0 ORDER BY c.pos
+            """, [.text(ListKind.toDo.rawValue)])
+        return rows.compactMap { r in
+            waitingNames(name: r[1].text ?? "", desc: r[2].text ?? "").map { ("CF-\(r[0].int ?? 0)", $0.project, $0.names) }
+        }
     }
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {

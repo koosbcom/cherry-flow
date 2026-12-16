@@ -7,7 +7,7 @@ import Testing
 @Suite struct DecisionsLocalizationTests {
     static let view = "Sources/CherryFlow/DecisionsView.swift"
     /// The CherryCore files that build text this screen shows. Their shown text goes through coreText, table Decisions.
-    static let core = ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk"]
+    static let core = ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk", "CredentialWaits"]
         .map { "Sources/CherryCore/\($0).swift" }
     /// Also builds text the screen shows (`talk.problem`), but is mostly prompts, so only its keys are checked here.
     static let helper = "Sources/CherryCore/Helper.swift"

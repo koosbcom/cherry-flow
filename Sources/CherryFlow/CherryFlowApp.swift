@@ -60,7 +60,7 @@ private struct MenuLabel: View {
     @Environment(\.openWindow) private var openWindow
     @ViewBuilder var body: some View {
         if model.warnings.isEmpty { Image(nsImage: MenuGlyph.image) } else { Image(systemName: "exclamationmark.triangle.fill") }
-        Text(verbatim: model.loaded ? model.allDecisions.count.formatted() : "?")
+        Text(verbatim: model.loaded ? model.menuDecisions.count.formatted() : "?")
             .onAppear { model.openMain = { openWindow(id: "main") } }
     }
 }

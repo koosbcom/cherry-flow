@@ -76,6 +76,8 @@ public struct CherryWriter: Sendable {
         return json("/agent/topics/rename", Body(cards: cards, from: from, to: to))
     }
     public func discard(cards: [String]) -> URLRequest { json("/agent/discard", ["cards": cards]) }
+    /// CF-308: the cards CherryAgent keeps in To Do for a credential name, each with its project as stored.
+    public func credentialsWaiting() -> URLRequest { request("GET", "/agent/credentials/waiting", [], form: nil) }
 
     private func json(_ path: String, _ body: some Encodable) -> URLRequest {
         var r = request("POST", path, [], form: nil)
@@ -167,6 +169,9 @@ public func taskDraftPrompt(project: String, repo: String, request: String, card
     - Every acceptance criterion is a test, log, PR state or diff an agent can check. No sign-offs, no outside reviewers.
     - A human decision becomes an open question with your recommended default: `- [NEEDS CLARIFICATION: <question> — default: <answer> — owner: Sergio]`.
     - `Depends on:` names other cards as `D1 CF-201 merged`, or says `none`. Only use cards from the list below.
+    - \(needsAccessRule)
+    - \(credentialCommandRule)
+    - \(credentialRunRule)
 
     Reply with exactly this shape, and nothing inside it but the card:
     TITLE: [\(project)] <short outcome>

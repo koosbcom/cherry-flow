@@ -72,6 +72,7 @@ struct RootView: View {
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
         .sheet(item: Binding(get: { model.groupEdit }, set: { model.groupEdit = $0 })) { GroupEditSheet(edit: $0).environment(model).preferredColorScheme(.dark) }
         .sheet(item: Binding(get: { model.repoOffer }, set: { model.repoOffer = $0 })) { RepoOfferSheet(offer: $0).environment(model).preferredColorScheme(.dark) }
+        .sheet(isPresented: Binding(get: { model.credentials16.screen != nil }, set: { if !$0 { model.closeCredentials() } })) { CredentialsView().environment(model).preferredColorScheme(.dark) }
         .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 

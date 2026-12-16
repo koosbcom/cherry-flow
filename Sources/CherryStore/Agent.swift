@@ -115,7 +115,7 @@ public final class Router: @unchecked Sendable {
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
         do { return try route(r) }
         catch let e as StoreError {
-            let status = switch e { case .noCard, .noList: 404; case .notAllowed: 403; case .notEmpty, .moved: 409; case .sqlite: 500 }
+            let status = switch e { case .noCard, .noList: 404; case .notAllowed: 403; case .notEmpty, .moved, .waitsForAccess: 409; case .sqlite: 500 }
             return fail(status, e.message)
         }
         catch let e as BadRequest { return fail(400, e.message) }
@@ -144,6 +144,10 @@ public final class Router: @unchecked Sendable {
         if route("GET", "health") != nil { return try ok(["ok": true]) }
         // The app sees renamed businesses under their new names; the dispatcher and agents see the titles they take cards by.
         let app = r.headers["x-cherry-client"] == cherryFlowStoreMarker
+        if route("GET", "agent/credentials/waiting") != nil {
+            let waiting: [[String: Any]] = try store.waitingForAccess().map { ["card": $0.card, "project": $0.project, "names": $0.names] }
+            return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: waiting, options: [.sortedKeys]))
+        }
         if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists(shown: app)) }
         if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app)) }
         if let id = route("PUT", "1/cards/*")?.first {

@@ -20,13 +20,13 @@ extension AppModel {
         for d in book.deliverables {
             guard let stage = d.awaiting, let card = stage.card, !answered(card) else { continue }
             stageCards.insert(card)
-            let asked = allDecisions.first { $0.card.map { $0.id == card || $0.shortLink == card } == true }
+            let asked = menuDecisions.first { $0.card.map { $0.id == card || $0.shortLink == card } == true }
             guard let since = asked?.askedAt ?? snapshot.tasks.first(where: { $0.id == card || $0.shortLink == card })?.since else { continue }
             let item = WaitingItem(id: "stage-\(d.id)-\(stage.kind.rawValue)-\(stage.round)", project: d.project, title: d.name, since: since)
             let body = String(localized: "\(d.project) · \(d.feature). \(stageName(stage)) waits for your approval; the next stage can't start until then.", table: "Alerts", bundle: .cherry)
             out.append((item, NudgeText(kind: .deliverable, card: d.id, body: body)))
         }
-        for decision in allDecisions {
+        for decision in menuDecisions {
             guard let card = decision.card, !stageCards.contains(card.id), !stageCards.contains(card.shortLink), let item = waitingDecision(decision) else { continue }
             let facts = facts(for: decision)
             let place = ([facts.project] + [facts.deliverable ?? facts.feature].compactMap { $0 }).joined(separator: " · ")
@@ -54,7 +54,7 @@ extension AppModel {
         nudgesChecked = at
         let waiting = waitingItems(), items = waiting.map(\.item)
         // A question whose comments can't be read right now keeps its entry, so it is not taken for a new one when they can.
-        let holding = allDecisions.filter { $0.ask == nil }.compactMap { $0.card.map { decisionNudgePrefix(card: $0.id) } }
+        let holding = menuDecisions.filter { $0.ask == nil }.compactMap { $0.card.map { decisionNudgePrefix(card: $0.id) } }
         let before = nudgeBook, kept = nudgeBook.pruned(keeping: items, holding: holding, now: at)
         let stopped = nudgeBook.last.keys.filter { kept.last[$0] == nil }.map { "nudge-\($0)" }
         notifier?.remove(stopped) // answered or approved: its reminder goes too

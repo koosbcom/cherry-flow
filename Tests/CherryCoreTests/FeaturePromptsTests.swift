@@ -297,4 +297,24 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
         let s = try #require(h.range(of: "Same?")), o = try #require(h.range(of: "Other?"))
         #expect(s.lowerBound < o.lowerBound)
     }
+
+    @Test("T1 prompt do planner teaches credentials by bare name and cherry-flow run") func plannerCredentials() throws {
+        let prompts = [
+            plannerPrompt(project: "Storefront", deliverable: deliverable, research: [], repos: ["acme/storefront"], existing: [], history: []),
+            taskDraftPrompt(project: "Storefront", repo: "acme/storefront", request: "Call the payments sandbox.", cards: []),
+        ]
+        let planner = try #require(prompts.first)
+        let every = try #require(planner.range(of: "Every card")), contract = try #require(planner.range(of: "Card contract (the `desc`"))
+        #expect(planner[every.upperBound..<contract.lowerBound].contains(credentialCommandRule))
+        for p in prompts {
+            #expect(p.contains(#"Cherry Flow/bin/cherry-flow" run --card"#))
+            #expect(p.contains("`Needs access:` lists Cherry Flow credentials by bare NAME (such as `API_TESTE`)"))
+            #expect(p.contains("other access keeps the aws profile `x` / Keychain `x` forms"))
+            #expect(p.contains(#"read it as `"$NAME"`"#))
+            // F3: the planned card carries the command where it is used.
+            #expect(p.contains("writes the full `cherry-flow run` command in the section where it is used"))
+            // F5: the planned card keeps <card id>; the builder fills in its own.
+            #expect(p.contains("keeping `<card id>` as written; the agent who builds it puts its own card id there and runs it"))
+        }
+    }
 }
