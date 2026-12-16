@@ -30,6 +30,9 @@ import QuartzCore
         meter = FrameMeter(shown)
     }
 
+    /// Names a moment of the flight, so the printed hitches say what they follow.
+    static func note(_ name: String) { meter?.note(name) }
+
     /// Presses Create, waits for the flow to close, then measures one more second and quits.
     static func run(cards: Int, create: () -> Void, closed: @escaping () -> Bool) async {
         try? await Task.sleep(for: .seconds(2)) // the board's own first appearance is over
@@ -40,7 +43,7 @@ import QuartzCore
         meter = nil
         let after = await lateness(for: .seconds(1))
         print("fly-probe cards=\(cards) reduceMotion=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
-        if let flight { print("flight: " + flight.line) }
+        if let flight { print("flight: " + flight.line); if CommandLine.arguments.contains("--fly-probe-timeline") { print(flight.timeline) } }
         print(String(format: "after:  the main thread answered within %.1f ms (worst) and %.1f ms (p95) in the second after the flow closed", after.worst, after.p95))
         print("work during flight: " + (counted.isEmpty ? "none counted" : counted.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")))
         exit(0)
@@ -65,6 +68,8 @@ import QuartzCore
 @MainActor final class FrameMeter: NSObject {
     struct Report {
         var frames: Int, seconds: Double, hz: Double, dropped: Int, hitches: Int, worstMs: Double, p95Ms: Double
+        /// Each hitch and each named moment, in ms from the start.
+        var timeline = ""
         var line: String {
             String(format: "%d frames in %.2f s at %.0f Hz, %d dropped (%.0f%%), %d hitches over 1.5 frames, worst %.1f ms, p95 %.1f ms",
                    frames, seconds, hz, dropped, frames + dropped > 0 ? 100 * Double(dropped) / Double(frames + dropped) : 0, hitches, worstMs, p95Ms)
@@ -73,6 +78,10 @@ import QuartzCore
     private var link: CADisplayLink?
     private var stamps: [CFTimeInterval] = []
     private var nominal: CFTimeInterval = 1.0 / 60
+    private var notes: [(String, CFTimeInterval)] = []
+    private let began = CACurrentMediaTime()
+
+    func note(_ name: String) { notes.append((name, CACurrentMediaTime())) }
 
     init(_ view: NSView?) {
         super.init()
@@ -91,7 +100,10 @@ import QuartzCore
         let dropped = gaps.reduce(0) { $0 + max(0, Int(($1 / nominal).rounded()) - 1) }
         let sorted = gaps.sorted()
         let p95 = sorted.isEmpty ? 0 : sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+        var events = notes.map { (at: $0.1, text: $0.0) }
+        for (end, gap) in zip(stamps.dropFirst(), gaps) where gap > nominal * 1.5 { events.append((end, String(format: "hitch %.0f ms", gap * 1000))) }
+        let timeline = events.sorted { $0.at < $1.at }.map { String(format: "  %6.0f ms  %@", ($0.at - began) * 1000, $0.text) }.joined(separator: "\n")
         return Report(frames: gaps.count, seconds: (stamps.last ?? 0) - (stamps.first ?? 0), hz: 1 / nominal, dropped: dropped,
-                      hitches: gaps.filter { $0 > nominal * 1.5 }.count, worstMs: (sorted.last ?? 0) * 1000, p95Ms: p95 * 1000)
+                      hitches: gaps.filter { $0 > nominal * 1.5 }.count, worstMs: (sorted.last ?? 0) * 1000, p95Ms: p95 * 1000, timeline: timeline)
     }
 }
