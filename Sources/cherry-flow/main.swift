@@ -25,9 +25,15 @@ if args.first == "mcp" {
 
 if args.first == "credentials" {
     #if canImport(Security)
-    // The value comes only on stdin, never in argv where `ps` shows it. Only `set` reads it, so the others never wait.
-    let input = args.count > 1 && args[1] == "set" ? FileHandle.standardInput.readDataToEndOfFile() : Data()
-    let result = runCredentialsCommand(args, stdin: input, vault: KeychainCredentialVault())
+    // The value comes only on stdin, never in argv where `ps` shows it. Arguments are checked first, and only a valid
+    // `set` reads stdin, so wrong use and the other subcommands never wait for input.
+    let result: (code: Int32, output: String)
+    if let problem = credentialsUsageProblem(args) {
+        result = problem
+    } else {
+        let input = args[1] == "set" ? FileHandle.standardInput.readDataToEndOfFile() : Data()
+        result = runCredentialsCommand(args, stdin: input, vault: KeychainCredentialVault())
+    }
     #else
     let result: (code: Int32, output: String) = (2, "cherry-flow credentials needs the macOS Keychain.")
     #endif

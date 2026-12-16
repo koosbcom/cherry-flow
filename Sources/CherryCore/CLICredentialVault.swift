@@ -38,7 +38,8 @@ public struct CLICredentialVault: CredentialVault {
 
     public func save(project: String, name: String, value: String) throws {
         if credentialNameProblem(name) != nil { throw CredentialVaultError.invalidName(name) }
-        let r = call(["set", project, name], input: Data(value.utf8))
+        // The CLI drops one final "\n" from stdin (what `echo` adds), so the app adds one: the value saved is exact.
+        let r = call(["set", project, name], input: Data((value + "\n").utf8))
         guard r.status == 0 else { throw failure(r, name: name) }
     }
 

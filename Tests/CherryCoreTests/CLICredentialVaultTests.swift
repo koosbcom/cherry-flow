@@ -24,7 +24,7 @@ final class RecordingInputRunner: InputCommandRunner, @unchecked Sendable {
         #expect(runner.calls.count == 1)
         #expect(runner.calls[0].args == [binary.path, "credentials", "set", "P", "API_TESTE"])
         #expect(!runner.calls[0].args.contains { $0.contains("s3cr3t") })
-        #expect(runner.calls[0].input == Data(value.utf8))
+        #expect(runner.calls[0].input == Data((value + "\n").utf8))
     }
 
     @Test("T2 names") func names() throws {
@@ -48,7 +48,7 @@ final class RecordingInputRunner: InputCommandRunner, @unchecked Sendable {
             [binary.path, "credentials", "delete", "P", "API_TESTE"],
             [binary.path, "credentials", "delete", "P", "API_TESTE"],
         ])
-        #expect(runner.calls.map(\.input) == [Data("one".utf8), Data("two".utf8), Data(), Data()])
+        #expect(runner.calls.map(\.input) == [Data("one\n".utf8), Data("two\n".utf8), Data(), Data()])
     }
 
     @Test("T4 falha da CLI") func cliFailure() {
@@ -75,5 +75,24 @@ final class RecordingInputRunner: InputCommandRunner, @unchecked Sendable {
         let r = ProcessInputRunner().run(["/bin/cat"], input: Data("xyz".utf8), in: FileManager.default.temporaryDirectory)
         #expect(r.status == 0)
         #expect(r.out == "xyz")
+    }
+
+    @Test func processInputRunnerKeepsArgumentBytes() {
+        let r = ProcessInputRunner().run(["/usr/bin/printf", "%s", "Caf\u{E9}"], input: Data(), in: FileManager.default.temporaryDirectory)
+        #expect(r.status == 0)
+        #expect(Array(r.out.unicodeScalars) == Array("Caf\u{E9}".unicodeScalars))
+    }
+
+    @Test func processInputRunnerRefusesNUL() {
+        let r = ProcessInputRunner().run(["/bin/echo", "a\u{0}b"], input: Data(), in: FileManager.default.temporaryDirectory)
+        #expect(r.status == 126)
+        #expect(r.out.isEmpty)
+    }
+
+    @Test func processInputRunnerSurvivesAChildThatClosesStdin() {
+        let input = Data(repeating: 0x61, count: 4 << 20)
+        let r = ProcessInputRunner().run(["/bin/sh", "-c", "exec 0<&-; echo done"], input: input, in: FileManager.default.temporaryDirectory)
+        #expect(r.status == 0)
+        #expect(r.out == "done\n")
     }
 }
