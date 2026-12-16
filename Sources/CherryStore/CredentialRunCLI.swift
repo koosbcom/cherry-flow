@@ -15,7 +15,7 @@ Limits: nothing stops the command from sending a value to any host.
 /// use, 3 when the card may not have the credentials now, 4 when the Keychain or the names index failed. On a refusal
 /// nothing runs. Every message goes through `SecretMasker.mask` with the granted values.
 public func runCredentialCommand(_ args: [String], call: AgentCall, vault: CredentialVault, index: CredentialIndex, baseEnv: [String: String],
-                                 spawner: MaskedSpawner, stdout: (Data) -> Void, stderr: (Data) -> Void) -> Int32 {
+                                 spawner: MaskedSpawner, stdout: @escaping (Data) -> Void, stderr: @escaping (Data) -> Void) -> Int32 {
     func say(_ text: String, secrets: [String] = []) { stderr(Data((SecretMasker.mask(text, secrets: secrets) + "\n").utf8)) }
     guard args.first == "run", let dashes = args.firstIndex(of: "--") else { say(credentialRunUsage); return 2 }
     let options = Array(args[1..<dashes]), command = Array(args[(dashes + 1)...])
@@ -46,10 +46,40 @@ public func runCredentialCommand(_ args: [String], call: AgentCall, vault: Crede
         say(message)
         return code
     case .run(let env, let secrets):
-        return withoutActuallyEscaping(stdout) { out in
-            withoutActuallyEscaping(stderr) { err in
-                spawner.spawn(command, env: env, secrets: secrets, stdout: out, stderr: err)
-            }
-        }
+        // Escaping, not withoutActuallyEscaping: the spawner's reader threads may still hold the sinks a moment after it returns.
+        return spawner.spawn(command, env: env, secrets: secrets, stdout: stdout, stderr: stderr)
     }
+}
+
+/// Where `cherry-flow run` reads the card and the names index, and whether it may read the Keychain.
+public struct CredentialRunSource: Equatable, Sendable {
+    public var socket: String
+    public var index: URL
+    /// False when the caller named the socket: then no value is read, so a CherryAgent the caller picked can never get one out.
+    public var keychain: Bool
+    /// With a caller's socket, the account's own names index: its names leave the environment too, whatever the caller's index says.
+    public var accountIndex: URL?
+}
+
+/// The account's own CherryAgent and support folder, with the Keychain. With `CHERRY_FLOW_SOCKET` set (tests, CF-309), that
+/// socket and the index under the caller's `HOME`, with no Keychain: every card that asks for a name is refused as not saved,
+/// and a card that asks for none runs as usual.
+public func credentialRunSource(env: [String: String], ownerHome: URL) -> CredentialRunSource {
+    let own = credentialIndexURL(home: ownerHome)
+    if let socket = env["CHERRY_FLOW_SOCKET"], !socket.isEmpty {
+        let home = env["HOME"].map { URL(fileURLWithPath: $0) } ?? ownerHome
+        return CredentialRunSource(socket: socket, index: credentialIndexURL(home: home), keychain: false, accountIndex: own)
+    }
+    return CredentialRunSource(socket: ownerHome.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path,
+                               index: own, keychain: true, accountIndex: nil)
+}
+
+/// The environment `run` starts from: `env` without every name the account's own index holds, when the source has one. Nil
+/// when that index exists and cannot be read: then nothing runs, as when the run's own index cannot be read.
+public func credentialRunEnv(_ env: [String: String], source: CredentialRunSource) -> [String: String]? {
+    guard let url = source.accountIndex else { return env }
+    guard let known = try? CredentialIndex(url: url).load() else { return nil }
+    var clean = env
+    for name in known.values.joined() { clean[name] = nil }
+    return clean
 }

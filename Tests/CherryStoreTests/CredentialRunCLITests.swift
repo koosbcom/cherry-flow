@@ -93,4 +93,46 @@ private final class Calls: @unchecked Sendable {
         #expect(code == 3 && spawner.calls.isEmpty)
         #expect(String(decoding: err, as: UTF8.self) == "Credentials go only to a card in Doing; this one is in To Do. Nothing ran.\n")
     }
+
+    @Test("CF-309 CHERRY_FLOW_SOCKET leva a run ao socket dado, sem Keychain") func source() {
+        let owner = URL(fileURLWithPath: "/Users/someone")
+        let own = credentialRunSource(env: ["HOME": "/tmp/caller"], ownerHome: owner)
+        #expect(own == CredentialRunSource(socket: "/Users/someone/Library/Application Support/Cherry Flow/agent.sock",
+                                           index: credentialIndexURL(home: owner), keychain: true))
+        let given = credentialRunSource(env: ["HOME": "/tmp/caller", "CHERRY_FLOW_SOCKET": "/tmp/caller/agent.sock"], ownerHome: owner)
+        #expect(given == CredentialRunSource(socket: "/tmp/caller/agent.sock", index: credentialIndexURL(home: URL(fileURLWithPath: "/tmp/caller")), keychain: false, accountIndex: credentialIndexURL(home: owner)))
+        #expect(credentialRunSource(env: ["CHERRY_FLOW_SOCKET": ""], ownerHome: owner).keychain)
+        #expect(own.accountIndex == nil && given.accountIndex == credentialIndexURL(home: owner))
+    }
+
+    @Test("CF-309 F1 com CHERRY_FLOW_SOCKET os nomes do índice da conta saem do ambiente") func accountNamesLeave() throws {
+        let owner = FileManager.default.temporaryDirectory.appendingPathComponent("cf309-owner-\(UUID().uuidString)")
+        let caller = FileManager.default.temporaryDirectory.appendingPathComponent("cf309-caller-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: owner); try? FileManager.default.removeItem(at: caller) }
+        try CredentialIndex(url: credentialIndexURL(home: owner)).save(project: "Orchard", names: ["API_TESTE"])
+        // The caller's index leaves API_TESTE out; the account's index still takes it out of the environment.
+        try CredentialIndex(url: credentialIndexURL(home: caller)).save(project: "Orchard", names: ["OUTRA"])
+        let source = credentialRunSource(env: ["HOME": caller.path, "CHERRY_FLOW_SOCKET": "/tmp/none.sock"], ownerHome: owner)
+        let base = ["PATH": "/usr/bin:/bin", "API_TESTE": value, "CHERRY_FLOW_SOCKET": "/tmp/none.sock"]
+        let clean = try #require(credentialRunEnv(base, source: source))
+        #expect(clean["API_TESTE"] == nil && clean["PATH"] == "/usr/bin:/bin")
+
+        // Through the run: a card that asks for nothing never sees the inherited value.
+        let seen = Calls(), spawner = FakeSpawner()
+        let noAccess: AgentCall = { method, target, _ in
+            seen.add("\(method) \(target)")
+            if target == "/1/cards/CF-2" { return (200, Data(#"{"id":"CF-2","name":"[Orchard] Rename"}"#.utf8)) }
+            return (200, Data(#"[{"id":"l2","name":"Doing","cards":[{"id":"CF-2","name":"[Orchard] Rename","desc":"Needs access: none"}]}]"#.utf8))
+        }
+        let code = runCredentialCommand(["run", "--card", "CF-2", "--", "true"], call: noAccess, vault: MemoryCredentialVault(),
+                                        index: CredentialIndex(url: source.index), baseEnv: clean, spawner: spawner, stdout: { _ in }, stderr: { _ in })
+        #expect(code == 7)
+        #expect(spawner.calls.first?.env["API_TESTE"] == nil)
+
+        // An account index that cannot be read runs nothing.
+        try Data("not json".utf8).write(to: credentialIndexURL(home: owner))
+        #expect(credentialRunEnv(base, source: source) == nil)
+        // Without a caller socket the run's own index does the scrubbing, as before.
+        #expect(credentialRunEnv(base, source: credentialRunSource(env: [:], ownerHome: owner)) == base)
+    }
 }
