@@ -65,6 +65,8 @@ struct CredentialsView: View {
             Text("Cards that ask for this name stop getting it.", tableName: "Credentials", bundle: .cherry)
         }
         .onAppear { focus = .name }
+        // A name that left the list (deleted elsewhere, found gone on Replace) ends its replacement; the problem stays shown.
+        .onChange(of: rows) { _, now in if let name = replacing, !now.contains(name) { replacing = nil } }
     }
 
     @ViewBuilder private var list: some View {

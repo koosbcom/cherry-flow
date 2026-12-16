@@ -29,13 +29,12 @@ public struct CredentialsScreen: Sendable {
     /// names and the error, and the index is left as it was: a broken Keychain is not "nothing saved".
     public mutating func load() {
         defer { draftValue = "" }
-        do {
-            let names = try vault.names(project: project).sorted()
+        switch readNamesIntoIndex() {
+        case .names(let names, let indexed):
             rows = names
-            problem = nil
+            problem = indexed ? nil : coreText("The names index could not be updated.", table: "Credentials")
             keychainFailed = false
-            saveIndex()
-        } catch {
+        case .failed(let error):
             rows = (try? index.names(project: project)) ?? rows
             fail(error)
         }
@@ -71,8 +70,7 @@ public struct CredentialsScreen: Sendable {
         guard !draftValue.isEmpty else { problem = coreText("Type a value to save.", table: "Credentials"); return }
         guard let saved = currentNames() else { return }
         guard saved.contains(name) else {
-            rows = saved
-            saveIndex()
+            refresh(after: saved)
             problem = coreText("%@ is no longer saved. Add it again to give it a value.", table: "Credentials", name)
             return
         }
@@ -111,21 +109,45 @@ public struct CredentialsScreen: Sendable {
     /// After a change the vault took: the list and the index come from the vault's names again, so names saved
     /// elsewhere meanwhile are kept. When that read fails, the list shows `expected` and the index is left as it was.
     private mutating func refresh(after expected: [String]) {
-        do {
-            rows = try vault.names(project: project).sorted()
-        } catch CredentialVaultError.failed(let status) {
+        switch readNamesIntoIndex() {
+        case .names(let names, let indexed):
+            rows = names
+            problem = indexed ? nil : coreText("Saved, but the names list could not be updated.", table: "Credentials")
+            keychainFailed = false
+        case .failed(CredentialVaultError.failed(let status)):
             rows = Set(expected).sorted()
             keychainFailed = true
             problem = coreText("Saved, but the Keychain failed reading the names again (status %@). Open the sheet again to refresh.", table: "Credentials", String(status))
-            return
-        } catch {
+        case .failed(let error):
             rows = Set(expected).sorted()
             fail(error)
-            return
         }
-        problem = nil
-        keychainFailed = false
-        saveIndex()
+    }
+
+    private enum NamesRead {
+        /// The vault's names; `indexed` is false when they could not be written to the index.
+        case names([String], indexed: Bool)
+        /// The vault failed: the index was not touched.
+        case failed(Error)
+    }
+
+    /// Reads the vault's names and writes them to the index while holding the index lock, so another sheet cannot
+    /// read the vault and write the index in between and drop a name (CF-307 F3).
+    private func readNamesIntoIndex() -> NamesRead {
+        var read: [String]?
+        do {
+            try index.save(project: project) {
+                let names = try vault.names(project: project).sorted()
+                read = names
+                return names
+            }
+            return .names(read ?? [], indexed: true)
+        } catch {
+            if let read { return .names(read, indexed: false) }
+            guard error is CredentialIndexError else { return .failed(error) }
+            // The lock could not be taken: the names still come from the vault, the index stays as it was.
+            do { return .names(try vault.names(project: project).sorted(), indexed: false) } catch { return .failed(error) }
+        }
     }
 
     /// Clears the message, for when the screen is shown again.
@@ -144,14 +166,6 @@ public struct CredentialsScreen: Sendable {
         }
     }
 
-    /// Writes the list to the index. The vault already changed, so a failure here is reported but nothing is undone.
-    private mutating func saveIndex() {
-        do {
-            try index.save(project: project, names: rows)
-        } catch {
-            problem = coreText("Saved, but the names list could not be updated.", table: "Credentials")
-        }
-    }
 }
 
 /// What prints the screen: the project, the names and the problem. The value draft only shows as typed or empty.

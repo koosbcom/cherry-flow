@@ -1,5 +1,10 @@
 import Foundation
 import Testing
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import CherryCore
 
 // CF-307: the per-project credentials screen. Names only on screen and in the index; the value goes to the vault and the
@@ -275,4 +280,48 @@ import Testing
         #expect(s.rows == ["API_TESTE", "MAIS", "OUTRA", "ZETA"])
         #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE", "MAIS", "OUTRA", "ZETA"])
     }
+
+    @Test("F3 the vault's names are read while the index lock is held") func namesReadUnderIndexLock() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = LockProbeVault(lockPath: credentialIndexURL(home: home).path + ".lock")
+        try vault.inner.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = CredentialsScreen(project: project, vault: vault, index: CredentialIndex(url: credentialIndexURL(home: home)))
+        s.load()
+        s.draftName = "NOVA"
+        s.draftValue = secret
+        s.add()
+        s.delete(name: "NOVA")
+        #expect(s.problem == nil)
+        // Every read that fed an index write found the lock taken by someone else (this screen's own write).
+        #expect(vault.heldDuringIndexReads == [true, true, true])
+    }
+}
+
+/// Records, for each names() read, whether the index lock was already held, by trying a non-blocking lock on it.
+/// Reads made only to check a name before writing (add's and replace's first read) are not counted.
+private final class LockProbeVault: CredentialVault, @unchecked Sendable {
+    let inner = MemoryCredentialVault()
+    let lockPath: String
+    private let lock = NSLock()
+    private var _held: [Bool] = []
+    var heldDuringIndexReads: [Bool] { lock.withLock { _held } }
+    init(lockPath: String) { self.lockPath = lockPath }
+
+    func names(project: String) throws -> [String] {
+        if FileManager.default.fileExists(atPath: lockPath) {
+            let fd = open(lockPath, O_RDWR)
+            if fd >= 0 {
+                let free = flock(fd, LOCK_EX | LOCK_NB) == 0
+                if free { _ = flock(fd, LOCK_UN) }
+                close(fd)
+                // A free lock is a check read (add or replace looking first); a held one is a read for the index.
+                if !free { lock.withLock { _held.append(true) } }
+            }
+        }
+        return try inner.names(project: project)
+    }
+    func lookup(project: String, name: String) -> CredentialLookup { inner.lookup(project: project, name: name) }
+    func save(project: String, name: String, value: String) throws { try inner.save(project: project, name: name, value: value) }
+    func delete(project: String, name: String) throws { try inner.delete(project: project, name: name) }
 }
