@@ -602,8 +602,7 @@ private struct ActionBar: View {
             guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
             FlyProbe.pending = false
             // Its own task: the bar goes away when the flow closes, and the probe goes on after that.
-            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen },
-                                       openBoard: { model.screen = .board; model.openTask = nil }, screen: { model.screen }) }
+            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen }, screen: { model.screen }) }
         }
     }
 
@@ -779,7 +778,7 @@ private struct ActionBar: View {
         Task {
             guard await model.createFeature(d.id) else { ui.creating = false; return }
             let flight = CreateFlight(refs: refs, reduceMotion: still)
-            ui.landed = 0
+            ui.landed = flight.animated ? 0 : flight.legs.count // Reduce Motion: the pill's first frame already shows every card
             ui.launch = nil
             withAnimation(still ? nil : Motion.morph) { ui.create = CreateRun(flight: flight) } // Reduce Motion: no animation at all
             FlyProbe.mark()

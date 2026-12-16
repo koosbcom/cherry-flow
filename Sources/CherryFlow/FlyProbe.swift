@@ -6,7 +6,7 @@ import QuartzCore
 /// smallest feature is a build card, the end-to-end card and the rollout). The sample board keeps everything in memory, so
 /// nothing is read from or written to a real board. The flow opens on the review and Create runs by itself. From the pill
 /// appearing to the flow closing it records the frame times and how long the main thread stays busy in one go; after the flow
-/// closes it opens the board as its sidebar row does and scrolls it, and times both until they are on screen. Then the app quits: 0 when it measured, 1 when Create failed or
+/// closes, with `--fly-probe-input` and its driver script, it takes a real click on Board and real wheel events on the board, and times both until they are on screen. Then the app quits: 0 when it measured, 1 when Create failed or
 /// the probe was cut short, 2 for a wrong command line.
 ///
 /// `--fly-probe-still` takes the Reduce Motion path in the flow, as the system setting would. `--fly-probe-timeline` lists every
@@ -58,7 +58,7 @@ import QuartzCore
     static func note(_ name: String) { meter?.note(name) }
 
     /// Presses Create, waits for the cards to land and the flow to close, then scrolls and clicks, prints, and quits.
-    static func run(cards: Int, create: () -> Void, closed: @escaping () -> Bool, openBoard: () -> Void, screen: @escaping () -> Screen) async {
+    static func run(cards: Int, create: () -> Void, closed: @escaping () -> Bool, screen: @escaping () -> Screen) async {
         do {
             NSApp.activate(ignoringOtherApps: true) // in front: a covered window draws no frames to measure
             window?.makeKeyAndOrderFront(nil)
@@ -74,9 +74,14 @@ import QuartzCore
             let counted = tallies
             meter = nil
             try await Task.sleep(for: .milliseconds(700)) // the screen behind has finished appearing
-            let input = try await clickAndScroll(open: openBoard, screen: screen)
+            let input = try await clickAndScroll(screen: screen)
             let after = try await lateness(for: .seconds(1))
-            if let film { film.waitUntilExit() }
+            if let film, let record {
+                film.waitUntilExit()
+                guard film.terminationStatus == 0, FileManager.default.fileExists(atPath: record) else {
+                    fail(1, "screencapture could not save \(record) (exit \(film.terminationStatus))")
+                }
+            }
             print("fly-probe cards=\(cards) reduceMotion=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || still) systemReduceMotion=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
             if let flight {
                 print("flight: " + flight.line)
@@ -114,35 +119,58 @@ import QuartzCore
         return p
     }
 
-    /// S5: open the board as its sidebar row does when clicked, then scroll it ten times, and time each from the action to the
-    /// next frame on screen. Events can't be posted from a probe run without Accessibility permission (macOS drops them), and
-    /// SwiftUI ignores mouse events handed straight to the window, so the probe does what the click and the scroll do.
-    private static func clickAndScroll(open: () -> Void, screen: () -> Screen) async throws -> String {
-        guard let window, let content = window.contentView else { return "input:  no window to click or scroll" }
-        let clock = CACurrentMediaTime
-        var start = clock()
-        open()
+    /// S5 with real input: the probe says where to click and where to scroll (`fly-probe: click x y`, `fly-probe: scroll x y`, in
+    /// screen points from the top left), and `scripts/fly-probe-input.swift` sends a real click and real wheel events there
+    /// through the window server. The probe sees each one arrive and times it until its result is on screen. Without that
+    /// script (no `--fly-probe-input`) S5 is not checked.
+    private static func clickAndScroll(screen: () -> Screen) async throws -> String {
+        guard CommandLine.arguments.contains("--fly-probe-input") else { return "input:  not checked (run through scripts/fly-probe-input.swift)" }
+        guard let window, let content = window.contentView else { fail(1, "no window to click or scroll: \(NSApp.windows.map { "\($0.title) visible=\($0.isVisible) main=\($0.canBecomeMain)" })") }
+        // In front and key, as a window is when a person clicks into it; otherwise the first click only brings it forward.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try await wait(upTo: .seconds(2)) { window.isKeyWindow && NSApp.isActive }
+        try await Task.sleep(for: .milliseconds(800)) // a click just after the window comes forward can still be taken as the one that brought it
+        var clicked: CFTimeInterval?, wheel: [CFTimeInterval] = []
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel]) { e in
+            if e.type == .leftMouseDown { clicked = clicked ?? CACurrentMediaTime() } else { wheel.append(CACurrentMediaTime()) }
+            return e
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        func ask(_ what: String, at p: NSPoint) {
+            let on = window.convertPoint(toScreen: p)
+            let line = "fly-probe: \(what) \(Int(on.x)) \(Int(NSScreen.screens[0].frame.maxY - on.y))\n"
+            FileHandle.standardOutput.write(Data(line.utf8))
+        }
+        // The Board row in the sidebar (RootView's Sidebar: a 10 pt margin, 46 pt above the rows, rows 36 pt tall and 2 pt apart).
+        let rowTop = 10 + 46 + CGFloat(Screen.allCases.firstIndex(of: .board) ?? 2) * 38
+        ask("click", at: NSPoint(x: 120, y: content.bounds.height - rowTop - 18))
+        try await wait(upTo: .seconds(10)) { clicked != nil }
+        guard let clickedAt = clicked else { fail(1, "no click arrived; run the probe through scripts/fly-probe-input.swift") }
+        try await wait(upTo: .seconds(2)) { screen() == .board }
+        guard screen() == .board else { fail(1, "the click did not open the board (screen=\(screen()) key=\(window.isKeyWindow) active=\(NSApp.isActive))") }
         await nextFrame(content)
-        let opened = screen() == .board ? (clock() - start) * 1000 : -1
+        let opened = (CACurrentMediaTime() - clickedAt) * 1000
         try await Task.sleep(for: .milliseconds(700)) // the board has finished appearing
-        // The board's list with the most to scroll.
+
+        let point = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
         func scrollViews(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrollViews) }
-        guard let list = scrollViews(content).max(by: { ($0.documentView?.frame.height ?? 0) - $0.contentView.bounds.height < ($1.documentView?.frame.height ?? 0) - $1.contentView.bounds.height }) else {
-            return String(format: "input:  the board opened %.1f ms after the click; no list to scroll", opened)
-        }
-        let top = list.contentView.bounds.origin
-        var scrolls: [Double] = []
-        for i in 1...10 {
-            start = clock()
-            list.contentView.scroll(to: NSPoint(x: top.x, y: top.y + CGFloat(i) * 40))
-            list.reflectScrolledClipView(list.contentView)
+        let list = scrollViews(content).last { $0.convert($0.bounds, to: nil).contains(point) }
+        let top = list?.documentVisibleRect.minY ?? 0
+        ask("scroll", at: point)
+        try await wait(upTo: .seconds(10)) { !wheel.isEmpty }
+        guard let first = wheel.first else { fail(1, "no wheel event arrived") }
+        // From the first wheel event to the first frame on which the board's list has moved.
+        var moved: Double?
+        for _ in 0..<60 where moved == nil {
             await nextFrame(content)
-            scrolls.append((clock() - start) * 1000)
-            try await Task.sleep(for: .milliseconds(40))
+            if abs((list?.documentVisibleRect.minY ?? 0) - top) > 0.5 { moved = (CACurrentMediaTime() - first) * 1000 }
         }
-        let moved = list.contentView.bounds.origin.y - top.y
-        return String(format: "input:  the board %@ after the click; 10 scrolls each on screen within %.1f ms (the board's list moved %.0f pt)",
-                      opened < 0 ? "never opened" : String(format: "was on screen %.1f ms", opened), scrolls.max() ?? 0, moved)
+        try await Task.sleep(for: .seconds(1)) // the rest of the wheel events
+        let distance = abs((list?.documentVisibleRect.minY ?? 0) - top)
+        guard let moved else { fail(1, "\(wheel.count) wheel events arrived but the board did not move") }
+        return String(format: "input:  a real click on Board: the board on screen %.1f ms after it; %d real wheel events: the board moving on screen %.1f ms after the first, %.0f pt in all",
+                      opened, wheel.count, moved, distance)
     }
 }
 
