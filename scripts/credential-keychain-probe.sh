@@ -80,15 +80,19 @@ SWIFT
 cat > "$WORK/main.swift" <<'SWIFT'
 import Foundation
 #if REBUILD
-let buildStamp = "second build"
+let buildStamp = "second build RUN_ID_STAMP"
 #else
-let buildStamp = "first build"
+let buildStamp = "first build RUN_ID_STAMP"
 #endif
 let args = CommandLine.arguments
 guard args.count == 4 else { print("usage: probe-cli <b|c|c0> <add|read1|read2|update|delete|check> <account>"); exit(64) }
 let (status, note) = probeOp(args[1], args[2], account: args[3])
 print("status=\(status) note=\(note) build=\(buildStamp)")
 SWIFT
+
+# The run id goes into both builds, so their cdhashes are new on every run: an approval given to an earlier run's
+# binary cannot make this run's read after the rebuild look prompt-free.
+sed -i '' "s/RUN_ID_STAMP/$RUN_ID/" "$WORK/main.swift"
 
 # A throwaway main executable, so probe-cli sits in the app as a helper, like cherry-flow next to CherryFlow.
 cat > "$WORK/stub.swift" <<'SWIFT'
@@ -226,13 +230,19 @@ run_cli_variant() { # $1 variant (b|c)
   # Cleanup starts from the lookup, not from what the write said: a write that timed out may still have landed.
   # Confirm with the binary that created the item, and delete as that binary unless the item is proven gone.
   left="$(call "$firstcli" "$v" check "$acct")"
+  local found=0
   if [ "$left" != "-25300" ]; then
+    found=1
     call "$firstcli" "$v" delete "$acct" >/dev/null
     left="$(call "$firstcli" "$v" check "$acct")"
   fi
   [ "$left" = "-25300" ] || DIRTY=1
   result="$(classify "$wrote" "$left" "$add" "$read1" "$reread" "$attrs2" "$update" "$read2" "$del")"
-  [ "$wrote" = 0 ] && [ "$left" = "-25300" ] && left="${left} (nothing written)"
+  # "nothing written" only when the write gave a definite error and cleanup found nothing; a write that timed out
+  # or an item found by the cleanup leaves the bare status.
+  if [ "$wrote" = 0 ] && [ "$found" = 0 ] && [ "$left" = "-25300" ] && [[ "$add" =~ ^-?[0-9]+$ ]]; then
+    left="${left} (nothing written)"
+  fi
   eval "ROW_$1=\$result"
   [ "$reread" = "-" ] || reread="$reread (attrs: $attrs2)"
   TABLE+=("$v | $add | $read1 | $reread | $update (read: $read2) | $del | $left | $result")
@@ -281,10 +291,11 @@ func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String], tag
         let run = env["PROBE_RUN_ID"] ?? "norun"
         for v in variants {
             let account = "spm-\(v)-\(run)"
-            if env["PROBE_MODE"] == "cleanup" {
-                // Same 20 s cap per call as the run; a timeout prints ECLEANTIMEOUT and ends the process.
-                _ = timedOp(v, "delete", account, [], tag: "ECLEANTIMEOUT")
-                print("ECLEAN \(v) " + timedOp(v, "check", account, [], tag: "ECLEANTIMEOUT"))
+            if let mode = env["PROBE_MODE"], mode.hasPrefix("cleanup-") {
+                // One cleanup call per process, capped at 20 s; a timeout prints ECLEANTIMEOUT and ends only this
+                // process, so the script can still run the check and the other profiles in fresh ones.
+                let op = String(mode.dropFirst("cleanup-".count))
+                print("ECLEAN \(v) \(op) " + timedOp(v, op, account, [], tag: "ECLEANTIMEOUT"))
                 continue
             }
             var cells: [String] = []
@@ -296,9 +307,24 @@ func timedOp(_ v: String, _ op: String, _ account: String, _ done: [String], tag
 }
 SWIFT
 echo "Variant (e): swift test in $PKG with: $E_VARIANTS" >&2
-spm_test() { # $1 run | cleanup; an executable (not a function) so `timed` can reap its whole process tree
-  TIMED_LIMIT="$2" timed /usr/bin/env PROBE_VARIANTS="$E_VARIANTS" PROBE_RUN_ID="$RUN_ID" PROBE_MODE="$1" \
+spm_test() { # $1 run | cleanup-delete | cleanup-check, $2 limit, $3 profiles; run through `timed`, which reaps the tree
+  TIMED_LIMIT="$2" timed /usr/bin/env PROBE_VARIANTS="${3:-$E_VARIANTS}" PROBE_RUN_ID="$RUN_ID" PROBE_MODE="$1" \
     swift test --skip-build --package-path "$PKG"
+}
+# PIDs of every process whose command line contains the temporary package path, compared as a plain string (no
+# regex, so brackets or dots in $TMPDIR cannot hide swiftpm-testing-helper or the test bundle). The path reaches awk
+# through the environment, so awk's own command line never matches.
+pkg_pids() { ps -axww -o pid=,command= | PROBE_PKG="$PKG" awk -v me="$$" 'index($0, ENVIRON["PROBE_PKG"]) && $1 != me { print $1 }'; }
+# Kills those processes every 0.5 s for up to 10 s; returns 1 if any is still running, 0 once none is left.
+kill_pkg_procs() {
+  local pids _
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    pids="$(pkg_pids)"
+    [ -n "$pids" ] || return 0
+    kill -9 $pids 2>/dev/null
+    sleep 0.5
+  done
+  [ -z "$(pkg_pids)" ]
 }
 if (cd "$PKG" && swift build --build-tests >"$WORK/spm-build.log" 2>&1); then
   spm_test run 300 >"$WORK/spm-test.log"; E_RC=$TIMED_RC
@@ -307,29 +333,29 @@ if (cd "$PKG" && swift build --build-tests >"$WORK/spm-build.log" 2>&1); then
   # swiftpm-testing-helper and the test bundle can outlive `swift test` after being reparented. Every process whose
   # command line names the temporary package is killed, for up to 10 s, before any cleanup delete or check.
   E_HELPER_ALIVE=0
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    left_pids="$(pgrep -f "$PKG")"
-    [ -n "$left_pids" ] || break
-    kill -9 $left_pids 2>/dev/null
-    sleep 0.5
-  done
-  if [ -n "$(pgrep -f "$PKG")" ]; then
-    E_HELPER_ALIVE=1; DIRTY=1
-    echo "  WARNING: processes of $PKG still running after 10 s; (e) cleanup skipped" >&2
-  fi
+  kill_pkg_procs || E_HELPER_ALIVE=1
   : >"$WORK/spm-clean.log"
-  if [ "$E_HELPER_ALIVE" = 1 ]; then
-    for v in $E_VARIANTS; do TABLE+=("e ($v attrs) | - | - | - | - | - | not checked | fails (helper still running)"); done
-  elif [ "$E_RC" != 0 ]; then
-    # `timed` reaped the whole test process tree, so no call is pending; a fresh run of the same test binary
-    # deletes and checks, each call capped at 20 s.
-    spm_test cleanup 120 >"$WORK/spm-clean.log"
+  if [ "$E_RC" != 0 ] && [ "$E_HELPER_ALIVE" = 0 ]; then
+    # No process of the run is left, so no call is pending. Each cleanup call runs in its own fresh test process
+    # (delete, then check, per profile), and its processes are killed and confirmed gone before the next one.
+    for v in $E_VARIANTS; do
+      for op in delete check; do
+        spm_test "cleanup-$op" 120 "$v" >>"$WORK/spm-clean.log"
+        kill_pkg_procs || { E_HELPER_ALIVE=1; break 2; }
+      done
+    done
     grep -E '^(ECLEAN|ECLEANTIMEOUT)' "$WORK/spm-clean.log" | sed 's/^/  /' >&2
+  fi
+  if [ "$E_HELPER_ALIVE" = 1 ]; then
+    DIRTY=1
+    echo "  WARNING: processes of $PKG still running after 10 s; (e) cleanup not proven" >&2
+    for v in $E_VARIANTS; do TABLE+=("e ($v attrs) | - | - | - | - | - | not checked | fails (helper still running)"); done
   fi
   for v in $E_VARIANTS; do
     [ "$E_HELPER_ALIVE" = 1 ] && break
     line="$(grep "^EROW $v " "$WORK/spm-test.log" | head -1)"
-    clean="$(grep "^ECLEAN $v " "$WORK/spm-clean.log" | awk '{print $3}')"
+    clean="$(grep "^ECLEAN $v check " "$WORK/spm-clean.log" | awk '{print $4}')"
+    grep -q "^ECLEANTIMEOUT $v check" "$WORK/spm-clean.log" && clean="timeout"
     if [ -n "$line" ] && [ "$E_RC" = 0 ]; then
       read -r _ _ add read1 update read2 del left <<<"$line"
       wrote=0; [ "$add" = "0" ] && wrote=1
