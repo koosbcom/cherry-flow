@@ -292,7 +292,7 @@ private struct StaleBuildBanner: View {
     private let command = "bash scripts/build-app.sh --open"
 
     var body: some View {
-        if model.buildIsStale {
+        if model.staleBannerShows {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Newer code is merged", tableName: "Shell", bundle: .cherry).fontWeight(.semibold)
@@ -300,6 +300,10 @@ private struct StaleBuildBanner: View {
                 }
                 Spacer(minLength: 8)
                 Button { model.copy(command); copied = true } label: { copied ? Text("Copied", tableName: "Shell", bundle: .cherry) : Text("Copy", tableName: "Shell", bundle: .cherry) }.buttonStyle(.glass)
+                Button { model.dismissStaleBanner() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                    .buttonStyle(.glass)
+                    .help(Text("Hide until main has a newer commit", tableName: "Shell", bundle: .cherry))
+                    .accessibilityLabel(Text("Close this notice", tableName: "Shell", bundle: .cherry))
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
             .surfaceCapsule()

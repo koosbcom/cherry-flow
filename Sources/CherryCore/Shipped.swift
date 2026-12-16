@@ -168,8 +168,32 @@ public func deliverableAlert(_ d: Deliverable, settings: ProjectSettings? = nil)
     return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@ is ready to try", table: "AppMessages", d.name), body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
 }
 
-/// The running app was built from `built`; `main` is now at `head`. Unknown on either side is not stale.
-public func buildIsStale(built: String?, head: String?) -> Bool {
+/// The running app was built from `built`; `main` is now at `head`; `builtIsAncestor` is git's answer to "is `built` an
+/// ancestor of `head`". Stale only when the build is strictly behind main: a build equal to main, newer than it or on
+/// another branch is not stale (CF-337), and anything unknown is not stale either.
+public func buildIsStale(built: String?, head: String?, builtIsAncestor: Bool?) -> Bool {
     guard let b = built?.lowercased(), let h = head?.lowercased(), b.count >= 7, h.count >= 7 else { return false }
-    return !(h.hasPrefix(b) || b.hasPrefix(h))
+    if h.hasPrefix(b) || b.hasPrefix(h) { return false }
+    return builtIsAncestor == true
+}
+
+/// Reads `main` in the repo the app was built from and asks git whether the build commit is an ancestor of it.
+/// Local only, no network. A git failure (no repo, the build commit missing) leaves the answer unknown.
+public func readMainForBuild(built: String, repo: URL, runner: CommandRunner) -> (head: String?, builtIsAncestor: Bool?) {
+    let r = runner.run(["git", "rev-parse", "main"], in: repo)
+    let head = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard r.status == 0, !head.isEmpty else { return (nil, nil) }
+    let a = runner.run(["git", "merge-base", "--is-ancestor", built, head], in: repo)
+    switch a.status {
+    case 0: return (head, true)
+    case 1: return (head, false)
+    default: return (head, nil)
+    }
+}
+
+/// The stale banner shows unless it was closed while `main` was at this same head; a new head brings it back.
+public func staleBannerShows(stale: Bool, head: String?, dismissedHead: String?) -> Bool {
+    guard stale else { return false }
+    guard let head, let dismissedHead else { return true }
+    return head.lowercased() != dismissedHead.lowercased()
 }

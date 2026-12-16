@@ -110,17 +110,36 @@ extension AppModel {
     /// The repo it was built from.
     var builtRepo: String? { Bundle.main.object(forInfoDictionaryKey: "CherryFlowRepo") as? String }
 
-    /// True when the repo's `main` has moved past the commit this app was built from.
-    var buildIsStale: Bool { CherryCore.buildIsStale(built: builtCommit, head: shipped13.mainHead) }
+    /// True when the repo's `main` has moved past the commit this app was built from (the build is its ancestor).
+    var buildIsStale: Bool { CherryCore.buildIsStale(built: builtCommit, head: shipped13.mainHead, builtIsAncestor: shipped13.builtIsAncestor) }
+
+    /// UserDefaults key: the `main` head the stale banner was closed for, so it stays closed after a restart.
+    static let dismissedStaleHeadKey = "dismissedStaleBuildHead"
+
+    /// The bottom banner: stale, and not closed for this head of `main`.
+    var staleBannerShows: Bool {
+        CherryCore.staleBannerShows(stale: buildIsStale, head: shipped13.mainHead,
+                                    dismissedHead: shipped13.dismissedHead ?? UserDefaults.standard.string(forKey: Self.dismissedStaleHeadKey))
+    }
+
+    /// Closes the stale banner until `main` moves to a new commit.
+    func dismissStaleBanner() {
+        guard let head = shipped13.mainHead else { return }
+        UserDefaults.standard.set(head, forKey: Self.dismissedStaleHeadKey)
+        shipped13.dismissedHead = head
+    }
 
     /// Reads `main` of the repo the app was built from, at most every 5 minutes, off the main actor.
     func checkBuild(now: Date = Date()) {
         guard !sample, let repo = builtRepo, builtCommit != nil, now.timeIntervalSince(shipped13.checkedAt) >= 300 else { return }
         shipped13.checkedAt = now
+        let built = builtCommit ?? ""
         Task.detached {
-            let r = ProcessRunner().run(["git", "rev-parse", "main"], in: URL(fileURLWithPath: repo))
-            let head = r.status == 0 ? r.out.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-            await MainActor.run { self.shipped13.mainHead = head }
+            let r = readMainForBuild(built: built, repo: URL(fileURLWithPath: repo), runner: ProcessRunner())
+            await MainActor.run {
+                self.shipped13.mainHead = r.head
+                self.shipped13.builtIsAncestor = r.builtIsAncestor
+            }
         }
     }
 }
@@ -133,5 +152,9 @@ struct Shipped13State {
     /// Each one maps to when it was last read, so an incomplete one is read again after a pause.
     var askedRolloutMerged: [String: Date] = [:]
     var mainHead: String?
+    /// Whether the build commit is an ancestor of `mainHead`; nil when git could not say.
+    var builtIsAncestor: Bool?
+    /// The head the banner was closed for this run; the observed copy of the UserDefaults value, so the view redraws.
+    var dismissedHead: String?
     var checkedAt = Date.distantPast
 }

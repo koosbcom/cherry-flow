@@ -227,7 +227,7 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
         #expect(buildIsStale(built: "da3f459", head: "", builtIsAncestor: true) == false)
     }
 
-    @Test("CF-337 reads main and asks git whether the build is behind it") func readMainForBuild() {
+    @Test("CF-337 reads main and asks git whether the build is behind it") func readsMainForBuild() {
         let repo = URL(fileURLWithPath: "/tmp/cherry-flow")
         let behind = BuildRunner { args in
             if args == ["git", "rev-parse", "main"] { return CommandResult(status: 0, out: "e769b0c108468311a212ca83bc0a60e5b8616287\n", err: "") }
