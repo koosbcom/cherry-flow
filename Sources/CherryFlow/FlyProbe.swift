@@ -35,14 +35,32 @@ import QuartzCore
     /// When the flow closed, on the host clock (`CACurrentMediaTime`, the same clock as `mach_absolute_time`).
     private static var closedAt: CFTimeInterval?
     /// AppKit text fields in the window while the flow is open; once all have left, the flow's overlay is gone.
-    private static var flowFields: [Weak] = []
+    /// The open flow's AppKit views over the Board row (see `over`); the close has settled once all have left the window.
+    private static var cover: [Weak] = []
     private static var settle = "close settle: not measured"
+    /// Clicks on Board, after the close settled, that did not open it: S5 fails when there is any.
+    private static var lostClicks = 0
     struct Weak { weak var view: NSView? }
 
-    private static func fields() -> [Weak] {
-        var found: [Weak] = []
-        func walk(_ v: NSView) { if v is NSTextView || v is NSTextField { found.append(Weak(view: v)) }; v.subviews.forEach(walk) }
-        if let content = window?.contentView { walk(content) }
+    /// The Board row in the sidebar (RootView's Sidebar: a 10 pt margin, 46 pt above the rows, rows 36 pt tall and 2 pt apart).
+    private static func boardRow(_ content: NSView) -> NSPoint {
+        let rowTop = 10 + 46 + CGFloat(Screen.allCases.firstIndex(of: .board) ?? 2) * 38
+        return NSPoint(x: 120, y: content.bounds.height - rowTop - 18)
+    }
+
+    /// AppKit views that lie over the Board row and are wider than the sidebar: with the flow open, those are the flow's own
+    /// (its file drop area covers the window). The sidebar's are narrower and the screen beside it starts right of the row.
+    private static func over(_ content: NSView) -> [NSView] {
+        let p = boardRow(content)
+        var found: [NSView] = []
+        func walk(_ v: NSView) {
+            for c in v.subviews where !c.isHidden {
+                let f = c.convert(c.bounds, to: content)
+                if f.contains(p) && f.width > 400 { found.append(c) }
+                walk(c)
+            }
+        }
+        walk(content)
         return found
     }
 
@@ -82,7 +100,7 @@ import QuartzCore
             window?.makeKeyAndOrderFront(nil)
             try await wait(upTo: .seconds(5)) { window?.isKeyWindow == true && NSApp.isActive }
             let film = try await startFilming()
-            flowFields = fields()
+            if let content = window?.contentView { cover = over(content).map { Weak(view: $0) } }
             create()
             // Create succeeded once the pill is there (`mark`); a refusal leaves the review open with no pill.
             try await wait(upTo: .seconds(20)) { meter != nil }
@@ -92,15 +110,21 @@ import QuartzCore
             let flight = meter?.stop()
             let counted = tallies
             meter = nil
-            // S5 starts once the close has settled: the flow's own AppKit fields have left the window (its overlay is gone)
-            // and at least 1 s has passed since the flow closed, whichever is later.
-            let closing = CACurrentMediaTime()
-            try await wait(upTo: .seconds(5)) { !flowFields.isEmpty && flowFields.allSatisfy { $0.view?.window == nil } }
-            let gone = flowFields.allSatisfy { $0.view?.window == nil }
-            let since = CACurrentMediaTime() - (closedAt ?? closing)
-            if since < 1 { try await Task.sleep(for: .milliseconds(Int((1 - since) * 1000))) }
-            settle = String(format: "close settle: %.0f ms (from the flow closing to the click being asked for; overlay %@ %.0f ms after the flow closed)",
-                            (CACurrentMediaTime() - (closedAt ?? closing)) * 1000, gone ? "gone" : "NOT gone (\(flowFields.count) fields watched)", since * 1000)
+            // S5 starts once the close has settled: the AppKit views the open flow had over the Board row (its file drop area,
+            // there until SwiftUI removes the overlay) have left the window with nothing over the row in their place, and at
+            // least 1 s has passed since the flow closed, whichever is later. Without that evidence the probe fails.
+            let closing = closedAt ?? CACurrentMediaTime()
+            guard !cover.isEmpty else { fail(1, "close settle: no AppKit view of the open flow was found over the Board row, so its removal cannot be confirmed") }
+            func cleared() -> Bool {
+                guard let content = window?.contentView, cover.allSatisfy({ $0.view?.window == nil }) else { return false }
+                return over(content).isEmpty
+            }
+            try await wait(upTo: .seconds(5)) { cleared() }
+            guard cleared() else { fail(1, String(format: "close settle: the flow's view over the Board row was still there %.0f ms after the flow closed", (CACurrentMediaTime() - closing) * 1000)) }
+            let gone = CACurrentMediaTime() - closing
+            if gone < 1 { try await Task.sleep(for: .milliseconds(Int((1 - gone) * 1000))) }
+            settle = String(format: "close settle: %.0f ms (the flow closing to the click being asked for; the flow's %d view(s) over the Board row left the window %.0f ms after it closed, nothing in their place)",
+                            (CACurrentMediaTime() - closing) * 1000, cover.count, gone * 1000)
             let input = try await clickAndScroll(screen: screen)
             let after = try await lateness(for: .seconds(1))
             if let film, let record {
@@ -120,6 +144,7 @@ import QuartzCore
             print(String(format: "after:  the main thread answered within %.1f ms (worst) and %.1f ms (p95) in the second after", after.worst, after.p95))
             print("work during flight: " + (counted.isEmpty ? "none counted" : counted.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")))
             if let record { print("recorded: \(record)") }
+            if lostClicks > 0 { fail(1, "S5 failed: \(lostClicks) click(s) on Board after the close settled did not open the board") }
             exit(0)
         } catch {
             fail(1, "cut short before it finished (\(error))")
@@ -170,15 +195,12 @@ import QuartzCore
             let on = window.convertPoint(toScreen: p)
             say("fly-probe: \(what) \(Int(on.x)) \(Int(NSScreen.screens[0].frame.maxY - on.y))")
         }
-        // The Board row in the sidebar (RootView's Sidebar: a 10 pt margin, 46 pt above the rows, rows 36 pt tall and 2 pt apart).
-        let rowTop = 10 + 46 + CGFloat(Screen.allCases.firstIndex(of: .board) ?? 2) * 38
-        // A click that does not open the board within 250 ms counts as lost and the probe asks again. Lost clicks are reported,
-        // not failed: RootView's close morph ignores clicks for about 1 s, which predates CF-335 and is a follow-up.
+        // A click that does not open the board within 250 ms counts as lost; the probe asks again to report how many, then fails S5.
         var lost = 0
         while screen() != .board {
             guard lost < 20 else { fail(1, "20 clicks on Board did not open the board (key=\(window.isKeyWindow) active=\(NSApp.isActive))") }
             let before = clicks.count
-            ask("click", at: NSPoint(x: 120, y: content.bounds.height - rowTop - 18))
+            ask("click", at: boardRow(content))
             try await wait(upTo: .seconds(5)) { clicks.count > before }
             guard clicks.count > before else { fail(1, "no click arrived; run the probe through scripts/fly-probe-input.swift") }
             try await wait(upTo: .milliseconds(250)) { screen() == .board }
@@ -212,6 +234,7 @@ import QuartzCore
         guard let moved else { fail(1, "\(wheel.count) wheel events arrived but the board did not move") }
         let line = String(format: "input:  %d click(s) on Board lost first; the one that worked: the board on screen %.1f ms after it arrived; %d real wheel events: the board moving on screen %.1f ms after the first arrived, %.0f pt in all (from dispatch: see the driver's S5 line)",
                           lost, opened, wheel.count, moved, distance)
+        lostClicks = lost
         return line
     }
 }
