@@ -47,6 +47,7 @@ struct DeliverablesView: View {
         }
         .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
         .sheet(item: $form) { DeliverableForm(original: $0).environment(model).preferredColorScheme(.dark) }
+        .onAppear { DeliverableProbe.start(model: model) { form = $0 } } // only with --deliverable-probe (CF-343)
     }
 
     private func row(_ d: Deliverable, on: Bool) -> some View {
@@ -365,11 +366,11 @@ private struct DeliverableForm: View {
                     }
                 }
                 Section(String(localized: "What you get", table: "Deliverables", bundle: .cherry)) {
-                    TextField(text: field(\.name, "name"), prompt: Text("Pay with a gift card", tableName: "Deliverables", bundle: .cherry)) { Text("Name", tableName: "Deliverables", bundle: .cherry) }
+                    TextField(text: field(\.name, "name", oneLine: " "), prompt: Text("Pay with a gift card", tableName: "Deliverables", bundle: .cherry), axis: .vertical) { Text("Name", tableName: "Deliverables", bundle: .cherry) }.lineLimit(1...4)
                     TextField(text: field(\.promise, "promise"), axis: .vertical) { Text("What you will be able to do", tableName: "Deliverables", bundle: .cherry) }.lineLimit(1...3)
                 }
                 Section(String(localized: "How to try it, if you know it already", table: "Deliverables", bundle: .cherry)) {
-                    TextField(text: field(\.link, "link"), prompt: Text(verbatim: "https://")) { Text("Link", tableName: "Deliverables", bundle: .cherry) }
+                    TextField(text: field(\.link, "link", oneLine: ""), prompt: Text(verbatim: "https://"), axis: .vertical) { Text("Link", tableName: "Deliverables", bundle: .cherry) }.lineLimit(1...4)
                     TextField(text: field(\.steps, "steps"), axis: .vertical) { Text("Steps", tableName: "Deliverables", bundle: .cherry) }.lineLimit(2...8)
                     Text("What is missing is completed by a helper when all cards are done.", tableName: "Deliverables", bundle: .cherry).font(.callout).foregroundStyle(.secondary)
                 }
@@ -415,9 +416,13 @@ private struct DeliverableForm: View {
         }
     }
 
-    /// What the user types is no longer a suggestion.
-    private func field(_ path: WritableKeyPath<Deliverable, String>, _ name: String) -> Binding<String> {
-        Binding(get: { d[keyPath: path] }, set: { if $0 != d[keyPath: path] { d[keyPath: path] = $0; d.suggested.remove(name) } })
+    /// What the user types is no longer a suggestion. A one-line field (`oneLine`: what a line break becomes) wraps on
+    /// screen (CF-343) but drops any line break typed or pasted into it, so the saved value stays one line.
+    private func field(_ path: WritableKeyPath<Deliverable, String>, _ name: String, oneLine joiner: String? = nil) -> Binding<String> {
+        Binding(get: { d[keyPath: path] }, set: { new in
+            let value = joiner.map { oneLineField(new, joiner: $0) } ?? new
+            if value != d[keyPath: path] { d[keyPath: path] = value; d.suggested.remove(name) }
+        })
     }
 
     private func suggest() {
@@ -434,7 +439,7 @@ private struct DeliverableForm: View {
     }
 
     private func save() {
-        d.name = trimmed(d.name); d.feature = trimmed(d.feature); d.promise = trimmed(d.promise); d.link = trimmed(d.link); d.steps = trimmed(d.steps)
+        d.name = trimmed(oneLineField(d.name)); d.feature = trimmed(d.feature); d.promise = trimmed(d.promise); d.link = oneLineLink(d.link); d.steps = trimmed(d.steps)
         if !d.link.isEmpty, d.url == nil { problem = String(localized: "The link has to be a full address that starts with https://", table: "Deliverables", bundle: .cherry); return }
         // He read the name, the promise and the rollout here. The link and the steps are confirmed when he tries it.
         d.suggested.formIntersection(["link", "steps"])

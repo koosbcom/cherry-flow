@@ -1,0 +1,9 @@
+# CF-343: DeliverableProbe.swift text that stays English. Each line: <string> # <reason>.
+FAIL the sample board has no feature without a deliverable # --deliverable-probe's error on stderr, read by a developer or a script; never shown in the app
+Name wraps: \() pt tall for a \() pt line, \() pt wide (was \()) # --deliverable-probe's S1 result line on stdout, read by a developer or a script
+Save after Return in Name # --deliverable-probe's timeout text, read by a developer or a script
+Return in Name saved the form and closed it # --deliverable-probe's S3 result line on stdout, read by a developer or a script
+Link wraps: \() pt tall, \() pt wide (was \()) # --deliverable-probe's S2 result line on stdout, read by a developer or a script
+Save after Return in Link # --deliverable-probe's timeout text, read by a developer or a script
+Return in Link saved the form and closed it # --deliverable-probe's S3 result line on stdout, read by a developer or a script
+Pay for an order with a gift card, a store credit and a card together, and see what is left on each one at checkout # invented name the probe pastes into the form on the sample board; never shown outside the probe
