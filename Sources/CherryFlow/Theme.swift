@@ -178,15 +178,33 @@ struct CherryButton: ButtonStyle {
     }
 }
 
+/// A feature's chip. A long name keeps its single line and ellipsis; the full name is in a tooltip on hover,
+/// and, where `focusTip` is on (the card panel's header), in a popover when the chip has keyboard focus (CF-313).
 struct TopicTag: View {
     let project: String, topic: String
+    var focusTip = false
     @Environment(AppModel.self) private var model
+    @State private var shown: CGFloat = 0
+    @State private var full: CGFloat = 0
+    @State private var showFull = false
+    @FocusState private var focused: Bool
+
     var body: some View {
+        let cut = CardPanelLayout.focusTip(for: topic, shownWidth: Double(shown), fullWidth: Double(full)) != nil
         Text(topic)
             .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shown = $0 }
+            .background { Text(topic).font(.system(size: 12, weight: .semibold)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { full = $0 } }
             .foregroundStyle(Color.black.opacity(0.88))
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Color.topics[model.topicColor(project, topic) % Color.topics.count], in: .rect(cornerRadius: 6))
+            .help(Text(verbatim: topic))
+            .focusable(focusTip && cut)
+            .focused($focused)
+            .onChange(of: focused) { _, now in showFull = now && cut }
+            .popover(isPresented: $showFull, arrowEdge: .bottom) {
+                Text(verbatim: topic).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 320, alignment: .leading).padding(12)
+            }
     }
 }
 
@@ -329,18 +347,14 @@ struct FlowLayout: Layout {
 
     private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
 
+    /// The rows come from `FlowRows` in CherryCore, where the wrapping is tested (CF-313).
     private func arrange(width: CGFloat, _ subviews: Subviews) -> [Row] {
-        var rows: [Row] = [], row = Row()
-        for i in subviews.indices {
-            let size = subviews[i].sizeThatFits(ProposedViewSize(width: width, height: nil))
-            let w = min(size.width, width)
-            if !row.items.isEmpty, row.width + spacing + w > width { rows.append(row); row = Row() }
-            row.width += (row.items.isEmpty ? 0 : spacing) + w
-            row.height = max(row.height, size.height)
-            row.items.append(i)
+        let sizes = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+        return FlowRows.arrange(sizes.map { Double($0.width) }, in: Double(width), spacing: Double(spacing)).map { items in
+            Row(items: items,
+                width: items.map { min(sizes[$0].width, width) }.reduce(0, +) + spacing * CGFloat(max(0, items.count - 1)),
+                height: items.map { sizes[$0].height }.max() ?? 0)
         }
-        if !row.items.isEmpty { rows.append(row) }
-        return rows
     }
 }
 

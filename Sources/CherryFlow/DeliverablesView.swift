@@ -451,17 +451,12 @@ struct FeatureMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("Feature", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
-                Menu {
-                    ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
-                    Divider()
-                    Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
-                    Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
-                    if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
-                } label: { task.topic.map { Text(verbatim: $0) } ?? Text("None", tableName: "Deliverables", bundle: .cherry) }
-                .fixedSize()
-                .disabled(!model.canEditDeliverables)
+            // CF-313: label and menu side by side as before when they fit; else the menu goes under the label, and a
+            // name too long even for that is cut with an ellipsis and read in full in the tooltip. Never wider than the panel.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { label; menu.fixedSize() }
+                VStack(alignment: .leading, spacing: 6) { label; menu.fixedSize() }
+                VStack(alignment: .leading, spacing: 6) { label; menu.help(Text(verbatim: task.topic ?? "")) }
             }
             if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
         }
@@ -470,6 +465,19 @@ struct FeatureMenu: View {
             Button { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } } label: { Text("Save", tableName: "Common", bundle: .cherry) }
             Button(role: .cancel) {} label: { Text("Cancel", tableName: "Common", bundle: .cherry) }
         }
+    }
+
+    private var label: some View { Text("Feature", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)) }
+
+    private var menu: some View {
+        Menu {
+            ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
+            Divider()
+            Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
+            Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
+            if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
+        } label: { task.topic.map { Text(verbatim: $0) } ?? Text("None", tableName: "Deliverables", bundle: .cherry) }
+        .disabled(!model.canEditDeliverables)
     }
 }
 
