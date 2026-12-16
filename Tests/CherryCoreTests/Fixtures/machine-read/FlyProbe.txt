@@ -1,2 +1,3 @@
 # CF-335: FlyProbe.swift text that stays English. Each line: <string> # <reason>.
 Create did not succeed, so there is nothing to measure # --fly-probe's error on stderr, read by a developer or a script measuring the Create sequence; never shown in the app
+NOT gone (\() fields watched) # --fly-probe's close-settle line on stdout, read by a developer or a script; never shown in the app
