@@ -9,7 +9,8 @@ let home = env["HOME"] ?? NSHomeDirectory()
 var args = Array(CommandLine.arguments.dropFirst())
 var socket = env["CHERRY_FLOW_SOCKET"] ?? home + "/Library/Application Support/Cherry Flow/agent.sock"
 // `run` reads the Keychain on CherryAgent's word, so it takes no --socket, and then `run --socket …` is wrong use (2).
-if args.first != "run", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+// `credentials` never reaches CherryAgent, so its arguments are left as given.
+if args.first != "run", args.first != "credentials", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 let path = socket
 let call: AgentCall = { method, target, body in agentRequest(socket: path, method: method, target: target, body: body) }
 
@@ -20,6 +21,24 @@ if args.first == "mcp" {
         FileHandle.standardOutput.write(reply + Data("\n".utf8))
     }
     exit(0)
+}
+
+if args.first == "credentials" {
+    #if canImport(Security)
+    // The value comes only on stdin, never in argv where `ps` shows it. Arguments are checked first, and only a valid
+    // `set` reads stdin, so wrong use and the other subcommands never wait for input.
+    let result: (code: Int32, output: String)
+    if let problem = credentialsUsageProblem(args) {
+        result = problem
+    } else {
+        let input = args[1] == "set" ? FileHandle.standardInput.readDataToEndOfFile() : Data()
+        result = runCredentialsCommand(args, stdin: input, vault: KeychainCredentialVault())
+    }
+    #else
+    let result: (code: Int32, output: String) = (2, "cherry-flow credentials needs the macOS Keychain.")
+    #endif
+    FileHandle(fileDescriptor: result.code == 0 ? 1 : 2).write(Data((result.output.isEmpty ? "" : result.output + "\n").utf8))
+    exit(result.code)
 }
 
 if args.first == "run" {
