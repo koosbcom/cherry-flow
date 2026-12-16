@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-307: the per-project credentials screen. Names only on screen and in the index; the value goes to the vault and the
+// draft is cleared after every action, failures included.
+@Suite struct CredentialsScreenTests {
+    private let project = "Acme Shop"
+    private let secret = "s3cret-value-that-must-not-leak"
+
+    private func tempHome() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("credentials-screen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func screen(_ vault: MemoryCredentialVault, home: URL) -> CredentialsScreen {
+        CredentialsScreen(project: project, vault: vault, index: CredentialIndex(url: credentialIndexURL(home: home)))
+    }
+
+    private func indexText(_ home: URL) throws -> String {
+        try String(contentsOf: credentialIndexURL(home: home), encoding: .utf8)
+    }
+
+    /// Everything a log, a crash report or a debugger could print about the screen.
+    private func printed(_ s: CredentialsScreen) -> [String] {
+        var dumped = ""
+        dump(s, to: &dumped)
+        return [String(describing: s), String(reflecting: s), "\(s)", dumped]
+    }
+
+    @Test("T1 cadastrar") func add() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        var s = screen(vault, home: home)
+        s.load()
+        #expect(s.rows == [])
+        #expect(s.problem == nil)
+
+        s.draftName = "API_TESTE"
+        s.draftValue = secret
+        // The draft never shows in what the screen prints, even before it is saved.
+        for text in printed(s) { #expect(!text.contains(secret), "\(text)") }
+        s.add()
+        #expect(s.problem == nil)
+        #expect(s.rows == ["API_TESTE"])
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value(secret))
+        #expect(s.draftValue == "")
+        #expect(s.draftName == "")
+        for text in printed(s) { #expect(!text.contains(secret), "\(text)") }
+        let text = try indexText(home)
+        #expect(!text.contains(secret))
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE"])
+    }
+
+    @Test("T2 trocar") func replace() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        #expect(s.rows == ["API_TESTE"])
+        s.draftValue = secret
+        s.replace(name: "API_TESTE")
+        #expect(s.problem == nil)
+        #expect(s.rows == ["API_TESTE"])
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value(secret))
+        #expect(s.draftValue == "")
+        #expect(!(try indexText(home)).contains(secret))
+        for text in printed(s) { #expect(!text.contains(secret)) }
+    }
+
+    @Test("T2 trocar with an empty value saves nothing") func replaceEmpty() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        s.draftValue = ""
+        s.replace(name: "API_TESTE")
+        #expect(s.problem != nil)
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value("old-value"))
+    }
+
+    @Test("T3 apagar") func delete() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: secret)
+        try vault.save(project: project, name: "OUTRA", value: "other")
+        var s = screen(vault, home: home)
+        s.load()
+        #expect(s.rows == ["API_TESTE", "OUTRA"])
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["API_TESTE", "OUTRA"])
+        s.draftValue = "typed-and-left"
+        s.delete(name: "API_TESTE")
+        #expect(s.problem == nil)
+        #expect(s.rows == ["OUTRA"])
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .notFound)
+        #expect(try CredentialIndex(url: credentialIndexURL(home: home)).names(project: project) == ["OUTRA"])
+        #expect(s.draftValue == "")
+    }
+
+    @Test("T4 Keychain falhou") func keychainFailed() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        let indexBefore = try indexText(home)
+        vault.failure = -25293
+
+        s.draftName = "NOVA"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem?.contains("-25293") == true)
+        #expect(s.problem?.contains(secret) == false)
+        #expect(s.rows == ["API_TESTE"])
+        #expect(s.draftValue == "")
+        #expect(try indexText(home) == indexBefore)
+
+        s.draftValue = secret
+        s.replace(name: "API_TESTE")
+        #expect(s.problem?.contains("-25293") == true)
+        #expect(s.rows == ["API_TESTE"])
+        #expect(s.draftValue == "")
+        #expect(try indexText(home) == indexBefore)
+
+        s.delete(name: "API_TESTE")
+        #expect(s.problem?.contains("-25293") == true)
+        #expect(s.rows == ["API_TESTE"])
+        #expect(try indexText(home) == indexBefore)
+
+        // Reading the names fails too: the list is not emptied as if nothing were saved, and the index is not rewritten.
+        var fresh = screen(vault, home: home)
+        fresh.load()
+        #expect(fresh.problem?.contains("-25293") == true)
+        #expect(fresh.rows == ["API_TESTE"])
+        #expect(fresh.keychainFailed)
+        #expect(try indexText(home) == indexBefore)
+
+        vault.failure = nil
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value("old-value"))
+        #expect(vault.lookup(project: project, name: "NOVA") == .notFound)
+    }
+
+    @Test("T5 nome inválido e repetido") func invalidAndRepeated() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        let indexBefore = try indexText(home)
+
+        for bad in ["api_teste", "PATH", "DYLD_X", "", "1X"] {
+            s.draftName = bad
+            s.draftValue = secret
+            s.add()
+            #expect(s.problem != nil, "\(bad)")
+            #expect(s.problem?.contains(secret) == false)
+            #expect(s.draftValue == "")
+        }
+        s.draftName = "PATH"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem == credentialNameProblem("PATH"))
+
+        s.draftName = "API_TESTE"
+        s.draftValue = secret
+        s.add()
+        #expect(s.problem?.contains("API_TESTE") == true)
+        #expect(s.draftValue == "")
+        #expect(vault.lookup(project: project, name: "API_TESTE") == .value("old-value"))
+
+        // An empty value is refused too: nothing to save.
+        s.draftName = "NOVA"
+        s.draftValue = ""
+        s.add()
+        #expect(s.problem != nil)
+
+        #expect(s.rows == ["API_TESTE"])
+        #expect(try vault.names(project: project) == ["API_TESTE"])
+        #expect(try indexText(home) == indexBefore)
+    }
+
+    @Test("T5 the screen's messages go through coreText in the Credentials table") func messagesTranslate() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let vault = MemoryCredentialVault()
+        try vault.save(project: project, name: "API_TESTE", value: "old-value")
+        var s = screen(vault, home: home)
+        s.load()
+        withCoreText({ key, table in table == "Credentials" ? "<\(key)>" : key }) {
+            s.draftName = "API_TESTE"
+            s.draftValue = secret
+            s.add()
+        }
+        #expect(s.problem?.hasPrefix("<") == true)
+    }
+}
