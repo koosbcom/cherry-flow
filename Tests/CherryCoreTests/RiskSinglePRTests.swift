@@ -176,4 +176,25 @@ private func refresh(_ setup: Setup, _ gh: FakeGh, _ judge: FakeJudge) async -> 
         posted.comment = .posted
         #expect(singlePRRiskRetryWait(posted) == nil)
     }
+
+    @Test("the repo's verifier is the judge") func repoVerifierJudges() {
+        var settings = AppSettings()
+        var repo = RepoSettings()
+        repo.models[ModelRole.verifier.rawValue] = ModelPick(provider: "claude", model: "claude-opus-5-5")
+        settings.repos[repoName] = repo
+        #expect(singlePRRiskVerifier(settings: settings, project: nil, repo: repoName)
+                == ResolvedPick(provider: "claude", model: "claude-opus-5-5", effort: nil))
+        #expect(singlePRRiskVerifier(settings: settings, project: nil, repo: "acme/other") == modelPick(.verifier, settings: settings, project: nil, repo: "acme/other").map(resolved))
+    }
+
+    @Test("a failed write or an unread PR is a problem, a written comment is not") func problems() {
+        func out(_ decision: RiskDecision, _ comment: RiskOutput.Comment, _ reasons: [String] = []) -> RiskOutput {
+            RiskOutput(decision: decision, eligible: false, action: .none, head: head, reasons: reasons, cardText: "", checks: 0, comment: comment)
+        }
+        #expect(singlePRRiskProblem(out(.notApplicable, .edited)) == nil)
+        #expect(singlePRRiskProblem(out(.notApplicable, .unchanged)) == nil)
+        #expect(singlePRRiskProblem(out(.notApplicable, .failed)) == "GitHub refused the comment")
+        #expect(singlePRRiskProblem(out(.notEligible, .unchanged, ["could not read the PR (gh exited 1)"])) == "could not read the PR (gh exited 1)")
+        #expect(singlePRRiskProblem(nil) == "the risk check did not run")
+    }
 }

@@ -282,6 +282,8 @@ extension AppModel {
             // An open PR whose body failed records its link first, then the failure.
             var message: String?
             edit { book in book.change(id) { d in for step in singlePRResults(result) { message = recordSinglePR(&d, repo: repo, result: step) ?? message } } }
+            // CF-328: the link is saved, so the risk comment follows in the same per-repo queue.
+            if case .success(let url) = result { refreshSinglePRRisk(repo: repo, url: url) }
             if let message {
                 jobProblems[id] = message
                 singlePRErrors[id, default: [:]][repo] = message
