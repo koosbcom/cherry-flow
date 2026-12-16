@@ -86,9 +86,15 @@ public func riskEligibility(_ ev: RiskEvaluation, _ ctx: RiskGateContext) -> Ris
     if ctx.kind != .task {
         return RiskGateResult(decision: .notApplicable, row: .notForThisPR(ctx.kind), reasons: ["Not for this PR (\(prKindLabel(ctx.kind)))"])
     }
-    if !ctx.autoMerge { return RiskGateResult(decision: .off, row: .off, reasons: ["Off for this repo"]) }
-    if let lock = ctx.lockReason ?? (ctx.allowed ? nil : "Auto-merge is not allowed for this repo") {
+    // The owner's lock comes before Off: a locked repo never gets `autoMerge` in the overrides, so it would
+    // otherwise always read Off and hide why.
+    if let lock = ctx.lockReason {
         return RiskGateResult(decision: .notEligible, row: .notEligible([lock]), reasons: [lock])
+    }
+    if !ctx.autoMerge { return RiskGateResult(decision: .off, row: .off, reasons: ["Off for this repo"]) }
+    if !ctx.allowed {
+        let why = "Auto-merge is not allowed for this repo"
+        return RiskGateResult(decision: .notEligible, row: .notEligible([why]), reasons: [why])
     }
     if let pause = ctx.pause, pauseActive(pause, resumedAt: ctx.resumedAt) {
         return RiskGateResult(decision: .paused, row: .paused(revertPr: pause.revertPr), reasons: ["Paused after revert PR #\(pause.revertPr)"])
