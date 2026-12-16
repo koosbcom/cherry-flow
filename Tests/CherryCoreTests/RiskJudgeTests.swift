@@ -73,6 +73,11 @@ import Testing
         #expect(a.key.allSatisfy { $0.isHexDigit })
     }
 
+    @Test("the cache key's SHA-256 matches known vectors") func sha256Vectors() {
+        #expect(judgeSHA256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        #expect(judgeSHA256Hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    }
+
     @Test("judge raises") func raises() {
         let verdict = JudgeVerdict(blastRadius: .medium, door: .hardToUndo, why: "drops a column", evidence: [])
         let final = combineRisk(rule: rating(.small, .twoWay), judge: .ok(verdict))
