@@ -722,12 +722,12 @@
         }
       }
     },
-    "It needs %@, which %@ has not saved yet. It stays in To Do until then." : {
+    "It needs %@, not saved for this project yet. Until then it stays in To Do." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ele precisa de %@, que %@ ainda não salvou. Fica em To Do até lá."
+            "value" : "Ele precisa de %@, ainda não salvo para este projeto. Até lá, fica em A fazer."
           }
         }
       }
@@ -1003,12 +1003,12 @@
         }
       }
     },
-    "Save the missing names for %@. The card starts once they are saved." : {
+    "Saving the missing names lifts the card's wait for a credential." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Salve os nomes que faltam para %@. O cartão começa assim que estiverem salvos."
+            "value" : "Salvar os nomes que faltam tira a espera do cartão por credencial."
           }
         }
       }

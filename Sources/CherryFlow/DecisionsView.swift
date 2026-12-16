@@ -77,7 +77,7 @@ struct DecisionsView: View {
                             HStack {
                                 Text(d.card?.project ?? "").fontWeight(.semibold)
                                 Spacer()
-                                Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).foregroundStyle(Color.soft)
+                                if d.askedAt != nil { Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).foregroundStyle(Color.soft) } // CF-308: no time, no age
                             }
                             .font(.system(size: 12))
                             Text(d.question).lineLimit(2)
@@ -438,7 +438,7 @@ private struct GroupCard: View {
                     Text(d.card?.project ?? "").fontWeight(.semibold)
                     Text(d.card?.title ?? "").lineLimit(1)
                     Spacer()
-                    Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
+                    if d.askedAt != nil { Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft) }
                 }
                 Text(d.reason).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }

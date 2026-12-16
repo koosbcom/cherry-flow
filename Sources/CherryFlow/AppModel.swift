@@ -444,8 +444,12 @@ final class AppModel {
     var cycle: CycleTime? { cycles[project ?? ""] }
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
+        // CF-308: a credential wait stays while the name is missing, whatever answer to an older question is still on its way.
+        menuDecisions + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } }
+    }
+    /// The dispatcher's open questions, which the menu bar shows: credential waits show on the Decisions screen only (CF-308).
+    var menuDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
-            + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } } // CF-308
         return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }

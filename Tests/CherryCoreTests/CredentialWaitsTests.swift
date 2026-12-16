@@ -91,6 +91,27 @@ private func ptBR() throws -> CoreTextHook {
         #expect(d.recommended?.label == "Abrir credenciais")
         #expect(d.recommended?.key == "Open credentials") // the helper's brief names choices in English
         #expect(d.reason.contains("API_TESTE"))
+        #expect(d.reason.contains("A fazer") && !d.reason.contains("To Do")) // the column as the board names it in pt-BR
+    }
+
+    @Test("F1 a renamed business opens the project CherryAgent's gate reads") func renamed() throws {
+        // CherryAgent keeps the stored title; the app is shown the new name.
+        let json = Data(#"[{"card":"CF-1","names":["API_TESTE"],"project":"Storefront"}]"#.utf8)
+        let waiting = try #require(credentialWaiting(json: json))
+        #expect(waiting == [CredentialWait(card: "CF-1", project: "Storefront", names: ["API_TESTE"])])
+        let d = try #require(credentialWaits(tasks: [task("CF-1", project: "Shop")], waiting: waiting).first)
+        #expect(d.recommended?.action == .openCredentials(project: "Storefront"))
+        #expect(d.card?.project == "Shop") // listed under the name shown
+        #expect(d.reason.contains("API_TESTE"))
+        // Once CherryAgent stops naming it, it goes; a card it names in another list does not show.
+        #expect(credentialWaits(tasks: [task("CF-1", project: "Shop")], waiting: []).isEmpty)
+        #expect(credentialWaits(tasks: [task("CF-1", list: .building)], waiting: waiting).isEmpty)
+        #expect(credentialWaiting(json: Data("nope".utf8)) == nil)
+    }
+
+    @Test("F6 the button promises only the credential wait") func promise() throws {
+        let d = try #require(credentialWaits(tasks: [(task("CF-1"), desc)], index: [:]).first)
+        #expect(d.recommended?.detail == "Saving the missing names lifts the card's wait for a credential.")
     }
 
     @Test("T6 localização") func localized() throws {

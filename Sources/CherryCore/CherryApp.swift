@@ -70,6 +70,8 @@ public struct CherryWriter: Sendable {
         return json("/agent/topics/rename", Body(cards: cards, from: from, to: to))
     }
     public func discard(cards: [String]) -> URLRequest { json("/agent/discard", ["cards": cards]) }
+    /// CF-308: the cards CherryAgent keeps in To Do for a credential name, each with its project as stored.
+    public func credentialsWaiting() -> URLRequest { request("GET", "/agent/credentials/waiting", [], form: nil) }
 
     private func json(_ path: String, _ body: some Encodable) -> URLRequest {
         var r = request("POST", path, [], form: nil)
