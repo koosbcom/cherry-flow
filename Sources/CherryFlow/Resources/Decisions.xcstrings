@@ -400,6 +400,17 @@
         }
       }
     },
+    "Answered, still in Needs you" : {
+      "comment" : "Heading over cards answered from the Decisions screen that still wait in Needs you; each can be marked delivered.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respondidos, ainda em Precisa de você"
+          }
+        }
+      }
+    },
     "Answering does not help" : {
       "localizations" : {
         "pt-BR" : {
@@ -792,6 +803,17 @@
         }
       }
     },
+    "Mark as delivered" : {
+      "comment" : "Heading and button on a decision card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marcar como entregue"
+          }
+        }
+      }
+    },
     "Move all to follow-ups" : {
       "localizations" : {
         "pt-BR" : {
@@ -959,6 +981,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Leia tudo no Trello."
+          }
+        }
+      }
+    },
+    "Reason (optional)" : {
+      "comment" : "Placeholder of the reason field for Mark as delivered.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motivo (opcional)"
           }
         }
       }
@@ -1872,6 +1905,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O que você pode fazer"
+          }
+        }
+      }
+    },
+    "When the work is already done. The card moves to Done, gets a comment from you, and no agent picks it up again." : {
+      "comment" : "Explains Mark as delivered on a decision card.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando o trabalho já está feito. O card vai para Concluído, recebe um comentário seu e nenhum agente volta a ele."
           }
         }
       }

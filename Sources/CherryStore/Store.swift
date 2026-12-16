@@ -180,10 +180,7 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction {
-            try checkAccess(c, listName: name)
-            try applyMove(c, toList: list, listName: name, by: by)
-        }
+        try db.transaction { try refuseOnDelivered(c, by: by); try checkAccess(c, listName: name); try applyMove(c, toList: list, listName: name, by: by) }
     }
 
     public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
@@ -200,11 +197,13 @@ public final class Store {
     /// With `ifList`, nothing changes unless the card is in that list at the moment of the write (CF-287: the app never moves
     /// a card over a column the dispatcher just gave it). With `ifNoNewerThan` (a comment id, "c12"), nothing changes if the
     /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
-    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, by: Author) throws {
+    /// With `comment` (CF-312), the comment is added in the same transaction as the move: both happen or neither does.
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
         // SQLite keeps a text only up to its first NUL, so the credential check and the write both take that stored text.
         let desc = desc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
         try db.transaction {
             let c = try need(idOrAlias)
+            try refuseOnDelivered(c, by: by)
             if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
             if let ifNoNewerThan {
                 guard ifNoNewerThan.hasPrefix("c"), let since = Int64(ifNoNewerThan.dropFirst()) else { throw StoreError.notAllowed("ifNoNewerThan takes a comment id.") }
@@ -217,6 +216,7 @@ public final class Store {
             if let cleaned { try applyName(c, cleaned, by: by) }
             if let desc { try applyDesc(c, desc, by: by) }
             if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
+            if let comment { try applyComment(c, comment, by: by, at: stamp()) }
         }
     }
 
@@ -277,11 +277,31 @@ public final class Store {
 
     public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
         let c = try need(idOrAlias), when = at.map { $0.timeIntervalSince1970 } ?? stamp()
-        try db.transaction {
-            try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(c.seq), .real(when), .text(by.raw), .text(text)])
-            try db.run("UPDATE cards SET active = ? WHERE seq = ?", [.real(stamp()), .int(c.seq)])
-            try log(c.cf, "comment", by, text)
-        }
+        try db.transaction { try refuseOnDelivered(c, by: by); try applyComment(c, text, by: by, at: when) }
+    }
+
+    /// CF-312: whether the user marked the card delivered and it is still in Done that way: the last move was the user's,
+    /// to Done, and the card has the user's signed delivery comment.
+    func markedDelivered(_ idOrAlias: String) throws -> Bool { try markedDelivered(try need(idOrAlias)) }
+
+    private func markedDelivered(_ c: StoredCard) throws -> Bool {
+        guard let done = try? listID(.done), try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text == done else { return false }
+        let last = try db.query("SELECT author, detail FROM changes WHERE card = ? AND kind = 'move' ORDER BY id DESC LIMIT 1", [.text(c.cf)]).first
+        guard last?[0].text == Author.user.raw, last?[1].text == "to Done" else { return false }
+        return !(try db.query("SELECT 1 FROM comments WHERE card = ? AND author = ? AND substr(text, 1, ?) = ? LIMIT 1",
+                              [.int(c.seq), .text(Author.user.raw), .int(Int64(deliveredSignature.count)), .text(deliveredSignature)]).isEmpty)
+    }
+
+    /// A tick the dispatcher began before the delivery must not move the card again or ask on it. Moving the card back to
+    /// Ready, by hand, gives it back to the dispatcher.
+    private func refuseOnDelivered(_ c: StoredCard, by: Author) throws {
+        if by == .dispatcher, try markedDelivered(c) { throw StoreError.notAllowed("Sergio marked \(c.cf) delivered, so the dispatcher no longer changes it or comments on it.") }
+    }
+
+    private func applyComment(_ c: StoredCard, _ text: String, by: Author, at when: Double) throws {
+        try db.run("INSERT INTO comments(card, at, author, text) VALUES (?, ?, ?, ?)", [.int(c.seq), .real(when), .text(by.raw), .text(text)])
+        try db.run("UPDATE cards SET active = ? WHERE seq = ?", [.real(stamp()), .int(c.seq)])
+        try log(c.cf, "comment", by, text)
     }
 
     /// At the top of the list, like the dispatcher asks Trello for.

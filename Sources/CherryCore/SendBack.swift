@@ -43,7 +43,12 @@ public func readPRMergeState(_ pr: URL, runner: CommandRunner, in dir: URL = Fil
     return .success(s)
 }
 
-public struct SendBackProblem: Error, Equatable, Sendable { public var message: String; public init(message: String) { self.message = message } }
+public struct SendBackProblem: Error, Equatable, Sendable {
+    public var message: String
+    /// CF-312: no answer came, so the write may have committed.
+    public var unknownOutcome = false
+    public init(message: String, unknownOutcome: Bool = false) { self.message = message; self.unknownOutcome = unknownOutcome }
+}
 
 /// Two heads name the same commit, one of them maybe cut to 7 characters as the ask shows it.
 func sameHead(_ a: String, _ b: String) -> Bool { !a.isEmpty && !b.isEmpty && (a.hasPrefix(b) || b.hasPrefix(a)) }
@@ -202,7 +207,9 @@ public struct SentBack: Equatable, Sendable, Codable {
     public var plan: SendBackPlan
     public var progress: SendBackProgress
     public var at: Date
-    public init(plan: SendBackPlan, progress: SendBackProgress, at: Date) { self.plan = plan; self.progress = progress; self.at = at }
+    /// CF-312: the board (card store) it was made on. Nil in files saved before.
+    public var board: String?
+    public init(plan: SendBackPlan, progress: SendBackProgress, at: Date, board: String? = nil) { self.plan = plan; self.progress = progress; self.at = at; self.board = board }
 }
 
 public enum SentBackStep: Equatable, Sendable {
@@ -250,7 +257,9 @@ public struct HeldSendBack: Equatable, Sendable, Codable {
     public var ask: TrelloComment
     /// Why the last try to send it, at the new approval, failed. While set, that approval shows with the held send-back.
     public var failure: String?
-    public init(note: String, ask: TrelloComment, failure: String? = nil) { self.note = note; self.ask = ask; self.failure = failure }
+    /// CF-312: the board (card store) it was made on. Nil in files saved before.
+    public var board: String?
+    public init(note: String, ask: TrelloComment, failure: String? = nil, board: String? = nil) { self.note = note; self.ask = ask; self.failure = failure; self.board = board }
 }
 
 public enum HeldStep: Equatable, Sendable {

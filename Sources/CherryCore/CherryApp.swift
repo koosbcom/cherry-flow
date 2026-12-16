@@ -47,6 +47,12 @@ public struct CherryWriter: Sendable {
     public func move(card: String, toList list: String, ifIn from: String, since: String? = nil) -> URLRequest {
         request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top"), ("ifList", from)] + (since.map { [("ifNoNewerThan", $0)] } ?? []), form: nil)
     }
+    /// CF-312: moves the card and adds the comment in one write, under the same conditions as the move above.
+    public func move(card: String, toList list: String, ifIn from: String, since: String?, comment: String) -> URLRequest {
+        request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top"), ("ifList", from)] + (since.map { [("ifNoNewerThan", $0)] } ?? []), form: ["comment": comment])
+    }
+    /// The card's comments, newest first, as CherryAgent keeps them.
+    public func comments(card: String) -> URLRequest { request("GET", "/1/cards/\(card)/actions", [("filter", "commentCard"), ("limit", "50")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
     public func edit(card: String, name: String? = nil, desc: String? = nil) -> URLRequest {

@@ -112,6 +112,7 @@ final class AppModel {
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
+    var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
@@ -147,6 +148,14 @@ final class AppModel {
     @ObservationIgnored private var trelloBoard: String?
     @ObservationIgnored private(set) var trelloBoardCanonical: String? // CF-288: the board's own id from the last board read
     @ObservationIgnored private var trelloStore: CardStore?
+    /// CF-312: the store the board on screen was read from, and when that read began.
+    @ObservationIgnored private(set) var snapshotStore: CardStore?
+    @ObservationIgnored private(set) var boardReadBegun: Date?
+    @ObservationIgnored private var readBegun: Date?
+    /// CF-312: the dispatcher folder the board on screen, and the dispatcher's files, were read from.
+    @ObservationIgnored private(set) var snapshotFolder: String?
+    @ObservationIgnored private var readFolder: String?
+    @ObservationIgnored private(set) var filesFolder: String?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
@@ -206,6 +215,10 @@ final class AppModel {
             book = SampleBoard.book(lists: s.lists, dispatcher: s.dispatcher, now: now)
             rebuild()
             boardCards = featureCards(s.lists, dispatcher: s.dispatcher, features: book.features)
+            // `--sample --open-card sample-39` opens that card's panel, for screenshots of the panel.
+            let args = CommandLine.arguments
+            if let i = args.firstIndex(of: "--open-card"), i + 1 < args.count { screen = .board; openTask = args[i + 1] }
+            if let n = FlyProbe.cards { openFlyProbe(n) }
             return
         }
         // Answers that were on their way when the app quit. They are announced, never sent late.
@@ -275,6 +288,7 @@ final class AppModel {
             faults = loadFaults(e, since: now.addingTimeInterval(-3600))
             return data
         }
+        if files.problem == nil { filesFolder = folder }
         let configNow = stamp.split(separator: "|").last.map(String.init)
         if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
@@ -335,6 +349,7 @@ final class AppModel {
             trelloBoard = reader.boardID
             trelloBoardCanonical = boardIdOfLists(board.data)
             trelloStore = fromStore
+            readBegun = begun; readFolder = from
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from, store == fromStore else { return }
@@ -430,6 +445,8 @@ final class AppModel {
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
         snapshot = next
+        snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
+        reconcileDeliveries()
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
@@ -455,6 +472,8 @@ final class AppModel {
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }
     /// An answer for this card is on its way, or with the dispatcher.
+    /// CF-312: the card was marked delivered, so its answer is no longer followed.
+    func forgetAnswer(_ card: String) { sent[card] = nil }
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
     func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }
@@ -1008,6 +1027,7 @@ final class AppModel {
             return String(localized: "This decision can't be answered here.", table: "AppMessages", bundle: .cherry)
         }
         guard !answered(card.id) else { return String(localized: "An answer for this card is already on its way.", table: "AppMessages", bundle: .cherry) }
+        if let busy = deliveryBusy(card.id) { return busy } // CF-312: no reply starts while the card is being marked delivered
         if let problem = answerProblem(text, window) { say(problem); return problem }
         guard outbox.add(card: card.id, title: card.title, text: text, typed: typed, ask: ask, now: Date()) else { return String(localized: "An answer for this card is already on its way.", table: "AppMessages", bundle: .cherry) }
         if typed { drafts[card.id] = nil }
@@ -1045,7 +1065,7 @@ final class AppModel {
 
     /// The same answer for several cards. One 5 seconds, one undo, then one card after the other.
     func answerTogether(_ group: DecisionGroup, only cards: Set<String>) {
-        let chosen = group.decisions.filter { d in d.card.map { cards.contains($0.id) && !answered($0.id) } ?? false }
+        let chosen = group.decisions.filter { d in d.card.map { cards.contains($0.id) && !answered($0.id) && deliveryBusy($0.id) == nil } ?? false }
         let id = UUID().uuidString
         let added = outbox.addTogether(chosen.compactMap { d in d.card.flatMap { c in d.ask.map { (card: c.id, title: c.title, ask: $0) } } }, text: group.reply, group: id, now: Date())
         guard !added.isEmpty else { return }
@@ -1245,6 +1265,7 @@ final class AppModel {
     func comment(on card: String) {
         let text = (commentDrafts[card] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, !text.isEmpty, !busyCards.contains(card) else { return }
+        if let busy = deliveryBusy(card) { say(busy); return }
         if text.utf16.count > 16_384 { say(String(localized: "A comment takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return }
         if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
@@ -1551,6 +1572,17 @@ final class AppModel {
         addingProject = false // step 10: one full-window flow at a time; the Add project… draft is kept
         featureOpen = true
         showWindow()
+    }
+
+    /// `--fly-probe`: the sample board gets a planned feature of `cards` cards, and the flow opens on its review (CF-335).
+    private func openFlyProbe(_ cards: Int) {
+        let project = snapshot.tasks.first(where: { $0.repo != nil })?.project ?? "Storefront"
+        let repo = featureRepos(project).first ?? "acme/storefront"
+        var d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
+        // `--fly-probe-refuse`: a plan the check blocks, so Create fails and the probe must say so and stop.
+        if CommandLine.arguments.contains("--fly-probe-refuse") { d.plan?.cards[0].repo = "nowhere/none" }
+        editFeatureDrafts { $0.save(d) }
+        openFeatureFlow(d.id)
     }
 
     /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.
@@ -2107,6 +2139,7 @@ final class AppModel {
 
     /// What B's checks find. Blocking ones keep the plan from being created; the others are warnings ("May need a person").
     func planProblems(_ d: FeatureDraft, plan: FeaturePlan? = nil) -> [PlanProblem] {
+        FlyProbe.tally("planProblems")
         guard let plan = plan ?? d.plan else { return [] }
         let existing = Set(snapshot.tasks.flatMap { [$0.id, $0.shortLink] })
         return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: Set(featureRepos(d.project)), existing: existing)

@@ -1,0 +1,243 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is marked delivered and moved to Done": {
+      "comment": "Mark as delivered worked. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ foi marcado como entregue e movido para Concluído"
+          }
+        }
+      }
+    },
+    "A reply on this card still waits for the dispatcher, and it would resume the card. Mark it delivered once the dispatcher has taken it.": {
+      "comment": "Mark as delivered refused: an unread human reply would resume the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma resposta neste card ainda espera o dispatcher, e ela retomaria o card. Marque como entregue depois que o dispatcher a pegar."
+          }
+        }
+      }
+    },
+    "A send-back of this card is under way. Wait until it is done.": {
+      "comment": "Mark as delivered waits for a send-back in progress.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma devolução deste card está em andamento. Espere terminar."
+          }
+        }
+      }
+    },
+    "An answer to this card is about to be sent. Undo it first, or wait until it is sent.": {
+      "comment": "Mark as delivered waits for an answer in the outbox.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uma resposta a este card está para ser enviada. Desfaça antes, ou espere até ela ser enviada."
+          }
+        }
+      }
+    },
+    "CherryAgent did not answer, so it is not known whether the card moved. Look at the card before you try again.": {
+      "comment": "Mark as delivered: no answer from CherryAgent.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent não respondeu, então não se sabe se o card foi movido. Olhe o card antes de tentar de novo."
+          }
+        }
+      }
+    },
+    "Only a card that waits in Needs you can be marked delivered.": {
+      "comment": "Mark as delivered refused: the card is not in Needs you.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só um card que espera em Precisa de você pode ser marcado como entregue."
+          }
+        }
+      }
+    },
+    "Sample board: %@ would move to Done": {
+      "comment": "Mark as delivered on the sample board. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quadro de exemplo: %@ iria para Concluído"
+          }
+        }
+      }
+    },
+    "The board is being read again. Try in a moment.": {
+      "comment": "Mark as delivered refused: the board on screen is from another store or not read yet.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O quadro está sendo lido de novo. Tente daqui a pouco."
+          }
+        }
+      }
+    },
+    "The builder could not be stopped, so nothing was done: %@": {
+      "comment": "Mark as delivered refused: stopping the builder thread failed. The error.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder não pôde ser parado, então nada foi feito: %@"
+          }
+        }
+      }
+    },
+    "The builder did not confirm it stopped, so nothing was done. Try again in a moment.": {
+      "comment": "Mark as delivered refused: after the stop, T3 still shows the builder running or queued.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder não confirmou que parou, então nada foi feito. Tente de novo daqui a pouco."
+          }
+        }
+      }
+    },
+    "The card changed since this decision was shown, so nothing was done. Look at it again.": {
+      "comment": "Mark as delivered refused: the dispatcher moved or commented on the card first.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O card mudou desde que esta decisão apareceu, então nada foi feito. Olhe de novo."
+          }
+        }
+      }
+    },
+    "The card was not moved to Done: %@": {
+      "comment": "Mark as delivered failed. CherryAgent's error.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O card não foi movido para Concluído: %@"
+          }
+        }
+      }
+    },
+    "The card's comments could not be read, so nothing was done.": {
+      "comment": "Mark as delivered refused: the fresh read failed.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os comentários do card não puderam ser lidos, então nada foi feito."
+          }
+        }
+      }
+    },
+    "The dispatcher already passed an answer on and resumed the card, so nothing was done.": {
+      "comment": "Mark as delivered refused: an agent was already resumed.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher já repassou uma resposta e retomou o card, então nada foi feito."
+          }
+        }
+      }
+    },
+    "The dispatcher asked something new on this card, so nothing was done. Look at it again.": {
+      "comment": "Mark as delivered refused: a newer question is on the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher perguntou algo novo neste card, então nada foi feito. Olhe de novo."
+          }
+        }
+      }
+    },
+    "The reason is %lld characters long; the most is %lld.": {
+      "comment": "The typed reason is too long. Its length, then the limit.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O motivo tem %lld caracteres; o máximo é %lld."
+          }
+        }
+      }
+    },
+    "This card is being marked delivered.": {
+      "comment": "A reply or comment refused while the card is being marked delivered.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card está sendo marcado como entregue."
+          }
+        }
+      }
+    },
+    "This card was already sent back to the builder. Wait until the send-back is done, or cancel it.": {
+      "comment": "Mark as delivered waits: the card was sent back and its builder was already told.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card já foi devolvido ao builder. Espere a devolução terminar, ou cancele-a."
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "t3ctl or node was not found.": {
+      "comment": "Reason inside 'The builder could not be stopped': tools missing.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o t3ctl ou o node não foi encontrado."
+          }
+        }
+      }
+    },
+    "the dispatcher's state could not be read.": {
+      "comment": "Reason inside 'The builder could not be stopped': state.json unreadable.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o estado do dispatcher não pôde ser lido."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

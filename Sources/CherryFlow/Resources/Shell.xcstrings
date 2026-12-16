@@ -898,6 +898,16 @@
         }
       }
     },
+    "Close this notice": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fechar este aviso"
+          }
+        }
+      }
+    },
     "Closed": {
       "localizations": {
         "pt-BR": {
@@ -1297,6 +1307,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ir"
+          }
+        }
+      }
+    },
+    "Hide until main has a newer commit": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ocultar até a main ter um commit mais novo"
           }
         }
       }

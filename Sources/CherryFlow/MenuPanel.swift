@@ -41,7 +41,7 @@ struct MenuPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(d.card?.project ?? "").font(.system(size: 13, weight: .semibold))
-                if let c = d.card, let topic = c.topic { TopicTag(project: c.project, topic: topic) }
+                if let c = d.card, let topic = c.topic { TopicTag(project: c.project, topic: topic, focusTip: true) }
             }
             Text(d.question).font(.system(size: 16, weight: .semibold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
             if let r = d.recommended, d.offers(r) {

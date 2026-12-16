@@ -203,9 +203,62 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
     // MARK: A stale build
 
     @Test("the app is stale when main moved past the commit it was built from") func staleBuild() {
-        #expect(buildIsStale(built: "da3f459", head: "da3f45991d144df3ec39510674b9918c4080db52") == false)
-        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287") == true)
-        #expect(buildIsStale(built: nil, head: "e769b0c") == false)
-        #expect(buildIsStale(built: "da3f459", head: nil) == false)
+        #expect(buildIsStale(built: "da3f459", head: "da3f45991d144df3ec39510674b9918c4080db52", builtIsAncestor: true) == false)
+        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == true)
+        #expect(buildIsStale(built: nil, head: "e769b0c", builtIsAncestor: true) == false)
+        #expect(buildIsStale(built: "da3f459", head: nil, builtIsAncestor: true) == false)
     }
+
+    @Test("CF-337 equal commits are not stale") func staleBuildEqual() {
+        #expect(buildIsStale(built: "e769b0c108468311a212ca83bc0a60e5b8616287", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == false)
+        #expect(buildIsStale(built: "e769b0c", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: nil) == false)
+    }
+
+    @Test("CF-337 a build behind main is stale") func staleBuildBehind() {
+        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == true)
+    }
+
+    @Test("CF-337 a build ahead of main or on another branch is not stale") func staleBuildAhead() {
+        #expect(buildIsStale(built: "e769b0c108468311a212ca83bc0a60e5b8616287", head: "da3f45991d144df3ec39510674b9918c4080db52", builtIsAncestor: false) == false)
+    }
+
+    @Test("CF-337 an unknown answer is not stale") func staleBuildUnknown() {
+        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: nil) == false)
+        #expect(buildIsStale(built: "da3f459", head: "", builtIsAncestor: true) == false)
+    }
+
+    @Test("CF-337 reads main and asks git whether the build is behind it") func readsMainForBuild() {
+        let repo = URL(fileURLWithPath: "/tmp/cherry-flow")
+        let behind = BuildRunner { args in
+            if args == ["git", "rev-parse", "main"] { return CommandResult(status: 0, out: "e769b0c108468311a212ca83bc0a60e5b8616287\n", err: "") }
+            if args == ["git", "merge-base", "--is-ancestor", "da3f459", "e769b0c108468311a212ca83bc0a60e5b8616287"] { return CommandResult(status: 0, out: "", err: "") }
+            return CommandResult(status: 128, out: "", err: "unexpected")
+        }
+        let r = readMainForBuild(built: "da3f459", repo: repo, runner: behind)
+        #expect(r.head == "e769b0c108468311a212ca83bc0a60e5b8616287")
+        #expect(r.builtIsAncestor == true)
+
+        let ahead = BuildRunner { args in args[1] == "rev-parse" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 1, out: "", err: "") }
+        #expect(readMainForBuild(built: "da3f459", repo: repo, runner: ahead).builtIsAncestor == false)
+
+        let unknownCommit = BuildRunner { args in args[1] == "rev-parse" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 128, out: "", err: "bad object") }
+        #expect(readMainForBuild(built: "da3f459", repo: repo, runner: unknownCommit).builtIsAncestor == nil)
+
+        let noRepo = BuildRunner { _ in CommandResult(status: 128, out: "", err: "not a git repository") }
+        let none = readMainForBuild(built: "da3f459", repo: repo, runner: noRepo)
+        #expect(none.head == nil && none.builtIsAncestor == nil)
+    }
+
+    @Test("CF-337 closing the banner hides it until main moves") func staleBannerDismissal() {
+        #expect(staleBannerShows(stale: true, head: "e769b0c1", dismissedHead: nil) == true)
+        #expect(staleBannerShows(stale: true, head: "e769b0c1", dismissedHead: "e769b0c1") == false)
+        #expect(staleBannerShows(stale: true, head: "f00dbab2", dismissedHead: "e769b0c1") == true)
+        #expect(staleBannerShows(stale: false, head: "e769b0c1", dismissedHead: nil) == false)
+    }
+}
+
+private struct BuildRunner: CommandRunner {
+    let answer: @Sendable ([String]) -> CommandResult
+    init(_ answer: @escaping @Sendable ([String]) -> CommandResult) { self.answer = answer }
+    func run(_ args: [String], in dir: URL) -> CommandResult { answer(args) }
 }

@@ -4,7 +4,7 @@ import Foundation
 /// 200 invented tasks for `--sample`: screenshots, and checking that the board scrolls smoothly.
 enum SampleBoard {
     static func make(now: Date) -> (lists: [TrelloList], dispatcher: DispatcherData, t3: T3Activity, comments: [String: [TrelloComment]]) {
-        let topics = [("Storefront", "Checkout"), ("Billing", "Invoices"), ("Mobile", "Offline mode"), ("Storefront", "Search"), ("Billing", "Tax rules"), ("Mobile", "Push alerts"), ("Storefront", "Accessibility")]
+        let topics = [("Storefront", "Checkout"), ("Billing", "Invoices"), ("Mobile", "Offline mode"), ("Storefront", "Search"), ("Billing", "Tax rules"), ("Mobile", "Push alerts"), ("Storefront", "Accessibility"), ("Storefront", "Remember every delivery address a shopper used on any device")]
         let titles = ["Remember the last delivery address", "Download a year of invoices as one file", "Queue edits made without signal", "Typos still find the right product", "Show which tax rule was applied", "Quiet hours follow the phone time zone", "Cart works with a screen reader"]
         let asks = ["Builder asks: should tax be rounded per line or per invoice?\nDecider escalated: both are in use. Recommendation: Round per line.",
                     "approve to ship. Verifier PASS on 1a2b3c4; all checks: pass. Level B.",

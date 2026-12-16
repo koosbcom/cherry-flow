@@ -214,18 +214,30 @@ struct FeatureFilesBox: View {
     /// Which side the next question comes from: false after a line was reopened.
     var forward = true
     var create: CreateRun?
+    /// The cards have left. Apart from `create`, and read only by each card's `FlyToPill`, so sending them redraws no board.
+    var launch: CreateLaunch?
+    /// How many cards the pill counts. Apart from `create`, so the count going up redraws the pill and nothing else (CF-335).
+    var landed = 0
     /// Create was pressed and the cards are being made; the button stays until they fly.
     var creating = false
-    /// Where the "in To Do" pill is, so the cards know where to fly.
-    var pillFrame: CGRect = .zero
+    /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
+    @ObservationIgnored var pillFrame: CGRect = .zero
+    @ObservationIgnored var boardFrame: CGRect = .zero
 }
 
-/// The cards flying into To Do after Create (UI3 D8).
+/// The cards flying into To Do after Create (UI3 D8). Set when the pill appears and when the flow closes, never once per card
+/// (CF-335): the board does not read it, the cards read only `flight`.
 struct CreateRun: Equatable {
-    var total: Int
-    var flown: Set<String> = []
-    var landed = 0
+    var flight: CreateFlight
     var closed = false
+    var total: Int { flight.legs.count }
+}
+
+/// Where the cards fly to (.zero when the pill was never seen), and the part of the board on screen when they left. A card
+/// outside it fades where it is instead of flying in from off screen.
+struct CreateLaunch: Equatable {
+    var target: CGPoint
+    var viewport: CGRect
 }
 
 /// The whole window while a feature is planned (decision 11). Esc keeps the draft.
@@ -314,8 +326,9 @@ struct FeatureFlowView: View {
 
     private func finishCreate() {
         guard var run = ui.create, !run.closed else { return }
-        run.closed = true; run.landed = run.total
+        run.closed = true
         ui.create = run
+        ui.landed = run.total
         model.showCreatedFeature()
     }
 
@@ -583,7 +596,13 @@ private struct ActionBar: View {
         .frame(minHeight: 44)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
-        .animation(Motion.a(Motion.morph, still), value: ui.create)
+        .animation(still ? nil : Motion.morph, value: ui.create) // Reduce Motion: Create becomes the pill at once (CF-335)
+        .task(id: draft?.id) {
+            guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
+            FlyProbe.pending = false
+            // Its own task: the bar goes away when the flow closes, and the probe goes on after that.
+            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen }, screen: { model.screen }, reduceMotion: still) }
+        }
     }
 
     private func missing(_ text: String) -> some View {
@@ -741,10 +760,59 @@ private struct ActionBar: View {
         }
     }
 
-    /// The pill the Create button became: it counts the cards as they land, with a small pulse each.
+    /// The pill the Create button became; its own view, so only it redraws as the count goes up.
     @ViewBuilder private func created(_ d: FeatureDraft) -> some View {
-        let n = ui.create?.landed ?? (ui.creating ? 0 : d.created.count)
         Spacer(minLength: 0)
+        CreatedPill(fallback: ui.creating ? 0 : d.created.count, ns: ns)
+        Spacer(minLength: 0)
+    }
+
+    /// Create: the button turns into the pill, the cards fly into it a few hundredths apart, then the flow closes on Deliverables.
+    /// Esc skips to the end. Nothing here holds input. The timing comes from `CreateFlight`: the cards are sent with one change
+    /// and counted in a few steps, so the board is not redrawn once per card. With Reduce Motion the cards are in To Do at once.
+    private func create(_ d: FeatureDraft) {
+        ui.editing = nil
+        let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
+        ui.creating = true
+        Task {
+            guard await model.createFeature(d.id) else { ui.creating = false; return }
+            let flight = CreateFlight(refs: refs, reduceMotion: still)
+            ui.landed = flight.animated ? 0 : flight.legs.count // Reduce Motion: the pill's first frame already shows every card
+            ui.launch = nil
+            withAnimation(still ? nil : Motion.morph) { ui.create = CreateRun(flight: flight) } // Reduce Motion: no animation at all
+            FlyProbe.mark()
+            if flight.animated { try? await Task.sleep(for: .milliseconds(300)) } // the pill takes its place first
+            guard ui.create?.closed == false else { return }
+            let pill = ui.pillFrame
+            // The one change that sends every card. .zero: no pill was seen, the cards fade.
+            ui.launch = CreateLaunch(target: pill == .zero ? .zero : CGPoint(x: pill.midX, y: pill.midY), viewport: ui.boardFrame)
+            FlyProbe.note("cards leave")
+            let start = ContinuousClock.now
+            for tick in flight.ticks {
+                try? await Task.sleep(until: start + .seconds(tick.at), clock: .continuous)
+                guard ui.create?.closed == false else { return }
+                if flight.animated { withAnimation(Motion.snap) { ui.landed = tick.count } } else { ui.landed = tick.count }
+            }
+            try? await Task.sleep(until: start + .seconds(flight.closeAfter), clock: .continuous)
+            guard var done = ui.create, !done.closed else { return }
+            done.closed = true
+            FlyProbe.note("flow closes")
+            ui.create = done
+            ui.landed = done.total
+            model.showCreatedFeature()
+        }
+    }
+}
+
+/// "12 in To Do": what the Create button became. It counts the cards as they land, with a small pulse each step.
+private struct CreatedPill: View {
+    let fallback: Int
+    let ns: Namespace.ID
+    @Environment(FlowUI.self) private var ui
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let n = ui.create != nil ? ui.landed : fallback
         Label { Text("\(n) in To Do", tableName: "Feature", bundle: .cherry).contentTransition(.numericText(value: Double(n))) } icon: { Image(systemName: "tray.full") }
             .font(.system(size: 15, weight: .semibold)).monospacedDigit()
             .padding(.horizontal, 18).frame(height: 36)
@@ -752,35 +820,6 @@ private struct ActionBar: View {
             .phaseAnimator([1.0, 1.06, 1.0], trigger: n) { v, s in v.scaleEffect(still ? 1 : s) } animation: { _ in Motion.snap }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { ui.pillFrame = $0 }
             .accessibilityLabel(String(localized: "\(n) cards in To Do", table: "Feature", bundle: .cherry))
-        Spacer(minLength: 0)
-    }
-
-    /// Create: the button turns into the pill, the cards fly into it a few hundredths apart, then the flow closes on Deliverables.
-    /// Esc skips to the end. Nothing here holds input.
-    private func create(_ d: FeatureDraft) {
-        ui.editing = nil
-        let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
-        ui.creating = true
-        Task {
-            guard await model.createFeature(d.id) else { ui.creating = false; return }
-            withAnimation(Motion.a(Motion.morph, still)) { ui.create = CreateRun(total: refs.count) }
-            try? await Task.sleep(for: .milliseconds(still ? 100 : 300))
-            let step = refs.count > 1 ? min(0.05, 0.3 / Double(refs.count - 1)) : 0
-            for ref in refs {
-                guard ui.create?.closed == false else { return }
-                withAnimation(Motion.a(Motion.land, still)) { ui.create?.flown.insert(ref) }
-                Task {
-                    try? await Task.sleep(for: .milliseconds(still ? 50 : 300))
-                    if ui.create?.closed == false { withAnimation(Motion.a(Motion.snap, still)) { ui.create?.landed += 1 } }
-                }
-                if step > 0 { try? await Task.sleep(for: .seconds(step)) }
-            }
-            try? await Task.sleep(for: .milliseconds(still ? 400 : 900))
-            guard var run = ui.create, !run.closed else { return }
-            run.closed = true; run.landed = run.total
-            ui.create = run
-            model.showCreatedFeature()
-        }
     }
 }
 

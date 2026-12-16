@@ -111,7 +111,7 @@ private struct DeliverableDetail: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack(spacing: 10) {
                         Text(d.project).font(.system(size: 13, weight: .semibold)).contextMenu { GroupEditMenu(project: d.project) }
-                        TopicTag(project: d.project, topic: d.feature).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
+                        TopicTag(project: d.project, topic: d.feature, focusTip: true).contextMenu { GroupEditMenu(project: d.project, feature: d.feature) }
                         Spacer()
                         Button(action: edit) { Text("Edit", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).disabled(!model.canEditDeliverables)
                         Button { removing = true } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
@@ -301,7 +301,7 @@ struct ReadyToTry: View {
             HStack(spacing: 10) {
                 Text("Ready to try", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.cherryLight)
                 Text(deliverable.project).font(.system(size: 13, weight: .semibold))
-                TopicTag(project: deliverable.project, topic: deliverable.feature)
+                TopicTag(project: deliverable.project, topic: deliverable.feature, focusTip: true)
                 Spacer()
                 Button { model.pickedDeliverable = deliverable.id; model.screen = .deliverables } label: { Text("See everything", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass)
             }
@@ -451,17 +451,13 @@ struct FeatureMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("Feature", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
-                Menu {
-                    ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
-                    Divider()
-                    Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
-                    Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
-                    if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
-                } label: { task.topic.map { Text(verbatim: $0) } ?? Text("None", tableName: "Deliverables", bundle: .cherry) }
-                .fixedSize()
-                .disabled(!model.canEditDeliverables)
+            // CF-313: label and menu side by side as before when they fit; else the menu goes under the label, and a
+            // name too long even for that wraps onto more lines inside the menu's button. Never wider than the panel,
+            // and the whole name always shows.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { label; menu.fixedSize() }
+                VStack(alignment: .leading, spacing: 6) { label; menu.fixedSize() }
+                VStack(alignment: .leading, spacing: 6) { label; wrappingMenu }
             }
             if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
         }
@@ -470,6 +466,40 @@ struct FeatureMenu: View {
             Button { let name = other.trimmingCharacters(in: .whitespacesAndNewlines); if !name.isEmpty { model.setFeature(name, of: task.id) } } label: { Text("Save", tableName: "Common", bundle: .cherry) }
             Button(role: .cancel) {} label: { Text("Cancel", tableName: "Common", bundle: .cherry) }
         }
+    }
+
+    private var label: some View { Text("Feature", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)) }
+
+    private var current: Text { task.topic.map { Text(verbatim: $0) } ?? Text("None", tableName: "Deliverables", bundle: .cherry) }
+
+    @ViewBuilder private var items: some View {
+        ForEach(model.boardCards.features(project: task.project), id: \.self) { f in Button(f) { model.setFeature(f, of: task.id) } }
+        Divider()
+        Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
+        Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
+        if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
+    }
+
+    private var menu: some View {
+        Menu { items } label: { current }
+            .disabled(!model.canEditDeliverables)
+    }
+
+    /// The same menu for a name wider than the panel: its button is drawn here so the name can wrap.
+    private var wrappingMenu: some View {
+        Menu { items } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                current.font(.system(size: 13)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.12), in: .rect(cornerRadius: 6))
+            .contentShape(.rect)
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .disabled(!model.canEditDeliverables)
     }
 }
 

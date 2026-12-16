@@ -97,7 +97,7 @@ struct PlanReviewView: View {
                         ForEach(plan.checkChanges, id: \.self) { Text(verbatim: "• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, flown: ui.create?.flown ?? [], armed: ui.creating, settleAfter: landing)
+                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, armed: ui.creating, settleAfter: landing)
                 if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
             }
             .padding(.horizontal, 6).padding(.vertical, 8)
@@ -105,7 +105,8 @@ struct PlanReviewView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollClipDisabled(ui.create != nil) // the cards fly out of it into the pill
+        .modifier(UnclipWhenCardsLeave())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("flow")) } action: { ui.boardFrame = $0 }
     }
 }
 
@@ -359,7 +360,6 @@ private struct WaveBoard: View {
     let plan: FeaturePlan
     let estimate: FeatureEstimate?
     let problems: [PlanProblem]
-    let flown: Set<String>
     /// Create was pressed: the cards start tracking where they are, so they can fly from there.
     let armed: Bool
     /// When the first appearance has landed; no dependency lines (and no anchor preferences) before that.
@@ -370,9 +370,10 @@ private struct WaveBoard: View {
     @State private var settled = false
     @State private var hovered: String?
 
-    private var focus: String? { flown.isEmpty && settled ? hovered ?? ui.editing : nil }
+    private var focus: String? { !armed && settled ? hovered ?? ui.editing : nil }
 
     var body: some View {
+        let _ = FlyProbe.tally("board")
         let groups = waves(plan)
         let byRef = Dictionary(plan.cards.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
         let near = related(focus)
@@ -391,7 +392,7 @@ private struct WaveBoard: View {
                                     .opacity(appeared ? 1 : 0)
                                     .offset(y: appeared || still ? 0 : 12)
                                     .animation(Motion.a(Motion.move, still).delay(still ? 0 : Double(min(w, 5)) * 0.08 + Double(min(i, 5)) * 0.04), value: appeared)
-                                    .modifier(FlyToPill(flown: flown.contains(ref), armed: armed, pill: ui.pillFrame, still: still))
+                                    .modifier(FlyToPill(ref: ref, armed: armed, still: still))
                                     .transition(.scale(scale: 0.96).combined(with: .opacity))
                             }
                         }
@@ -446,25 +447,38 @@ private struct WaveBoard: View {
     }
 }
 
-/// After Create a card shrinks and flies into the "in To Do" pill. With Reduce Motion it only fades.
+/// The review stays clipped while the cards are saved, and lets them out only when they leave for the pill. A modifier of its
+/// own reads `launch`, so letting them out does not redraw the board (CF-335).
+private struct UnclipWhenCardsLeave: ViewModifier {
+    @Environment(FlowUI.self) private var ui
+    func body(content: Content) -> some View { content.scrollClipDisabled(ui.launch != nil) }
+}
+
+/// After Create a card shrinks and flies into the "in To Do" pill: scale, offset and opacity only, so nothing is laid out again
+/// while it moves. Every card gets the same change at once and leaves after its own delay. A card that is not on screen only
+/// fades, and with Reduce Motion every card is simply gone, with no animation (CF-335).
+/// It reads the flight from `FlowUI` itself, so only these modifiers redraw when the cards leave, not the board.
 private struct FlyToPill: ViewModifier {
-    let flown: Bool
+    let ref: String
     /// Only once Create was pressed does a card follow where it is: no geometry work while the board scrolls or animates in.
     let armed: Bool
-    let pill: CGRect
     let still: Bool
+    @Environment(FlowUI.self) private var ui
     @State private var frame: CGRect = .zero
 
     func body(content: Content) -> some View {
-        let fly = flown && !still && pill != .zero && frame != .zero // never seen where it is: it only fades
-        let tracking = armed
+        let launch = ui.launch, delay = ui.create?.flight.delay(ref) ?? 0
+        let gone = launch != nil
+        let fly = !still && frame != .zero && launch.map { $0.target != .zero && frame.intersects($0.viewport) } == true
+        let to = launch?.target ?? .zero
         content
-            .onGeometryChange(for: CGRect.self) { tracking ? $0.frame(in: .named("flow")) : .zero } action: { new in
-                if !flown, new != .zero { frame = new }
+            .onGeometryChange(for: CGRect.self) { armed && !gone ? $0.frame(in: .named("flow")) : .zero } action: { new in
+                if new != .zero { frame = new }
             }
             .scaleEffect(fly ? 0.25 : 1)
-            .offset(fly ? CGSize(width: pill.midX - frame.midX, height: pill.midY - frame.midY) : .zero)
-            .opacity(flown ? 0 : 1)
+            .offset(fly ? CGSize(width: to.x - frame.midX, height: to.y - frame.midY) : .zero)
+            .opacity(gone ? 0 : 1)
+            .animation(still ? nil : (fly ? Motion.land : Motion.snap).delay(delay), value: gone)
     }
 }
 
