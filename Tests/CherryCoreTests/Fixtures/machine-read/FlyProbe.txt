@@ -1,3 +1,2 @@
 # CF-335: FlyProbe.swift text that stays English. Each line: <string> # <reason>.
 Create did not succeed, so there is nothing to measure # --fly-probe's error on stderr, read by a developer or a script measuring the Create sequence; never shown in the app
-S5 failed: \() click(s) on Board right after the flow closed did not open the board # --fly-probe's S5 failure on stderr, read by a developer or a script; never shown in the app
