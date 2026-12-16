@@ -90,7 +90,67 @@ public struct RepoSettings: Codable, Equatable, Sendable {
     public var maxRulings: Int?
     /// Overrides for builder, verifier, decider. Keys are `ModelRole.rawValue`.
     public var models: [String: ModelPick] = [:]
+    /// Risk comment on the PR. Nil means on.
+    public var riskComment: Bool?
+    /// Auto-merge. Nil keeps config.json's default (off unless `autoMerge` or `mergeOnGreen`).
+    public var autoMerge: Bool?
+    /// How far a merge on the base branch reaches.
+    public var mergeReaches: MergeReach?
+    /// Language of the risk comment.
+    public var riskLanguage: RiskLanguage?
+    /// When Sergio lifted the last auto-merge pause; a pause that started before it no longer holds.
+    public var autoMergeResumedAt: Date?
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case requireCi, converge, maxReverifies, maxRulings, models, riskComment, autoMerge, mergeReaches, riskLanguage, autoMergeResumedAt
+    }
+
+    // Old files lack the risk keys; every one of them is optional.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requireCi = try c.decodeIfPresent(Bool.self, forKey: .requireCi)
+        converge = try c.decodeIfPresent(Bool.self, forKey: .converge)
+        maxReverifies = try c.decodeIfPresent(Int.self, forKey: .maxReverifies)
+        maxRulings = try c.decodeIfPresent(Int.self, forKey: .maxRulings)
+        models = try c.decodeIfPresent([String: ModelPick].self, forKey: .models) ?? [:]
+        riskComment = try c.decodeIfPresent(Bool.self, forKey: .riskComment)
+        autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge)
+        mergeReaches = try c.decodeIfPresent(MergeReach.self, forKey: .mergeReaches)
+        riskLanguage = try c.decodeIfPresent(RiskLanguage.self, forKey: .riskLanguage)
+        autoMergeResumedAt = try decodeWholeSecondDate(c, .autoMergeResumedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(requireCi, forKey: .requireCi)
+        try c.encodeIfPresent(converge, forKey: .converge)
+        try c.encodeIfPresent(maxReverifies, forKey: .maxReverifies)
+        try c.encodeIfPresent(maxRulings, forKey: .maxRulings)
+        try c.encode(models, forKey: .models)
+        try c.encodeIfPresent(riskComment, forKey: .riskComment)
+        try c.encodeIfPresent(autoMerge, forKey: .autoMerge)
+        try c.encodeIfPresent(mergeReaches, forKey: .mergeReaches)
+        try c.encodeIfPresent(riskLanguage, forKey: .riskLanguage)
+        try c.encodeIfPresent(autoMergeResumedAt.map(wholeSecondISO), forKey: .autoMergeResumedAt)
+    }
+}
+
+/// `2026-12-15T22:00:00Z`: whole seconds in UTC, whatever date strategy the encoder has.
+func wholeSecondISO(_ d: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime]
+    f.timeZone = TimeZone(identifier: "UTC")
+    return f.string(from: Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.down)))
+}
+
+/// Reads a date written by `wholeSecondISO` (a fraction is accepted and dropped).
+func decodeWholeSecondDate<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) throws -> Date? {
+    guard let s = try c.decodeIfPresent(String.self, forKey: key) else { return nil }
+    guard let d = isoDate(s) else {
+        throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "Not an ISO-8601 UTC date: \(s)")
+    }
+    return Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.down))
 }
 
 /// `settings.json` in Application Support.
@@ -200,7 +260,51 @@ public struct RepoOverride: Codable, Equatable, Sendable {
     public var builder: ResolvedPick?
     public var verifier: ResolvedPick?
     public var decider: ResolvedPick?
+    /// The risk keys, copied from `RepoSettings`. `autoMerge` is never written for a repo the owner locked.
+    public var riskComment: Bool?
+    public var autoMerge: Bool?
+    public var mergeReaches: MergeReach?
+    public var riskLanguage: RiskLanguage?
+    public var autoMergeResumedAt: Date?
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case requireCi, converge, maxReverifies, maxRulings, builder, verifier, decider
+        case riskComment, autoMerge, mergeReaches, riskLanguage, autoMergeResumedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        requireCi = try c.decodeIfPresent(Bool.self, forKey: .requireCi)
+        converge = try c.decodeIfPresent(Bool.self, forKey: .converge)
+        maxReverifies = try c.decodeIfPresent(Int.self, forKey: .maxReverifies)
+        maxRulings = try c.decodeIfPresent(Int.self, forKey: .maxRulings)
+        builder = try c.decodeIfPresent(ResolvedPick.self, forKey: .builder)
+        verifier = try c.decodeIfPresent(ResolvedPick.self, forKey: .verifier)
+        decider = try c.decodeIfPresent(ResolvedPick.self, forKey: .decider)
+        riskComment = try c.decodeIfPresent(Bool.self, forKey: .riskComment)
+        autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge)
+        mergeReaches = try c.decodeIfPresent(MergeReach.self, forKey: .mergeReaches)
+        riskLanguage = try c.decodeIfPresent(RiskLanguage.self, forKey: .riskLanguage)
+        autoMergeResumedAt = try decodeWholeSecondDate(c, .autoMergeResumedAt)
+    }
+
+    // Nil stays out of the file, as the synthesized encoding did.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(requireCi, forKey: .requireCi)
+        try c.encodeIfPresent(converge, forKey: .converge)
+        try c.encodeIfPresent(maxReverifies, forKey: .maxReverifies)
+        try c.encodeIfPresent(maxRulings, forKey: .maxRulings)
+        try c.encodeIfPresent(builder, forKey: .builder)
+        try c.encodeIfPresent(verifier, forKey: .verifier)
+        try c.encodeIfPresent(decider, forKey: .decider)
+        try c.encodeIfPresent(riskComment, forKey: .riskComment)
+        try c.encodeIfPresent(autoMerge, forKey: .autoMerge)
+        try c.encodeIfPresent(mergeReaches, forKey: .mergeReaches)
+        try c.encodeIfPresent(riskLanguage, forKey: .riskLanguage)
+        try c.encodeIfPresent(autoMergeResumedAt.map(wholeSecondISO), forKey: .autoMergeResumedAt)
+    }
 }
 
 // MARK: - Part 2 (models): in ModelRouting.swift.

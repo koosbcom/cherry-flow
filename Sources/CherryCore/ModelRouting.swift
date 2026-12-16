@@ -217,8 +217,10 @@ private let dispatcherRoles = ModelRole.allCases.filter(\.isDispatcher)
 /// Projects with no business are left out, and so is every empty entry, so the file stays small and stable.
 /// Step 10: `configBusinesses` and `configRepos` are what config.json already has; `added` holds the businesses and repos of
 /// projects still building that config.json does not have, and a project with no config.json business uses its added one.
+/// `locks` (auto-merge-locks.json): a repo the owner locked never gets `autoMerge`, whatever Settings holds.
 public func dispatcherOverrides(settings: AppSettings, projects: [String: ProjectStep9], vaultFolders: [String: String],
                                 configBusinesses: Set<String> = [], configRepos: Set<String> = [], configTaken: Set<String> = [],
+                                locks: AutoMergeLocks = [:],
                                 businessOf: (String) -> String?) -> DispatcherOverrides {
     var o = DispatcherOverrides()
     o.reviewerFixes = settings.reviewerFixes
@@ -248,6 +250,8 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         ro.builder = r.models[ModelRole.builder.rawValue].map(resolved)
         ro.verifier = r.models[ModelRole.verifier.rawValue].map(resolved)
         ro.decider = r.models[ModelRole.decider.rawValue].map(resolved)
+        ro.riskComment = r.riskComment; ro.mergeReaches = r.mergeReaches; ro.riskLanguage = r.riskLanguage; ro.autoMergeResumedAt = r.autoMergeResumedAt
+        ro.autoMerge = autoMergeLock(repo: repo, locks: locks) == nil ? r.autoMerge : nil
         if ro != RepoOverride() { o.repos[repo] = ro }
     }
     var global: [String: ResolvedPick] = [:]
