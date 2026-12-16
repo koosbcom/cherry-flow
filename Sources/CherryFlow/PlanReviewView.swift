@@ -365,8 +365,7 @@ private struct WaveBoard: View {
     /// When the first appearance has landed; no dependency lines (and no anchor preferences) before that.
     let settleAfter: Double
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var still: Bool { reduceMotion || FlyProbe.still }
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var appeared = false
     @State private var settled = false
     @State private var hovered: String?

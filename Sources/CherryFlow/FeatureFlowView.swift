@@ -584,8 +584,7 @@ private struct ActionBar: View {
     let ns: Namespace.ID
     @Environment(AppModel.self) private var model
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var still: Bool { reduceMotion || FlyProbe.still }
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var reopening = false
     @State private var confirming = false
 
@@ -602,7 +601,7 @@ private struct ActionBar: View {
             guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
             FlyProbe.pending = false
             // Its own task: the bar goes away when the flow closes, and the probe goes on after that.
-            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen }, screen: { model.screen }) }
+            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen }, screen: { model.screen }, reduceMotion: still) }
         }
     }
 
@@ -810,8 +809,7 @@ private struct CreatedPill: View {
     let fallback: Int
     let ns: Namespace.ID
     @Environment(FlowUI.self) private var ui
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var still: Bool { reduceMotion || FlyProbe.still }
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         let n = ui.create != nil ? ui.landed : fallback

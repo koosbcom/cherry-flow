@@ -2,9 +2,13 @@
 //   swift scripts/fly-probe-input.swift "<Cherry Flow.app>/Contents/MacOS/CherryFlow" 24 [--fly-probe-record <file.mov>] ...
 // It starts the probe on the sample board, waits for its `fly-probe: click x y` and `fly-probe: scroll x y` lines, and sends a
 // click and ten wheel events there through the window server, as a mouse would. The pointer is put back where it was.
+// Each event is stamped right before it is posted, on the host clock the probe also uses (CACurrentMediaTime, from
+// mach_absolute_time), and the probe stamps when the flow closed, when the board was on screen and when it moved, so the
+// S5 line times dispatch to response.
 // Needs the Accessibility permission for the terminal that runs it (System Settings › Privacy & Security › Accessibility).
 import ApplicationServices
 import Foundation
+import QuartzCore
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
@@ -31,6 +35,8 @@ func point(_ line: Substring) -> CGPoint? {
     return CGPoint(x: x, y: y)
 }
 
+func stamp(_ line: Substring) -> Double? { line.split(separator: " ").last.flatMap { Double($0) } }
+var closed: Double?, clicksSent: [Double] = [], board: Double?, wheelSent: Double?, moved: Double?
 var pending = ""
 while true {
     let data = out.fileHandleForReading.availableData
@@ -40,18 +46,27 @@ while true {
         let line = pending[..<end]
         pending = String(pending[pending.index(after: end)...])
         print(line); fflush(stdout)
+        if line.hasPrefix("fly-probe: closed") { closed = stamp(line) }
+        if line.hasPrefix("fly-probe: board") { board = stamp(line) }
+        if line.hasPrefix("fly-probe: moved") { moved = stamp(line) }
         if line.hasPrefix("fly-probe: click"), let p = point(line) {
             post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-            usleep(50_000)
-            post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left))
+            usleep(50_000) // the pointer arrives before it presses, as with a mouse
+            let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)
+            clicksSent.append(CACurrentMediaTime())
+            print(String(format: "fly-probe-input: click sent %.6f", clicksSent.last!)); fflush(stdout)
+            post(down)
             usleep(30_000)
             post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left))
         } else if line.hasPrefix("fly-probe: scroll"), let p = point(line) {
             post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-            usleep(50_000)
-            for _ in 0..<10 {
+            for i in 0..<10 {
                 let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0)
                 e?.location = p
+                if i == 0 {
+                    wheelSent = CACurrentMediaTime()
+                    print(String(format: "fly-probe-input: first wheel sent %.6f", wheelSent!)); fflush(stdout)
+                }
                 post(e)
                 usleep(40_000)
             }
@@ -60,5 +75,8 @@ while true {
     }
 }
 probe.waitUntilExit()
+func ms(_ a: Double?, _ b: Double?) -> String { a.flatMap { a in b.map { String(format: "%.1f ms", ($0 - a) * 1000) } } ?? "n/a" }
+let lost = clicksSent.dropLast(board == nil ? 0 : 1)
+print("S5 from dispatch: flow closed → first click sent \(ms(closed, clicksSent.first)); clicks lost: \(lost.count)\(lost.isEmpty ? "" : " (sent " + lost.map { ms(closed, $0) }.joined(separator: ", ") + " after the flow closed)"); the click that opened the board sent \(ms(closed, board == nil ? nil : clicksSent.last)) after the flow closed; click sent → board on screen \(ms(board == nil ? nil : clicksSent.last, board)); board on screen → first wheel sent \(ms(board, wheelSent)); first wheel sent → board moved on screen \(ms(wheelSent, moved))")
 post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: home, mouseButton: .left))
 exit(probe.terminationStatus)

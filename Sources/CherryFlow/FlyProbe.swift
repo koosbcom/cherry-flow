@@ -9,7 +9,8 @@ import QuartzCore
 /// closes, with `--fly-probe-input` and its driver script, it takes a real click on Board and real wheel events on the board, and times both until they are on screen. Then the app quits: 0 when it measured, 1 when Create failed or
 /// the probe was cut short, 2 for a wrong command line.
 ///
-/// `--fly-probe-still` takes the Reduce Motion path in the flow, as the system setting would. `--fly-probe-timeline` lists every
+/// `--fly-probe-still` turns Reduce Motion on for this process only (as `-reduceMotion YES` does), so SwiftUI's
+/// `accessibilityReduceMotion` is true in every view, as with the system setting on; the system setting is not changed. `--fly-probe-timeline` lists every
 /// hitch. `--fly-probe-refuse` plans a feature the check blocks, to see the probe stop when Create fails. `--fly-probe-record <file.mov>` films the window (only its rectangle, brought to the front) with `screencapture`.
 @MainActor enum FlyProbe {
     /// The card count asked for; nil without `--fly-probe`.
@@ -22,8 +23,6 @@ import QuartzCore
         }
         return n
     }()
-    /// The flow takes the Reduce Motion path, for the probe.
-    static let still = cards != nil && CommandLine.arguments.contains("--fly-probe-still")
     private static let record: String? = {
         let args = CommandLine.arguments
         guard cards != nil, let i = args.firstIndex(of: "--fly-probe-record"), i + 1 < args.count else { return nil }
@@ -33,6 +32,10 @@ import QuartzCore
     static var pending = cards != nil
     private static var meter: FrameMeter?
     private static var tallies: [String: Int] = [:]
+    /// When the flow closed, on the host clock (`CACurrentMediaTime`, the same clock as `mach_absolute_time`).
+    private static var closedAt: CFTimeInterval?
+    /// Clicks on Board after Create that did not open it: S5 fails when there is any.
+    private static var lostClicks = 0
 
     static func fail(_ code: Int32, _ why: String) -> Never {
         FileHandle.standardError.write(Data("fly-probe: \(why)\n".utf8))
@@ -55,14 +58,20 @@ import QuartzCore
     }
 
     /// Names a moment of the flight, so the printed hitches say what they follow.
-    static func note(_ name: String) { meter?.note(name) }
+    static func note(_ name: String) {
+        if name == "flow closes" { closedAt = CACurrentMediaTime() }
+        meter?.note(name)
+    }
+
+    /// A line the driver script reads at once: unbuffered, unlike `print` into a pipe.
+    private static func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
 
     /// Presses Create, waits for the cards to land and the flow to close, then scrolls and clicks, prints, and quits.
-    static func run(cards: Int, create: () -> Void, closed: @escaping () -> Bool, screen: @escaping () -> Screen) async {
+    static func run(cards: Int, create: () -> Void, closed: @escaping () -> Bool, screen: @escaping () -> Screen, reduceMotion: Bool) async {
         do {
             NSApp.activate(ignoringOtherApps: true) // in front: a covered window draws no frames to measure
             window?.makeKeyAndOrderFront(nil)
-            try await Task.sleep(for: .seconds(2)) // the board's own first appearance is over
+            try await wait(upTo: .seconds(5)) { window?.isKeyWindow == true && NSApp.isActive }
             let film = try await startFilming()
             create()
             // Create succeeded once the pill is there (`mark`); a refusal leaves the review open with no pill.
@@ -73,7 +82,6 @@ import QuartzCore
             let flight = meter?.stop()
             let counted = tallies
             meter = nil
-            try await Task.sleep(for: .milliseconds(700)) // the screen behind has finished appearing
             let input = try await clickAndScroll(screen: screen)
             let after = try await lateness(for: .seconds(1))
             if let film, let record {
@@ -82,7 +90,7 @@ import QuartzCore
                     fail(1, "screencapture could not save \(record) (exit \(film.terminationStatus))")
                 }
             }
-            print("fly-probe cards=\(cards) reduceMotion=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || still) systemReduceMotion=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
+            print("fly-probe cards=\(cards) reduceMotion(SwiftUI)=\(reduceMotion) reduceMotion(AppKit)=\(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
             if let flight {
                 print("flight: " + flight.line)
                 print("main:   " + flight.mainLine)
@@ -92,6 +100,7 @@ import QuartzCore
             print(String(format: "after:  the main thread answered within %.1f ms (worst) and %.1f ms (p95) in the second after", after.worst, after.p95))
             print("work during flight: " + (counted.isEmpty ? "none counted" : counted.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")))
             if let record { print("recorded: \(record)") }
+            if lostClicks > 0 { fail(1, "S5 failed: \(lostClicks) click(s) on Board right after the flow closed did not open the board") }
             exit(0)
         } catch {
             fail(1, "cut short before it finished (\(error))")
@@ -130,28 +139,37 @@ import QuartzCore
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         try await wait(upTo: .seconds(2)) { window.isKeyWindow && NSApp.isActive }
-        try await Task.sleep(for: .milliseconds(800)) // a click just after the window comes forward can still be taken as the one that brought it
-        var clicked: CFTimeInterval?, wheel: [CFTimeInterval] = []
+        guard window.isKeyWindow else { fail(1, "the window did not become key, so a click would only bring it forward") }
+        if let closedAt { say(String(format: "fly-probe: closed %.6f", closedAt)) }
+        var clicks: [CFTimeInterval] = [], wheel: [CFTimeInterval] = []
         let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel]) { e in
-            if e.type == .leftMouseDown { clicked = clicked ?? CACurrentMediaTime() } else { wheel.append(CACurrentMediaTime()) }
+            if e.type == .leftMouseDown { clicks.append(CACurrentMediaTime()) } else { wheel.append(CACurrentMediaTime()) }
             return e
         }
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }
         func ask(_ what: String, at p: NSPoint) {
             let on = window.convertPoint(toScreen: p)
-            let line = "fly-probe: \(what) \(Int(on.x)) \(Int(NSScreen.screens[0].frame.maxY - on.y))\n"
-            FileHandle.standardOutput.write(Data(line.utf8))
+            say("fly-probe: \(what) \(Int(on.x)) \(Int(NSScreen.screens[0].frame.maxY - on.y))")
         }
         // The Board row in the sidebar (RootView's Sidebar: a 10 pt margin, 46 pt above the rows, rows 36 pt tall and 2 pt apart).
         let rowTop = 10 + 46 + CGFloat(Screen.allCases.firstIndex(of: .board) ?? 2) * 38
-        ask("click", at: NSPoint(x: 120, y: content.bounds.height - rowTop - 18))
-        try await wait(upTo: .seconds(10)) { clicked != nil }
-        guard let clickedAt = clicked else { fail(1, "no click arrived; run the probe through scripts/fly-probe-input.swift") }
-        try await wait(upTo: .seconds(2)) { screen() == .board }
-        guard screen() == .board else { fail(1, "the click did not open the board (screen=\(screen()) key=\(window.isKeyWindow) active=\(NSApp.isActive))") }
+        // Asked at once. A click that does not open the board within 250 ms counts as lost, and the probe asks again, so the
+        // report shows how long after the flow closed clicks go nowhere, and how fast the board answers the first that works.
+        var lost = 0
+        while screen() != .board {
+            guard lost < 20 else { fail(1, "20 clicks on Board did not open the board (key=\(window.isKeyWindow) active=\(NSApp.isActive))") }
+            let before = clicks.count
+            ask("click", at: NSPoint(x: 120, y: content.bounds.height - rowTop - 18))
+            try await wait(upTo: .seconds(5)) { clicks.count > before }
+            guard clicks.count > before else { fail(1, "no click arrived; run the probe through scripts/fly-probe-input.swift") }
+            try await wait(upTo: .milliseconds(250)) { screen() == .board }
+            if screen() != .board { lost += 1 }
+        }
+        let clickedAt = clicks.last ?? CACurrentMediaTime()
         await nextFrame(content)
-        let opened = (CACurrentMediaTime() - clickedAt) * 1000
-        try await Task.sleep(for: .milliseconds(700)) // the board has finished appearing
+        let boardAt = CACurrentMediaTime()
+        say(String(format: "fly-probe: board %.6f", boardAt))
+        let opened = (boardAt - clickedAt) * 1000
 
         let point = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
         func scrollViews(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrollViews) }
@@ -164,13 +182,19 @@ import QuartzCore
         var moved: Double?
         for _ in 0..<60 where moved == nil {
             await nextFrame(content)
-            if abs((list?.documentVisibleRect.minY ?? 0) - top) > 0.5 { moved = (CACurrentMediaTime() - first) * 1000 }
+            if abs((list?.documentVisibleRect.minY ?? 0) - top) > 0.5 {
+                let at = CACurrentMediaTime()
+                say(String(format: "fly-probe: moved %.6f", at))
+                moved = (at - first) * 1000
+            }
         }
         try await Task.sleep(for: .seconds(1)) // the rest of the wheel events
         let distance = abs((list?.documentVisibleRect.minY ?? 0) - top)
         guard let moved else { fail(1, "\(wheel.count) wheel events arrived but the board did not move") }
-        return String(format: "input:  a real click on Board: the board on screen %.1f ms after it; %d real wheel events: the board moving on screen %.1f ms after the first, %.0f pt in all",
-                      opened, wheel.count, moved, distance)
+        let line = String(format: "input:  %d click(s) on Board lost first; the one that worked: the board on screen %.1f ms after it arrived; %d real wheel events: the board moving on screen %.1f ms after the first arrived, %.0f pt in all (from dispatch: see the driver's S5 line)",
+                          lost, opened, wheel.count, moved, distance)
+        lostClicks = lost
+        return line
     }
 }
 
