@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { for window in NSApp.windows where window.canBecomeMain { window.close() } }
         }
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
+        _ = DeliverableProbe.folder // likewise for --deliverable-probe
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

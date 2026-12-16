@@ -219,6 +219,7 @@ final class AppModel {
             let args = CommandLine.arguments
             if let i = args.firstIndex(of: "--open-card"), i + 1 < args.count { screen = .board; openTask = args[i + 1] }
             if let n = FlyProbe.cards { openFlyProbe(n) }
+            if DeliverableProbe.on { screen = .deliverables }
             return
         }
         // Answers that were on their way when the app quit. They are announced, never sent late.

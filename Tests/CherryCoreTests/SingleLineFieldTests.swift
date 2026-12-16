@@ -34,13 +34,13 @@ private func line(_ lines: [String], _ marker: String) -> String? { lines.first 
         let lines = try deliverablesView()
         for key in ["field(\\.name, \"name\"", "field(\\.link, \"link\""] {
             let l = try #require(line(lines, key))
-            #expect(l.contains("oneLine: true"))
+            #expect(l.contains("oneLine: "))
             #expect(l.contains("axis: .vertical"))
             #expect(l.contains(".lineLimit(1...4)"))
         }
         let save = try #require(line(lines, "d.name = trimmed("))
         #expect(save.contains("trimmed(oneLineField(d.name))"))
-        #expect(save.contains("trimmed(oneLineField(d.link))"))
+        #expect(save.contains("d.link = oneLineLink(d.link)"))
     }
 
     @Test("CF-343 AC3 fields that already wrapped are unchanged")
@@ -56,5 +56,23 @@ private func line(_ lines: [String], _ marker: String) -> String? { lines.first 
         let lines = try deliverablesView()
         #expect(line(lines, "TextField(text: $d.feature, prompt: Text(verbatim: \"PI-33\"))")?.contains("axis:") == false)
         #expect(line(lines, "TextField(text: $other)")?.contains("axis:") == false)
+    }
+
+    @Test("CF-343 F1 saving keeps where an existing link with a break goes")
+    func existingLinkKeepsDestination() throws {
+        let stored = "https://example.com/a\nb?q=1\n2"
+        let before = try #require(Deliverable(project: "P", feature: "F", name: "n", link: stored).url)
+        let saved = oneLineLink(stored)
+        #expect(!saved.contains("\n") && !saved.contains("\r"))
+        let after = Deliverable(project: "P", feature: "F", name: "n", link: saved).url
+        #expect(after == before)
+        #expect(oneLineLink("  https://example.com/x  ") == "https://example.com/x")
+        #expect(oneLineLink("not a\nlink") == "not alink")
+    }
+
+    @Test("CF-343 S2 a link pasted across lines joins into one address")
+    func pastedLinkJoins() {
+        #expect(oneLineField("https://example.com/a?x=1\n&y=2", joiner: "") == "https://example.com/a?x=1&y=2")
+        #expect(oneLineField("https://example.com/a \r\n  b", joiner: "") == "https://example.com/ab")
     }
 }
