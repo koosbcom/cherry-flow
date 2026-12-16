@@ -1,0 +1,5 @@
+# CF-327: riskMerged's card text and riskScanReverts' notice. The dispatcher posts cardText and the notice on the card, and the notice is also the reason of the `paused` line in risk-log.jsonl, so they stay English. Each line: <string> # <reason>. Interpolations are written as \().
+Merged \()#\() at \(). # cardText after an auto-merge, posted on the card by the dispatcher
+Merged at \(), but \() # cardText when the PR URL cannot be read, posted on the card by the dispatcher
+not a GitHub PR URL: \() # reason when the PR URL cannot be read, written to cardText
+Auto-merge for \() is paused: #\() reverted #\(). Resume it in Cherry Flow ▸ Settings. # revert notice the dispatcher posts on the reverted PR's card, and the reason of the paused log line
