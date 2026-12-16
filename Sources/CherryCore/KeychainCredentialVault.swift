@@ -36,7 +36,19 @@ public final class KeychainCredentialVault: CredentialVault {
 
     public init(service: String = "Cherry Flow credentials") {
         self.service = service
-        lockPath = Self.lockDirectory() + "/cherry-flow-keychain-" + service.replacingOccurrences(of: "/", with: "_") + ".lock"
+        lockPath = Self.lockDirectory() + "/" + Self.lockFileName(service: service)
+    }
+
+    /// The lock file's name: a 64-bit FNV-1a hash of the service's UTF-8 bytes, written by hand so every process and
+    /// every run gets the same name, whatever the service's length or characters.
+    static func lockFileName(service: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in service.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        let hex = String(hash, radix: 16)
+        return "cherry-flow-keychain-" + String(repeating: "0", count: 16 - hex.count) + hex + ".lock"
     }
 
     /// The per-user temporary folder from the system, not from TMPDIR, so every process of the user shares one lock.

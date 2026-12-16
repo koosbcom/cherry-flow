@@ -115,6 +115,33 @@ import Testing
         #expect(lists.allSatisfy { $0 == mine }, "\(lists.filter { $0 != mine })")
     }
 
+    @Test("lock file name stays short and fixed for a long service")
+    func lockFileNameForLongService() {
+        let long = String(repeating: "s/", count: 500)
+        #expect(long.utf8.count == 1000)
+        let name = KeychainCredentialVault.lockFileName(service: long)
+        #expect(name.utf8.count < 255)
+        #expect(!name.contains("/"))
+        #expect(name == KeychainCredentialVault.lockFileName(service: long))
+        #expect(name != KeychainCredentialVault.lockFileName(service: "Cherry Flow credentials"))
+        // FNV-1a 64 of the empty string is its offset basis, so the hash is the standard one.
+        #expect(KeychainCredentialVault.lockFileName(service: "") == "cherry-flow-keychain-cbf29ce484222325.lock")
+    }
+
+    @Test("a long service name saves, reads and deletes")
+    func longServiceRoundTrip() throws {
+        let long = KeychainCredentialVault(service: "Cherry Flow credentials test " + String(repeating: "x", count: 300))
+        let p = project("Long")
+        defer {
+            do { try long.delete(project: p, name: "TOKEN") } catch { Issue.record(error, "delete TOKEN") }
+            #expect(long.lookup(project: p, name: "TOKEN") == .notFound)
+        }
+        try long.save(project: p, name: "TOKEN", value: "v")
+        #expect(long.lookup(project: p, name: "TOKEN") == .value("v"))
+        try long.delete(project: p, name: "TOKEN")
+        #expect(long.lookup(project: p, name: "TOKEN") == .notFound)
+    }
+
     @Test("invalid name is refused before the Keychain")
     func invalidName() {
         #expect(throws: CredentialVaultError.invalidName("PATH")) {
