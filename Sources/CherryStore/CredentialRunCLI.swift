@@ -23,19 +23,23 @@ public func runCredentialCommand(_ args: [String], call: AgentCall, vault: Crede
     let cardID = options[1]
 
     guard let cardReply = call("GET", "/1/cards/\(Tools.escape(cardID))", nil) else { say(notRunning); return 1 }
-    guard cardReply.status == 200, let card = try? JSONSerialization.jsonObject(with: cardReply.data) as? [String: Any],
-          let id = card["id"] as? String, let title = card["name"] as? String,
-          let list = (card["list"] as? [String: Any])?["name"] as? String else {
+    // The card route only turns an alias into the CF id; the list, title and contract that decide come from one board read.
+    guard cardReply.status == 200, let id = (try? JSONSerialization.jsonObject(with: cardReply.data) as? [String: Any])?["id"] as? String else {
         let error = (try? JSONSerialization.jsonObject(with: cardReply.data) as? [String: Any])?["error"] as? String
         say(error ?? "Cherry Flow did not send card \(cardID) (HTTP \(cardReply.status)). Nothing ran.")
         return 1
     }
     guard let listsReply = call("GET", "/1/boards/cherryflow/lists", nil) else { say(notRunning); return 1 }
-    guard listsReply.status == 200, let lists = try? JSONSerialization.jsonObject(with: listsReply.data) as? [[String: Any]],
-          let desc = lists.lazy.flatMap({ $0["cards"] as? [[String: Any]] ?? [] }).first(where: { $0["id"] as? String == id })?["desc"] as? String else {
+    let lists = listsReply.status == 200 ? (try? JSONSerialization.jsonObject(with: listsReply.data) as? [[String: Any]]) ?? [] : []
+    let found = lists.lazy.compactMap { list -> (list: String, card: [String: Any])? in
+        guard let name = list["name"] as? String, let card = (list["cards"] as? [[String: Any]])?.first(where: { $0["id"] as? String == id }) else { return nil }
+        return (name, card)
+    }.first
+    guard let found, let title = found.card["name"] as? String, let desc = found.card["desc"] as? String else {
         say("Cherry Flow did not send the contract of \(id) (HTTP \(listsReply.status)). Nothing ran.")
         return 1
     }
+    let list = found.list
 
     switch credentialRunPlan(card: desc, list: list, project: parseTitle(title).project, vault: vault, index: index, baseEnv: baseEnv) {
     case .refuse(let code, let message):

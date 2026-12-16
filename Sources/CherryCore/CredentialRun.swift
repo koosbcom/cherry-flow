@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 // `cherry-flow run`: the agent names a credential, the executor (outside the model's reach) reads its value at run time,
 // puts it only in the environment of that one command and masks it in the command's output.
@@ -24,12 +29,17 @@ public enum CredentialRunPlan: Equatable, Sendable {
 /// line), `list` the list it is in and `project` its stored project name. The environment is `baseEnv` without any
 /// credential name the index holds for any project (nor any name the card asks for), plus only the granted names.
 public func credentialRunPlan(card: String, list: String, project: String, vault: any CredentialVault, index: CredentialIndex, baseEnv: [String: String]) -> CredentialRunPlan {
-    let known: [String: [String]]
-    do { known = try index.load() } catch {
-        return .refuse(code: 4, message: "Could not read the credential names index. Nothing ran.")
-    }
+    // The list decides first, so a card out of Doing is refused (3) whatever state the index or the vault is in.
     switch credentialGrant(project: project, list: list, desc: card, vault: vault) {
     case .granted(let values):
+        let known: [String: [String]]
+        do { known = try index.load() } catch {
+            return .refuse(code: 4, message: SecretMasker.mask("Could not read the credential names index. Nothing ran.", secrets: Array(values.values)))
+        }
+        // An environment variable is a C string: a NUL byte would cut the value, so it never reaches a command.
+        if let name = values.keys.sorted().first(where: { values[$0]!.utf8.contains(0) }) {
+            return .refuse(code: 4, message: "Credential \(name) holds a NUL byte, which an environment variable cannot carry. Nothing ran.")
+        }
         var env = baseEnv
         for name in known.values.joined() { env[name] = nil }
         for name in credentialNeeds(desc: card) { env[name] = nil }
@@ -52,49 +62,92 @@ public protocol MaskedSpawner: Sendable {
     func spawn(_ args: [String], env: [String: String], secrets: [String], stdout: @escaping (Data) -> Void, stderr: @escaping (Data) -> Void) -> Int32
 }
 
-/// The real spawner: `Process`, one `Pipe` and one `SecretMasker` per output stream, stdin inherited.
+/// The real spawner: `posix_spawn` with the program, arguments and environment byte for byte (`Process` would rewrite
+/// Unicode in the environment, and `/usr/bin/env` would read a program name with `=` as a variable), one pipe and one
+/// `SecretMasker` per output stream, stdin inherited. Masking and its limits are those of `CredentialRunPlan`.
 public struct ProcessMaskedSpawner: MaskedSpawner {
     public init() {}
 
     public func spawn(_ args: [String], env: [String: String], secrets: [String], stdout: @escaping (Data) -> Void, stderr: @escaping (Data) -> Void) -> Int32 {
-        guard !args.isEmpty else { return 2 }
-        let process = Process()
-        // env looks the program up on the child's own PATH, so the parent's PATH never decides what runs.
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["--"] + args
-        process.environment = env
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
+        func fail(_ text: String, _ code: Int32) -> Int32 {
+            stderr(Data((SecretMasker.mask(text, secrets: secrets) + "\n").utf8))
+            return code
+        }
+        guard let program = args.first, !program.isEmpty else { return 2 }
+        // C strings end at NUL, and a name with "=" would change another variable: refuse both before anything starts.
+        let badEnv = env.contains { $0.key.isEmpty || $0.key.contains("=") || $0.key.utf8.contains(0) || $0.value.utf8.contains(0) }
+        if badEnv || args.contains(where: { $0.utf8.contains(0) }) {
+            return fail("The command or its environment holds a NUL byte or a bad name, which a process cannot receive. Nothing ran.", 126)
+        }
+        guard let path = executablePath(program, searchPath: env["PATH"]) else {
+            return fail("Could not find \(program) on the command's PATH. Nothing ran.", 127)
+        }
+
+        var outFDs: [Int32] = [-1, -1], errFDs: [Int32] = [-1, -1]
+        guard pipe(&outFDs) == 0 else { return fail("Could not open a pipe for the command. Nothing ran.", 126) }
+        guard pipe(&errFDs) == 0 else {
+            outFDs.forEach { _ = close($0) }
+            return fail("Could not open a pipe for the command. Nothing ran.", 126)
+        }
+        // Close-on-exec everywhere: the child keeps only the dup2 copies on 1 and 2.
+        for fd in outFDs + errFDs { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+
+        #if canImport(Darwin)
+        var actions: posix_spawn_file_actions_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        #endif
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, outFDs[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errFDs[1], 2)
+
+        let argv: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) } + [nil]
+        let envp: [UnsafeMutablePointer<CChar>?] = env.keys.sorted().map { strdup("\($0)=\(env[$0]!)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+
+        var pid = pid_t()
+        let started = posix_spawn(&pid, path, &actions, nil, argv, envp)
+        _ = close(outFDs[1]); _ = close(errFDs[1])
+        guard started == 0 else {
+            _ = close(outFDs[0]); _ = close(errFDs[0])
+            return fail("Could not start \(program): \(String(cString: strerror(started))). Nothing ran.", 126)
+        }
+
         let gate = MaskedOutput(secrets: secrets, stdout: stdout, stderr: stderr)
         let done = DispatchGroup()
-        for (pipe, isError) in [(out, false), (err, true)] {
+        for (fd, isError) in [(outFDs[0], false), (errFDs[0], true)] {
             done.enter()
-            pipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    gate.finish(isError: isError)
-                    done.leave()
-                } else {
-                    gate.feed(chunk, isError: isError)
+            DispatchQueue.global().async {
+                var buffer = [UInt8](repeating: 0, count: 65_536)
+                while true {
+                    let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+                    if n > 0 { gate.feed(Data(buffer[0..<n]), isError: isError); continue }
+                    if n < 0 && errno == EINTR { continue }
+                    break
                 }
+                _ = close(fd)
+                gate.finish(isError: isError)
+                done.leave()
             }
         }
-        do {
-            try process.run()
-        } catch {
-            for pipe in [out, err] { pipe.fileHandleForReading.readabilityHandler = nil }
-            let message = SecretMasker.mask("Could not start \(args[0]): \(error.localizedDescription)\n", secrets: secrets)
-            stderr(Data(message.utf8))
-            return 127
-        }
-        // Our copies of the write ends must close, or the readers never see the end of the stream.
-        try? out.fileHandleForWriting.close()
-        try? err.fileHandleForWriting.close()
-        process.waitUntilExit()
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
         done.wait()
-        return process.terminationStatus
+        // WIFEXITED / WEXITSTATUS by hand: Swift does not import the macros. A signal gives 128 + its number, as shells do.
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+    }
+
+    /// The program as `execvp` would find it on the child's PATH: a name with "/" is used as is.
+    private func executablePath(_ program: String, searchPath: String?) -> String? {
+        if program.contains("/") { return program }
+        for dir in (searchPath ?? "/usr/bin:/bin").split(separator: ":", omittingEmptySubsequences: false) {
+            let candidate = (dir.isEmpty ? "." : String(dir)) + "/" + program
+            var isDir: ObjCBool = false
+            if access(candidate, X_OK) == 0, FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue { return candidate }
+        }
+        return nil
     }
 }
 

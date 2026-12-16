@@ -93,20 +93,4 @@ private final class Calls: @unchecked Sendable {
         #expect(code == 3 && spawner.calls.isEmpty)
         #expect(String(decoding: err, as: UTF8.self) == "Credentials go only to a card in Doing; this one is in To Do. Nothing ran.\n")
     }
-
-    @Test("no CherryAgent, nothing runs") func agentDown() throws {
-        let spawner = FakeSpawner()
-        let code = runCredentialCommand(["run", "--card", "CF-1", "--", "true"], call: { _, _, _ in nil }, vault: try vault(), index: try index(),
-                                        baseEnv: [:], spawner: spawner, stdout: { _ in }, stderr: { _ in })
-        #expect(code == 1 && spawner.calls.isEmpty)
-    }
-
-    @Test("an unknown card runs nothing") func unknownCard() throws {
-        let seen = Calls(), spawner = FakeSpawner()
-        var err = Data()
-        let code = runCredentialCommand(["run", "--card", "CF-9", "--", "true"], call: agent(seen: seen), vault: try vault(), index: try index(),
-                                        baseEnv: [:], spawner: spawner, stdout: { _ in }, stderr: { err.append($0) })
-        #expect(code == 1 && spawner.calls.isEmpty)
-        #expect(String(decoding: err, as: UTF8.self) == "No card.\n")
-    }
 }

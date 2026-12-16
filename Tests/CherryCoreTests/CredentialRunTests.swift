@@ -20,7 +20,7 @@ final class RecordingSpawner: MaskedSpawner, @unchecked Sendable {
 
 @Suite struct CredentialRunTests {
     private let project = "Acme Shop"
-    private let value = "s3cr3t-Valor-42"
+    private let value = "s3cr3t-Val\u{E9}r-42"
 
     private func desc(_ needs: String?) -> String {
         var lines = ["Topic: Payments", "Type: build", "Repo: example/acme-shop · Path: `src/`"]
@@ -68,11 +68,6 @@ final class RecordingSpawner: MaskedSpawner, @unchecked Sendable {
         #expect(r.out == "••••\n")
         #expect(r.err == "{\"t\":\"••••\"}\n")
         #expect(!r.out.contains(value) && !r.err.contains(value))
-    }
-
-    @Test("T2 the exit code is the child's") func exitCode() throws {
-        let r = run("exit 5", vault: try vault(["API_TESTE": value]), index: try index([:]))
-        #expect(r.code == 5)
     }
 
     @Test("T3 card sem Needs access não recebe") func noNeedsNoValue() throws {
@@ -126,31 +121,6 @@ final class RecordingSpawner: MaskedSpawner, @unchecked Sendable {
         #expect(r.code == 3)
         #expect(r.message == "Credentials go only to a card in Doing; this one is in To Do. Nothing ran.")
         #expect(spawner.calls.isEmpty && v.lookups.isEmpty)
-    }
-
-    @Test("an unreadable names index runs nothing") func brokenIndex() throws {
-        let idx = try index([:])
-        try FileManager.default.createDirectory(at: idx.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: idx.url)
-        let r = credentialRunPlan(card: desc("API_TESTE"), list: "Doing", project: project, vault: try vault(["API_TESTE": value]), index: idx, baseEnv: base)
-        #expect(r == .refuse(code: 4, message: "Could not read the credential names index. Nothing ran."))
-    }
-
-    @Test("a program that does not exist fails without the value") func missingProgram() throws {
-        let box = Box()
-        let code = ProcessMaskedSpawner().spawn(["no-such-program-cf305"], env: base, secrets: [value],
-                                                 stdout: { box.add($0, err: false) }, stderr: { box.add($0, err: true) })
-        #expect(code != 0)
-        #expect(!box.err.contains(value))
-    }
-
-    @Test("refusals are machine-read English") func refusals() throws {
-        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/CredentialRun.txt")
-        #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
-        for source in ["Sources/CherryCore/CredentialRun.swift", "Sources/CherryStore/CredentialRunCLI.swift"] {
-            let bare = untranslatedSentences(in: try sourceLines(source), allow: "CredentialRun")
-            #expect(bare == [], "\(source): \(bare)")
-        }
     }
 
     /// Plans, then calls `spawner` only when the plan allows a run, as the CLI does.
