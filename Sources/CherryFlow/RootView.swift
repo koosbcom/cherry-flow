@@ -94,8 +94,9 @@ struct RootView: View {
 
     /// CF-313: in a narrow window the open card panel stands beside the screen instead of over it, and a screen
     /// with less room than it needs keeps its width and scrolls sideways, so nothing hides behind the panel or the
-    /// window's edge. Wide windows lay out exactly as before. The scroll view is always there, so opening the
-    /// panel never rebuilds the screen.
+    /// window's edge. Wide windows lay out exactly as before: the content is exactly as wide as the scroll view, so it
+    /// cannot move. No `scrollDisabled` here: it would reach the screens' own scroll views. The scroll view is always
+    /// there, so opening the panel never rebuilds the screen.
     private var screenArea: some View {
         let panelOpen = model.task(model.openTask) != nil
         let docked = CardPanelLayout.docks(contentWidth: Double(zone), panelOpen: panelOpen)
@@ -107,7 +108,6 @@ struct RootView: View {
                 .frame(width: fits ? (zone > 0 ? room : nil) : width)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
         }
-        .scrollDisabled(fits)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .scrollClipDisabled(fits)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

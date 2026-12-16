@@ -55,7 +55,10 @@ import CoreText
 
     @Test("CF-313 S5 the move buttons show their whole label in English and in pt-BR")
     func s5BothLanguages() throws {
-        #expect(Self.noneCut(try Self.moveLabels("en")))
+        let english = try Self.moveLabels("en")
+        // Even in English the three whole labels are wider than the panel's 362: one row could only cut them.
+        #expect(english.map(Self.buttonWidth).reduce(0, +) + 16 > CardPanelLayout.innerWidth)
+        #expect(Self.noneCut(english))
         #expect(Self.noneCut(try Self.moveLabels("pt-BR")))
     }
     #endif

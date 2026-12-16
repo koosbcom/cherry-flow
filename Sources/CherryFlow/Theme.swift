@@ -178,8 +178,10 @@ struct CherryButton: ButtonStyle {
     }
 }
 
-/// A feature's chip. A long name keeps its single line and ellipsis; the full name is in a tooltip on hover,
-/// and, where `focusTip` is on (the card panel's header), in a popover when the chip has keyboard focus (CF-313).
+/// A feature's chip. A long name keeps its single line and ellipsis; the full name is in a tooltip on hover and in a
+/// popover on keyboard focus (CF-313). A chip that stands alone (`focusTip`: the card panel's header, Decisions,
+/// Deliverables) takes focus itself when its name is cut; a chip inside a button (a board card, a list row) shows the
+/// popover while that button has focus, so Tab stops stay one per card.
 struct TopicTag: View {
     let project: String, topic: String
     var focusTip = false
@@ -188,6 +190,7 @@ struct TopicTag: View {
     @State private var full: CGFloat = 0
     @State private var showFull = false
     @FocusState private var focused: Bool
+    @Environment(\.isFocused) private var buttonFocused
 
     var body: some View {
         let cut = CardPanelLayout.focusTip(for: topic, shownWidth: Double(shown), fullWidth: Double(full)) != nil
@@ -202,6 +205,7 @@ struct TopicTag: View {
             .focusable(focusTip && cut)
             .focused($focused)
             .onChange(of: focused) { _, now in showFull = now && cut }
+            .onChange(of: buttonFocused) { _, now in if !focusTip { showFull = now && cut } }
             .popover(isPresented: $showFull, arrowEdge: .bottom) {
                 Text(verbatim: topic).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 320, alignment: .leading).padding(12)
             }
