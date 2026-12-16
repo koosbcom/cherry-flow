@@ -189,6 +189,12 @@ public struct CredentialIndex: Sendable {
     /// Read, change and write run under a lock on `<file>.lock`, so the app, CherryAgent and `cherry-flow run` saving at
     /// once never drop each other's projects.
     public func save(project: String, names: [String]) throws {
+        try save(project: project) { names }
+    }
+
+    /// Like `save(project:names:)`, with the names read by `names` while the lock is held: a vault read and the write
+    /// that follows it cannot interleave with another writer's read and write (CF-307 F3). A throwing `names` writes nothing.
+    public func save(project: String, names: () throws -> [String]) throws {
         let folder = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let lockPath = folder.appendingPathComponent(url.lastPathComponent + ".lock").path
@@ -199,8 +205,9 @@ public struct CredentialIndex: Sendable {
         while locked != 0 && errno == EINTR { locked = flock(fd, LOCK_EX) }
         guard locked == 0 else { throw CredentialIndexError.cannotLock(lockPath) }
 
+        let fresh = try names()
         var all = try load()
-        let clean = Set(names.filter { credentialNameProblem($0) == nil }).sorted()
+        let clean = Set(fresh.filter { credentialNameProblem($0) == nil }).sorted()
         all[project] = clean.isEmpty ? nil : clean
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -209,7 +216,7 @@ public struct CredentialIndex: Sendable {
 
     /// Writes the vault's names for `project`. A vault that fails leaves the index as it was.
     public func sync(project: String, vault: any CredentialVault) throws {
-        try save(project: project, names: try vault.names(project: project))
+        try save(project: project) { try vault.names(project: project) }
     }
 
     /// The names the card asks for that the index does not hold for `project`.

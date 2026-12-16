@@ -126,6 +126,9 @@ struct GroupEditMenu: View {
             }
         } else if model.canEditGroup(project: project) {
             Button(String(localized: "Rename Project…", table: "Shell", bundle: .cherry)) { model.groupEdit = .renameProject(project) }
+            if model.canOpenCredentials {
+                Button(String(localized: "Credentials…", table: "Credentials", bundle: .cherry)) { model.openCredentials(project: project) }
+            }
             Divider()
             Button(String(localized: "Delete Project…", table: "Shell", bundle: .cherry), role: .destructive) { model.groupEdit = .deleteProject(project) }
         }
