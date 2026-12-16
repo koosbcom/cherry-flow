@@ -2081,6 +2081,16 @@
         }
       }
     },
+    "The risk comment on the single PR could not be updated: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O comentário de risco do PR único não pôde ser atualizado: %@"
+          }
+        }
+      }
+    },
     "The saved deliverables could not be opened, so changes to them are not kept: %@": {
       "localizations": {
         "pt-BR": {
