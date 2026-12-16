@@ -584,6 +584,11 @@ private struct ActionBar: View {
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
         .animation(Motion.a(Motion.morph, still), value: ui.create)
+        .task(id: draft?.id) {
+            guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
+            FlyProbe.pending = false
+            await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen })
+        }
     }
 
     private func missing(_ text: String) -> some View {
@@ -764,6 +769,7 @@ private struct ActionBar: View {
         Task {
             guard await model.createFeature(d.id) else { ui.creating = false; return }
             withAnimation(Motion.a(Motion.morph, still)) { ui.create = CreateRun(total: refs.count) }
+            FlyProbe.mark()
             try? await Task.sleep(for: .milliseconds(still ? 100 : 300))
             let step = refs.count > 1 ? min(0.05, 0.3 / Double(refs.count - 1)) : 0
             for ref in refs {

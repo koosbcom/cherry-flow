@@ -373,6 +373,7 @@ private struct WaveBoard: View {
     private var focus: String? { flown.isEmpty && settled ? hovered ?? ui.editing : nil }
 
     var body: some View {
+        let _ = FlyProbe.tally("board")
         let groups = waves(plan)
         let byRef = Dictionary(plan.cards.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
         let near = related(focus)
