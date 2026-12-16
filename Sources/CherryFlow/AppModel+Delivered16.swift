@@ -56,7 +56,6 @@ extension AppModel {
         if sendBack15.sending.contains(id) { return String(localized: "A send-back of this card is under way. Wait until it is done.", table: "MarkDelivered", bundle: .cherry) }
         let builder = files.value?.cards[id]?.builder
         if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, builder: builder) { return told }
-        if let working = deliveryWaitForBuilder(builder.flatMap { t3.value?.threads[$0] }) { return working }
         return nil
     }
 
@@ -84,11 +83,26 @@ extension AppModel {
         guard case .cherry = pinned, snapshotStore == pinned, let done = lists[.done], let needs = lists[.needsYou] else {
             say(String(localized: "The board is being read again. Try in a moment.", table: "MarkDelivered", bundle: .cherry)); return
         }
-        let id = card.id
+        let id = card.id, folder = folder, helper = helper, node = Node.find(dispatcher: folder)
         let steps = DeliveredSteps(
             readComments: {
                 let r = await Web.load(CherryWriter().comments(card: id), store: pinned)
                 return r.status == 200 ? try? decodeComments(r.data) : nil
+            },
+            stopBuilder: {
+                // F8: the card's builder, from a fresh read of the dispatcher's state, is stopped and confirmed stopped before
+                // the card is Done. Anything that cannot be confirmed leaves the card where it is.
+                func failed(_ why: String) -> SendBackProblem { SendBackProblem(message: String(localized: "The builder could not be stopped, so nothing was done: \(why)", table: "MarkDelivered", bundle: .cherry)) }
+                let read = await Task.detached { Result { try readDispatcherState(folder) } }.value
+                guard case .success(let state) = read else { return failed(String(localized: "the dispatcher's state could not be read.", table: "MarkDelivered", bundle: .cherry)) }
+                guard let builder = state.cards[id]?.builder, !builder.isEmpty else { return nil }
+                guard let helper, let node else { return failed(String(localized: "t3ctl or node was not found.", table: "MarkDelivered", bundle: .cherry)) }
+                do { _ = try await node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder)) } catch { return failed("\(error)") }
+                for _ in 0..<5 { // the interrupt takes a moment to settle
+                    if let out = try? await node.run(builderStatusArgs(t3ctl: helper.t3ctl, thread: builder)), builderStopped(statusJSON: out) { return nil }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                return SendBackProblem(message: String(localized: "The builder did not confirm it stopped, so nothing was done. Try again in a moment.", table: "MarkDelivered", bundle: .cherry))
             },
             deliver: { since, text in
                 // CherryAgent checks both conditions and makes the move and the comment in one transaction.
@@ -105,7 +119,7 @@ extension AppModel {
                 delivered16.marked.insert(key)
                 delivered16.reasons[key] = nil
                 // The local follow-ups belong to that board; after a switch they name other cards.
-                if store == pinned { forgetSendBacks(id); forgetAnswer(id) }
+                if store == pinned { forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? []); forgetAnswer(id) }
                 say(String(localized: "\(card.title) is marked delivered and moved to Done", table: "MarkDelivered", bundle: .cherry))
             case .failure(let p):
                 // No answer: the write may have committed. Send-backs keep away until a later read says.
@@ -125,7 +139,7 @@ extension AppModel {
             delivered16.unsure[key] = nil
             if done {
                 delivered16.marked.insert(key)
-                if store == current { forgetSendBacks(id); forgetAnswer(id) }
+                if store == current { forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? []); forgetAnswer(id) }
             }
         }
     }

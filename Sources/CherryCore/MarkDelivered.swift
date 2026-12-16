@@ -76,9 +76,13 @@ public struct DeliveredSteps: Sendable {
     /// Needs you and the dispatcher has not commented after `since` (CherryAgent's `ifList` and `ifNoNewerThan`). The
     /// HTTP status, nil when nothing answered, and the error.
     public var deliver: @Sendable (_ since: String?, _ comment: String) async -> (status: Int?, error: String)
+    /// Stops the card's builder thread, if it has one, and confirms it stopped (F8). Nil when it is stopped or there is none;
+    /// otherwise why not, and nothing is written.
+    public var stopBuilder: @Sendable () async -> SendBackProblem?
 
-    public init(readComments: @escaping @Sendable () async -> [TrelloComment]?, deliver: @escaping @Sendable (String?, String) async -> (status: Int?, error: String)) {
-        self.readComments = readComments; self.deliver = deliver
+    public init(readComments: @escaping @Sendable () async -> [TrelloComment]?, stopBuilder: @escaping @Sendable () async -> SendBackProblem? = { nil },
+                deliver: @escaping @Sendable (String?, String) async -> (status: Int?, error: String)) {
+        self.readComments = readComments; self.stopBuilder = stopBuilder; self.deliver = deliver
     }
 }
 
@@ -95,6 +99,8 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
     case .refuse(let why): return .failure(SendBackProblem(message: why))
     case .go(let s): since = s
     }
+    // A builder resumed by a send-back would go on with a card that is Done: it is stopped first, and confirmed stopped.
+    if let p = await steps.stopBuilder() { return .failure(p) }
     let text = deliveredComment(reason: reason, at: now, timeZone: timeZone)
     let r = await steps.deliver(since, text)
     switch r.status {
@@ -107,19 +113,29 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
 
 /// CF-312 F8: why a delivery waits for a send-back whose builder was already told, or nil. The builder works on the card
 /// until the send-back lands, so it is not closed under it.
-/// `builder` is the builder thread the current board's dispatcher has for the card: a send-back to another thread belongs
-/// to another board with the same card id. Nil (unknown) keeps the wait.
-public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, builder: String? = nil) -> String? {
-    guard let f = ledger.followed[card], f.progress.told else { return nil }
-    if let builder, case .builder(let thread) = f.plan.route, thread != builder { return nil }
+/// `builder` is the builder thread the current board's dispatcher has for the card: a send-back belongs to this board only
+/// if it went to that thread. With no builder here, it is another board's (F9).
+public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, builder: String?) -> String? {
+    guard let f = ledger.followed[card], f.progress.told, sentBackHere(f, builder: builder) else { return nil }
     return coreText("This card was already sent back to the builder. Wait until the send-back is done, or cancel it.", table: "MarkDelivered")
 }
 
-/// CF-312 F8: why a delivery waits for the card's builder thread, or nil. A builder still at work (a send-back's turn, even
-/// one the app no longer follows) would go on with a card that is Done, so the card is closed only once it stopped.
-public func deliveryWaitForBuilder(_ thread: T3Thread?) -> String? {
-    thread?.active == true ? coreText("The builder is still working on this card. Wait until it stops.", table: "MarkDelivered") : nil
+/// Whether a followed send-back went to this board's builder thread for the card.
+func sentBackHere(_ s: SentBack, builder: String?) -> Bool {
+    guard let builder, case .builder(let thread) = s.plan.route else { return false }
+    return thread == builder
 }
+
+/// `t3ctl status --thread <id> --json` after `t3ctl stop`: the builder is stopped when no run is going and nothing queued
+/// can start by itself (stop holds the queue). Anything unreadable is not stopped.
+public func builderStopped(statusJSON: String) -> Bool {
+    struct S: Decodable { var state: String; var queued: Int?; var queueHeld: Bool? }
+    guard let s = try? JSONDecoder().decode(S.self, from: Data(statusJSON.utf8)) else { return false }
+    return !["running", "waiting"].contains(s.state) && ((s.queued ?? 0) == 0 || s.queueHeld == true)
+}
+
+public func builderStopArgs(t3ctl: String, thread: String) -> [String] { [t3ctl, "stop", "--thread", thread, "--reason", "Cherry Flow: card marked delivered"] }
+public func builderStatusArgs(t3ctl: String, thread: String) -> [String] { [t3ctl, "status", "--thread", thread, "--json"] }
 
 /// What a board read says about a delivery whose answer never came: true when the card is in Done, false when it is
 /// elsewhere, nil while no read begun after the try has come in (the write may still have committed).
@@ -137,7 +153,13 @@ public func sendBackBlocked(_ card: String, delivering: Set<String>, delivered: 
 extension SendBackLedger {
     /// A card marked delivered: no send-back is followed or held for it any more, so nothing tells its builder to go on or
     /// moves it out of Done. Owed comments stay.
-    public mutating func delivered(_ card: String) {
-        finish(card); held[card] = nil; handled[card] = nil
+    /// Only this board's: a followed send-back to `builder`, and a held one or handled ask whose comment is on this board's
+    /// card (`comments`, by id). Another board's entries under the same card id stay (F9).
+    public mutating func delivered(_ card: String, builder: String?, comments: [TrelloComment]) {
+        let here = Set(comments.compactMap(\.id))
+        func onThisBoard(_ c: TrelloComment?) -> Bool { c?.id.map(here.contains) ?? false }
+        if let f = followed[card], sentBackHere(f, builder: builder) { finish(card) }
+        if onThisBoard(held[card]?.ask) { held[card] = nil }
+        if onThisBoard(handled[card]) { handled[card] = nil }
     }
 }

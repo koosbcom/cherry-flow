@@ -25,9 +25,10 @@ private actor World {
 
 private let shownAsk = TrelloComment(at: ago(30), text: "Dispatcher | Sergio ask: Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
 
-private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: Int? = 200) -> DeliveredSteps {
+private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: Int? = 200, stop: SendBackProblem? = nil, logStop: Bool = false) -> DeliveredSteps {
     DeliveredSteps(
         readComments: { await w.add("read"); return comments },
+        stopBuilder: { if logStop { await w.add("stop builder") }; return stop },
         deliver: { since, text in await w.add("deliver since=\(since ?? "-") " + text); return (status, status == 200 ? "" : "refused") })
 }
 
@@ -132,28 +133,57 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(why == "The dispatcher already passed an answer on and resumed the card, so nothing was done.")
     }
 
-    @Test("F8 a builder still at work blocks the delivery, also when its send-back is no longer followed") func builderActive() throws {
-        #expect(deliveryWaitForBuilder(T3Thread(id: "thread-build-7", updatedAt: ago(1), active: true)) == "The builder is still working on this card. Wait until it stops.")
-        #expect(deliveryWaitForBuilder(T3Thread(id: "thread-build-7", updatedAt: ago(20), active: false)) == nil)
-        #expect(deliveryWaitForBuilder(nil) == nil)
-        // The send-back's ledger entry was dropped (the dispatcher saw a new head), the thread is still active: still blocked.
-        let ledger = SendBackLedger()
-        #expect(deliveryWaitForSendBack(ledger, card: "CF-9", builder: "thread-build-7") == nil)
-        #expect(deliveryWaitForBuilder(T3Thread(id: "thread-build-7", updatedAt: ago(1), active: true)) != nil)
+    @Test("F8 the builder is stopped and confirmed stopped before the card is Done; unconfirmed, nothing is written") func builderStoppedFirst() async throws {
+        // The send-back's ledger entry is gone (the dispatcher saw a new head) and T3 could not be read: the stop still runs.
+        let w = World()
+        let text = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w, logStop: true)).get()
+        #expect(await w.log == ["read", "stop builder", "deliver since=c41 " + text])
+        // The stop failed, or T3 never confirmed it: the card is not moved.
+        let w2 = World()
+        let r = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w2, stop: SendBackProblem(message: "The builder did not confirm it stopped, so nothing was done. Try again in a moment."), logStop: true))
+        if case .failure(let p) = r { #expect(p.message.hasPrefix("The builder did not confirm it stopped")) } else { Issue.record("must not deliver") }
+        #expect(await w2.log == ["read", "stop builder"])
+        // A refused check never stops anything.
+        let w3 = World()
+        _ = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w3, comments: nil, logStop: true))
+        #expect(await w3.log == ["read"])
+        // What counts as stopped, from `t3ctl status --json` after `t3ctl stop` (which holds the queue).
+        #expect(builderStopped(statusJSON: #"{"state":"idle","queued":0,"queueHeld":false}"#))
+        #expect(builderStopped(statusJSON: #"{"state":"asked-you","queued":1,"queueHeld":true}"#))
+        #expect(!builderStopped(statusJSON: #"{"state":"running","queued":0}"#))
+        #expect(!builderStopped(statusJSON: #"{"state":"waiting","queued":0}"#))
+        #expect(!builderStopped(statusJSON: #"{"state":"idle","queued":1,"queueHeld":false}"#))
+        #expect(!builderStopped(statusJSON: "t3ctl: no such thread"))
+        #expect(builderStopArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "stop", "--thread", "thread-build-7", "--reason", "Cherry Flow: card marked delivered"])
+        #expect(builderStatusArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "status", "--thread", "thread-build-7", "--json"])
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
-        #expect(glue.contains("let builder = files.value?.cards[id]?.builder"))
-        #expect(glue.contains("if let working = deliveryWaitForBuilder(builder.flatMap { t3.value?.threads[$0] }) { return working }"))
+        #expect(glue.contains("guard case .success(let state) = read else { return failed(") && glue.contains("node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder))"))
+        #expect(glue.contains("builderStopped(statusJSON: out) { return nil }") && !glue.contains("deliveryWaitForBuilder"))
     }
 
-    @Test("F9 a send-back to another board's builder does not block this board's card with the same id") func sendBackOtherBoard() throws {
+    @Test("F9 a send-back on another board with the same card id neither blocks nor is cleared by this board's delivery") func sendBackOtherBoard() throws {
         let plan = SendBackPlan(route: .builder(thread: "thread-a"), cardComment: "Sent back", builderMessage: "fix", head: "fb83cc2")
         var ledger = SendBackLedger()
         ledger.followed["CF-1"] = SentBack(plan: plan, progress: SendBackProgress(told: true), at: ago(1))
+        let askA = TrelloComment(at: ago(9), text: "approve to ship.", id: "c7")
+        ledger.held["CF-1"] = HeldSendBack(note: "n", ask: askA); ledger.handled["CF-1"] = askA
+        // Board B: no builder, or another builder, for its CF-1. Board A's send-back does not block.
+        #expect(deliveryWaitForSendBack(ledger, card: "CF-1", builder: nil) == nil)
         #expect(deliveryWaitForSendBack(ledger, card: "CF-1", builder: "thread-b") == nil)
         #expect(deliveryWaitForSendBack(ledger, card: "CF-1", builder: "thread-a") != nil)
-        #expect(deliveryWaitForSendBack(ledger, card: "CF-1", builder: nil) != nil) // unknown: keeps waiting
+        // Delivering B's CF-1 leaves A's entries alone.
+        var afterB = ledger
+        afterB.delivered("CF-1", builder: "thread-b", comments: [TrelloComment(at: ago(3), text: "Dispatcher | Sergio ask: x", id: "c3")])
+        #expect(afterB == ledger)
+        afterB.delivered("CF-1", builder: nil, comments: [])
+        #expect(afterB == ledger)
+        // Delivering A's own CF-1 clears them.
+        var afterA = ledger
+        afterA.delivered("CF-1", builder: "thread-a", comments: [askA])
+        #expect(afterA.followed.isEmpty && afterA.held.isEmpty && afterA.handled.isEmpty)
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
         #expect(glue.contains("if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, builder: builder) { return told }"))
+        #expect(glue.contains("forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? [])"))
     }
 
     @Test("F4 a reason or a marking flag on one store is not seen on another store with the same card id") func keyedByStore() throws {
@@ -197,12 +227,12 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         ledger.followed["CF-9"] = SentBack(plan: out.plan, progress: out.progress, at: ago(1))
         let before = ledger, writes = await w.log.count
         // The delivery is refused before anything is read or written; the ledger and the card stay as they were.
-        #expect(deliveryWaitForSendBack(ledger, card: "CF-9") == "This card was already sent back to the builder. Wait until the send-back is done, or cancel it.")
+        #expect(deliveryWaitForSendBack(ledger, card: "CF-9", builder: "thread-build-7") == "This card was already sent back to the builder. Wait until the send-back is done, or cancel it.")
         let after = await w.log.count
         #expect(ledger == before && after == writes)
         // Not yet told, or no send-back: nothing to wait for.
         var untold = SendBackLedger(); untold.followed["CF-9"] = SentBack(plan: out.plan, progress: SendBackProgress(), at: ago(1))
-        #expect(deliveryWaitForSendBack(untold, card: "CF-9") == nil && deliveryWaitForSendBack(SendBackLedger(), card: "CF-9") == nil)
+        #expect(deliveryWaitForSendBack(untold, card: "CF-9", builder: "thread-build-7") == nil && deliveryWaitForSendBack(SendBackLedger(), card: "CF-9", builder: "thread-build-7") == nil)
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
         #expect(glue.contains("if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, builder: builder) { return told }"))
         #expect(glue.contains("if let wait = deliveryWait(decision) { say(wait); return }"))
@@ -224,9 +254,10 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         var l = SendBackLedger()
         let plan = SendBackPlan(route: .builder(thread: "thread-build-7"), cardComment: "Sent back", builderMessage: "fix", head: "fb83cc2")
         l.followed["CF-9"] = SentBack(plan: plan, progress: SendBackProgress(told: true, commented: true, moved: true), at: ago(5))
-        l.held["CF-8"] = HeldSendBack(note: "n", ask: TrelloComment(at: ago(9), text: "approve to ship."))
-        l.handled["CF-8"] = TrelloComment(at: ago(9), text: "approve to ship.")
-        l.delivered("CF-9"); l.delivered("CF-8")
+        l.held["CF-8"] = HeldSendBack(note: "n", ask: TrelloComment(at: ago(9), text: "approve to ship.", id: "c8"))
+        l.handled["CF-8"] = TrelloComment(at: ago(9), text: "approve to ship.", id: "c8")
+        l.delivered("CF-9", builder: "thread-build-7", comments: [])
+        l.delivered("CF-8", builder: nil, comments: [TrelloComment(at: ago(9), text: "approve to ship.", id: "c8")])
         #expect(l.followed.isEmpty && l.held.isEmpty && l.handled.isEmpty)
     }
 
@@ -289,7 +320,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(glue.contains("guard case .cherry = pinned, snapshotStore == pinned, let done = lists[.done], let needs = lists[.needsYou] else {"))
         #expect(glue.contains("if outbox.items.contains(where: { $0.id == id })"))
         #expect(glue.contains("CherryWriter().comments(card: id), store: pinned") && glue.contains("since: since, comment: text), store: pinned"))
-        #expect(glue.contains("if store == pinned { forgetSendBacks(id); forgetAnswer(id) }"))
+        #expect(glue.contains("if store == pinned { forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? []); forgetAnswer(id) }"))
         #expect(!glue.contains("CherryWriter().comment(card:") && !glue.contains("toList: done)"))
         #expect(!(try sourceLines("Sources/CherryStore/MCP.swift").joined().lowercased().contains("deliver")))
     }

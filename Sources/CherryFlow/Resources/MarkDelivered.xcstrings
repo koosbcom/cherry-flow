@@ -89,13 +89,24 @@
         }
       }
     },
-    "The builder is still working on this card. Wait until it stops.": {
-      "comment": "Mark as delivered waits: the card's builder thread is active in T3.",
+    "The builder could not be stopped, so nothing was done: %@": {
+      "comment": "Mark as delivered refused: stopping the builder thread failed. The error.",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O builder ainda está trabalhando neste card. Espere ele parar."
+            "value": "O builder não pôde ser parado, então nada foi feito: %@"
+          }
+        }
+      }
+    },
+    "The builder did not confirm it stopped, so nothing was done. Try again in a moment.": {
+      "comment": "Mark as delivered refused: after the stop, T3 still shows the builder running or queued.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder não confirmou que parou, então nada foi feito. Tente de novo daqui a pouco."
           }
         }
       }
@@ -201,6 +212,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "t3ctl or node was not found.": {
+      "comment": "Reason inside 'The builder could not be stopped': tools missing.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o t3ctl ou o node não foi encontrado."
+          }
+        }
+      }
+    },
+    "the dispatcher's state could not be read.": {
+      "comment": "Reason inside 'The builder could not be stopped': state.json unreadable.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o estado do dispatcher não pôde ser lido."
           }
         }
       }

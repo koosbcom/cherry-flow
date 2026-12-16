@@ -35,9 +35,9 @@ extension AppModel {
         if !h.note.isEmpty { sendBack15.notes[card] = h.note }
     }
 
-    /// CF-312: the card was marked delivered. Its send-backs are no longer followed or held.
-    func forgetSendBacks(_ card: String) {
-        updateLedger { $0.delivered(card) }
+    /// CF-312: the card was marked delivered. This board's send-backs for it are no longer followed or held.
+    func forgetSendBacks(_ card: String, builder: String?, comments: [TrelloComment]) {
+        updateLedger { $0.delivered(card, builder: builder, comments: comments) }
     }
 
     /// The decision screen offers the send-back where it works: an approval on Cherry Flow, or the sample board.
