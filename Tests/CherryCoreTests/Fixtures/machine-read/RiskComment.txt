@@ -1,0 +1,1 @@
+# CF-318: the risk comment body, written to the PR on GitHub in the language set for the repo. Each line: <string> # <reason>.
