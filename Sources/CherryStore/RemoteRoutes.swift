@@ -50,6 +50,7 @@ extension Router {
         case .copyAndOpen(let text): out["action"] = "reply"; out["text"] = text
         case .openPR(let url): out["action"] = "openPR"; out["url"] = url.absoluteString
         case .openCard: out["action"] = "openCard"
+        case .openCredentials: break // CF-308: only the Mac app makes it, never from snapshot.decisions
         }
         return out
     }

@@ -72,6 +72,7 @@ private let samples: [Sample] = [
                 case .copyAndOpen(let text): #expect(!text.isEmpty)
                 case .openPR(let url): #expect(url == pr)
                 case .openCard: break
+                case .openCredentials: Issue.record("only CF-308's credential waits open credentials")
                 }
             }
         }

@@ -722,6 +722,16 @@
         }
       }
     },
+    "It needs %@, not saved for this project yet. Until then it stays in To Do." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele precisa de %@, ainda não salvo para este projeto. Até lá, fica em A fazer."
+          }
+        }
+      }
+    },
     "It resumes by itself when the other one is done." : {
       "localizations" : {
         "pt-BR" : {
@@ -863,6 +873,16 @@
         }
       }
     },
+    "Open credentials" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir credenciais"
+          }
+        }
+      }
+    },
     "Open the board" : {
       "localizations" : {
         "pt-BR" : {
@@ -979,6 +999,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Revisar e fazer o merge no GitHub"
+          }
+        }
+      }
+    },
+    "Saving the missing names lifts the card's wait for a credential." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Salvar os nomes que faltam tira a espera do cartão por credencial."
           }
         }
       }
@@ -1580,6 +1610,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esta aprovação devia voltar ao builder, mas o envio falhou: %@ Será tentado de novo."
+          }
+        }
+      }
+    },
+    "This card waits for a credential" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este cartão espera uma credencial"
           }
         }
       }

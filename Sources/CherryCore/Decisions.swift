@@ -4,7 +4,8 @@ public enum DecisionKind: Equatable, Sendable { case merge, retryStart, retryAge
 
 public struct DecisionOption: Equatable, Sendable {
     /// `copyAndOpen` is a reply with exactly this text. It got its name when the app could not send yet, and locked tests use it.
-    public enum Action: Equatable, Sendable { case copyAndOpen(String), openPR(URL), openCard }
+    /// `openCredentials` opens the credentials sheet of a project (CF-308): a card waits in To Do for a name it has not saved.
+    public enum Action: Equatable, Sendable { case copyAndOpen(String), openPR(URL), openCard, openCredentials(project: String) }
     /// What the screen shows, in the app's language.
     public var label: String
     public var detail: String
