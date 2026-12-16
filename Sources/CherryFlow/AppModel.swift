@@ -149,6 +149,10 @@ final class AppModel {
     @ObservationIgnored private(set) var snapshotStore: CardStore?
     @ObservationIgnored private(set) var boardReadBegun: Date?
     @ObservationIgnored private var readBegun: Date?
+    /// CF-312: the dispatcher folder the board on screen, and the dispatcher's files, were read from.
+    @ObservationIgnored private(set) var snapshotFolder: String?
+    @ObservationIgnored private var readFolder: String?
+    @ObservationIgnored private(set) var filesFolder: String?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
     @ObservationIgnored private var followedJobs: Set<String> = []
@@ -276,6 +280,7 @@ final class AppModel {
             faults = loadFaults(e, since: now.addingTimeInterval(-3600))
             return data
         }
+        if files.problem == nil { filesFolder = folder }
         let configNow = stamp.split(separator: "|").last.map(String.init)
         if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
@@ -336,7 +341,7 @@ final class AppModel {
             trelloBoard = reader.boardID
             trelloBoardCanonical = boardIdOfLists(board.data)
             trelloStore = fromStore
-            readBegun = begun
+            readBegun = begun; readFolder = from
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from, store == fromStore else { return }
@@ -432,7 +437,7 @@ final class AppModel {
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
         snapshot = next
-        snapshotStore = trelloStore; boardReadBegun = readBegun
+        snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         loaded = trello.value != nil
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }

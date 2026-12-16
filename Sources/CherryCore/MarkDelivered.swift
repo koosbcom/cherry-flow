@@ -113,15 +113,17 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
 
 /// CF-312 F8: why a delivery waits for a send-back whose builder was already told, or nil. The builder works on the card
 /// until the send-back lands, so it is not closed under it.
-/// `builder` is the builder thread the current board's dispatcher has for the card: a send-back belongs to this board only
-/// if it went to that thread. With no builder here, it is another board's (F9).
-public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, builder: String?) -> String? {
-    guard let f = ledger.followed[card], f.progress.told, sentBackHere(f, builder: builder) else { return nil }
+/// `board` is the board the card is on; `builder` the builder thread that board's dispatcher has for the card, used only for
+/// a send-back saved before boards were recorded (F9).
+public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, board: String, builder: String?) -> String? {
+    guard let f = ledger.followed[card], f.progress.told, sentBackHere(f, board: board, builder: builder) else { return nil }
     return coreText("This card was already sent back to the builder. Wait until the send-back is done, or cancel it.", table: "MarkDelivered")
 }
 
-/// Whether a followed send-back went to this board's builder thread for the card.
-func sentBackHere(_ s: SentBack, builder: String?) -> Bool {
+/// Whether a followed send-back belongs to this board: made on it, or, saved before boards were recorded, sent to this
+/// board's builder thread for the card (T3 thread ids are unique).
+func sentBackHere(_ s: SentBack, board: String, builder: String?) -> Bool {
+    if let b = s.board { return b == board }
     guard let builder, case .builder(let thread) = s.plan.route else { return false }
     return thread == builder
 }
@@ -153,13 +155,13 @@ public func sendBackBlocked(_ card: String, delivering: Set<String>, delivered: 
 extension SendBackLedger {
     /// A card marked delivered: no send-back is followed or held for it any more, so nothing tells its builder to go on or
     /// moves it out of Done. Owed comments stay.
-    /// Only this board's: a followed send-back to `builder`, and a held one or handled ask whose comment is on this board's
-    /// card (`comments`, by id). Another board's entries under the same card id stay (F9).
-    public mutating func delivered(_ card: String, builder: String?, comments: [TrelloComment]) {
-        let here = Set(comments.compactMap(\.id))
-        func onThisBoard(_ c: TrelloComment?) -> Bool { c?.id.map(here.contains) ?? false }
-        if let f = followed[card], sentBackHere(f, builder: builder) { finish(card) }
-        if onThisBoard(held[card]?.ask) { held[card] = nil }
-        if onThisBoard(handled[card]) { handled[card] = nil }
+    /// Only this board's entries go (F9, F10): a followed send-back that `sentBackHere` owns, and a held one made on `board`,
+    /// with the handled ask that came with either. Another board's entries under the same card id stay; so does a held one
+    /// saved before boards were recorded, which drops by itself once the dispatcher stops following the card.
+    public mutating func delivered(_ card: String, board: String, builder: String?) {
+        var cleared = false
+        if let f = followed[card], sentBackHere(f, board: board, builder: builder) { finish(card); cleared = true }
+        if held[card]?.board == board { held[card] = nil; cleared = true }
+        if cleared { handled[card] = nil }
     }
 }

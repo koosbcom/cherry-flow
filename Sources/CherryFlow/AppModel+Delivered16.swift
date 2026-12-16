@@ -41,7 +41,12 @@ extension AppModel {
     }
 
     /// The board on screen was read from the store requests now go to; after a switch it waits for the new board.
-    private var boardOnScreenIsCurrent: Bool { sample || (snapshotStore == store && boardReadBegun != nil) }
+    private var boardOnScreenIsCurrent: Bool { sample || (snapshotStore == store && snapshotFolder == folder && boardReadBegun != nil) }
+
+    /// The builder the current folder's dispatcher has for the card, or nil when its files are from another folder or stale.
+    private func currentBuilder(_ card: String) -> String? {
+        filesFolder == folder && files.problem == nil ? files.value?.cards[card]?.builder : nil
+    }
 
     /// Offered for every card in Needs you, on Cherry Flow or the sample board, also when an answer was already given.
     func canMarkDelivered(_ d: Decision) -> Bool {
@@ -54,8 +59,7 @@ extension AppModel {
         guard let id = d.card?.id else { return nil }
         if outbox.items.contains(where: { $0.id == id }) { return String(localized: "An answer to this card is about to be sent. Undo it first, or wait until it is sent.", table: "MarkDelivered", bundle: .cherry) }
         if sendBack15.sending.contains(id) { return String(localized: "A send-back of this card is under way. Wait until it is done.", table: "MarkDelivered", bundle: .cherry) }
-        let builder = files.value?.cards[id]?.builder
-        if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, builder: builder) { return told }
+        if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, board: "\(store)", builder: currentBuilder(id)) { return told }
         return nil
     }
 
@@ -80,7 +84,8 @@ extension AppModel {
         }
         // The decision, the list ids and every request belong to one board: the one on screen, read from this store.
         let pinned = store
-        guard case .cherry = pinned, snapshotStore == pinned, let done = lists[.done], let needs = lists[.needsYou] else {
+        // The dispatcher folder too: its state.json is read for the builder to stop, so it must be the board's own (F8).
+        guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder, let done = lists[.done], let needs = lists[.needsYou] else {
             say(String(localized: "The board is being read again. Try in a moment.", table: "MarkDelivered", bundle: .cherry)); return
         }
         let id = card.id, folder = folder, helper = helper, node = Node.find(dispatcher: folder)
@@ -119,7 +124,7 @@ extension AppModel {
                 delivered16.marked.insert(key)
                 delivered16.reasons[key] = nil
                 // The local follow-ups belong to that board; after a switch they name other cards.
-                if store == pinned { forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? []); forgetAnswer(id) }
+                if store == pinned { forgetSendBacks(id, board: "\(pinned)", builder: currentBuilder(id)); forgetAnswer(id) }
                 say(String(localized: "\(card.title) is marked delivered and moved to Done", table: "MarkDelivered", bundle: .cherry))
             case .failure(let p):
                 // No answer: the write may have committed. Send-backs keep away until a later read says.
@@ -139,7 +144,7 @@ extension AppModel {
             delivered16.unsure[key] = nil
             if done {
                 delivered16.marked.insert(key)
-                if store == current { forgetSendBacks(id, builder: files.value?.cards[id]?.builder, comments: comments[id] ?? []); forgetAnswer(id) }
+                if store == current { forgetSendBacks(id, board: "\(current)", builder: currentBuilder(id)); forgetAnswer(id) }
             }
         }
     }
