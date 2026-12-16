@@ -64,12 +64,13 @@ import Testing
     @Test("pause decision survives a save") func pauseSurvivesSave() throws {
         let p = RiskPause(at: noon.addingTimeInterval(0.75), pr: 7, revertPr: 8)
         let resumed = noon.addingTimeInterval(0.25)
-        let before = pauseActive(p, resumedAt: resumed)
+        #expect(pauseActive(p, resumedAt: resumed))
         let data = try riskJSONEncoder().encode(RiskState(pauses: ["ACME/web": p]))
-        #expect(String(decoding: data, as: UTF8.self).contains("\"2026-12-08T12:00:00Z\""))
+        #expect(String(decoding: data, as: UTF8.self).contains("\"2026-12-08T12:00:01Z\""))
         let back = try riskJSONDecoder().decode(RiskState.self, from: data)
         #expect(back.pauses["ACME/web"] == p)
-        #expect(pauseActive(back.pauses["ACME/web"], resumedAt: resumed) == before)
+        #expect(pauseActive(back.pauses["ACME/web"], resumedAt: resumed))
+        #expect(!pauseActive(back.pauses["ACME/web"], resumedAt: noon.addingTimeInterval(1)))
         #expect(pauseActive(p, resumedAt: ago(1)))
     }
 }

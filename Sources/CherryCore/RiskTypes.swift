@@ -262,16 +262,17 @@ public struct RiskEvaluation: Codable, Equatable, Sendable {
     }
 }
 
-/// Drops the fraction of a second, since the state files keep whole seconds.
-func wholeSecond(_ d: Date) -> Date { Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.down)) }
+/// Rounds up to a whole second, since the state files keep whole seconds. Rounding up keeps a pause
+/// from starting earlier than it did, so a resume that came before it stays before it.
+func wholeSecondUp(_ d: Date) -> Date { Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.up)) }
 
 /// Auto-merge paused for a repo after PR `pr` was reverted by `revertPr`.
 /// `at` keeps whole seconds so a pause reads back from risk-state.json exactly as it was saved.
 public struct RiskPause: Codable, Equatable, Sendable {
-    public var at: Date { didSet { if at != wholeSecond(at) { at = wholeSecond(at) } } }
+    public var at: Date { didSet { if at != wholeSecondUp(at) { at = wholeSecondUp(at) } } }
     public var pr: Int
     public var revertPr: Int
-    public init(at: Date, pr: Int, revertPr: Int) { self.at = wholeSecond(at); self.pr = pr; self.revertPr = revertPr }
+    public init(at: Date, pr: Int, revertPr: Int) { self.at = wholeSecondUp(at); self.pr = pr; self.revertPr = revertPr }
 
     private enum Keys: String, CodingKey { case at, pr, revertPr }
     public init(from decoder: Decoder) throws {
@@ -280,12 +281,12 @@ public struct RiskPause: Codable, Equatable, Sendable {
     }
 }
 
-/// A pause holds until someone resumes after it started. Both times are compared in whole seconds,
+/// A pause holds until someone resumes after it started. `at` is already whole seconds,
 /// so the answer is the same before and after the state is saved and read back.
 public func pauseActive(_ p: RiskPause?, resumedAt: Date?) -> Bool {
     guard let p else { return false }
     guard let resumedAt else { return true }
-    return wholeSecond(resumedAt) < wholeSecond(p.at)
+    return resumedAt < p.at
 }
 
 /// The risk comment posted on a PR, so it is edited rather than posted again.
