@@ -128,7 +128,7 @@ private struct DecisionCard: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Button { pick(r) } label: { OptionLabel(option: r, heading: String(localized: "Recommended", table: "Decisions", bundle: .cherry), big: true, leadsTo: leads(r)) }
                             .buttonStyle(CherryButton())
-                            .modifier(Choice(decided: onItsWay, chosen: picked == r.label, still: still))
+                            .modifier(Choice(decided: onItsWay && sends(r), chosen: picked == r.label, still: still))
                         if let window, case .copyAndOpen(let text) = r.action { notes(answerNotes(text, window, kind: decision.kind)) }
                     }
                 }
@@ -137,7 +137,7 @@ private struct DecisionCard: View {
                     ForEach(Array(decision.alternatives.filter(decision.offers).enumerated()), id: \.offset) { _, o in
                         Button { pick(o) } label: { OptionLabel(option: o, heading: nil, big: false, leadsTo: leads(o)) }
                             .buttonStyle(SoftButton(radius: 16, base: 0.1))
-                            .modifier(Choice(decided: onItsWay, chosen: picked == o.label, still: still))
+                            .modifier(Choice(decided: onItsWay && sends(o), chosen: picked == o.label, still: still))
                     }
                 }
                 if let window, decision.kind != .merge { ownAnswer(window).modifier(Choice(decided: onItsWay, chosen: picked == own, still: still)) }
@@ -179,6 +179,8 @@ private struct DecisionCard: View {
 
     private let own = "\u{0}own"
     private var recommended: DecisionOption? { decision.recommended.flatMap { decision.offers($0) ? $0 : nil } }
+    /// An answer on its way locks only the choices that send one; opening a page or the credentials sheet stays open (CF-308).
+    private func sends(_ option: DecisionOption) -> Bool { if case .copyAndOpen = option.action { true } else { false } }
     private func pick(_ option: DecisionOption) {
         // CF-308: a card waiting for a credential name opens its project's credentials sheet; the decision goes once the name is saved.
         if case .openCredentials(let project) = option.action { model.openCredentials(project: project); return }

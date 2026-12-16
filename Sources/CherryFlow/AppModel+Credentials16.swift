@@ -53,6 +53,9 @@ extension AppModel {
     /// Trello board has one name per project and is read from the index file.
     func refreshCredentialWaits() {
         guard canOpenCredentials else { credentialWaits16 = []; return }
+        // A card the board shows out of To Do stops waiting now, whether or not the read below works.
+        let toDoIDs = Set(snapshot.tasks.filter { $0.list == .toDo }.map(\.id))
+        setCredentialWaits(credentialWaits16.filter { $0.card.map { toDoIDs.contains($0.id) } ?? false })
         credentialWaitsAsked += 1
         let asked = credentialWaitsAsked
         if case .cherry = store {
