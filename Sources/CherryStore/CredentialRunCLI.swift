@@ -1,0 +1,51 @@
+import Foundation
+import CherryCore
+
+// `cherry-flow run --card <id> -- <command…>`: finds the card through CherryAgent, decides with `credentialRunPlan` and
+// runs the command through a `MaskedSpawner`. It streams output, so it stays out of `runCommand`, which answers at once.
+
+let credentialRunUsage = """
+usage: cherry-flow run --card CF-ID -- COMMAND [ARG…]
+Runs COMMAND with only the credentials the card's Needs access line asks for, as environment variables, and prints its output with each value shown as ••••.
+Limits: any code that receives a value can reveal it in a changed form, because masking covers only direct, ordinary printing.
+Limits: nothing stops the command from sending a value to any host.
+"""
+
+/// Runs `cherry-flow run`. Exit codes: the command's own, 1 when CherryAgent or the card can't be reached, 2 for wrong
+/// use, 3 when the card may not have the credentials now, 4 when the Keychain or the names index failed. On a refusal
+/// nothing runs. Every message goes through `SecretMasker.mask` with the granted values.
+public func runCredentialCommand(_ args: [String], call: AgentCall, vault: CredentialVault, index: CredentialIndex, baseEnv: [String: String],
+                                 spawner: MaskedSpawner, stdout: (Data) -> Void, stderr: (Data) -> Void) -> Int32 {
+    func say(_ text: String, secrets: [String] = []) { stderr(Data((SecretMasker.mask(text, secrets: secrets) + "\n").utf8)) }
+    guard args.first == "run", let dashes = args.firstIndex(of: "--") else { say(credentialRunUsage); return 2 }
+    let options = Array(args[1..<dashes]), command = Array(args[(dashes + 1)...])
+    guard options.count == 2, options[0] == "--card", !options[1].isEmpty, !command.isEmpty else { say(credentialRunUsage); return 2 }
+    let cardID = options[1]
+
+    guard let cardReply = call("GET", "/1/cards/\(Tools.escape(cardID))", nil) else { say(notRunning); return 1 }
+    guard cardReply.status == 200, let card = try? JSONSerialization.jsonObject(with: cardReply.data) as? [String: Any],
+          let id = card["id"] as? String, let title = card["name"] as? String,
+          let list = (card["list"] as? [String: Any])?["name"] as? String else {
+        let error = (try? JSONSerialization.jsonObject(with: cardReply.data) as? [String: Any])?["error"] as? String
+        say(error ?? "Cherry Flow did not send card \(cardID) (HTTP \(cardReply.status)). Nothing ran.")
+        return 1
+    }
+    guard let listsReply = call("GET", "/1/boards/cherryflow/lists", nil) else { say(notRunning); return 1 }
+    guard listsReply.status == 200, let lists = try? JSONSerialization.jsonObject(with: listsReply.data) as? [[String: Any]],
+          let desc = lists.lazy.flatMap({ $0["cards"] as? [[String: Any]] ?? [] }).first(where: { $0["id"] as? String == id })?["desc"] as? String else {
+        say("Cherry Flow did not send the contract of \(id) (HTTP \(listsReply.status)). Nothing ran.")
+        return 1
+    }
+
+    switch credentialRunPlan(card: desc, list: list, project: parseTitle(title).project, vault: vault, index: index, baseEnv: baseEnv) {
+    case .refuse(let code, let message):
+        say(message)
+        return code
+    case .run(let env, let secrets):
+        return withoutActuallyEscaping(stdout) { out in
+            withoutActuallyEscaping(stderr) { err in
+                spawner.spawn(command, env: env, secrets: secrets, stdout: out, stderr: err)
+            }
+        }
+    }
+}
