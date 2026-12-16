@@ -55,7 +55,8 @@ public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?, read
     }
     // The dispatcher already took an answer and resumed an agent: that agent owns the card now.
     let after = comments.filter { c in shown.map { c.at > $0.at } ?? true }
-    if after.contains(where: { $0.text.hasPrefix("Dispatcher | Got Sergio's answer") }) {
+    // On a stopped card (or an approval) such a receipt is history: the dispatcher resumes nothing there any more.
+    if readsReplies, after.contains(where: { $0.text.hasPrefix("Dispatcher | Got Sergio's answer") }) {
         return .refuse(coreText("The dispatcher already passed an answer on and resumed the card, so nothing was done.", table: "MarkDelivered"))
     }
     // A reply the dispatcher has not taken yet would resume an agent in a tick that already saw the card in Needs you.
@@ -106,9 +107,18 @@ public func performMarkDelivered(_ decision: Decision, reason: String, now: Date
 
 /// CF-312 F8: why a delivery waits for a send-back whose builder was already told, or nil. The builder works on the card
 /// until the send-back lands, so it is not closed under it.
-public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String) -> String? {
+/// `builder` is the builder thread the current board's dispatcher has for the card: a send-back to another thread belongs
+/// to another board with the same card id. Nil (unknown) keeps the wait.
+public func deliveryWaitForSendBack(_ ledger: SendBackLedger, card: String, builder: String? = nil) -> String? {
     guard let f = ledger.followed[card], f.progress.told else { return nil }
+    if let builder, case .builder(let thread) = f.plan.route, thread != builder { return nil }
     return coreText("This card was already sent back to the builder. Wait until the send-back is done, or cancel it.", table: "MarkDelivered")
+}
+
+/// CF-312 F8: why a delivery waits for the card's builder thread, or nil. A builder still at work (a send-back's turn, even
+/// one the app no longer follows) would go on with a card that is Done, so the card is closed only once it stopped.
+public func deliveryWaitForBuilder(_ thread: T3Thread?) -> String? {
+    thread?.active == true ? coreText("The builder is still working on this card. Wait until it stops.", table: "MarkDelivered") : nil
 }
 
 /// What a board read says about a delivery whose answer never came: true when the card is in Done, false when it is

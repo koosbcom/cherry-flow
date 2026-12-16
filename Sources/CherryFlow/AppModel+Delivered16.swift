@@ -54,7 +54,9 @@ extension AppModel {
         guard let id = d.card?.id else { return nil }
         if outbox.items.contains(where: { $0.id == id }) { return String(localized: "An answer to this card is about to be sent. Undo it first, or wait until it is sent.", table: "MarkDelivered", bundle: .cherry) }
         if sendBack15.sending.contains(id) { return String(localized: "A send-back of this card is under way. Wait until it is done.", table: "MarkDelivered", bundle: .cherry) }
-        if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id) { return told }
+        let builder = files.value?.cards[id]?.builder
+        if let told = deliveryWaitForSendBack(sendBack15.ledger, card: id, builder: builder) { return told }
+        if let working = deliveryWaitForBuilder(builder.flatMap { t3.value?.threads[$0] }) { return working }
         return nil
     }
 

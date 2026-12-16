@@ -89,6 +89,17 @@
         }
       }
     },
+    "The builder is still working on this card. Wait until it stops.": {
+      "comment": "Mark as delivered waits: the card's builder thread is active in T3.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder ainda está trabalhando neste card. Espere ele parar."
+          }
+        }
+      }
+    },
     "The card changed since this decision was shown, so nothing was done. Look at it again.": {
       "comment": "Mark as delivered refused: the dispatcher moved or commented on the card first.",
       "localizations": {
