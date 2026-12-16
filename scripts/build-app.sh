@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."
-if ! swift build -c release --product CherryFlow > "$LOG" 2>&1; then
+if ! { swift build -c release --product CherryFlow && swift build -c release --product cherry-risk; } > "$LOG" 2>&1; then
   grep -E '^/.*error:' "$LOG" | sort -u | head -20 || true
   echo "Build failed. Full log: $LOG"
   exit 1
@@ -28,6 +28,8 @@ APP="$WORK/Cherry Flow.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 BIN="$(swift build -c release --show-bin-path)"
 cp "$BIN/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
+# The risk CLI the dispatcher calls, next to the app binary so the one ad hoc signature covers it.
+cp "$BIN/cherry-risk" "$APP/Contents/MacOS/cherry-risk"
 # The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
