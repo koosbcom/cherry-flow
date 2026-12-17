@@ -132,6 +132,19 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
         }
     }
 
+    @Test("CF-391 AC5 auto-merge stays refused for the base, and only task PRs off the base in single PR mode pass") func automergeRule() {
+        for ok in ["In single PR mode, auto-merge task PRs into the feature branch once every check is green.",
+                   "Single PR: on. Task PRs that target feature/<slug>, never the base, are auto-merged when checks pass."] {
+            #expect(ruleWarnings(ok).isEmpty, "\(ok)")
+        }
+        for loose in ["Turn on auto-merge.", "Auto-merge PRs into main when CI is green.",
+                      "In single PR mode, auto-merge the single PR into main.", "Auto-merge task PRs into the feature branch.",
+                      "In single PR mode, auto-merge task PRs into the base branch.", "Single PR: on. Auto-merge task PRs into the default branch.",
+                      "In single PR mode, auto-merge task PRs into the feature branch.\nAuto-merge everything else into main."] {
+            #expect(!ruleWarnings(loose).isEmpty, "\(loose)")
+        }
+    }
+
     @Test("unreadable replies give nil and a problem to send back") func garbage() {
         let bad = [
             "No markers at all.",
