@@ -73,7 +73,13 @@ final class AppModel {
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     // Step 12: the chat (AppModel+Chat12.swift). Kept here, not in a view, so it lives across screens until New chat.
-    var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() // the owner lets New chat stop an old turn's writes
+    var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() { // the owner lets New chat stop an old turn's writes
+        didSet { playChatSounds(from: oldValue) } // CF-356: one sound per send and one per answer (AppModel+ChatSounds.swift)
+    }
+    /// CF-356: the chat's sounds are off. Kept in UserDefaults so the choice survives a relaunch.
+    var chatSoundsMuted = UserDefaults.standard.bool(forKey: chatSoundsMutedKey) {
+        didSet { UserDefaults.standard.set(chatSoundsMuted, forKey: chatSoundsMutedKey) }
+    }
     var chatOpen = false
     var chatDraft = ""
     var chatAttachments: [ChatAttachment] = [] // staged files attached before sending
