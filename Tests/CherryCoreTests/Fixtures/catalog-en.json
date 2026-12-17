@@ -1009,6 +1009,9 @@
   "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh.": {
    "-": "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh."
   },
+  "This app talks to the agent at %@, set in the dispatcher's config.json. Install and Update manage only the agent at %@; update the other one where it was installed.": {
+   "-": "This app talks to the agent at %@, set in the dispatcher's config.json. Install and Update manage only the agent at %@; update the other one where it was installed."
+  },
   "Uninstall": {
    "-": "Uninstall"
   },

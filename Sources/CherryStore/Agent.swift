@@ -143,6 +143,12 @@ public final class Router: @unchecked Sendable {
         }
         // The version lets the app warn when it and the agent differ (CF-365).
         if route("GET", "health") != nil { return try ok(["ok": true, "version": appVersion]) }
+        // CF-376: the app names its version on every write, so a write reaches only an agent of that version, even if
+        // the agent was swapped between the app's /health check and the write. Nothing is changed before this.
+        if r.method != "GET", let want = r.headers["x-cherry-app-version"], want != appVersion {
+            let body = try JSONSerialization.data(withJSONObject: ["error": "This agent is version \(appVersion); the app is \(want).", "version": appVersion], options: [.sortedKeys])
+            return HTTPResponse(status: agentWriteRefusedStatus, body: body)
+        }
         // The app sees renamed businesses under their new names; the dispatcher and agents see the titles they take cards by.
         let app = r.headers["x-cherry-client"] == cherryFlowStoreMarker
         if route("GET", "agent/credentials/waiting") != nil {

@@ -1379,6 +1379,10 @@ private struct AgentTab: View {
                 if !a.output.isEmpty {
                     Text(verbatim: a.output).font(.caption.monospaced()).foregroundStyle(a.failed ? Color.amber : Color.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
+                if model.agentSocket17 != model.agentDefaultSocket17 {
+                    Text("This app talks to the agent at \(model.agentSocket17), set in the dispatcher's config.json. Install and Update manage only the agent at \(model.agentDefaultSocket17); update the other one where it was installed.", tableName: "Agent", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 Caption(Text("Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups.", tableName: "Agent", bundle: .cherry))
             }
         }

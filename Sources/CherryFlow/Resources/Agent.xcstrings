@@ -324,6 +324,23 @@
         }
       }
     },
+    "This app talks to the agent at %@, set in the dispatcher's config.json. Install and Update manage only the agent at %@; update the other one where it was installed.": {
+      "comment": "Agent tab, when the dispatcher's config.json names another socket than the installer's. Both are file paths.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This app talks to the agent at %@, set in the dispatcher's config.json. Install and Update manage only the agent at %@; update the other one where it was installed."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este app fala com o agente em %@, definido no config.json do dispatcher. Instalar e Atualizar cuidam só do agente em %@; atualize o outro onde ele foi instalado."
+          }
+        }
+      }
+    },
     "Uninstall": {
       "comment": "Confirms the uninstall.",
       "localizations": {

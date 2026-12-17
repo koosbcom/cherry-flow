@@ -101,10 +101,20 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         }
         #expect(try s.changes(since: .distantPast).count == before)
         #expect(try s.resolve("CF-2") == nil)
-        // Reads stay allowed (decided 2026-12-17).
-        let read = try #require(agentRoute(TrelloReader(boardID: "b1", key: "k", token: "t").board()))
-        guard case .answered(let status, _) = gate.send(read) else { Issue.record("the read was not sent"); return }
-        #expect(status == 200)
+    }
+
+    @Test("T44 a write stamped with another app version is refused by the agent itself") func agentRefusesOtherAppVersion() throws {
+        let (s, transport) = try agentWithOneCard()
+        let before = try s.changes(since: .distantPast).count
+        var route = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "retry")))
+        route.headers[agentAppVersionHeader] = "0.0.9"
+        let reply = try #require(transport(route))
+        #expect(reply.status == agentWriteRefusedStatus && agentHealthVersion(reply.data) == appVersion)
+        #expect(try s.changes(since: .distantPast).count == before)
+        // An agent swapped in after /health said the same version: the gate still refuses, with the receiving agent's version.
+        let swapped = AgentWriteGate(app: "0.0.9") { r in r.target == "/health" ? (200, Data(#"{"ok":true,"version":"0.0.9"}"#.utf8)) : transport(r) }
+        #expect(swapped.send(try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "retry")))) == .refused(.mismatch(app: "0.0.9", agent: appVersion), agentMismatchText(app: "0.0.9", agent: appVersion)))
+        #expect(try s.changes(since: .distantPast).count == before)
     }
 
     @Test("T44 same versions: the write goes through") func matchingAgentWritten() throws {

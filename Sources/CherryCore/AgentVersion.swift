@@ -29,6 +29,9 @@ public func agentMismatchText(app: String, agent: String) -> String {
     coreText("Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent.", table: "Agent", agent, app)
 }
 
+/// Sent with every write: CherryAgent refuses the write with `agentWriteRefusedStatus` when it is another version.
+public let agentAppVersionHeader = "X-Cherry-App-Version"
+
 /// The status `Web.load` returns for a refused write, with `{"error": <text>}`. 426 is HTTP's "upgrade required".
 public let agentWriteRefusedStatus = 426
 
@@ -73,10 +76,22 @@ public struct AgentWriteGate {
         return agentVersionCheck(app: app, agent: agentHealthVersion(reply.data) ?? coreText("unknown", table: "Agent"))
     }
 
+    /// A write leaves only after `/health` confirmed this app's version, and carries `X-Cherry-App-Version` so the agent that
+    /// receives it refuses it too when it is another version (one swapped in after the check). With no confirmed version
+    /// (no answer, or an error from /health) the write is not sent and comes back as `.silent`.
     public func send(_ route: AgentRequest) -> AgentGateReply {
-        if route.method != "GET", case .mismatch(let a, let b) = versionState() {
-            return .refused(.mismatch(app: a, agent: b), agentMismatchText(app: a, agent: b))
+        guard route.method != "GET" else { return transport(route).map { .answered(status: $0.status, data: $0.data) } ?? .silent }
+        switch versionState() {
+        case .mismatch(let a, let b): return .refused(.mismatch(app: a, agent: b), agentMismatchText(app: a, agent: b))
+        case .missing: return .silent
+        case .match: break
         }
-        return transport(route).map { .answered(status: $0.status, data: $0.data) } ?? .silent
+        var stamped = route
+        stamped.headers[agentAppVersionHeader] = app
+        guard let reply = transport(stamped) else { return .silent }
+        if reply.status == agentWriteRefusedStatus, let agent = agentHealthVersion(reply.data), agent != app {
+            return .refused(.mismatch(app: app, agent: agent), agentMismatchText(app: app, agent: agent))
+        }
+        return .answered(status: reply.status, data: reply.data)
     }
 }

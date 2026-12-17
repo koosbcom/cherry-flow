@@ -14,13 +14,33 @@ struct AgentPanel17: Equatable {
     /// The last lines of the last install or uninstall, and whether it failed.
     var output = ""
     var failed = false
+    /// Bumped by every change of state and version, so a check that started before it is dropped instead of overwriting it.
+    var epoch = 0
 }
 
 extension AppModel {
     /// The socket of the agent the app writes to: the dispatcher's own when it uses Cherry Flow, else the installer's default.
     var agentSocket17: String {
         if case .cherry(let socket) = store { return socket }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path
+        return agentDefaultSocket17
+    }
+
+    /// Where `cherry-agent install` puts the agent's socket.
+    var agentDefaultSocket17: String {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path
+    }
+
+    /// State and version together, from a check or a refused write.
+    func applyAgentState(_ state: AgentVersionState, version: String?) {
+        agent17.epoch += 1
+        if agent17.state != state { agent17.state = state }
+        if agent17.agentVersion != version { agent17.agentVersion = version }
+    }
+
+    /// A refused write: the agent's version is in the state it was refused with.
+    func agentRefusedWrite(_ state: AgentVersionState) {
+        guard case .mismatch(_, let agent) = state else { return }
+        applyAgentState(state, version: agent)
     }
 
     /// The warning shown while writes are refused, nil otherwise.
@@ -31,7 +51,7 @@ extension AppModel {
 
     func checkAgentVersion() async {
         guard !sample else { return }
-        let socket = agentSocket17
+        let socket = agentSocket17, started = agent17.epoch
         let (state, version) = await Task.detached { () -> (AgentVersionState, String?) in
             let gate = AgentWriteGate(socket: socket, timeout: 5)
             let state = gate.versionState()
@@ -39,9 +59,9 @@ extension AppModel {
             return (state, state == .match ? appVersion : nil)
         }.value
         let installed = FileManager.default.fileExists(atPath: launchAgentPlist(label: agentLabel, home: FileManager.default.homeDirectoryForCurrentUser))
-        if agent17.state != state { agent17.state = state }
-        if agent17.agentVersion != version { agent17.agentVersion = version }
         if agent17.installed != installed { agent17.installed = installed }
+        guard agent17.epoch == started else { return } // something newer was applied while this check ran
+        applyAgentState(state, version: version)
     }
 
     /// Runs the cherry-agent inside this app with `install` or `uninstall`, then checks the agent again.

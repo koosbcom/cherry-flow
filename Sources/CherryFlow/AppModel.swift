@@ -242,7 +242,7 @@ final class AppModel {
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         clearChatAtLaunch()
         installCLILinkAtLaunch()
-        Web.onRefused = { [weak self] state in self?.agent17.state = state }
+        Web.onRefused = { [weak self] state in self?.agentRefusedWrite(state) }
         startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

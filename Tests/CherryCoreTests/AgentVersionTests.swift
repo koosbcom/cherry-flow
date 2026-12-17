@@ -32,16 +32,31 @@ import Testing
         #expect(withCoreText(pt) { agentMismatchText(app: "0.1.0", agent: "0.2.0") }.contains("0.2.0"))
     }
 
-    @Test("S5 a refused write never reaches the transport; a read does") func gateOrder() throws {
-        final class Sent: @unchecked Sendable { var targets: [String] = [] }
+    final class Sent: @unchecked Sendable { var requests: [AgentRequest] = [] }
+
+    @Test("S5 a refused write never reaches the transport") func gateOrder() throws {
         let sent = Sent()
-        let gate = AgentWriteGate(app: "0.1.0") { r in sent.targets.append(r.method + " " + r.target); return (200, Data(#"{"ok":true,"version":"0.2.0"}"#.utf8)) }
+        let gate = AgentWriteGate(app: "0.1.0") { r in sent.requests.append(r); return (200, Data(#"{"ok":true,"version":"0.2.0"}"#.utf8)) }
         let write = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "x")))
         guard case .refused = gate.send(write) else { Issue.record("not refused"); return }
-        #expect(sent.targets == ["GET /health"])
-        let read = try #require(agentRoute(CherryWriter().comments(card: "CF-1")))
-        guard case .answered = gate.send(read) else { Issue.record("read not sent"); return }
-        #expect(sent.targets.count == 2 && sent.targets[1].hasPrefix("GET /1/cards/CF-1/actions"))
+        #expect(sent.requests.map(\.target) == ["/health"])
+    }
+
+    @Test("S5 no write leaves while /health gives no version: no answer, or an error") func noConfirmedVersion() throws {
+        let write = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "x")))
+        for health in [nil, (503, Data())] as [(Int, Data)?] {
+            let sent = Sent()
+            let gate = AgentWriteGate(app: "0.1.0") { r in sent.requests.append(r); return r.target == "/health" ? health : (200, Data()) }
+            #expect(gate.send(write) == .silent)
+            #expect(sent.requests.map(\.target) == ["/health"])
+        }
+    }
+
+    @Test("S5 a write that is sent names the app's version") func stamped() throws {
+        let sent = Sent()
+        let gate = AgentWriteGate(app: "0.1.0") { r in sent.requests.append(r); return (200, Data(#"{"ok":true,"version":"0.1.0"}"#.utf8)) }
+        guard case .answered = gate.send(try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "x")))) else { Issue.record("not sent"); return }
+        #expect(sent.requests.count == 2 && sent.requests[1].headers[agentAppVersionHeader] == "0.1.0")
     }
 
     @Test("S5 the install output, cut to its last lines") func summary() {
@@ -51,13 +66,15 @@ import Testing
     }
 
     @Test("every socket write goes through the gate") func everyWriteThroughGate() throws {
-        // The only call to the socket from the app and CherryCore is inside AgentWriteGate; agentHTTP's own definition aside.
+        // Write routes only: a call to the socket outside AgentWriteGate is allowed when it is a plain GET (reads are not gated,
+        // decided 2026-12-17). Any other call there could write, so it must not exist; agentHTTP's own definition aside.
         var outside: [String] = []
         for file in swiftFiles("Sources/CherryFlow") + swiftFiles("Sources/CherryCore") where file != Self.gateFile {
             for (n, line) in try sourceLines(file).enumerated() {
                 let code = line.trimmingCharacters(in: .whitespaces)
                 if code.hasPrefix("//") || code.hasPrefix("///") { continue }
-                if code.contains("agentHTTP(") && !code.contains("public func agentHTTP(") { outside.append("\(file):\(n + 1)") }
+                guard code.contains("agentHTTP("), !code.contains("public func agentHTTP(") else { continue }
+                if !code.contains(#"method: "GET""#) { outside.append("\(file):\(n + 1)") }
             }
         }
         #expect(outside == [])
