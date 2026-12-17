@@ -807,7 +807,7 @@ private func evaluateReply(
     cards: [CardSnapshot],
     decisions: [Decision]
 ) -> EvaluatedReply {
-    let reply = parseChatReply(text)
+    let reply = parseChatReply(text, credentials: Set(cards.flatMap { credentialNeeds(desc: $0.desc) }))
     var items: [ChatProposalItem] = []
     var refusals: [ChatRefusal] = []
 

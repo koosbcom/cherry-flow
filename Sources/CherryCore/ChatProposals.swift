@@ -239,7 +239,8 @@ public struct ChatRefusal: Error, Codable, Equatable, Sendable {
 
 /// Reads one JSON object between `=== CHAT REPLY ===` and `=== END ===` into an answer (text or explain blocks),
 /// proposals, and any shape problems.
-public func parseChatReply(_ reply: String) -> ChatReply {
+/// `credentials` are the names the project's cards declare on `Needs access:`; a command must read them through the wrapper.
+public func parseChatReply(_ reply: String, credentials: Set<String> = []) -> ChatReply {
     let body: String
     do {
         body = try chatReplyJSON(reply)
@@ -283,7 +284,7 @@ public func parseChatReply(_ reply: String) -> ChatReply {
 
     var blocks: [ExplainBlock]?
     if let rawBlocks = object["blocks"], !(rawBlocks is NSNull) {
-        let parsed = explainBlocks(from: rawBlocks)
+        let parsed = explainBlocks(from: rawBlocks, credentials: credentials)
         if !parsed.problems.isEmpty {
             problems += parsed.problems
             reportedAnswerOrBlocksProblem = true

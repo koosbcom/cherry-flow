@@ -195,10 +195,15 @@ public func chatPrompt(
 
     \(plainWritingRules)
 
+    How to answer:
+    - Be short. Show, don't tell: prefer a visual block (steps, checklist, compare, diff) to a paragraph. Use 3 blocks or fewer when that is enough, and a note only for what fits no other block.
+    - Put every command the user should run in a `commands` block, one command per item with a short label, never inside a sentence or a note.
+    - Offer a command that needs a project credential only for a card in Building whose `Needs access:` line names that credential; check its card file first, and if it is not, say what is missing instead. Write the command whole, as the credential rule above says: the CLI's full path in double quotes, that card's real id after `--card`, and the value read as `"$NAME"` inside a single-quoted `sh -c '…'`. Never write the secret's value.
+
     Reply shape:
     End your reply with one JSON object between a line `\(ChatPromptFormat.replyStart)` and a line `\(ChatPromptFormat.replyEnd)`:
-    {"answer": [...], "proposals": [...]}
-    - "answer" is a list of explain blocks from the catalog below.
+    {"blocks": [...], "proposals": [...]}
+    - "blocks" is a list of explain blocks from the catalog below. Use "answer" (one plain sentence, instead of "blocks") only for a reply so small no block fits.
     - "proposals" is a list of proposal objects using the exact six kinds and field names above, or [] when you propose no changes.
 
     \(explainCatalog)
