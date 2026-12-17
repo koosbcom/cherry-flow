@@ -3,6 +3,8 @@ import Testing
 @testable import CherryCore
 
 // CF-374: the Node dispatcher's flow.test.mjs tests on groom, builder start, CI wait and nudges, run on the fakes of the ports.
+// CF-379: the rest of flow.test.mjs (verify, send-back, decider, ask, override, merge) and the provider switch, in the extension
+// at the end of this file.
 // Businesses (Alpha, Gamma, Lane), repos, people and ids are invented. The clock starts on a Wednesday, as the Node tests do.
 
 /// Wednesday 2026-12-02 12:00 UTC.
@@ -77,6 +79,9 @@ func flowConfig(decider: Bool = false) -> DispatcherConfig {
     c.repos["org2/deals"] = deals
     c.maxBlocked = 3; c.maxCiFixes = 3; c.maxPhaseMinutes = 120; c.ciWaitMinutes = 60; c.maxErrors = 3
     c.waitCheckMinutes = 30; c.staleWaitBusinessDays = 3; c.groomPerTick = 1; c.maxDecisions = 3; c.maxSendBacks = 2
+    c.maxReverifies = 3; c.maxDiffLines = 400
+    c.protectedPaths = [#"(^|/)(auth|security|iam)(/|\.)"#, #"^\.github/"#, #"(^|/)(migrations?|db/migrate)/"#]
+    c.testPaths = [#"(^|/)tests?/"#, #"\.(test|spec)\.[cm]?[jt]sx?$"#]
     return c
 }
 
@@ -530,5 +535,402 @@ func todoCard(_ id: String, extra: String = "") -> BoardCard {
         await w.tick()
         #expect(w.board.calls.isEmpty)
         #expect(w.t3.starts.isEmpty)
+    }
+}
+
+// MARK: - CF-379: verify, send-back, decider, ask, override, merge and provider switch
+
+/// Builder reports the PR, CI is green and the verifier starts: three ticks after the first.
+private func toVerifying(_ w: inout FlowWorld) async {
+    await w.tick(); w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick(); await w.tick()
+}
+
+/// CI stays red through three fix rounds; the next tick finds the cap.
+private func toRedCI(_ w: inout FlowWorld) async {
+    await w.tick(); w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick()
+    w.gh.requiredChecks = [PRCheck(bucket: "fail")]
+    for _ in 0..<3 { await w.tick(); w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick() }
+    await w.tick()
+}
+
+private func nonAuto() -> DispatcherConfig {
+    var c = flowConfig()
+    c.repos["acme/pilot"]?.level = .c; c.repos["acme/pilot"]?.autoMerge = false
+    return c
+}
+
+extension DispatcherFlowTests {
+    // MARK: Verify and merge
+
+    @Test("N flow.test.mjs happy path: Ready -> Building -> Verifying -> merged -> Done")
+    func happyPath() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await w.tick()
+        #expect(w.list("c1") == .building)
+        #expect(w.record("c1")?.builder == "T1")
+        w.reply("T1", "done\nRESULT: PR \(pilotPR)")
+        await w.tick()
+        #expect(w.list("c1") == .verifying)
+        #expect(w.record("c1")?.phase == .ci)
+        await w.tick()
+        #expect(w.record("c1")?.phase == .verifying)
+        #expect(w.record("c1")?.verifier == "T2")
+        w.reply("T2", "all good\nVERDICT: PASS")
+        await w.tick()
+        #expect(w.merges == ["merge \(pilotPR) | aaaaaaa111 | squash"])
+        #expect(w.list("c1") == .done)
+        #expect(w.record("c1")?.phase == .done)
+    }
+
+    @Test("N flow.test.mjs verifier FAIL sends findings back; third FAIL goes to Needs the owner")
+    func failSendsBack() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        for i in 1...3 {
+            let vt = try #require(w.record("c1")?.verifier)
+            w.reply(vt, "VERDICT: FAIL\n1. a.ts:1 broken")
+            await w.tick()
+            if i <= 2 {
+                #expect(w.list("c1") == .building)
+                #expect(w.sends.last?.text.contains("a.ts:1 broken") == true)
+                w.reply("T1", "fixed\nRESULT: PR \(pilotPR)"); await w.tick(); await w.tick()
+            }
+        }
+        #expect(w.list("c1") == .needsYou)
+        #expect(w.record("c1")?.phase == .asking)
+        #expect(w.merges.isEmpty)
+    }
+
+    @Test("N flow.test.mjs non-auto repo: card comments never approve; the owner merging the PR closes the card")
+    func nonAutoRepo() async throws {
+        var w = try FlowWorld([pilot("c1")], config: nonAuto())
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.list("c1") == .needsYou)
+        #expect(w.record("c1")?.phase == .approval)
+        #expect(w.merges.isEmpty)
+        w.ownerSays("c1", "APPROVE aaaaaaa")
+        await w.tick()
+        #expect(w.merges.isEmpty, "a comment must never trigger a merge")
+        w.gh.info.state = "MERGED"; await w.tick()
+        #expect(w.list("c1") == .done)
+    }
+
+    @Test("N flow.test.mjs head change during approval sends the card back to re-verify")
+    func headChangeDuringApproval() async throws {
+        var w = try FlowWorld([pilot("c1")], config: nonAuto())
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        w.gh.info.headSha = "ddddddd000"; await w.tick()
+        #expect(w.record("c1")?.phase == .ci)
+        #expect(w.list("c1") == .verifying)
+    }
+
+    @Test("N flow.test.mjs ambiguous verdict goes to the owner, no merge")
+    func ambiguousVerdict() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: FAIL\n1. x\nquoted: VERDICT: PASS\nVERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        #expect(w.list("c1") == .needsYou)
+    }
+
+    @Test("N flow.test.mjs 100+ files blocks auto-merge")
+    func hundredFiles() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        w.gh.info.changedFiles = 120
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        #expect(w.record("c1")?.level == .c)
+    }
+
+    @Test("N flow.test.mjs protected path blocks auto-merge even on pilot")
+    func protectedPath() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        w.gh.info.files = [PRFile(path: ".github/workflows/ci.yml")]
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        #expect(w.record("c1")?.phase == .approval)
+    }
+
+    @Test("N flow.test.mjs head moving after verification forces a re-check")
+    func headMovedAfterVerify() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        w.gh.info.headSha = "ccccccc999"; w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        #expect(w.record("c1")?.phase == .ci)
+    }
+
+    @Test("N flow.test.mjs re-verify loop is capped")
+    func reverifyCapped() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await w.tick(); w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick()
+        for i in 0..<5 where w.record("c1")?.phase != .asking {
+            await w.tick()
+            w.gh.info.headSha = "h\(i)aaaaaa"
+            w.reply(try #require(w.record("c1")?.verifier), "VERDICT: PASS"); await w.tick()
+        }
+        #expect(w.record("c1")?.phase == .asking)
+        #expect(w.merges.isEmpty)
+    }
+
+    @Test("N flow.test.mjs verifier first-turn error is resent, not escalated")
+    func verifierFirstTurnError() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        w.t3.fake.statuses["T2"] = .failed(""); await w.tick()
+        #expect(w.record("c1")?.phase == .verifying)
+        #expect(w.sends.last?.thread == "T2")
+    }
+
+    @Test("N flow.test.mjs verifier error after a partial reply is still resent once")
+    func verifierErrorAfterPartialReply() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        w.t3.fake.replies["T2"] = "Reading the diff..."
+        w.t3.fake.statuses["T2"] = .failed(""); await w.tick()
+        #expect(w.record("c1")?.phase == .verifying)
+        #expect(w.sends.last?.thread == "T2")
+    }
+
+    // MARK: Decider
+
+    @Test("N flow.test.mjs decider answers a builder question; decision goes to the builder and is logged on the card")
+    func deciderAnswers() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await w.tick(); w.reply("T1", "RESULT: QUESTION: keep the lock or drop it?"); await w.tick()
+        #expect(w.record("c1")?.phase == .deciding)
+        #expect(w.list("c1") == .building)
+        let dt = try #require(w.record("c1")?.decision?.thread)
+        w.reply(dt, "Reasoning...\nDECISION: Drop the lock; list it as a follow-up."); await w.tick()
+        #expect(w.record("c1")?.phase == .building)
+        #expect(w.sends.last?.text.contains("Drop the lock") == true)
+        #expect(w.sends.last?.thread == "T1")
+        #expect(w.comments("c1").contains { $0.hasPrefix("Decider | ") })
+        #expect(w.list("c1") != .needsYou)
+    }
+
+    @Test("N flow.test.mjs decider escalation goes to Needs the owner with its reason")
+    func deciderEscalates() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await w.tick(); w.reply("T1", "RESULT: BLOCKED decision: prod flag?"); await w.tick()
+        w.reply(try #require(w.record("c1")?.decision?.thread), "ESCALATE: needs a prod deploy; options A/B"); await w.tick()
+        #expect(w.list("c1") == .needsYou)
+        #expect(w.comments("c1").last?.contains("Decider escalated: needs a prod deploy") == true)
+    }
+
+    @Test("N flow.test.mjs access blocks skip the decider")
+    func accessSkipsDecider() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await w.tick(); w.reply("T1", "RESULT: BLOCKED access: no token"); await w.tick()
+        #expect(w.list("c1") == .needsYou)
+        #expect(w.record("c1")?.decisions == nil)
+    }
+
+    @Test("N flow.test.mjs decider is capped per card")
+    func deciderCapped() async throws {
+        var config = flowConfig(decider: true); config.maxDecisions = 1
+        var w = try FlowWorld([pilot("c1")], config: config)
+        await w.tick(); w.reply("T1", "RESULT: QUESTION: a?"); await w.tick()
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: do A"); await w.tick()
+        w.reply("T1", "RESULT: QUESTION: b?"); await w.tick()
+        #expect(w.list("c1") == .needsYou)
+    }
+
+    @Test("N flow.test.mjs send-back cap gets one decider round, then the owner; never a merge")
+    func sendBackCap() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await toVerifying(&w)
+        for i in 0..<3 {
+            w.reply(try #require(w.record("c1")?.verifier), "VERDICT: FAIL\n1. x"); await w.tick()
+            if i < 2 { w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick(); await w.tick() }
+        }
+        #expect(w.record("c1")?.phase == .deciding)
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: fix finding 1 only"); await w.tick()
+        #expect(w.record("c1")?.phase == .building)
+        #expect(w.record("c1")?.sendBacks == 1)
+        w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick(); await w.tick()
+        w.reply(try #require(w.record("c1")?.verifier), "VERDICT: FAIL\n1. x"); await w.tick()
+        w.reply("T1", "RESULT: PR \(pilotPR)"); await w.tick(); await w.tick()
+        w.reply(try #require(w.record("c1")?.verifier), "VERDICT: FAIL\n1. x"); await w.tick()
+        #expect(w.list("c1") == .needsYou)
+        #expect(w.merges.isEmpty)
+    }
+
+    @Test("N flow.test.mjs the owner can override a decider decision")
+    func ownerOverridesDecider() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await w.tick(); w.reply("T1", "RESULT: QUESTION: a?"); await w.tick()
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: do A"); await w.tick()
+        w.ownerSays("c1", "override: do B instead")
+        await w.tick()
+        #expect(w.sends.last?.text.contains("do B instead") == true)
+    }
+
+    @Test("N flow.test.mjs verifier and decider prompts carry the owner's decisions from card comments")
+    func promptsCarryDecisions() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        w.board.notes["c1"] = [CardComment(date: flowStart.addingTimeInterval(-3600), text: "Drop both. No lease code."),
+                               CardComment(date: flowStart.addingTimeInterval(-3540), text: "Desk Bot | noise")]
+        await toVerifying(&w)
+        let verifier = try #require(w.t3.starts.last)
+        #expect(verifier.title == "DSP c1 verify")
+        #expect(verifier.prompt.contains("Drop both. No lease code."))
+        #expect(!verifier.prompt.contains("Desk Bot"))
+        w.reply(try #require(w.record("c1")?.verifier), "VERDICT: FAIL\n1. x"); await w.tick()
+        w.reply("T1", "RESULT: QUESTION: keep lease?"); await w.tick()
+        let decider = try #require(w.t3.starts.last)
+        #expect(decider.title == "DSP c1 decide")
+        #expect(decider.prompt.contains("Drop both. No lease code."))
+    }
+
+    @Test("N flow.test.mjs override during verifying abandons the verifier and goes to the builder, once")
+    func overrideDuringVerifying() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        #expect(w.record("c1")?.phase == .verifying)
+        w.ownerSays("c1", "override: remove the lease code")
+        await w.tick()
+        #expect(w.record("c1")?.phase == .building)
+        #expect(w.list("c1") == .building)
+        #expect(w.sends.last?.text.contains("remove the lease code") == true)
+        #expect(w.sends.last?.thread == "T1")
+        #expect(w.t3.fake.calls.contains("settle T2"))
+        let n = w.sends.count
+        await w.tick()
+        #expect(w.sends.count == n, "same override not resent")
+    }
+
+    // MARK: CI that stays red
+
+    @Test("N flow.test.mjs CI red after 3 fix rounds goes to the decider, not the owner")
+    func redCIGoesToDecider() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await toRedCI(&w)
+        #expect(w.record("c1")?.phase == .deciding)
+        #expect(w.list("c1") != .needsYou)
+    }
+
+    @Test("N flow.test.mjs decider DISCARD moves the card to Discarded")
+    func deciderDiscard() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await toRedCI(&w)
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: DISCARD: the card asks for a check GitHub cannot run"); await w.tick()
+        #expect(w.list("c1") == .discarded)
+        #expect(w.record("c1")?.phase == .stopped)
+    }
+
+    @Test("N flow.test.mjs decider RESCOPE sends the card to To Do with an open question so it is not rebuilt unchanged")
+    func deciderRescope() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await toRedCI(&w)
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: RESCOPE: only the parser, drop the exporter"); await w.tick()
+        #expect(w.list("c1") == .toDo)
+        #expect(w.record("c1") == nil)
+        #expect(JSRegex("NEEDS CLARIFICATION: CI stayed red .*only the parser").test(w.desc("c1")))
+    }
+
+    @Test("N flow.test.mjs decider RERUN reruns failed jobs; red again parks the card in Backlog")
+    func deciderRerun() async throws {
+        var w = try FlowWorld([pilot("c1")], config: flowConfig(decider: true))
+        await toRedCI(&w)
+        w.reply(try #require(w.record("c1")?.decision?.thread), "DECISION: RERUN: timeout on the runner"); await w.tick()
+        #expect(w.gh.calls.filter { $0.hasPrefix("rerunFailed ") } == ["rerunFailed \(pilotPR)"])
+        #expect(w.record("c1")?.phase == .ci)
+        await w.tick()
+        #expect(w.list("c1") == .backlog)
+    }
+
+    // MARK: Rules of this card
+
+    @Test("PASS counts only for its head")
+    func passCountsOnlyForItsHead() async throws {
+        var w = try FlowWorld([pilot("c1")])
+        await toVerifying(&w)
+        #expect(w.record("c1")?.verifiedHead == "aaaaaaa111")
+        // A push lands while the verifier reads commit A: its PASS is for A, not for the new head B.
+        w.gh.info.headSha = "bbbbbbb222"
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        #expect(w.record("c1")?.phase == .ci)
+        await w.tick()
+        #expect(w.record("c1")?.verifiedHead == "bbbbbbb222")
+        let second = try #require(w.record("c1")?.verifier)
+        #expect(second != "T2")
+        #expect(w.t3.starts.last?.prompt.contains("at head bbbbbbb222") == true)
+        w.reply(second, "VERDICT: PASS"); await w.tick()
+        #expect(w.merges == ["merge \(pilotPR) | bbbbbbb222 | squash"], "merged only at the head its own PASS covered")
+        #expect(w.list("c1") == .done)
+    }
+
+    @Test func aPassOnAnOldHeadNeverMergesOnGreenEither() async throws {
+        var w = try FlowWorld([BoardCard(id: "l1", list: .ready, title: "[Lane] deals — X", desc: "Type: build\nRepo: org2/deals · Path: src\n## Goal\nx")])
+        w.gh.allChecks = [PRCheck(name: "gate", bucket: "pass")]
+        await w.tick(); w.reply("T1", "RESULT: PR https://github.com/org2/deals/pull/3"); await w.tick(); await w.tick()
+        w.gh.info.headSha = "eeeeeee555"
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges.isEmpty)
+        await w.tick()
+        w.reply(try #require(w.record("l1")?.verifier), "VERDICT: PASS"); await w.tick()
+        #expect(w.merges == ["merge https://github.com/org2/deals/pull/3 | eeeeeee555 | merge"])
+    }
+
+    @Test func aPRIntoAFeatureBranchMergesOnceReviewedAndGreen() async throws {
+        var w = try FlowWorld([pilot("c1", extra: "\nBase: feature/x")], config: nonAuto())
+        w.gh.info.baseRef = "feature/x"
+        await toVerifying(&w)
+        w.reply("T2", "VERDICT: PASS"); await w.tick()
+        #expect(w.merges == ["merge \(pilotPR) | aaaaaaa111 | merge"])
+        #expect(w.comments("c1").contains("Dispatcher | Verifier PASS. Merged \(pilotPR) into feature/x at aaaaaaa (merge commit)."))
+    }
+
+    // MARK: Provider switch
+
+    private func fallbackConfig() -> DispatcherConfig {
+        var c = flowConfig()
+        c.fallback = DispatcherFallbackConfig(waitMinutes: 15, builder: [T3Pick(provider: "antigravity", model: "ag-x")],
+                                              verifier: [T3Pick(provider: "antigravity", model: "ag-x")])
+        return c
+    }
+
+    @Test func aBuilderOutOfUsageGoesOnInTheSameThreadOnAnotherProvider() async throws {
+        var w = try FlowWorld([pilot("c1")], config: fallbackConfig())
+        await w.tick()
+        w.t3.fake.out("T1", 120, at: w.clock.now)
+        await w.tick()
+        #expect(w.t3.fake.selections["T1"]?.provider == "antigravity")
+        #expect(w.sink.acts.contains("switch c1 claudeAgent -> antigravity"))
+        #expect(w.sends.last?.thread == "T1")
+        #expect(w.sends.last?.text.contains("claudeAgent ran out of usage, so you take over") == true)
+        #expect(w.comments("c1").last == "Dispatcher | The builder's provider ran out (claudeAgent). It goes on in the same thread on antigravity (ag-x).")
+        #expect(w.record("c1")?.authors == ["claudeAgent", "antigravity"])
+        #expect(w.engine.state.depleted["claudeAgent"] == w.clock.now.addingTimeInterval(120 * 60))
+        #expect(w.record("c1")?.phase == .building)
+    }
+
+    @Test func aBuilderWhoseResetIsSoonWaitsOnItsProvider() async throws {
+        var w = try FlowWorld([pilot("c1")], config: fallbackConfig())
+        await w.tick()
+        w.t3.fake.out("T1", 10, at: w.clock.now)
+        await w.tick()
+        #expect(!w.t3.fake.calls.contains { $0.hasPrefix("switchModel ") })
+        #expect(w.comments("c1").last?.contains("That is soon, so it waits.") == true)
+    }
+
+    @Test func aReviewerOutOfUsageRestartsTheReviewOnAProviderThatDidNotWriteTheCode() async throws {
+        var w = try FlowWorld([pilot("c1")], config: fallbackConfig())
+        await toVerifying(&w)
+        #expect(w.t3.starts.last?.pick.provider == "codex")
+        w.t3.fake.out("T2", 120, at: w.clock.now)
+        await w.tick()
+        #expect(w.record("c1")?.phase == .ci)
+        #expect(w.t3.fake.calls.contains("settle T2"))
+        #expect(w.comments("c1").last == "Dispatcher | The reviewer's provider ran out (codex). A new review starts on antigravity (ag-x).")
+        await w.tick()
+        #expect(w.record("c1")?.phase == .verifying)
+        #expect(w.t3.starts.last?.pick.provider == "antigravity")
     }
 }
