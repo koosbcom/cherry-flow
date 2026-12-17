@@ -151,7 +151,7 @@ private struct OverridesBanner: View {
     }
 }
 
-private struct Caption: View {
+struct Caption: View {
     let text: Text
     init(_ text: Text) { self.text = text }
     var body: some View { text.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -263,6 +263,7 @@ private struct GeneralTab: View {
             SettingsProblems()
             DispatcherFolderSection()
             NotificationsSection()
+            SoundsSection()
             NudgesSection()
         }
         .settingsForm(width: 540, height: 640)
