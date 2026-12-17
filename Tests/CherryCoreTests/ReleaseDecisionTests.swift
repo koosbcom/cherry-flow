@@ -150,6 +150,20 @@ private func reply(_ level: String, _ why: String, _ shas: [String]) -> String {
         #expect(try parseReleaseDecision(again, range: range).get().commits == [feat])
     }
 
+    @Test("F3 round 2: a closing fence on the JSON line and a trailing comma past 64 levels are refused") func strictRound2() {
+        #expect(throws: ReplyProblem.self) { try parseReleaseDecision("```json\n" + reply("minor", "Adds sounds.", ["b2c3d4e"]) + "```", range: range).get() }
+        let deep = String(repeating: "[", count: 70) + "1," + String(repeating: "]", count: 70)
+        #expect(throws: ReplyProblem.self) {
+            try parseReleaseDecision(#"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"],"x":\#(deep)}"#, range: range).get()
+        }
+        #expect(throws: Never.self) { try parseReleaseDecision("```json\n" + reply("minor", "Adds sounds.", ["b2c3d4e"]) + "\n  ```  ", range: range).get() }
+    }
+
+    @Test("F9 a marker quoted inside why does not switch to the retry reader") func markerInsideWhy() throws {
+        let d = try parseReleaseDecision(reply("patch", "Fixes rendering of === REPLY === in error messages.", ["a1b2c3d"]), range: range).get()
+        #expect(d.why == "Fixes rendering of === REPLY === in error messages.")
+    }
+
     @Test("every English sentence in ReleaseDecision.swift is in ReleaseRule.txt with a reason") func machineRead() throws {
         let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ReleaseRule.txt")
         #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])

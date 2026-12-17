@@ -84,17 +84,25 @@ public func parseReleaseDecision(_ reply: String, range: [ReleaseCommit]) -> Res
 }
 
 private func readReleaseDecision(_ reply: String, range: [ReleaseCommit]) throws -> ReleaseDecision {
-    // A reply sent again after `retryPrompt` comes between the reply markers; read the block inside them.
-    var body = reply.contains(replyStart) ? try replyBody(reply) : reply.trimmingCharacters(in: .whitespacesAndNewlines)
-    // Only a whole fence (an opening line and a closing ```) is taken off; half a fence is left to fail as JSON.
-    if body.hasPrefix("```"), body.hasSuffix("```"), body.count > 6, let firstBreak = body.firstIndex(of: "\n") {
-        body = String(body[body.index(after: firstBreak)...].dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+    // A reply sent again after `retryPrompt` comes between the reply markers; read the block inside them. Only a marker on
+    // a line of its own counts, so `=== REPLY ===` quoted inside a JSON string is just text.
+    let lines = reply.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        .split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+    var body = lines.contains(replyStart) ? try replyBody(reply) : reply.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Only a whole fence is taken off: an opening line that starts with ``` and a closing ``` on a line of its own.
+    // Half a fence is left to fail as JSON.
+    var bodyLines = body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    if bodyLines.count >= 2, bodyLines[0].trimmingCharacters(in: .whitespaces).hasPrefix("```"),
+       bodyLines[bodyLines.count - 1].trimmingCharacters(in: .whitespaces) == "```" {
+        bodyLines.removeFirst(); bodyLines.removeLast()
+        body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    // Strict JSON: Foundation accepts some things JSON does not (a trailing comma), so the text is scanned first.
+    // Strict JSON: Foundation accepts some things JSON does not (a trailing comma), so the text is scanned first. The scan
+    // stops past 64 levels without a verdict, so deeper nesting is refused here; the expected reply nests two levels.
     let place = jsonPlace(body)
     let value: Any
     do {
-        guard place.isEmpty else { throw ReplyProblem("") }
+        guard place.isEmpty, jsonDepth(body) <= releaseReplyMaxDepth else { throw ReplyProblem("") }
         value = try JSONSerialization.jsonObject(with: Data(body.utf8))
     } catch {
         throw ReplyProblem("The reply is not valid JSON\(place). Reply with only the JSON object.")
@@ -126,6 +134,27 @@ private func readReleaseDecision(_ reply: String, range: [ReleaseCommit]) throws
         if !commits.contains(matches[0]) { commits.append(matches[0]) }
     }
     return ReleaseDecision(level: level, why: why, commits: commits)
+}
+
+/// How deep a release reply may nest: the object, its `commits` list, and room to spare.
+let releaseReplyMaxDepth = 8
+
+/// The deepest nesting of braces and brackets outside strings.
+private func jsonDepth(_ text: String) -> Int {
+    var depth = 0, deepest = 0, inString = false, escaped = false
+    for b in text.utf8 {
+        if inString {
+            if escaped { escaped = false } else if b == UInt8(ascii: "\\") { escaped = true } else if b == UInt8(ascii: "\"") { inString = false }
+            continue
+        }
+        switch b {
+        case UInt8(ascii: "\""): inString = true
+        case UInt8(ascii: "{"), UInt8(ascii: "["): depth += 1; deepest = max(deepest, depth)
+        case UInt8(ascii: "}"), UInt8(ascii: "]"): depth -= 1
+        default: break
+        }
+    }
+    return deepest
 }
 
 // MARK: - Floor, tag and notes
