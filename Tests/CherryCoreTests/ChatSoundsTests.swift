@@ -76,13 +76,16 @@ import Testing
         #expect(chatEntryMotion(reduceMotion: false) == .slide)
     }
 
+    /// CF-398: the attention sounds, named here as text so this test does not wait on their cue type.
+    private static let attentionSounds = ["attention-decision.wav", "attention-approval.wav", "attention-done.wav", "attention-error.wav"]
+
     @Test("CF-356 every chat sound ships and has its license recorded") func licenses() throws {
         let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/CherryFlow/Resources/Sounds", isDirectory: true)
         let license = try String(contentsOf: folder.appendingPathComponent("LICENSE.md"), encoding: .utf8)
         let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".wav") }
-        #expect(Set(files) == Set(ChatSoundCue.allCases.map { "\($0.resource).wav" }))
+        #expect(Set(files) == Set(ChatSoundCue.allCases.map { "\($0.resource).wav" } + Self.attentionSounds))
         for file in files {
             let row = license.split(separator: "\n").first { $0.hasPrefix("| \(file) |") }
             #expect(row?.contains("CC0") == true, "no license row for \(file)")
