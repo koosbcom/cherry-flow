@@ -168,4 +168,60 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(C.samePins(["a/b@abcdef1"], ["A/B@abcdef1234"]))
         #expect(C.expandHome("~/x", home: "/h") == "/h/x")
     }
+
+    @Test("T3 fields map to a status the way the Node dispatcher reads them") func statusFromT3() {
+        let since = noon, later = noon.addingTimeInterval(60)
+        for state in ["idle", "asked-you", "plan-ready"] {
+            #expect(C.threadFinished(T3Status(state: state, queued: 0, lastReplyAt: later), since: since), "\(state)")
+            #expect(!C.threadFinished(T3Status(state: state, queued: 1, lastReplyAt: later), since: since), "\(state) queued")
+            #expect(!C.threadFinished(T3Status(state: state, queued: 0, lastReplyAt: nil), since: since), "\(state) no reply")
+        }
+        #expect(T3Status(state: "running", lastReplyAt: later) == .working)
+        #expect(T3Status(state: "waiting") == .waiting)
+        #expect(T3Status(state: "error", lastError: "boom") == .failed("boom"))
+    }
+
+    @Test("regexes keep JavaScript's classes, boundaries and spaces") func jsSemantics() {
+        #expect(C.depsOf("Depends on: U6 CF-\u{661}\u{662} merged") == []) // Arabic-Indic digits are not \d in JavaScript
+        guard case .pass = C.parseVerdict("VERDICT: PASSé") else { Issue.record("é is not a word character in JavaScript"); return }
+        #expect(C.stageAnswer("approve\nApproved pins:\n\u{FEFF}a/b@abcdef1\u{FEFF}") == .approve(pins: ["a/b@abcdef1"]))
+        #expect(C.topicOf("Topic: x\u{85}y") == "x\u{85}y") // U+0085 is no line break in JavaScript
+        #expect(C.parseResult("RESULT: QUESTION: why?\u{2028}RESULT: PR https://github.com/a/b/pull/1") == .none) // U+2028 ends no line in split(/\r?\n/), and $ is the end of input
+        #expect(JSRegex("[]").test("x") == false && JSRegex("[]").valid)
+        #expect(JSRegex("[^]").test("\n"))
+        #expect(JSRegex("k", "i").test("\u{212A}") == false) // the Kelvin sign is not k in JavaScript
+        #expect(JSRegex("ſ", "i").test("s") == false)
+        #expect(JSRegex("a{x}").test("a{x}"))
+        #expect(JSRegex("(?<name>ab)", "i").first("AB")?[1] == "AB")
+    }
+
+    @Test("a pattern that does not compile never stops the process") func badPatterns() {
+        #expect(JSRegex("(?<=a+)b").valid == false)
+        let bad = RiskRules(protectedPaths: ["(?<=a+)b"], testPaths: ["(?<=a+)b"])
+        let r = DispatcherCore.scoreRisk(pr([PRFile(path: "src/a.ts", additions: 1, deletions: 0)]), pilot, bad, repo: "acme/pilot", policy: policy)
+        #expect(r.autoMerge == false) // a protected pattern that cannot be read protects everything
+        #expect(C.businessOf("[Alpha] x", businesses: [DispatcherBusiness("alpha", pattern: "(?<=a+)b")]) == nil)
+    }
+
+    @Test("huge finding numbers do not crash") func hugeNumbers() {
+        #expect(C.parseGroom("DECISIONS:\nQ99999999999999999999999: yes\nQ1: ok", 1) == [1: .init(escalate: false, text: "ok")])
+        #expect(C.parseGroom("DECISIONS:\nQ99999999999999999999999: yes", 1) == nil)
+        let max = "F\(Int.max)"
+        #expect(C.ledgerLine([.init(id: max, status: "fixed", round: 1), .init(id: "F99999999999999999999999", status: "fixed", round: 1), .init(id: "F1", status: "fixed", round: 1)])
+                == "Round 1: F1, \(max), F99999999999999999999999 fixed.")
+    }
+
+    @Test("maxDiffLines 0 means the default 400") func zeroLimit() {
+        let zero = RiskRules(protectedPaths: [], testPaths: [], maxDiffLines: 0)
+        #expect(DispatcherCore.scoreRisk(pr([PRFile(path: "src/a.ts", additions: 2, deletions: 0)]), pilot, zero, repo: "acme/pilot", policy: policy).level == .a)
+        let big = DispatcherCore.scoreRisk(pr([PRFile(path: "src/a.ts", additions: 401, deletions: 0)]), pilot, zero, repo: "acme/pilot", policy: policy)
+        #expect(big.level == .b); #expect(big.reasons == ["non-test diff 401 lines > 400"])
+    }
+
+    @Test("signature lines name owners only when given") func signOwners() {
+        let line = "- AC3: Robin posts the signed confirmation"
+        #expect(C.signQuestions(line).count == 1) // "signed"
+        #expect(C.signQuestions("- AC3: Robin confirms it", owners: ["Robin"]).count == 1)
+        #expect(C.signQuestions("- AC3: Robin confirms it").isEmpty)
+    }
 }

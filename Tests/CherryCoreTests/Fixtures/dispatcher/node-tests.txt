@@ -18,22 +18,22 @@ cherry.test.mjs :: cherryApi makes the same eight calls on the socket, as the di
 cherry.test.mjs :: cherryApi fails loudly, like the Trello adapter
 converge.test.mjs :: core: numbered findings stop at Follow-ups and keep the file
 converge.test.mjs :: core: recheck marks earlier findings and lists only new ones as new
-converge.test.mjs :: core: builder replies, decider rulings and Sergio's drops
+converge.test.mjs :: core: builder replies, decider rulings and the owner's drops
 converge.test.mjs :: first FAIL numbers findings F1.. and the builder is asked to fix or dispute each
 converge.test.mjs :: re-review gets the open findings, the builder's replies and the previous head
 converge.test.mjs :: same head after a FAIL: no new review; a dispute goes to the decider, then a confirm review
 converge.test.mjs :: same head and no dispute: one nudge to push, then it counts as a block
 converge.test.mjs :: drift: every earlier finding fixed but new ones appear -> decider, not a send-back
-converge.test.mjs :: a second drift goes to Sergio with the progress line
-converge.test.mjs :: Sergio dropping every open finding on the reviewed head is the same as a PASS
-converge.test.mjs :: Sergio's answer resets the counters and reaches the next review as binding
+converge.test.mjs :: a second drift goes to the owner with the progress line
+converge.test.mjs :: the owner dropping every open finding on the reviewed head is the same as a PASS
+converge.test.mjs :: the owner's answer resets the counters and reaches the next review as binding
 converge.test.mjs :: PASS posts the follow-ups and dropped findings on the card
 converge.test.mjs :: a card already at the send-back cap before converge starts over on its first ledger
-converge.test.mjs :: a confirm review that still raises new findings goes to Sergio with their ids, not to the decider
+converge.test.mjs :: a confirm review that still raises new findings goes to the owner with their ids, not to the decider
 converge.test.mjs :: after an override the builder may push nothing: the same head is reviewed, not nudged
 converge.test.mjs :: a builder question on a card with no findings gets the plain decider prompt
 converge.test.mjs :: 7b: rulings on disputes do not use up the decider's rounds
-converge.test.mjs :: 7b: a dispute that reaches Sergio carries each finding, the builder's reason and the drop line
+converge.test.mjs :: 7b: a dispute that reaches the owner carries each finding, the builder's reason and the drop line
 converge.test.mjs :: 7b: reviewers and the decider treat a gap only a locked test change can fix as a follow-up
 converge.test.mjs :: 7c: earlier findings marked before the VERDICT line are read
 core.test.mjs :: repoOf / businessOf
@@ -46,53 +46,53 @@ core.test.mjs :: humanComments drops signed bot comments and old ones
 core.test.mjs :: threadFinished requires a reply after phase start
 core.test.mjs :: size counts non-test code only
 core.test.mjs :: .env is protected, .env.example is not
-featurebase.test.mjs :: CF-336 PR into feature/x shows MERGED: the card is Done without a comment from Sergio and its dependent is freed
-featurebase.test.mjs :: CF-336 PR into feature/x still open: the card stays in Needs Sergio with the same ask and is never merged
+featurebase.test.mjs :: CF-336 PR into feature/x shows MERGED: the card is Done without a comment from the owner and its dependent is freed
+featurebase.test.mjs :: CF-336 PR into feature/x still open: the card stays in Needs the owner with the same ask and is never merged
 featurebase.test.mjs :: CF-336 a card asked before the change (no baseWatch) also closes once its feature PR is MERGED
 featurebase.test.mjs :: CF-336 PR into main: same flow as before, a MERGED state is not read while asking for something else
 featurebase.test.mjs :: CF-336 PR into main: verified and merged by the dispatcher as before
 flow.test.mjs :: happy path: Ready -> Building -> Verifying -> merged -> Done
-flow.test.mjs :: verifier FAIL sends findings back; third FAIL goes to Needs Sergio
-flow.test.mjs :: non-auto repo: card comments never approve; Sergio merging the PR closes the card
+flow.test.mjs :: verifier FAIL sends findings back; third FAIL goes to Needs the owner
+flow.test.mjs :: non-auto repo: card comments never approve; the owner merging the PR closes the card
 flow.test.mjs :: head change during approval sends the card back to re-verify
 flow.test.mjs :: PR from another repo is never reviewed or merged
 flow.test.mjs :: PR against a non-base branch is never reviewed or merged
-flow.test.mjs :: ambiguous verdict goes to Sergio, no merge
+flow.test.mjs :: ambiguous verdict goes to the owner, no merge
 flow.test.mjs :: 100+ files blocks auto-merge
-flow.test.mjs :: failed start goes to Sergio and is not retried every tick
+flow.test.mjs :: failed start goes to the owner and is not retried every tick
 flow.test.mjs :: a non-pilot Alpha repo can never auto-merge, even if configured to
 flow.test.mjs :: protected path blocks auto-merge even on pilot
-flow.test.mjs :: question -> Needs Sergio -> answer resumes builder
+flow.test.mjs :: question -> Needs the owner -> answer resumes builder
 flow.test.mjs :: T3 pending question is answered on the request id
-flow.test.mjs :: access block goes straight to Sergio; flaky blocks retry until the cap
+flow.test.mjs :: access block goes straight to the owner; flaky blocks retry until the cap
 flow.test.mjs :: red CI sends builder back, capped
 flow.test.mjs :: WIP limit and scope: only pilot cards, at most wip.alpha at once
 flow.test.mjs :: dry run writes nothing
 flow.test.mjs :: head moving after verification forces a re-check
 flow.test.mjs :: starting card restarts only on an exact 'retry'
-flow.test.mjs :: a builder stuck running reaches Needs Sergio after 3x maxPhaseMinutes
+flow.test.mjs :: a builder stuck running reaches Needs the owner after 3x maxPhaseMinutes
 flow.test.mjs :: re-verify loop is capped
 flow.test.mjs :: one answer is consumed once
 flow.test.mjs :: first-turn T3 error is resent once without counting as a block
 flow.test.mjs :: verifier first-turn error is resent, not escalated
 flow.test.mjs :: verifier error after a partial reply is still resent once
 flow.test.mjs :: decider answers a builder question; decision goes to the builder and is logged on the card
-flow.test.mjs :: decider escalation goes to Needs Sergio with its reason
+flow.test.mjs :: decider escalation goes to Needs the owner with its reason
 flow.test.mjs :: access blocks skip the decider
 flow.test.mjs :: decider is capped per card
-flow.test.mjs :: send-back cap gets one decider round, then Sergio; never a merge
-flow.test.mjs :: Sergio can override a decider decision
-flow.test.mjs :: verifier and decider prompts carry Sergio's decisions from card comments
+flow.test.mjs :: send-back cap gets one decider round, then the owner; never a merge
+flow.test.mjs :: the owner can override a decider decision
+flow.test.mjs :: verifier and decider prompts carry the owner's decisions from card comments
 flow.test.mjs :: override during verifying abandons the verifier and goes to the builder, once
 flow.test.mjs :: groomer decides open questions, records them on the card, waits for deps, then moves to Ready
-flow.test.mjs :: groomer escalation goes to Needs Sergio and Sergio's answer is recorded
+flow.test.mjs :: groomer escalation goes to Needs the owner and the owner's answer is recorded
 flow.test.mjs :: existing PR goes into the builder prompt
 flow.test.mjs :: full config: only Pilot and Gamma can auto-merge; Alpha repos never
-flow.test.mjs :: dependency on something unreachable goes to Backlog, never Needs Sergio
+flow.test.mjs :: dependency on something unreachable goes to Backlog, never Needs the owner
 flow.test.mjs :: dependency on another PR parks the card in Ready and resumes it when that PR merges
 flow.test.mjs :: waiting on someone else's review resumes on their approval of the current head
-flow.test.mjs :: a wait reaches Sergio only after 3 business days, once, and goes back to waiting on his reply
-flow.test.mjs :: CI red after 3 fix rounds goes to the decider, not Sergio
+flow.test.mjs :: a wait reaches the owner only after 3 business days, once, and goes back to waiting on his reply
+flow.test.mjs :: CI red after 3 fix rounds goes to the decider, not the owner
 flow.test.mjs :: decider DISCARD moves the card to Discarded
 flow.test.mjs :: decider RESCOPE sends the card to To Do with an open question so it is not rebuilt unchanged
 flow.test.mjs :: decider RERUN reruns failed jobs; red again parks the card in Backlog
@@ -101,13 +101,19 @@ flow.test.mjs :: missing access keeps the card in To Do and lists it on one dige
 flow.test.mjs :: an AC that needs an owner signature becomes a readiness question for the decider
 # PI-34 :: flow.test.mjs :: PI-34 links an asking CI owner whose builder has not reported the PR
 # PI-34 :: flow.test.mjs :: PI-34 recovers only the CI owner and accepts an exact-head independent verdict
-# PI-34 :: flow.test.mjs :: PI-34 holds on ${name} check
+# PI-34 :: flow.test.mjs :: PI-34 holds on missing check
+# PI-34 :: flow.test.mjs :: PI-34 holds on wrong app check
+# PI-34 :: flow.test.mjs :: PI-34 holds on stale SHA check
+# PI-34 :: flow.test.mjs :: PI-34 holds on failing rerun check
+# PI-34 :: flow.test.mjs :: PI-34 holds on pending check
 # PI-34 :: flow.test.mjs :: PI-34 rejects a same-provider verdict and a moved head
 # PI-34 :: flow.test.mjs :: PI-34 override waits for interruption, zero queued work, and confirmed settlement before redirecting
 # PI-34 :: flow.test.mjs :: PI-34 stop wins before launch and a later override can redirect one builder
 # PI-34 :: flow.test.mjs :: PI-34 stop cancels an in-flight verifier without resuming a builder
 # PI-34 :: flow.test.mjs :: PI-34 quota hold settles once, rejects any stale PASS and has no fallback
-# PI-34 :: flow.test.mjs :: PI-34 ECS uses an independent included route after ${builderProvider} and combines all contracts
+# PI-34 :: flow.test.mjs :: PI-34 ECS uses an independent included route after antigravity and combines all contracts
+# PI-34 :: flow.test.mjs :: PI-34 ECS uses an independent included route after codex and combines all contracts
+# PI-34 :: flow.test.mjs :: PI-34 ECS uses an independent included route after claudeAgent and combines all contracts
 # PI-34 :: flow.test.mjs :: PI-34 ECS holds for a missing pin, stale pin, wrong PR or unavailable included route
 # PI-34 :: flow.test.mjs :: PI-34 ECS holds on a competing writer, unsettled old verifier, stale check or mismatched builder selection
 # PI-34 :: flow.test.mjs :: PI-34 rearm archives the failed verdict and starts one independent review
@@ -159,7 +165,7 @@ providers.test.mjs :: a builder never moves to the last provider that could revi
 providers.test.mjs :: a card from before this change learns its builder from T3
 providers.test.mjs :: a message that did not get through after the switch is sent again, without another switch
 providers.test.mjs :: a switch that worked although T3 did not say so is not done twice, and does not blame the new provider
-providers.test.mjs :: a switch that keeps failing ends in waiting, not in a question to Sergio
+providers.test.mjs :: a switch that keeps failing ends in waiting, not in a question to the owner
 providers.test.mjs :: other errors that mention a limit do not mark a provider as out
 providers.test.mjs :: without the T3 list, a clear message is enough, and an unknown reset counts as an hour
 providers.test.mjs :: a decider that runs out is restarted elsewhere with the same question and findings
@@ -174,9 +180,9 @@ providers.test.mjs :: the t3ctl calls
 stages.test.mjs :: R180 a card with Base: feature/… builds on that branch, creating it from the base when missing
 stages.test.mjs :: R180 a PR into the feature branch is reviewed and merged with a merge commit after PASS, even on a level C repo
 stages.test.mjs :: R180 a card with no Base line still refuses a PR into a feature branch
-stages.test.mjs :: R182 a stage card runs the stage prompt and asks Sergio to approve; approve moves it to Done with the pins
+stages.test.mjs :: R182 a stage card runs the stage prompt and asks the owner to approve; approve moves it to Done with the pins
 stages.test.mjs :: R182 reject sends a stage card to Backlog with his words; anything else asks again
-stages.test.mjs :: R183 the prod stage prompt carries the pins Sergio approved on the stage it depends on
+stages.test.mjs :: R183 the prod stage prompt carries the pins the owner approved on the stage it depends on
 stages.test.mjs :: R184 the vault line is in builder and verifier prompts when the business has a vault
 stages.test.mjs :: R185/R186 graphify: the builder is told to build the graph; a PR with no graph gets one nudge, then goes on
 stages.test.mjs :: R185 a graph built in the worktree lets the PR through at once and is logged
@@ -189,8 +195,8 @@ stages.test.mjs :: 12c one pin per repo: a promote merge after an approved stage
 stages.test.mjs :: 13 the prod ask sends him to Cherry Flow and says a bare approve is not taken
 stages.test.mjs :: 13 a bare approve on a prod stage is refused and the card keeps waiting
 stages.test.mjs :: 13 a bare approve still passes a local or dev stage, and their ask names Cherry Flow too
-stages.test.mjs :: 13 a prod agent that would ship other commits asks Sergio to choose, with no decider
-stages.test.mjs :: 13 BLOCKED pins differ without Would ship lines still goes to Sergio, not the decider
+stages.test.mjs :: 13 a prod agent that would ship other commits asks the owner to choose, with no decider
+stages.test.mjs :: 13 BLOCKED pins differ without Would ship lines still goes to the owner, not the decider
 stages.test.mjs :: 13 a STAGE READY note pinning other commits than prod was given becomes the pins choice
 stages.test.mjs :: 13 a short pin matches the full sha it starts, so the same commit is never a difference
 stages.test.mjs :: 13 on the pins choice: anything else asks again; ship anyway needs pins and a reason, then resumes with them
@@ -199,7 +205,7 @@ stages.test.mjs :: 13 a local or dev agent's BLOCKED decision still goes to the 
 stages.test.mjs :: 13b the promote prompt says to report conflicts, not resolve them
 stages.test.mjs :: 13b a conflicting promote PR gets a merge card in To Do, no decider, and parks until the PR is mergeable
 stages.test.mjs :: 13b a second conflict report makes no second merge card
-stages.test.mjs :: 13b a promote card waiting for its own PR to merge becomes Sergio's ask, and finishes when he merges it
+stages.test.mjs :: 13b a promote card waiting for its own PR to merge becomes the owner's ask, and finishes when he merges it
 stages.test.mjs :: 13b a wait parked before step 13b on its own promote PR is turned into the ask on the next tick
 stages.test.mjs :: 13b an ordinary card waiting for another PR still parks in Ready as before
 stages.test.mjs :: 13c the merge ask says he may reject it

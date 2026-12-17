@@ -40,10 +40,8 @@ private struct World {
         w.p.mark("antigravity", until: hit.until)
         var card = ProviderCard(builder: "T1", authors: ["antigravity"])
         let next = try await w.p.nextBuilder(&card, rc, current: "antigravity")
-        #expect(next == C)
-        try await w.t3.switchModel("T1", to: next!)
-        #expect(w.t3.calls.contains("switchModel T1 claudeAgent c"))
-        #expect(!w.t3.calls.contains { $0.hasPrefix("start") })
+        #expect(next == C) // same thread: the providers never start one
+        #expect(w.t3.calls == ["limits"])
     }
 
     @Test("2 providers a reset within 15 minutes is waited for, and said once") func shortResetWaits() async {
@@ -113,43 +111,46 @@ private struct World {
     }
 
     @Test("9 providers a message that did not get through after the switch is sent again, without another switch") func resendAfterSwitch() async throws {
-        var w = World(); w.t3.selections["T1"] = G; w.t3.failSend = 1
-        var memory: LimitMemory?
-        let hit = await w.p.ranOut("T1", w.out(240), memory: &memory)!
+        // The resend itself is the engine's (its card keeps: one switch, one message sent after the retry). Here: a failed message
+        // blames nobody, so the next look still picks the same provider and nothing new is out.
+        var w = World(); var memory: LimitMemory?
+        let st = w.out(240)
+        let hit = await w.p.ranOut("T1", st, memory: &memory)!
         w.p.mark("antigravity", until: hit.until)
         var card = ProviderCard(builder: "T1", authors: ["antigravity"])
-        let next = try await w.p.nextBuilder(&card, rc, current: "antigravity")!
-        try await w.t3.switchModel("T1", to: next)
-        await #expect(throws: FakeError.self) { try await w.t3.send("T1", "go on") }
-        try await w.t3.send("T1", "go on")
-        #expect(w.t3.calls.filter { $0.hasPrefix("switchModel") }.count == 1)
-        #expect(w.p.depleted["claudeAgent"] == nil); #expect(!w.p.isOut("claudeAgent"))
+        #expect(try await w.p.nextBuilder(&card, rc, current: "antigravity") == C)
+        #expect(await w.p.ranOut("T1", st, memory: &memory) == hit)
+        #expect(try await w.p.nextBuilder(&card, rc, current: "antigravity") == C)
+        #expect(w.p.depleted == ["antigravity": hit.until]); #expect(!w.p.isOut("claudeAgent"))
     }
 
     @Test("10 providers a switch that worked although T3 did not say so is not done twice, and does not blame the new provider") func lostSwitch() async throws {
-        var w = World(); w.t3.selections["T1"] = G; w.t3.lostSwitch = 1
-        var memory: LimitMemory?
-        let hit = await w.p.ranOut("T1", w.out(240), memory: &memory)!
-        w.p.mark("antigravity", until: hit.until)
-        var card = ProviderCard(builder: "T1", authors: ["antigravity"])
-        let next = try await w.p.nextBuilder(&card, rc, current: "antigravity")!
-        await #expect(throws: FakeError.self) { try await w.t3.switchModel("T1", to: next) }
-        #expect(try await w.t3.models("T1").provider == "claudeAgent") // T3 runs it on the new provider: no second switch
+        // After a lost switch T3 runs the thread on claudeAgent. The engine's card keeps: one switch, authors [antigravity, claudeAgent].
+        // Here: asked who wrote the code, the providers read the new provider from T3, and nothing marks it as out.
+        var w = World(); w.t3.selections["T1"] = C
+        w.p.mark("antigravity", until: w.at(240))
+        var card = ProviderCard(builder: "T1", authors: nil)
+        #expect(try await w.p.authors(&card) == ["claudeAgent"])
+        #expect(card.authors == ["claudeAgent"]); #expect(w.t3.calls == ["models T1"])
         #expect(w.p.depleted["claudeAgent"] == nil)
-        card.authors = (card.authors ?? []) + [next.provider]
-        #expect(card.authors == ["antigravity", "claudeAgent"])
     }
 
-    @Test("11 providers a switch that keeps failing ends in waiting, not in a question to Sergio") func switchKeepsFailing() async throws {
-        var w = World(); w.t3.selections["T1"] = G; w.t3.failSwitch = 99
-        w.p.mark("antigravity", until: w.at(240))
+    @Test("11 providers a switch that keeps failing ends in waiting, not in a question to the owner") func switchKeepsFailing() async throws {
+        // Eight ticks: each one sees the same run-out and gets the same answer, never nil (which would make it a question).
+        // The engine's card keeps: the card stays in Building and the "could not" comment is said once.
+        var w = World(); var memory: LimitMemory?
+        let st = w.out(240)
         var card = ProviderCard(builder: "T1", authors: ["antigravity"])
-        for _ in 0..<3 {
-            let next = try await w.p.nextBuilder(&card, rc, current: "antigravity")
-            #expect(next == C) // always somewhere to go, never a question
-            await #expect(throws: FakeError.self) { try await w.t3.switchModel("T1", to: next!) }
+        var firstUntil: Date?
+        for _ in 0..<8 {
+            w.clock.advance(2)
+            let hit = try #require(await w.p.ranOut("T1", st, memory: &memory))
+            if firstUntil == nil { firstUntil = hit.until }
+            #expect(hit.until == firstUntil); #expect(!hit.back); #expect(!w.p.soon(hit.until))
+            w.p.mark("antigravity", until: hit.until)
+            #expect(try await w.p.nextBuilder(&card, rc, current: "antigravity") == C)
         }
-        #expect(w.t3.selections["T1"] == G); #expect(Set(w.p.depleted.keys) == ["antigravity"])
+        #expect(Set(w.p.depleted.keys) == ["antigravity"])
     }
 
     @Test("12 providers other errors that mention a limit do not mark a provider as out") func otherLimits() async {
@@ -246,29 +247,47 @@ private struct World {
     }
 
     @Test("22 providers the t3ctl calls") func t3Calls() async throws {
-        let t3: any T3Threads = FakeT3()
-        #expect(try await t3.limits().isEmpty)
-        try await t3.switchModel("T1", to: C)
-        #expect((t3 as! FakeT3).calls == ["limits", "switchModel T1 claudeAgent c"])
+        // The port declares both calls (the adapter's own test comes with the adapter card); the providers read limits through it.
+        let limits: (any T3Threads) async throws -> [T3Limit] = { try await $0.limits() }
+        let switchTo: (any T3Threads, String, T3Pick) async throws -> Void = { try await $0.switchModel($1, to: $2) }
+        _ = (limits, switchTo)
+        let w = World(); var memory: LimitMemory?
+        _ = await w.p.ranOut("T1", .failed("You've hit your usage limit"), memory: &memory)
+        #expect(w.t3.calls == ["limits"])
     }
 }
 
 @Suite struct DispatcherFakesTests {
-    @Test("the fakes record every call with its arguments") func fakesRecord() async throws {
+    @Test("the fakes record every call with its arguments, failed ones too") func fakesRecord() async throws {
         let clock = FixedClock(minutesAgo: 30)
         #expect(clock.now == ago(30))
         let board = FakeBoard(clock: clock, cards: [BoardCard(id: "CF-1", shortId: "aB3dE5fG", list: .toDo, title: "[Alpha] X")])
-        try await board.move("CF-1", to: .ready); try await board.comment("CF-1", "hi")
-        #expect(board.cards[0].list == .ready); #expect(try await board.comments("CF-1") == [CardComment(date: ago(30), text: "hi")])
-        #expect(board.calls == ["move CF-1 Ready", "comment CF-1 hi", "comments CF-1"])
-        let gh = FakeGitHub(); try await gh.merge("u", head: "abc")
-        #expect(gh.calls == ["merge u abc"])
+        try await board.move("aB3dE5fG", to: .ready); try await board.comment("CF-1", "hi")
+        #expect(try await board.card("aB3dE5fG")?.list == .ready)
+        #expect(try await board.comments("aB3dE5fG") == [CardComment(date: ago(30), text: "hi")])
+        _ = try await board.createCard(title: "New", desc: "Repo: a/b", list: .toDo)
+        #expect(board.calls == ["move aB3dE5fG | Ready", "comment CF-1 | hi", "card aB3dE5fG", "comments aB3dE5fG", "createCard New | Repo: a/b | To Do | -> CF-901"])
+        let gh = FakeGitHub(); try await gh.merge("u", head: "abc", method: .merge); _ = try await gh.checks("u", requiredOnly: false)
+        #expect(gh.calls == ["merge u | abc | merge", "checks u | all"])
         let access = FakeAccess(); access.missing = [.aws("p")]
         #expect(await access.has(.aws("p")) == false); #expect(await access.has(.keychain("k", account: nil)))
+        #expect(access.calls == ["has aws | p", "has keychain | k | nil"])
         let store = FakeStateStore(); try store.save(Data("x".utf8)); #expect(try store.load() == Data("x".utf8))
-        let t3 = FakeT3()
-        let id = try await t3.start(T3Start(project: "p", title: "build CF-1", prompt: "go", pick: C))
-        #expect(id == "T1"); #expect(await t3.selfTest() == .ok("0.0.0-test"))
+        let t3 = FakeT3(); t3.failSend = 1; t3.failSwitch = 1
+        let id = try await t3.start(T3Start(project: "p", title: "build CF-1", prompt: "go", pick: X, worktree: "main"))
+        await #expect(throws: FakeError.self) { try await t3.send(id, "first") }
+        await #expect(throws: FakeError.self) { try await t3.switchModel(id, to: C) }
+        #expect(t3.calls == ["start p | build CF-1 | go | codex/x/high | main | -> T1", "send T1 | first | failed", "switchModel T1 | claudeAgent/c/nil | failed"])
+        #expect(await t3.selfTest() == .ok("0.0.0-test"))
         #expect(DispatcherMode(rawValue: "shadow") == .shadow)
+    }
+
+    @Test("concurrent calls are all recorded") func concurrent() async throws {
+        let t3 = FakeT3()
+        try await withThrowingTaskGroup(of: Void.self) { g in
+            for i in 0..<1000 { g.addTask { _ = try await t3.status("T\(i)") } }
+            try await g.waitForAll()
+        }
+        #expect(t3.calls.count == 1000)
     }
 }
