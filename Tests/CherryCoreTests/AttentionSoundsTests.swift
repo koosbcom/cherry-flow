@@ -169,4 +169,78 @@ import Testing
         let prefs = SoundPreferences.load(from: defaults)
         #expect(!prefs.chatOn && !prefs.allMuted && prefs[.decision])
     }
+
+    // MARK: CF-400 ticks of the app
+
+    @Test("S2 decisão toca uma vez com o app na frente ou não") func decisionOnceFrontOrNot() {
+        for active in [true, false] {
+            let options = notificationOptions(kind: .decision, appActive: active)
+            #expect(Mirror(reflecting: options).children.map(\.label) == ["banner", "list"])
+        }
+        var book = AttentionSoundBook()
+        let a = alert("decision-A", .decision)
+        #expect(book.cues(alerts: [a], phases: nil, prefs: SoundPreferences()) == [.decision])
+    }
+
+    @Test("CF-400 simulated ticks: each moment plays its sound once") func ticks() {
+        func at(_ seconds: Double) -> Date { noon.addingTimeInterval(seconds) }
+        let prefs = SoundPreferences()
+        var book = AttentionSoundBook()
+        var watcher = Watcher()
+
+        // Tick 1: the app's first look records what is there and plays nothing.
+        let empty = DispatcherData(cards: ["id-X": CardState(shortLink: "X", phase: .building, phaseAt: ago(20))], readiness: [:])
+        let first = watcher.look(Sighting(now: noon, awakeSince: ago(60), dispatcher: empty, stateSaved: noon))
+        #expect(book.cues(alerts: first.show, phases: empty.cards.mapValues(\.phase), prefs: prefs).isEmpty)
+
+        // Tick 2: a new card in `asking`, with its question on the board.
+        let asking = DispatcherData(cards: ["id-X": CardState(shortLink: "X", phase: .asking, phaseAt: at(5), askAt: at(5))], readiness: [:])
+        let lists = [TrelloList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
+        let board = buildSnapshot(trello: lists, dispatcher: asking, t3: nil, comments: ["id-X": [TrelloComment(at: at(6), text: "Dispatcher | Sergio ask: Which colour?")]], now: at(10))
+        let sighting = Sighting(now: at(10), awakeSince: ago(60), dispatcher: asking, stateSaved: at(10), board: board)
+        let found = watcher.look(sighting)
+        #expect(found.show.map(\.kind) == [.decision])
+        #expect(book.cues(alerts: found.show, phases: asking.cards.mapValues(\.phase), prefs: prefs) == [.decision])
+
+        // Tick 3: the same sighting again shows and plays nothing.
+        let again = watcher.look(sighting)
+        #expect(book.cues(alerts: again.show, phases: asking.cards.mapValues(\.phase), prefs: prefs).isEmpty)
+
+        // A reminder of the same card plays nothing.
+        let decision = found.show[0]
+        let nudge = Alert(id: "nudge-\(decision.id)", kind: .decision, title: "Waiting 2 h: Task X", body: decision.body, card: decision.card)
+        #expect(book.cues(alerts: [nudge], phases: nil, prefs: prefs).isEmpty)
+
+        // A local stage ready to test plays approval.
+        let stageSettings = ProjectSettings(stages: [.local, .prod], prodName: "production")
+        var choices = defaultStageChoices(stageSettings)
+        choices[1] = StageChoice(kind: .dev, on: false, reason: "not chosen")
+        let draft = DeliverableDraft(feature: "iPad", name: "Invented app", promise: "All three", scenarios: [AcceptanceScenario(id: "S1", text: "It opens")], steps: "", stages: choices)
+        var deliverables = DeliverableBook()
+        _ = deliverables.save(Deliverable(draft: draft, project: "Invented", rollout: nil, estimate: nil, at: noon, stageCards: [.local: "CF-14", .prod: "CF-16"], settings: stageSettings), board: [], dispatcher: DispatcherData())
+        let stageBoard = [FeatureCard(id: "CF-14", project: "Invented", feature: "iPad", seen: SeenCard(title: "CF-14", shortLink: "CF-14", stage: .needsYou, started: true))]
+        _ = deliverables.look(stageBoard, dispatcher: DispatcherData(cards: ["CF-14": CardState(shortLink: "CF-14", phase: .asking, resumeTo: "stage")]))
+        #expect(deliverables.deliverables[0].awaiting?.kind == .local)
+        let ready = deliverableAlert(deliverables.deliverables[0], settings: stageSettings)
+        #expect(book.cues(alerts: [ready], phases: nil, prefs: prefs) == [.approval])
+
+        // The card reaches done in the phases.
+        #expect(book.cues(alerts: [], phases: ["id-X": .done], prefs: prefs) == [.done])
+        #expect(book.cues(alerts: [], phases: ["id-X": .done], prefs: prefs).isEmpty)
+
+        // The dispatcher crashes for good.
+        let faults = (1...3).map { DispatcherFault(at: ago(Double($0)), message: "fetch failed", fatal: true) }
+        let crash = watcher.look(Sighting(now: noon, awakeSince: ago(60), stateSaved: noon, faults: faults))
+        #expect(crash.show.map(\.kind) == [.dispatcher])
+        #expect(book.cues(alerts: crash.show, phases: nil, prefs: prefs) == [.error])
+    }
+
+    @Test("CF-400 a card that moves to discarded plays nothing") func discarded() {
+        var book = AttentionSoundBook()
+        let prefs = SoundPreferences()
+        _ = book.cues(alerts: [], phases: ["id-A": .building, "id-B": .waiting], prefs: prefs)
+        // Discarded: the dispatcher stops it, or lets it go.
+        #expect(book.cues(alerts: [], phases: ["id-A": .stopped], prefs: prefs).isEmpty)
+        #expect(book.cues(alerts: [], phases: [:], prefs: prefs).isEmpty)
+    }
 }
