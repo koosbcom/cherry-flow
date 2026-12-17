@@ -602,3 +602,134 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         #expect(detectFolder(w, runner: ProcessRunner()).dirty == true)
     }
 }
+
+// CF-377: Add project… and Settings write dispatcher.json; no overrides file any more.
+@Suite struct DispatcherConfigWriteTests {
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf377-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    private func repoEntry(_ repo: String) -> AddedRepo {
+        AddedRepo(business: "garden", t3Project: "t3-\(repo)", localPath: "/w/\(repo)", baseBranch: "main", requireCi: false,
+                  builder: ResolvedPick(provider: "codex", model: "gpt-x"), verifier: ResolvedPick(provider: "claudeAgent", model: "claude-opus-5-5"),
+                  decider: ResolvedPick(provider: "claudeAgent", model: "claude-sonnet-5-5"))
+    }
+    private func project(_ repos: [String]) -> AddedProject {
+        AddedProject(business: "garden", wip: 3, repos: Dictionary(uniqueKeysWithValues: repos.map { ($0, repoEntry($0)) }))
+    }
+    private func written(_ dir: URL) throws -> DispatcherConfig {
+        let data = try Data(contentsOf: dir.appendingPathComponent("dispatcher.json"))
+        return try DispatcherConfig.load(data).get()
+    }
+
+    @Test("T20 Add project writes dispatcher.json") func addProjectWritesDispatcherJSON() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try registerAddedRepos(project(["acme/garden-app"]), support: dir) { "Avery Example" }
+        let c = try written(dir)
+        #expect(c.repos["acme/garden-app"]?.t3Project == "t3-acme/garden-app")
+        #expect(c.repos["acme/garden-app"]?.localPath == "/w/acme/garden-app")
+        #expect(c.repos["acme/garden-app"]?.business == "acme")
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("dispatcher-overrides.json").path))
+        // Nothing but dispatcher.json is left in the folder (no temporary file either).
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["dispatcher.json"])
+    }
+
+    @Test("Add project turns a fresh install live") func freshInstallGoesLive() throws {
+        // Off with no repo: the first repo turns it live.
+        var off = DispatcherConfig(); off.owner = "Avery Example"
+        #expect(off.mode == .off)
+        #expect(addingRepo("acme/one", repoEntry("acme/one"), to: off) { nil }.mode == .live)
+        // No file at all: live too.
+        #expect(addingRepo("acme/one", repoEntry("acme/one"), to: nil) { "Avery Example" }.mode == .live)
+        // Shadow stays shadow.
+        var shadow = off; shadow.mode = .shadow
+        #expect(addingRepo("acme/one", repoEntry("acme/one"), to: shadow) { nil }.mode == .shadow)
+        // Off with repos already: not the first repo, so it stays off.
+        let withRepo = addingRepo("acme/one", repoEntry("acme/one"), to: off) { nil }
+        var stillOff = withRepo; stillOff.mode = .off
+        #expect(addingRepo("acme/two", repoEntry("acme/two"), to: stillOff) { nil }.mode == .off)
+        // Through the file: off on disk becomes live after the first Add project.
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try writeDispatcherConfig(off, to: dir.appendingPathComponent("dispatcher.json"))
+        try registerAddedRepos(project(["acme/one"]), support: dir) { nil }
+        #expect(try written(dir).mode == .live)
+        var s = try written(dir); s.mode = .shadow; s.repos = [:]
+        try writeDispatcherConfig(s, to: dir.appendingPathComponent("dispatcher.json"))
+        try registerAddedRepos(project(["acme/one"]), support: dir) { nil }
+        #expect(try written(dir).mode == .shadow)
+    }
+
+    @Test("a fresh Add project writes a complete config") func freshConfigIsComplete() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try registerAddedRepos(project(["acme/garden-app"]), support: dir) { "Avery Example" }
+        let data = try Data(contentsOf: dir.appendingPathComponent("dispatcher.json"))
+        let c = try DispatcherConfig.load(data).get()
+        #expect(c.owner == "Avery Example")
+        #expect(c.slots == 3 && c.slotMinutes == 45)
+        let b = try #require(c.businesses["acme"])
+        #expect(b.titlePrefix == "" && b.wip == 2 && b.autoMerge.isEmpty)
+        // The keys are in the file itself, not only defaults of the decoder.
+        let o = try #require(try JSONValue.parse(data).object)
+        #expect(o["owner"] != nil && o["mode"] == .string("live"))
+        let bo = try #require(o["businesses"]?["acme"]?.object)
+        #expect(bo["titlePrefix"] == .string("") && bo["wip"] != nil && bo["autoMerge"] != nil)
+        #expect(c.problem(text: String(decoding: data, as: UTF8.self)) == nil)
+        // An existing business of that owner takes the repo; one of another owner is made with the same defaults.
+        try registerAddedRepos(project(["Acme/second", "zeta/tool"]), support: dir) { "someone else" }
+        let again = try written(dir)
+        #expect(again.owner == "Avery Example")
+        #expect(again.repos["Acme/second"]?.business == "acme" && again.businesses.count == 2)
+        #expect(again.businesses["zeta"] == DispatcherBusinessConfig(titlePrefix: "", wip: 2))
+    }
+
+    @Test("the fresh config fills every prompt") func freshConfigFillsPrompts() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let c = try registerAddedRepos(project(["acme/garden-app"]), support: dir) { "Avery Example" }
+        let fromFile = c.promptVars(repo: "acme/garden-app")
+        #expect(fromFile["owner"] == "Avery Example" && fromFile["business"] == "acme" && fromFile["base"] == "main")
+        // What the file gives wins over the card-level sample values.
+        let vars = DispatcherPromptsTests.sample.merging(fromFile) { _, file in file }
+        #expect(DispatcherPrompts.roles.count == 21)
+        for role in DispatcherPrompts.roles {
+            let text = try DispatcherPrompts.prompt(role: role, vars: vars, overridesDir: dir)
+            #expect(!text.contains("{{"), "\(role)")
+        }
+    }
+
+    @Test func anInvalidConfigIsNeverWritten() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("dispatcher.json")
+        var bad = DispatcherConfig()
+        bad.repos["acme/a"] = DispatcherRepoConfig(business: "nowhere")
+        #expect(throws: DispatcherConfigWriteError.self) { try writeDispatcherConfig(bad, to: url) }
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        // An unreadable file stays as it is.
+        try Data("{ not json".utf8).write(to: url)
+        #expect(throws: DispatcherConfigWriteError.self) { try registerAddedRepos(project(["acme/a"]), support: dir) { nil } }
+        #expect(try String(contentsOf: url, encoding: .utf8) == "{ not json")
+    }
+
+    @Test func settingsWritePerRepoFieldsAndKeepMode() throws {
+        var c = addingRepo("acme/one", repoEntry("acme/one"), to: nil) { "Avery Example" }
+        c.mode = .shadow
+        var s = AppSettings()
+        var r = RepoSettings(); r.requireCi = true; r.maxRulings = 4; r.models["builder"] = ModelPick(provider: "codex", model: "gpt-y")
+        s.repos["acme/one"] = r
+        s.repos["acme/unknown"] = r
+        let o = dispatcherOverrides(settings: s, projects: [:], vaultFolders: [:]) { _ in nil }
+        let out = applyingSettings(o, to: c)
+        #expect(out.mode == .shadow)
+        #expect(out.repos["acme/one"]?.requireCi == true && out.repos["acme/one"]?.maxRulings == 4)
+        #expect(out.repos["acme/one"]?.builder == DispatcherPick(provider: "codex", model: "gpt-y"))
+        #expect(out.repos["acme/one"]?.pinned == ["builder"])
+        #expect(out.repos["acme/one"]?.converge == true) // left unset: the file's value stays
+        #expect(out.repos["acme/unknown"] == nil)
+        #expect(out.problem() == nil)
+    }
+}
