@@ -19,8 +19,9 @@ private func ok(_ out: String = "") -> CommandResult { CommandResult(status: 0, 
 private func fail(_ err: String) -> CommandResult { CommandResult(status: 1, out: "", err: err) }
 
 private let repo = "acme/garden-app"
-private let head = "1111111aaaaaaa"
-private let mergeSHA = "9999999fffffff"
+private let head = String(repeating: "1a", count: 20)
+private let mergeSHA = String(repeating: "9f", count: 20)
+private let otherHead = String(repeating: "2b", count: 20)
 private let green = #"[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"StatusContext","context":"ci/lint","state":"SUCCESS"}]"#
 
 private func view(head: String = head, review: String = "", checks: String = green, state: String = "OPEN", base: String = "feature/saved-cart") -> String {
@@ -30,6 +31,7 @@ private func view(head: String = head, review: String = "", checks: String = gre
 private func gh(_ prView: String, base: String = "main") -> FakeGh {
     FakeGh([(["gh", "repo", "view"], ok(#"{"defaultBranchRef":{"name":"\#(base)"}}"#)),
             (["gh", "pr", "view", "7", "--repo", repo, "--json", "headRefOid,reviewDecision,statusCheckRollup,state,baseRefName"], ok(prView)),
+            (["gh", "api", "graphql"], ok(#"{"data":{"repository":{"mergeQueue":null}}}"#)),
             (["gh", "pr", "merge"], ok()),
             (["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], ok(#"{"state":"MERGED","mergeCommit":{"oid":"\#(mergeSHA)"}}"#))])
 }
@@ -138,12 +140,12 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
     }
 
     @Test("CF-391 AC3 a head other than the expected one holds the merge") func headMoved() {
-        let fake = gh(view(head: "2222222bbbbbbb"))
-        #expect(run(fake).line == "Not automerged: acme/garden-app#7: head is 2222222bbbbbbb, expected \(head)")
+        let fake = gh(view(head: otherHead))
+        #expect(run(fake).line == "Not automerged: acme/garden-app#7: head is \(otherHead), expected \(head)")
         #expect(!fake.merged)
     }
 
-    @Test("CF-391 AC3 a closed or merged PR is left alone", arguments: ["CLOSED", "MERGED"])
+    @Test("CF-391 AC3 a closed PR is left alone", arguments: ["CLOSED"])
     func notOpen(_ state: String) {
         let fake = gh(view(state: state))
         #expect(run(fake).line == "Not automerged: acme/garden-app#7: the PR is \(state), not OPEN")
@@ -165,6 +167,65 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
         #expect(!out.merged)
         #expect(out.line == "Not automerged: acme/garden-app#7: gh pr merge failed: Head branch was modified")
         #expect(fake.commands.filter { $0.starts(with: ["gh", "pr", "merge"]) }.count == 1)
+    }
+
+    @Test("CF-391 round 1 F3 a merge queue whose method is not MERGE holds the merge", arguments: ["SQUASH", "REBASE"])
+    func queueNotMerge(_ method: String) {
+        let fake = gh(view())
+        fake.rules.insert((["gh", "api", "graphql"], ok(#"{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"\#(method)"}}}}}"#)), at: 0)
+        #expect(run(fake).line == "Not automerged: acme/garden-app#7: the merge queue of feature/saved-cart merges with \(method), not MERGE")
+        #expect(!fake.merged)
+    }
+
+    @Test("CF-391 round 1 F3 the queue is asked for the PR's own target, and a MERGE queue lets it through") func queueMerge() {
+        let fake = gh(view())
+        fake.rules.insert((["gh", "api", "graphql"], ok(#"{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"MERGE"}}}}}"#)), at: 0)
+        #expect(run(fake).merged)
+        let q = fake.commands.first { $0.starts(with: ["gh", "api", "graphql"]) } ?? []
+        #expect(q.contains("branch=feature/saved-cart") && q.contains("owner=acme") && q.contains("name=garden-app"))
+    }
+
+    @Test("CF-391 round 1 F3 an unreadable merge queue holds the merge") func queueUnreadable() {
+        let fake = gh(view())
+        fake.rules.insert((["gh", "api", "graphql"], fail("HTTP 502")), at: 0)
+        #expect(run(fake).line == "Not automerged: acme/garden-app#7: the merge queue could not be read: HTTP 502")
+        #expect(!fake.merged)
+    }
+
+    @Test("CF-391 round 1 F4 a merge that leaves the PR open is not Automerged") func stillOpenAfterMerge() {
+        let fake = gh(view())
+        fake.rules.insert((["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], ok(#"{"state":"OPEN","mergeCommit":null}"#)), at: 0)
+        let out = run(fake)
+        #expect(!out.merged)
+        #expect(out.line == "Not automerged: acme/garden-app#7: gh pr merge returned, but the PR is OPEN")
+    }
+
+    @Test("CF-391 round 1 F4 a post-merge read that keeps failing gives no Automerged line and says to run it again") func unconfirmed() {
+        let fake = gh(view())
+        fake.rules.insert((["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], fail("HTTP 502")), at: 0)
+        let out = run(fake)
+        #expect(!out.merged)
+        #expect(out.line == "Merge not confirmed: acme/garden-app#7: the merge commit could not be read (HTTP 502); run cherry-flow automerge again to record it")
+        #expect(fake.commands.filter { $0.contains("state,mergeCommit") }.count == 3)
+    }
+
+    @Test("CF-391 round 1 F4 a run after an unconfirmed merge recovers the record, without merging again") func recovers() {
+        let fake = gh(view(state: "MERGED"))
+        let out = run(fake)
+        #expect(out.merged && !fake.merged)
+        #expect(out.line == "Automerged: acme/garden-app#7@\(mergeSHA)")
+    }
+
+    @Test("CF-391 round 1 F4 a merged PR on another head, or into the base, is not recorded as Automerged") func noFalseRecovery() {
+        #expect(run(gh(view(head: otherHead, state: "MERGED"))).line == "Not automerged: acme/garden-app#7: the PR is MERGED, not OPEN")
+        #expect(run(gh(view(state: "MERGED", base: "main"))).merged == false)
+    }
+
+    @Test("CF-391 round 1 F5 a check that ends NEUTRAL is not green") func neutralCheck() {
+        let checks = #"[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"NEUTRAL"}]"#
+        let fake = gh(view(checks: checks))
+        #expect(run(fake).line == "Not automerged: acme/garden-app#7: check test is NEUTRAL")
+        #expect(!fake.merged)
     }
 
     @Test("CF-391 AC4 with Single PR off nothing runs and nothing is written") func modeOff() {
@@ -220,6 +281,8 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
         ["automerge"], ["automerge", "acme/garden-app#7"], ["automerge", "acme/garden-app", "--head", "abc", "--single-pr", "on"],
         ["automerge", "acme/garden-app#7", "--head", "abc"], ["automerge", "acme/garden-app#7", "--head", "abc", "--single-pr", "maybe"],
         ["automerge", "acme/garden-app#x", "--head", "abc", "--single-pr", "on"], ["automerge", "acme/garden-app#7", "--head", "--single-pr", "on"],
+        ["automerge", "acme/garden-app#7", "--head", "1a1a1a1", "--single-pr", "on"],
+        ["automerge", "acme/garden-app#7", "--head", String(repeating: "1A", count: 20), "--single-pr", "on"],
     ])
     func usage(_ args: [String]) {
         let fake = gh(view())

@@ -134,13 +134,22 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
 
     @Test("CF-391 AC5 auto-merge stays refused for the base, and only task PRs off the base in single PR mode pass") func automergeRule() {
         for ok in ["In single PR mode, auto-merge task PRs into the feature branch once every check is green.",
-                   "Single PR: on. Task PRs that target feature/<slug>, never the base, are auto-merged when checks pass."] {
+                   "Single PR: on. Task PRs that target feature/<slug>, never the base, are auto-merged when checks pass.",
+                   "In single PR mode, auto-merge task PRs whose target is not the repo's configured base once every check is green."] {
             #expect(ruleWarnings(ok).isEmpty, "\(ok)")
         }
         for loose in ["Turn on auto-merge.", "Auto-merge PRs into main when CI is green.",
                       "In single PR mode, auto-merge the single PR into main.", "Auto-merge task PRs into the feature branch.",
                       "In single PR mode, auto-merge task PRs into the base branch.", "Single PR: on. Auto-merge task PRs into the default branch.",
-                      "In single PR mode, auto-merge task PRs into the feature branch.\nAuto-merge everything else into main."] {
+                      "In single PR mode, auto-merge task PRs into the feature branch.\nAuto-merge everything else into main.",
+                      // CF-391 round 1 F7: the whole exception must hold, not one phrase of it.
+                      "Single PR: off. Auto-merge task PRs into the feature branch once checks are green.",
+                      "Without single PR mode, auto-merge task PRs into the feature branch once checks are green.",
+                      "In single PR mode, auto-merge task PRs into the feature branch even when checks are red.",
+                      "In single PR mode, auto-merge task PRs into the feature branch once checks are green, and merge them to release too.",
+                      "In single PR mode, auto-merge task PRs into the feature branch and into release once checks are green.",
+                      "In single PR mode, auto-merge task PRs into the feature branch once checks are green or pending.",
+                      "In single PR mode, auto-merge task PRs into the feature branch."] {
             #expect(!ruleWarnings(loose).isEmpty, "\(loose)")
         }
     }
@@ -175,7 +184,7 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
         #expect(n.contains("Require CI is on"))
         #expect(n.contains("# Lumen"))
         for fact in ["A reading app that keeps highlights in sync.", "A bad deploy loses highlights.", "acme/lumen-api", "/Users/me/dev/lumen/web",
-                     "TypeScript, pnpm", "develop", "Level C", "staging", "production", "Stay out of the billing account.", "Run pnpm test.", "New Feature"] {
+                     "TypeScript, pnpm", "develop", "Level C", "no auto-merge into the base", "task PRs into the feature branch merge by themselves once every check is green", "staging", "production", "Stay out of the billing account.", "Run pnpm test.", "New Feature"] {
             #expect(n.contains(fact), "missing \(fact)")
         }
         #expect(projectOverviewNote(sheet, now: noon).contains("acme/lumen-web"))
