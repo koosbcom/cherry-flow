@@ -168,27 +168,37 @@ public func deliverableAlert(_ d: Deliverable, settings: ProjectSettings? = nil)
     return Alert(id: "deliverable-\(d.id)", kind: .deliverable, title: coreText("%@ is ready to try", table: "AppMessages", d.name), body: d.promise.isEmpty ? "\(d.project), \(d.feature)" : d.promise, card: d.id)
 }
 
-/// The running app was built from `built`; `main` is now at `head`; `builtIsAncestor` is git's answer to "is `built` an
-/// ancestor of `head`". Stale only when the build is strictly behind main: a build equal to main, newer than it or on
-/// another branch is not stale (CF-337), and anything unknown is not stale either.
-public func buildIsStale(built: String?, head: String?, builtIsAncestor: Bool?) -> Bool {
+/// The running app was built from `built`; `main` is now at `head`. `mainInBuild` is git's answer to "is `head` an ancestor
+/// of `built`" (the build holds every commit of main), and `sameTree` to "do the two commits hold the same code".
+/// Stale only when main has commits the build lacks and they change the code (CF-355): a build equal to main, ahead of it,
+/// or from a branch main merged with nothing else since, is not stale. Anything unknown is not stale either.
+public func buildIsStale(built: String?, head: String?, mainInBuild: Bool?, sameTree: Bool?) -> Bool {
     guard let b = built?.lowercased(), let h = head?.lowercased(), b.count >= 7, h.count >= 7 else { return false }
     if h.hasPrefix(b) || b.hasPrefix(h) { return false }
-    return builtIsAncestor == true
+    return mainInBuild == false && sameTree == false
 }
 
-/// Reads `main` in the repo the app was built from and asks git whether the build commit is an ancestor of it.
-/// Local only, no network. A git failure (no repo, the build commit missing) leaves the answer unknown.
-public func readMainForBuild(built: String, repo: URL, runner: CommandRunner) -> (head: String?, builtIsAncestor: Bool?) {
-    let r = runner.run(["git", "rev-parse", "main"], in: repo)
-    let head = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard r.status == 0, !head.isEmpty else { return (nil, nil) }
-    let a = runner.run(["git", "merge-base", "--is-ancestor", built, head], in: repo)
-    switch a.status {
-    case 0: return (head, true)
-    case 1: return (head, false)
-    default: return (head, nil)
+/// Reads main in the repo the app was built from (`origin/main` as last fetched, else the local `main`, which a clone
+/// kept on another branch leaves behind) and asks git whether the build holds it. Local only, no network. A git failure
+/// (no repo, the build commit missing) leaves the answer unknown.
+public func readMainForBuild(built: String, repo: URL, runner: CommandRunner) -> (head: String?, mainInBuild: Bool?, sameTree: Bool?) {
+    var head: String?
+    for ref in ["origin/main", "main"] {
+        let r = runner.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], in: repo)
+        let sha = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if r.status == 0, !sha.isEmpty { head = sha; break }
     }
+    guard let head else { return (nil, nil, nil) }
+    func answer(_ args: [String]) -> Bool? {
+        switch runner.run(args, in: repo).status {
+        case 0: return true
+        case 1: return false
+        default: return nil
+        }
+    }
+    let inBuild = answer(["git", "merge-base", "--is-ancestor", head, built])
+    guard inBuild == false else { return (head, inBuild, nil) }
+    return (head, false, answer(["git", "diff", "--quiet", built, head]))
 }
 
 /// The stale banner shows unless it was closed while `main` was at this same head; a new head brings it back.

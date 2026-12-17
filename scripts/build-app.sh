@@ -54,10 +54,19 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
-# Step 13: the commit and folder it was built from, so the app can say when main has moved past it.
+# Step 13: the commit and clone it was built from, so the app can say when main has moved past it.
+# The clone, not a worktree: a worktree folder is often deleted after its card, and the app would lose its git.
 if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
+  COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PWD/.git")"
+  REPO="$(dirname "$COMMON")"
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
-  plutil -insert CherryFlowRepo -string "$PWD" "$APP/Contents/Info.plist"
+  plutil -insert CherryFlowRepo -string "$REPO" "$APP/Contents/Info.plist"
+  # CF-355: the app compares the build with origin/main (else main); say so now when this build lacks main's commits.
+  MAIN="$(git rev-parse --verify --quiet 'origin/main^{commit}' || git rev-parse --verify --quiet 'main^{commit}' || true)"
+  if [ -n "$MAIN" ] && ! git merge-base --is-ancestor "$MAIN" HEAD && ! git diff --quiet HEAD "$MAIN"; then
+    echo "Warning: this build ($(git rev-parse --abbrev-ref HEAD) at ${COMMIT:0:7}) lacks commits on main (${MAIN:0:7}), so the app will show \"Newer code is merged\"."
+    echo "         To build main: git switch main && git pull --ff-only, then run this again."
+  fi
 fi
 # The CLI gets the same ad hoc signature as the app, signed first so the app's seal covers it.
 codesign --force --sign - "$APP/Contents/MacOS/cherry-flow"
