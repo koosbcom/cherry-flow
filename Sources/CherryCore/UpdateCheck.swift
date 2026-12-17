@@ -93,50 +93,50 @@ public func dailyCheck(now: Date, last: Date?, every: TimeInterval = 24 * 60 * 6
 }
 
 public enum UpdateCheck {
-    /// The list, not `releases/latest`: that leaves prereleases out, and every release so far is one. `repo` is
-    /// `owner/name`, given to build-app.sh with `--release-repo` and stamped into the app's Info.plist.
-    public static func arguments(repo: String) -> [String] {
-        ["gh", "release", "list", "--repo", repo, "--json", "tagName,isPrerelease,isDraft", "--limit", "30"]
+    /// Cherry Flow's repo on GitHub, by its numeric id: it is the same in every build, follows a rename or a transfer, and
+    /// never depends on the clone's origin (a fork, an SSH alias). The repo is private; gh's login does the asking.
+    public static let repoID = 1_493_186_689
+
+    /// The list, not `releases/latest`: that leaves prereleases out, and every release so far is one.
+    public static func arguments(repoID: Int) -> [String] {
+        ["gh", "api", "repositories/\(repoID)/releases?per_page=30"]
     }
 
-    /// True for a plain `owner/name`, the only shape handed to gh.
-    public static func isRepo(_ repo: String) -> Bool {
-        let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
-        return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && !$0.hasPrefix("-") && $0.allSatisfy(allowed.contains) }
-    }
-
-    /// The release page of a tag.
-    public static func pageURL(repo: String, tag: String) -> URL? {
-        guard isRepo(repo), let t = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
-        return URL(string: "https://github.com/\(repo)/releases/tag/\(t)")
-    }
-
-    /// The newest non-draft release of `repo`, when it is newer than `current`. gh missing, not logged in, offline or an
-    /// answer that cannot be read all give nil, quietly: none of them is something the user has to act on.
-    public static func check(runner: any CommandRunner, current: String, repo: String) async -> UpdateOffer? {
-        await lookup(runner: runner, current: current, repo: repo).offer
+    /// The newest non-draft release, when it is newer than `current`. gh missing, not logged in, offline or an answer
+    /// that cannot be read all give nil, quietly: none of them is something the user has to act on.
+    public static func check(runner: any CommandRunner, current: String, repoID: Int = repoID) async -> UpdateOffer? {
+        await lookup(runner: runner, current: current, repoID: repoID).offer
     }
 
     /// Like `check`, but tells a failed look (`.failed`) from a list that has nothing newer (`.upToDate`).
-    public static func lookup(runner: any CommandRunner, current: String, repo: String) async -> UpdateLookup {
-        guard isRepo(repo) else { return .failed }
-        let r = runner.run(arguments(repo: repo), in: FileManager.default.temporaryDirectory)
+    public static func lookup(runner: any CommandRunner, current: String, repoID: Int = repoID) async -> UpdateLookup {
+        let r = runner.run(arguments(repoID: repoID), in: FileManager.default.temporaryDirectory)
         guard r.status == 0 else { return .failed }
-        return newest(in: r.out, current: current, repo: repo)
+        return newest(in: r.out, current: current)
     }
 
-    /// Reads gh's JSON and picks the highest version by semver, whatever order the list came in. Tags of the same
+    /// A release page on github.com, as the API gives it: `https://github.com/<owner>/<repo>/releases/tag/<tag>`.
+    public static func isReleasePage(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host == "github.com", url.user == nil, url.password == nil, url.query == nil else { return false }
+        let parts = url.pathComponents
+        return parts.count >= 6 && parts[3] == "releases" && parts[4] == "tag"
+    }
+
+    /// Reads the API's JSON and picks the highest version by semver, whatever order the list came in. Tags of the same
     /// precedence (they differ only in build metadata) are settled by the tag text, so the order never decides.
-    public static func newest(in json: String, current: String, repo: String) -> UpdateLookup {
-        struct Release: Decodable { var tagName: String; var isDraft: Bool }
+    public static func newest(in json: String, current: String) -> UpdateLookup {
+        struct Release: Decodable {
+            var tag_name: String
+            var draft: Bool
+            var html_url: String
+        }
         guard let now = SemVer(current), let list = try? JSONDecoder().decode([Release].self, from: Data(json.utf8)) else { return .failed }
-        let best = list.filter { !$0.isDraft }
-            .compactMap { r in SemVer(r.tagName).map { (tag: r.tagName, version: $0) } }
-            .max { $0.version != $1.version ? $0.version < $1.version : Array($0.tag.utf8).lexicographicallyPrecedes(Array($1.tag.utf8)) }
+        let best = list.filter { !$0.draft }
+            .compactMap { r in SemVer(r.tag_name).map { (release: r, version: $0) } }
+            .max { $0.version != $1.version ? $0.version < $1.version : Array($0.release.tag_name.utf8).lexicographicallyPrecedes(Array($1.release.tag_name.utf8)) }
         guard let best, best.version > now else { return .upToDate }
-        guard let url = pageURL(repo: repo, tag: best.tag) else { return .failed }
-        return .offer(UpdateOffer(tag: best.tag, url: url))
+        guard let url = URL(string: best.release.html_url), isReleasePage(url) else { return .failed }
+        return .offer(UpdateOffer(tag: best.release.tag_name, url: url))
     }
 }
 

@@ -5,24 +5,20 @@ import Foundation
 // then shows "Cherry Flow <tag> is available", which can be closed until a newer tag comes out.
 
 extension AppModel {
-    /// UserDefaults keys: when gh was last asked, the tag it offered, and the tag whose line was closed.
+    /// UserDefaults keys: when gh was last asked, the release it offered (tag and page, as JSON), and the tag whose line
+    /// was closed.
     static let updateCheckedAtKey = "updateCheckedAt"
-    static let updateOfferTagKey = "updateOfferTag"
+    static let updateOfferKey = "updateOffer"
     static let dismissedUpdateTagKey = "dismissedUpdateTag"
-
-    /// The GitHub repo whose releases are checked, `owner/name`, from build-app.sh's `--release-repo`. A build without it
-    /// (`swift run`, or a package built without the option) checks nothing.
-    var releaseRepo: String? {
-        (Bundle.main.object(forInfoDictionaryKey: "CherryFlowGitHubRepo") as? String).flatMap { UpdateCheck.isRepo($0) ? $0 : nil }
-    }
 
     /// The release to tell him about: the one found today, else the one kept from an earlier check while it is still newer
     /// than this build, so a restart doesn't hide it until the next day's check.
     var updateOffer: UpdateOffer? {
         if let offer = update17.offer { return offer }
-        guard let repo = releaseRepo, let tag = UserDefaults.standard.string(forKey: Self.updateOfferTagKey), let offered = SemVer(tag),
-              let current = SemVer(appVersion), offered > current, let url = UpdateCheck.pageURL(repo: repo, tag: tag) else { return nil }
-        return UpdateOffer(tag: tag, url: url)
+        guard let data = UserDefaults.standard.data(forKey: Self.updateOfferKey),
+              let kept = try? JSONDecoder().decode(UpdateOffer.self, from: data), UpdateCheck.isReleasePage(kept.url),
+              let offered = SemVer(kept.tag), let current = SemVer(appVersion), offered > current else { return nil }
+        return kept
     }
 
     /// The Overview line: an offer not closed for its tag.
@@ -41,7 +37,7 @@ extension AppModel {
     /// Asks gh at most once a day, off the main actor. A failed look says nothing and changes nothing kept; a list with
     /// nothing newer clears the kept offer. A clock set back starts the day again without an extra look.
     func checkForUpdate(now: Date = Date()) {
-        guard !sample, !update17.running, let repo = releaseRepo else { return }
+        guard !sample, !update17.running else { return }
         switch dailyCheck(now: now, last: UserDefaults.standard.object(forKey: Self.updateCheckedAtKey) as? Date) {
         case .wait: return
         case .clockMovedBack: UserDefaults.standard.set(now, forKey: Self.updateCheckedAtKey); return
@@ -50,17 +46,17 @@ extension AppModel {
         update17.running = true
         let runner = AppModel.toolRunner
         Task.detached {
-            let found = await UpdateCheck.lookup(runner: runner, current: appVersion, repo: repo)
+            let found = await UpdateCheck.lookup(runner: runner, current: appVersion)
             await MainActor.run {
                 self.update17.running = false
                 switch found {
                 case .failed: break
                 case .upToDate:
                     self.update17.offer = nil
-                    UserDefaults.standard.removeObject(forKey: Self.updateOfferTagKey)
+                    UserDefaults.standard.removeObject(forKey: Self.updateOfferKey)
                 case .offer(let offer):
                     self.update17.offer = offer
-                    UserDefaults.standard.set(offer.tag, forKey: Self.updateOfferTagKey)
+                    UserDefaults.standard.set(try? JSONEncoder().encode(offer), forKey: Self.updateOfferKey)
                 }
             }
         }
