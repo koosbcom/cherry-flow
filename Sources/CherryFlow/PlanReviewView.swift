@@ -25,9 +25,10 @@ struct PlanReviewView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // On the ZStack, not the container: the inspector must not inherit these transactions (CF-418).
+            .animation(Motion.a(Motion.move, still), value: reviewing)
+            .animation(Motion.a(Motion.move, still), value: draft.phase)
         }
-        .animation(Motion.a(Motion.move, still), value: reviewing)
-        .animation(Motion.a(Motion.move, still), value: draft.phase)
         .inspector(isPresented: Binding(get: { ui.editing != nil && reviewing }, set: { if !$0 { closeEditor() } })) {
             Group {
                 if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
@@ -52,7 +53,7 @@ struct PlanReviewView: View {
 
     /// Closing the editor with changed text asks first.
     private func closeEditor() {
-        if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
+        if ui.unsaved { ui.askDiscard = true } else { ui.closeEditor() }
     }
 
     /// Research, cards, check and estimate as a live checklist; what is known so far below it.
@@ -566,7 +567,7 @@ private struct CardEditor: View {
                 PaneButton(String(localized: "Close", table: "Common", bundle: .cherry), action: close)
                 Spacer()
                 PaneButton(String(localized: "Save the text", table: "Feature", bundle: .cherry), disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
-                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.editing = nil
+                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.closeEditor()
                 }
                 .keyboardShortcut("s", modifiers: .command)
             }

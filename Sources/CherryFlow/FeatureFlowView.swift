@@ -223,6 +223,17 @@ struct FeatureFilesBox: View {
     /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
     @ObservationIgnored var pillFrame: CGRect = .zero
     @ObservationIgnored var boardFrame: CGRect = .zero
+
+    /// Closes the card editor one main actor turn later and with no animation, so the inspector never collapses in the same
+    /// update as another change: AppKit traps when the split view's collapse forces a layout mid-update (CF-418).
+    /// Skipped when another card was opened in between.
+    @MainActor func closeEditor() {
+        let ref = editing
+        Task { @MainActor in
+            guard self.editing == ref else { return }
+            withTransaction(Transaction(animation: nil)) { self.editing = nil }
+        }
+    }
 }
 
 /// The cards flying into To Do after Create (UI3 D8). Set when the pill appears and when the flow closes, never once per card
@@ -302,13 +313,13 @@ struct FeatureFlowView: View {
             }
         }
         .confirmationDialog(String(localized: "Discard changes?", table: "Feature", bundle: .cherry), isPresented: $ui.askDiscard) {
-            Button(String(localized: "Discard", table: "Feature", bundle: .cherry), role: .destructive) { ui.unsaved = false; ui.editing = nil }
+            Button(String(localized: "Discard", table: "Feature", bundle: .cherry), role: .destructive) { ui.unsaved = false; ui.closeEditor() }
         } message: { Text(ui.editing.map { String(localized: "The text you changed in \($0) is lost.", table: "Feature", bundle: .cherry) } ?? String(localized: "The text you changed in this card is lost.", table: "Feature", bundle: .cherry)) }
         .animation(Motion.a(Motion.morph, still), value: d?.locked)
         .animation(Motion.a(Motion.move, still), value: model.featureShown)
         .animation(Motion.a(Motion.snap, still), value: dropping)
         .animation(still ? nil : .cherrySpring, value: model.notice)
-        .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
+        .onChange(of: model.featureShown) { _, _ in resetUI() }
         .modifier(DeleteDraftDialog())
     }
 
@@ -318,10 +329,21 @@ struct FeatureFlowView: View {
         if ui.creating && ui.create == nil { return }
         if ui.create != nil { finishCreate(); return }
         if ui.editing != nil {
-            if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
+            if ui.unsaved { ui.askDiscard = true } else { ui.closeEditor() }
             return
         }
         model.closeFeatureFlow()
+    }
+
+    /// A new flow starts clean. With the inspector open, the reset waits one main actor turn and runs with no animation, so the
+    /// inspector does not collapse in the same update as the flow change (CF-418).
+    private func resetUI() {
+        guard ui.editing != nil else { ui = FlowUI(); return }
+        let old = ui
+        Task { @MainActor in
+            guard ui === old else { return }
+            withTransaction(Transaction(animation: nil)) { ui = FlowUI() }
+        }
     }
 
     private func finishCreate() {
@@ -772,7 +794,7 @@ private struct ActionBar: View {
     /// Esc skips to the end. Nothing here holds input. The timing comes from `CreateFlight`: the cards are sent with one change
     /// and counted in a few steps, so the board is not redrawn once per card. With Reduce Motion the cards are in To Do at once.
     private func create(_ d: FeatureDraft) {
-        ui.editing = nil
+        ui.closeEditor()
         let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
         ui.creating = true
         Task {
