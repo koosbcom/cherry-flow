@@ -1,0 +1,230 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+/// Records every command; `answer` decides each result. No launchctl or kill ever runs for real.
+private final class FakeRunner: CommandRunner, @unchecked Sendable {
+    var commands: [[String]] = []
+    var answer: ([String]) -> CommandResult
+    init(_ answer: @escaping ([String]) -> CommandResult = { _ in CommandResult(status: 0, out: "", err: "") }) { self.answer = answer }
+    func run(_ args: [String], in dir: URL) -> CommandResult { commands.append(args); return answer(args) }
+    var launchctl: [[String]] { commands.filter { $0.first == "/bin/launchctl" } }
+}
+private let ok = CommandResult(status: 0, out: "", err: "")
+private let gone = CommandResult(status: 1, out: "", err: "No such process")
+
+private let home = URL(fileURLWithPath: "/Users/someone")
+private let appAgent = "/Applications/Cherry Flow.app/Contents/MacOS/cherry-agent"
+private let copy = "/Users/someone/Library/Application Support/Cherry Flow/bin/cherry-agent"
+private let plist = "/Users/someone/Library/LaunchAgents/dev.cherryflow.agent.plist"
+private let logs = "/Users/someone/Library/Logs/Cherry Flow"
+
+private let expectedPlist = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>Label</key>
+\t<string>dev.cherryflow.agent</string>
+\t<key>Program</key>
+\t<string>/Users/someone/Library/Application Support/Cherry Flow/bin/cherry-agent</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>/Users/someone/Library/Application Support/Cherry Flow/bin/cherry-agent</string>
+\t\t<string>serve</string>
+\t\t<string>--remote-port</string>
+\t\t<string>47821</string>
+\t</array>
+\t<key>KeepAlive</key>
+\t<true/>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>PATH</key>
+\t\t<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+\t</dict>
+\t<key>StandardOutPath</key>
+\t<string>/Users/someone/Library/Logs/Cherry Flow/agent.log</string>
+\t<key>StandardErrorPath</key>
+\t<string>/Users/someone/Library/Logs/Cherry Flow/agent.log</string>
+</dict>
+</plist>
+
+"""
+
+/// The steps every install ends with.
+private let freshSteps: [InstallStep] = [
+    .makeFolder("/Users/someone/Library/Application Support/Cherry Flow/bin"),
+    .copy(from: appAgent, to: copy),
+    .makeFolder("/Users/someone/Library/LaunchAgents"),
+    .makeFolder(logs),
+    .writePlist(path: plist, contents: expectedPlist),
+    .bootstrap(domain: "gui/501", plist: plist),
+    .kickstart("gui/501/dev.cherryflow.agent"),
+]
+
+/// A home under the temporary folder, with the app's agent and, if asked, an old LaunchAgent.
+private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("agent-install-\(UUID().uuidString)")
+    let h = root.appendingPathComponent("home")
+    let app = root.appendingPathComponent("Cherry Flow.app/Contents/MacOS/cherry-agent")
+    try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/sh\necho 9.9.9\n".utf8).write(to: app)
+    if let oldLabel {
+        let agents = h.appendingPathComponent("Library/LaunchAgents")
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        try Data("<plist/>".utf8).write(to: agents.appendingPathComponent("\(oldLabel).plist"))
+    }
+    return (h, app)
+}
+
+@Suite struct AgentInstallTests {
+    @Test("T30 fresh install and update plans")
+    func freshAndUpdate() {
+        // Nothing loaded: copy, plist, bootstrap, kickstart.
+        let fresh = installPlan(uid: 501, home: home, appAgent: appAgent, running: nil)
+        #expect(fresh == freshSteps)
+        #expect(agentPlist(label: agentLabel, program: copy, logs: logs) == expectedPlist)
+
+        // Another version loaded: bootout and wait for it first, then the same steps.
+        let old = InstalledAgent(pid: 700, version: "0.0.9")
+        let update = installPlan(uid: 501, home: home, appAgent: appAgent, running: old)
+        #expect(update == [.bootout("gui/501/dev.cherryflow.agent"), .waitGone(pid: 700, seconds: 10)] + freshSteps)
+
+        // Loaded but not running (KeepAlive between restarts): bootout only.
+        let idle = installPlan(uid: 501, home: home, appAgent: appAgent, running: InstalledAgent(pid: nil, version: nil))
+        #expect(idle == [.bootout("gui/501/dev.cherryflow.agent")] + freshSteps)
+
+        // A label of its own for manual tests changes the plist and the service names, nothing else.
+        let own = installPlan(uid: 501, home: home, appAgent: appAgent, running: nil, label: "dev.cherryflow.agent.test")
+        let ownPlist = "/Users/someone/Library/LaunchAgents/dev.cherryflow.agent.test.plist"
+        #expect(own.contains(.bootstrap(domain: "gui/501", plist: ownPlist)))
+        #expect(own.contains(.kickstart("gui/501/dev.cherryflow.agent.test")))
+        #expect(own.contains(.writePlist(path: ownPlist, contents: agentPlist(label: "dev.cherryflow.agent.test", program: copy, logs: logs))))
+    }
+
+    @Test("T30 the plist escapes XML in paths")
+    func plistEscapes() {
+        let text = agentPlist(label: "a&b", program: "/x/<y>", logs: "/l")
+        #expect(text.contains("<string>a&amp;b</string>"))
+        #expect(text.contains("<string>/x/&lt;y&gt;</string>"))
+    }
+
+    @Test("T30 reading what launchctl print says")
+    func readsLaunchctlPrint() {
+        let r = FakeRunner { args in
+            if args.starts(with: ["/bin/launchctl", "print"]) { return CommandResult(status: 0, out: "gui/501/dev.cherryflow.agent = {\n\tstate = running\n\tpid = 812\n}\n", err: "") }
+            return CommandResult(status: 0, out: "0.0.9\n", err: "")
+        }
+        #expect(installedAgent(label: agentLabel, uid: 501, home: home, runner: r) == InstalledAgent(pid: 812, version: "0.0.9"))
+        #expect(r.commands.first == ["/bin/launchctl", "print", "gui/501/dev.cherryflow.agent"])
+        #expect(installedAgent(label: agentLabel, uid: 501, home: home, runner: FakeRunner { _ in CommandResult(status: 113, out: "", err: "Could not find service") }) == nil)
+    }
+
+    @Test("T30 the steps run through the runner and the files land in the home")
+    func runsFresh() throws {
+        let (h, app) = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        let r = FakeRunner()
+        let steps = installPlan(uid: 501, home: h, appAgent: app.path, running: nil)
+        #expect(runInstall(steps, runner: r, sleep: { _ in }) == .done)
+        let copied = h.appendingPathComponent("Library/Application Support/Cherry Flow/bin/cherry-agent")
+        #expect(FileManager.default.isExecutableFile(atPath: copied.path) || FileManager.default.fileExists(atPath: copied.path))
+        #expect(try Data(contentsOf: copied) == Data(contentsOf: app))
+        let written = try String(contentsOf: h.appendingPathComponent("Library/LaunchAgents/dev.cherryflow.agent.plist"), encoding: .utf8)
+        #expect(written == agentPlist(label: agentLabel, program: copied.path, logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path))
+        #expect(r.launchctl == [["/bin/launchctl", "bootstrap", "gui/501", h.appendingPathComponent("Library/LaunchAgents/dev.cherryflow.agent.plist").path],
+                                ["/bin/launchctl", "kickstart", "-k", "gui/501/dev.cherryflow.agent"]])
+
+        // Again on top of the loaded agent: bootout first, the copy is replaced, no error.
+        let again = installPlan(uid: 501, home: h, appAgent: app.path, running: InstalledAgent(pid: nil, version: "0.0.9"))
+        #expect(runInstall(again, runner: r, sleep: { _ in }) == .done)
+        #expect(r.launchctl.suffix(3).map { $0[1] } == ["bootout", "bootstrap", "kickstart"])
+    }
+
+    @Test("T30 a failed bootstrap stops before kickstart")
+    func bootstrapFails() throws {
+        let (h, app) = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        let r = FakeRunner { $0.starts(with: ["/bin/launchctl", "bootstrap"]) ? CommandResult(status: 5, out: "", err: "Bootstrap failed: 5: Input/output error") : ok }
+        let result = runInstall(installPlan(uid: 501, home: h, appAgent: app.path, running: nil), runner: r, sleep: { _ in })
+        #expect(result == .failed("launchctl bootstrap gui/501 failed (5): Bootstrap failed: 5: Input/output error"))
+        #expect(!r.commands.contains { $0.contains("kickstart") })
+    }
+
+    @Test("T31 migrates the old label without overlap")
+    func migrates() throws {
+        // The plan: the old one is stopped and gone before anything new is loaded.
+        let plan = installPlan(uid: 501, home: home, appAgent: appAgent, running: nil,
+                               migrating: MigratingAgent(label: "org.example.old", pid: 4242))
+        let oldPlist = "/Users/someone/Library/LaunchAgents/org.example.old.plist"
+        #expect(plan == [.bootout("gui/501/org.example.old"), .waitGone(pid: 4242, seconds: 10),
+                         .rename(from: oldPlist, to: oldPlist + ".migrated")] + freshSteps)
+
+        // The old process exits 2 s after the bootout.
+        let (h, app) = try tempHome(oldLabel: "org.example.old")
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        var clock = 0.0
+        let r = FakeRunner { args in args.first == "/bin/kill" ? (clock < 2 ? ok : gone) : ok }
+        let steps = installPlan(uid: 501, home: h, appAgent: app.path, running: nil, migrating: MigratingAgent(label: "org.example.old", pid: 4242))
+        #expect(runInstall(steps, runner: r, sleep: { clock += $0 }) == .done)
+        #expect(clock >= 2 && clock < 3)
+        let verbs = r.commands.map { $0.first == "/bin/kill" ? "kill" : $0[1] }
+        #expect(verbs.first == "bootout")
+        #expect(r.commands.first == ["/bin/launchctl", "bootout", "gui/501/org.example.old"])
+        #expect(Array(verbs.drop { $0 != "bootstrap" }) == ["bootstrap", "kickstart"])
+        #expect(verbs.lastIndex(of: "kill")! < verbs.firstIndex(of: "bootstrap")!)
+        #expect(r.commands.contains(["/bin/kill", "-0", "4242"]))
+        let agents = h.appendingPathComponent("Library/LaunchAgents")
+        #expect(!FileManager.default.fileExists(atPath: agents.appendingPathComponent("org.example.old.plist").path))
+        #expect(FileManager.default.fileExists(atPath: agents.appendingPathComponent("org.example.old.plist.migrated").path))
+        #expect(FileManager.default.fileExists(atPath: agents.appendingPathComponent("dev.cherryflow.agent.plist").path))
+    }
+
+    @Test("T31 the old agent still alive at 10 s: nothing new is loaded")
+    func migrationAborts() throws {
+        let (h, app) = try tempHome(oldLabel: "org.example.old")
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        var clock = 0.0
+        let r = FakeRunner { _ in ok }
+        let steps = installPlan(uid: 501, home: h, appAgent: app.path, running: nil, migrating: MigratingAgent(label: "org.example.old", pid: 4242))
+        #expect(runInstall(steps, runner: r, sleep: { clock += $0 }) == .failed("old agent still running (pid 4242); nothing changed"))
+        #expect(clock >= 10 && clock < 11)
+        #expect(!r.commands.contains { $0.contains("bootstrap") || $0.contains("kickstart") })
+        let agents = h.appendingPathComponent("Library/LaunchAgents")
+        #expect(FileManager.default.fileExists(atPath: agents.appendingPathComponent("org.example.old.plist").path))
+        #expect(!FileManager.default.fileExists(atPath: agents.appendingPathComponent("org.example.old.plist.migrated").path))
+        #expect(!FileManager.default.fileExists(atPath: agents.appendingPathComponent("dev.cherryflow.agent.plist").path))
+        #expect(!FileManager.default.fileExists(atPath: h.appendingPathComponent("Library/Application Support/Cherry Flow/bin").path))
+    }
+
+    @Test("T31 migrating to the same label is refused")
+    func sameLabel() {
+        #expect(migrationProblem(label: agentLabel, migrate: agentLabel) != nil)
+        #expect(migrationProblem(label: agentLabel, migrate: "org.example.old") == nil)
+        #expect(migrationProblem(label: agentLabel, migrate: "../evil") != nil)
+    }
+
+    @Test("T32 uninstall keeps data")
+    func uninstallKeepsData() throws {
+        let plan = uninstallPlan(uid: 501, home: home)
+        #expect(plan == [.bootout("gui/501/dev.cherryflow.agent"), .remove(plist)])
+        let support = "/Users/someone/Library/Application Support/Cherry Flow"
+        #expect(!plan.contains { $0.paths.contains { $0.hasPrefix(support) } })
+
+        // Run against a temp home that has a database and backups: they stay.
+        let (h, _) = try tempHome(oldLabel: agentLabel)
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        let data = h.appendingPathComponent("Library/Application Support/Cherry Flow")
+        try FileManager.default.createDirectory(at: data.appendingPathComponent("Backups"), withIntermediateDirectories: true)
+        try Data("db".utf8).write(to: data.appendingPathComponent("cherry-flow.sqlite"))
+        try Data("b".utf8).write(to: data.appendingPathComponent("Backups/one.sqlite"))
+        let r = FakeRunner()
+        #expect(runInstall(uninstallPlan(uid: 501, home: h), runner: r, sleep: { _ in }) == .done)
+        #expect(r.commands == [["/bin/launchctl", "bootout", "gui/501/dev.cherryflow.agent"]])
+        #expect(!FileManager.default.fileExists(atPath: h.appendingPathComponent("Library/LaunchAgents/dev.cherryflow.agent.plist").path))
+        #expect(FileManager.default.fileExists(atPath: data.appendingPathComponent("cherry-flow.sqlite").path))
+        #expect(FileManager.default.fileExists(atPath: data.appendingPathComponent("Backups/one.sqlite").path))
+    }
+}
