@@ -75,9 +75,10 @@ private struct Rules {
         let r = try Rules()
         let none = try r.create("[Acme] Fix login", "Repo: acme/shop")
         #expect(none.stored == "Repo: acme/shop" && none.answered == "Repo: acme/shop")
+        try FileManager.default.createDirectory(at: r.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: r.url)
         #expect(try r.create("[Acme] Fix login", "Repo: acme/shop").stored == "Repo: acme/shop")
-        try r.save("Acme", "  \n ")
+        try Data(#"{"Acme":{"release":true,"text":"  \n "}}"#.utf8).write(to: r.url) // release only, no free text
         #expect(try r.create("[Acme] Fix login", "Repo: acme/shop").stored == "Repo: acme/shop")
         let plain = try Store(path: ":memory:")
         _ = try plain.importBoard(Data(#"{"id":"b","lists":[{"id":"l","name":"To Do","pos":1}],"cards":[]}"#.utf8), actions: Data("[]".utf8))

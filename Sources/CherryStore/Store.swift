@@ -63,10 +63,13 @@ public final class Store {
     private let credentials: CredentialIndex?
     /// How many times the names index was read; tests check a request reads it once, before any write.
     private(set) var credentialReads = 0
+    /// CF-407: `project-rules.json` (`projectRulesURL(home:)`), read again on every new card. Nil: cards are created as sent.
+    private let projectRules: URL?
 
-    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil) throws {
+    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil, projectRules: URL? = nil) throws {
         db = try DB(path: path)
         self.now = now
+        self.projectRules = projectRules
         credentials = credentialIndex.map(CredentialIndex.init(url:))
         try db.exec("""
         PRAGMA journal_mode = WAL;
@@ -313,20 +316,33 @@ public final class Store {
     /// At the top of the list, like the dispatcher asks Trello for.
     @discardableResult public func createCard(list: String, name: String, desc: String, by: Author) throws -> Data {
         _ = try needList(list)
-        var made = ""
-        try db.transaction { made = try insertCard(list: list, name: name, desc: desc, by: by) }
-        let object: [String: Any] = ["id": made, "shortLink": made, "name": name, "desc": desc, "idList": list, "shortUrl": "cherryflow://card/\(made)", "idLabels": [String](), "idBoard": boardID]
+        var made = "", stored = desc
+        try db.transaction { (made, stored) = try insertCard(list: list, name: name, desc: desc, by: by) }
+        let object: [String: Any] = ["id": made, "shortLink": made, "name": name, "desc": stored, "idList": list, "shortUrl": "cherryflow://card/\(made)", "idLabels": [String](), "idBoard": boardID]
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
-    /// Inside a transaction the caller holds. Returns the new CF id.
-    private func insertCard(list: String, name raw: String, desc: String, by: Author) throws -> String {
-        let t = stamp(), name = storingTitle(raw, try shownNames())
+    /// Inside a transaction the caller holds. Returns the new CF id and the desc as stored.
+    private func insertCard(list: String, name raw: String, desc sent: String, by: Author) throws -> (id: String, desc: String) {
+        let t = stamp(), names = try shownNames(), name = storingTitle(raw, names)
+        let desc = withProjectRules(sent, name: name, names: names)
         try db.run("INSERT INTO cards(list, name, desc, pos, created, active) VALUES (?, ?, ?, ?, ?, ?)", [.text(list), .text(name), .text(desc), .real(try top(of: list)), .real(t), .real(t)])
         let seq = db.lastID, made = "CF-\(seq)"
         try db.run("UPDATE cards SET short = ? WHERE seq = ?", [.text(made), .int(seq)])
         try log(made, "create", by, name)
-        return made
+        return (made, desc)
+    }
+
+    /// CF-407: the desc with the project's rules block appended under `## Project rules`. The file is read on every call, so
+    /// rules saved after the agent started reach the next card. No file, no free text or a desc that already has a block: as sent.
+    private func withProjectRules(_ desc: String, name: String, names: [String: String]) -> String {
+        guard let projectRules, !desc.contains("<project-rules") else { return desc }
+        let stored = parseTitle(name).project, shown = names[stored] ?? stored
+        let book = ProjectRulesBook.load(url: projectRules)
+        // The app keeps rules under the name it shows; a renamed business's titles keep the old one.
+        let project = book[shown] != nil ? shown : stored
+        guard !project.isEmpty, let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
+        return desc + "\n\n## Project rules\n" + block
     }
 
     /// Adds it once. A missing label is created.
@@ -469,7 +485,7 @@ public final class Store {
                 guard !title.isEmpty else { throw refuse("A task needs a title.") }
                 let desc = try fillPlaceholders(card.desc, made: made, refuse: refuse)
                 if card.list == .toDo, let why = try toDoProblem(title: title, desc: desc) { throw refuse(why) }
-                made[card.ref] = try insertCard(list: try listID(card.list), name: title, desc: desc, by: by)
+                made[card.ref] = try insertCard(list: try listID(card.list), name: title, desc: desc, by: by).id
             }
         }
         return made
