@@ -130,6 +130,8 @@ public struct DispatcherCardRecord: Codable, Equatable, Sendable {
     public var switchFails: Int?
     /// An unknown reset first seen on a thread, so the wait for it ends.
     public var limit: LimitMemory?
+    /// CF-381: the last cherry-risk rating of the card's PR.
+    public var risk: DispatcherRiskMemo?
 
     public init(shortLink: String, business: String?, repo: String, startedAt: Date) {
         self.shortLink = shortLink; self.business = business; self.repo = repo; self.startedAt = startedAt; phaseAt = startedAt
@@ -323,6 +325,8 @@ public struct DispatcherEngine: Sendable {
     public let clock: any Clock
     public let log: @Sendable (DispatcherEvent) -> Void
     public internal(set) var state: DispatcherState
+    /// cherry-risk (CF-381); nil without the binary: merges then follow dispatcher.json's auto-merge rules. See `attachRisk`.
+    public var risk: (any RiskScorer)?
     /// The config in the shape the settings merge reads.
     let shape: JSONObject
 
@@ -487,6 +491,7 @@ public struct DispatcherEngine: Sendable {
 
     public mutating func tick() async {
         if config.mode == .off { return }
+        await riskTick()
         var cards: Array<BoardCard>
         do { cards = try await board.openCards() } catch {
             emit(DispatcherEvent(t: now, error: "tick: \(Self.message(error))")); return
