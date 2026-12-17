@@ -29,7 +29,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = alert.title
         content.body = alert.body
-        content.sound = nil // CF-397: the app plays its own attention sound, once per event
+        content.sound = nil // CF-397, CF-400: the app plays its own attention sound, once per event (`AppModel.announce`)
         content.userInfo = ["kind": alert.kind.rawValue, "card": alert.card ?? ""]
         let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
         Task {
@@ -43,11 +43,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let kind = notification.request.content.userInfo["kind"] as? String
+        let kind = (notification.request.content.userInfo["kind"] as? String).flatMap(CherryCore.Alert.Kind.init(rawValue:))
         DispatchQueue.main.async {
-            // Someone who is looking at Cherry Flow sees decisions and stuck tasks there.
-            let seen = NSApp.isActive && (kind == "decision" || kind == "stuck")
-            done(seen ? [.list] : [.banner, .list, .sound])
+            // CF-400: never a sound here; the app plays its own, once, when the event is found.
+            let show = notificationOptions(kind: kind, appActive: NSApp.isActive)
+            var options: UNNotificationPresentationOptions = []
+            if show.banner { options.insert(.banner) }
+            if show.list { options.insert(.list) }
+            done(options)
         }
     }
 

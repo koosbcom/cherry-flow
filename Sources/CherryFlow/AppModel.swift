@@ -193,6 +193,9 @@ final class AppModel {
     @ObservationIgnored private var vaultBusy = false
     @ObservationIgnored private var digesting: Set<String> = []
     @ObservationIgnored var notifier: Notifier? // internal for step 9's nudges
+    /// CF-400: which events already played their sound. Only in memory: after a restart the saved `Watcher` and the
+    /// deliverables book already keep old events from coming back, and the first reading of phases plays nothing.
+    @ObservationIgnored var soundBook = AttentionSoundBook()
     @ObservationIgnored private var faults: [DispatcherFault] = []
     @ObservationIgnored private var awakeSince = Date()
     @ObservationIgnored private var lastTick = Date()
@@ -769,7 +772,7 @@ final class AppModel {
         }
         keepStageNotes()
         for d in featureDrafts.active where d.phase == .created { saveCreatedFeature(d.id) }
-        for d in ready { notifier?.show(deliverableAlert(d, settings: projectBook.projects[d.project])) }
+        announce(ready.map { deliverableAlert($0, settings: projectBook.projects[$0.project]) })
         for d in book.deliverables where d.needsRestart { restartStages(d.id) }
         for d in book.deliverables {
             if let job = d.job { follow(job, of: d.id) }
@@ -993,7 +996,8 @@ final class AppModel {
             now: at, awakeSince: awakeSince, dispatcher: files.problem == nil ? files.value : nil, stateSaved: saved, faults: faults, freeBytes: freeBytes,
             board: trello.value == nil ? nil : snapshot, t3Settled: t3.value != nil || t3.problem != nil, answered: Set(sent.keys).union(outbox.items.map(\.id))))
         notifier.remove(found.remove)
-        for alert in found.show { notifier.show(alert) }
+        // Phases on every tick, alerts or not, so a card that reaches done plays its sound.
+        announce(found.show, phases: files.value?.cards.mapValues(\.phase))
         if let newest = watcher.newestWaiting, newest > trelloBegun { hurryTrello() } // its text is on the board by now
         let wrong = [watcher.dispatcherProblem.map { String(localized: "Dispatcher: \($0)", table: "AppMessages", bundle: .cherry) }, watcher.diskProblem.map { String(localized: "Disk: \($0)", table: "AppMessages", bundle: .cherry) }].compactMap { $0 }
         if wrong != warnings { warnings = wrong }
@@ -2132,7 +2136,7 @@ final class AppModel {
         let cards = d.plan?.cards.count ?? 0
         let body = String(localized: "\(d.project), \(cards) cards", table: "AppMessages", bundle: .cherry) + (d.estimate.map { ". " + estimateSentence($0) } ?? "")
         if sample { say(String(localized: "Sample board: a notification would say \"\(title)\"", table: "AppMessages", bundle: .cherry)); return }
-        notifier?.show(CherryCore.Alert(id: "plan-\(id)", kind: .plan, title: title, body: body, card: id))
+        announce([CherryCore.Alert(id: "plan-\(id)", kind: .plan, title: title, body: body, card: id)])
     }
 
     /// "Back to the deliverable" in the review: the lock card again, with every answer and the panel's lines to reopen.
