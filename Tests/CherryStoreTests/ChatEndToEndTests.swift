@@ -993,6 +993,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let otherDescBefore = try #require(try hub.cardDesc("CF-3"))
 
         let board = try hub.loadBoardState()
+        let buildingBefore = board.lists.first { $0.name == "Building" }?.cards.map(\.id) ?? []
         let context = chatContext(
             screen: .board,
             project: "Sample",
@@ -1062,8 +1063,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         #expect(try hub.cardDesc("CF-3") == otherDescBefore)
         let after = try hub.loadBoardState()
         #expect(after.lists.first { $0.name == "Backlog" }?.cards.map(\.id) == ["CF-1"])
-        // CF-1 stayed out of Building (CF-4 is there from the fixture, for S6).
-        #expect(!(after.lists.first { $0.name == "Building" }?.cards.contains { $0.id == "CF-1" } ?? false))
+        // Building holds exactly the cards it held before (CF-4, from the fixture, for S6).
+        #expect(after.lists.first { $0.name == "Building" }?.cards.map(\.id) ?? [] == buildingBefore)
         #expect(hub.processHomes.allSatisfy { $0 == hub.home.path })
     }
 

@@ -137,13 +137,35 @@ import Testing
         #expect(firstShellWord(#"'a b'"c d"\ e f"#) == "a bc d e")
     }
 
+    @Test("CF-396 F6 strict: API_TOKEN=%s is refused; a printf format passes only in an Authorization header of a printf command") func formatOnlyInPrintfHeader() {
+        #expect(commandProblem("API_TOKEN=%s ./fmt.sh") != nil)
+        #expect(commandProblem("deploy --api-key %s") != nil)
+        #expect(commandProblem(#"curl -H "Authorization: Bearer %s" https://x.test"#) != nil) // no printf fills it
+        let s6 = credentialRunPrefix + #"CF-4 -- sh -c 'printf "Authorization: Bearer %s" "$BILLING_SANDBOX_KEY" | curl -H @- https://sandbox.example.test/webhook'"#
+        #expect(commandProblem(s6, credentials: ["BILLING_SANDBOX_KEY"]) == nil)
+    }
+
+    @Test("CF-396 F9 strict: a Bearer value with a lone, trailing or escaped $ is a literal") func dollarNotExpanded() {
+        for leak in [#"curl -H "Authorization: Bearer abc$" https://x.test"#, #"curl -H "Authorization: Bearer ab$1cd" https://x.test"#,
+                     #"curl -H "Authorization: Bearer \$TOKEN" https://x.test"#, #"API_TOKEN="sk\$live" ./run.sh"#] {
+            #expect(commandProblem(leak) != nil, "\(leak)")
+        }
+        #expect(commandProblem(#"curl -H "Authorization: Bearer $TOKEN" https://x.test"#) == nil)
+    }
+
+    @Test("CF-396 F7 strict: a script that also mentions the credential escaped is refused") func escapedMentionInScript() {
+        let names: Set<String> = ["DEPLOY_KEY"]
+        #expect(commandProblem(wrapper + #"sh -c 'test -n "$DEPLOY_KEY" && printf "\$DEPLOY_KEY"'"#, credentials: names)?.contains("plain text") == true)
+        #expect(commandProblem(wrapper + #"sh -c './deploy --key-env DEPLOY_KEY "$DEPLOY_KEY"'"#, credentials: names)?.contains("plain text") == true)
+        #expect(commandProblem(wrapper + #"sh -c 'test -n "$DEPLOY_KEY" && ./deploy'"#, credentials: names) == nil)
+    }
+
     @Test("CF-396 F6 a % inside a literal value is still the secret; only a bare printf format is a reference") func percentInLiteral() {
-        for leak in ["API_TOKEN='example%value' ./run.sh", #"API_TOKEN="ex%ample" ./run.sh"#, "deploy --password ab%cd",
+        for leak in ["API_TOKEN='example%value' ./run.sh", #"API_TOKEN="$(cat ~/.k)" ./run.sh"#, #"API_TOKEN="ex%ample" ./run.sh"#, "deploy --password ab%cd",
                      #"curl -H "Authorization: Bearer ab%cd" https://x.test"#, "curl -u ana:pa%ss https://x.test", "git clone https://ana:pa%ss@git.example.test/r.git"] {
             #expect(commandProblem(leak) != nil, "\(leak)")
         }
-        for fine in [#"sh -c 'printf "Authorization: Bearer %s" "$K" | curl -H @- https://x.test'"#, #"API_TOKEN="$(cat ~/.k)" ./run.sh"#, "API_TOKEN=%s ./fmt.sh",
-                     #"curl -H "Authorization: Bearer ${K}" https://x.test"#] {
+        for fine in [#"sh -c 'printf "Authorization: Bearer %s" "$K" | curl -H @- https://x.test'"#, #"curl -H "Authorization: Bearer ${K}" https://x.test"#] {
             #expect(commandProblem(fine) == nil, "\(fine)")
         }
     }

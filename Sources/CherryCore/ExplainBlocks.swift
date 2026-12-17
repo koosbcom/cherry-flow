@@ -91,7 +91,15 @@ public func commandProblem(_ command: String, credentials: Set<String> = []) -> 
     }
     // The wrapper runs the program itself, with no shell, so only a shell it starts can expand the name.
     let script = wrapped.firstMatch(of: /^(?:\S*\/)?(?:sh|bash|zsh)\s+-c\s+(.*)$/).map { firstShellWord(String($0.output.1)) }
-    if let name = used.first(where: { name in script.map { !expandsOutsideSingleQuotes($0, name: name) } ?? true }) {
+    // Strict: in the script every mention of a declared name must be a real expansion. A `\$`, a single quote, or a
+    // bare mention without `$` is refused rather than worked out.
+    func onlyExpanded(_ script: String, _ name: String) -> Bool {
+        if script.contains("\\$") || script.contains("'") { return false }
+        let mentions = (try? Regex("(?:^|[^A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
+        let expansions = (try? Regex(#"\$\{?"# + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
+        return mentions == expansions && expandsOutsideSingleQuotes(script, name: name)
+    }
+    if let name = used.first(where: { name in script.map { !onlyExpanded($0, name) } ?? true }) {
         return "the wrapped command would get $\(name) as plain text; read it as \"$\(name)\" inside a single-quoted `sh -c '…'`"
     }
     return nil
@@ -147,14 +155,16 @@ func inlineSecret(_ command: String) -> String? {
         if n.hasSuffix("tokens") || n.firstMatch(of: /(^|_)(max|min|num|count|limit|budget|len|length|ttl|expiry|expires)(_|$)/) != nil { return false }
         return n.firstMatch(of: /_(file|path|env|name|id|url|dir)$/) == nil
     }
-    // A value is a reference when the shell expands it ($ outside single quotes) or when it is only a printf format
-    // such as %s; anything else, a % inside it included, is the secret itself.
-    func literal(_ raw: Substring) -> Bool {
+    // Strict: a value is a reference only when the shell expands a name in it (`$NAME` or `${NAME}`, not single-quoted,
+    // not escaped). A lone or trailing `$`, `\$`, `$(…)` or anything else it can't classify counts as the secret itself.
+    // A bare printf format (`%s`) is a reference only in an Authorization header of a command that runs printf.
+    func literal(_ raw: Substring, printfFormat: Bool = false) -> Bool {
         let value = String(raw)
-        if value.firstMatch(of: /^["']?%[-+ #0-9.]*[sbqd]["']?$/) != nil { return false }
+        if printfFormat, value.firstMatch(of: /^%[-+ #0-9.]*[sbqd]$/) != nil { return false }
         if value.hasPrefix("'") { return true }
-        return !value.contains("$")
+        return value.firstMatch(of: /(?:^|[^\\])\$\{?[A-Za-z_]/) == nil // a `$` not after a backslash
     }
+    let runsPrintf = command.contains("printf")
     let value = #"("[^"]*"|'[^']*'|[^\s"'-][^\s]*)"#
     for m in command.matches(of: try! Regex(#"([A-Za-z_][A-Za-z0-9_]*)="# + value)) {
         if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of \(name)" }
@@ -162,7 +172,7 @@ func inlineSecret(_ command: String) -> String? {
     for m in command.matches(of: try! Regex(#"(?i)(?:^|\s)--?([a-z][a-z_-]*)(?:=|\s+)"# + value)) {
         if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of --\(name)" }
     }
-    for m in command.matches(of: /(?i)authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) where literal(m.output.1) {
+    for m in command.matches(of: /(?i)authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) where literal(m.output.1, printfFormat: runsPrintf) {
         return "an Authorization value"
     }
     for m in command.matches(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:([^\s"']+)/) where literal(m.output.1) {
