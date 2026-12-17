@@ -56,7 +56,7 @@ private func reply(_ level: String, _ why: String, _ shas: [String]) -> String {
 
         // No divergence: the level line says only the level.
         let agreed = try parseReleaseDecision(reply("minor", "Adds alert sounds.", ["b2c3d4e"]), range: [fix, feat]).get()
-        #expect(releaseNotes(decision: agreed, floor: releaseFloor([fix, feat])).hasPrefix("Level: minor\n"))
+        #expect(releaseNotes(decision: agreed, floor: releaseFloor([fix, feat]), range: [fix, feat]).hasPrefix("Level: minor\n"))
     }
 
     @Test("decision citing a commit outside the range is refused") func outsideRange() {
@@ -94,6 +94,60 @@ private func reply(_ level: String, _ why: String, _ shas: [String]) -> String {
         #expect(!p.contains(String(repeating: "x", count: 301)))
         #expect(p.contains(#"{"level":"#))
         #expect(releaseLevelPrompt(repo: "acme/widgets", previousTag: nil, commits: [fix]).contains("no release yet"))
+    }
+
+    @Test("F1 components past Int.max still count and still go up") func hugeComponents() {
+        #expect(nextReleaseTag(tags: ["v99999999999999999999.0.0", "v9.0.0"], level: .patch) == "v99999999999999999999.0.1")
+        #expect(nextReleaseTag(tags: ["v1.2.9223372036854775807"], level: .patch) == "v1.2.9223372036854775808")
+        #expect(nextReleaseTag(tags: ["v99.9.9"], level: .major) == "v100.0.0")
+        #expect(nextReleaseTag(tags: ["1.99.3"], level: .minor) == "1.100.0")
+    }
+
+    @Test("F2 the notes name a breaking commit the agent did not cite") func uncitedBreaking() throws {
+        let decision = try parseReleaseDecision(reply("minor", "Adds alert sounds.", ["b2c3d4e"]), range: range).get()
+        let notes = releaseNotes(decision: decision, floor: releaseFloor(range), range: range)
+        #expect(notes.hasPrefix("Level: major (agent chose minor; raised by BREAKING CHANGE in c3d4e5f)\n"))
+        #expect(!notes.contains("- c3d4e5f"))
+    }
+
+    @Test("F3 F4 trailing comma, half a fence and a number in commits are refused") func strictReply() {
+        let numeric = ReleaseCommit(sha: "1234567890abcdef", subject: "fix: numbers", body: "")
+        #expect(throws: ReplyProblem.self) {
+            try parseReleaseDecision(#"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"],}"#, range: range).get()
+        }
+        #expect(throws: ReplyProblem.self) { try parseReleaseDecision("```json\n" + reply("minor", "Adds sounds.", ["b2c3d4e"]), range: range).get() }
+        #expect(throws: ReplyProblem.self) { try parseReleaseDecision(reply("minor", "Adds sounds.", ["b2c3d4e"]) + "\n```", range: range).get() }
+        #expect(throws: ReplyProblem.self) {
+            try parseReleaseDecision(#"{"level":"patch","why":"Fixes numbers.","commits":[1234567]}"#, range: [numeric]).get()
+        }
+        #expect(throws: Never.self) { try parseReleaseDecision(reply("patch", "Fixes numbers.", ["1234567"]), range: [numeric]).get() }
+    }
+
+    @Test("F5 commits sharing seven characters get longer, distinct references the parser accepts") func distinctShortShas() throws {
+        let one = ReleaseCommit(sha: "abcdef01aaaa", subject: "fix: one", body: "")
+        let two = ReleaseCommit(sha: "abcdef02bbbb", subject: "fix: two", body: "")
+        #expect(releaseShortShas([one, two, fix]) == ["abcdef01", "abcdef02", "a1b2c3d"])
+        let p = releaseLevelPrompt(repo: "acme/widgets", previousTag: "v1.0.0", commits: [one, two])
+        #expect(p.contains("- abcdef01 fix: one") && p.contains("- abcdef02 fix: two"))
+        let d = try parseReleaseDecision(reply("patch", "Two fixes.", ["abcdef01", "abcdef02"]), range: [one, two]).get()
+        #expect(d.commits == [one, two])
+        #expect(releaseNotes(decision: d, floor: nil, range: [one, two]).contains("- abcdef02 fix: two"))
+    }
+
+    @Test("F6 BREAKING-CHANGE with a hyphen does not raise the floor") func hyphenNotBreaking() {
+        #expect(releaseFloor([ReleaseCommit(sha: "d4e5f607", subject: "fix: x", body: "BREAKING-CHANGE: nope")]) == nil)
+    }
+
+    @Test("F7 the prompt asks for why in English") func whyInEnglish() {
+        #expect(releaseLevelPrompt(repo: "acme/widgets", previousTag: nil, commits: [fix]).contains(#"Write "why" in English"#))
+    }
+
+    @Test("F8 a reply sent again between the retry markers is read") func retryMarkers() throws {
+        let problem = parseReleaseDecision("not json", range: range)
+        guard case .failure(let p) = problem else { Issue.record("accepted"); return }
+        #expect(retryPrompt(p).contains(replyStart))
+        let again = "Fixed.\n\(replyStart)\n" + reply("minor", "Adds alert sounds.", ["b2c3d4e"]) + "\n\(replyEnd)\n"
+        #expect(try parseReleaseDecision(again, range: range).get().commits == [feat])
     }
 
     @Test("every English sentence in ReleaseDecision.swift is in ReleaseRule.txt with a reason") func machineRead() throws {
