@@ -23,3 +23,21 @@ Level: \() # first line of the release notes on GitHub
  (agent chose \(); raised by BREAKING CHANGE) # level line suffix on GitHub when the floor raised the agent's level
  (agent chose \(); raised by BREAKING CHANGE in \()) # level line suffix on GitHub naming the breaking commits
 Commits: # heading of the cited commits in the release notes on GitHub
+
+# CF-411: English text in Sources/CherryCore/ReleasePublish.swift. The lines go to the card and the dispatcher.
+Released: \()@\() \() # release line on the card: repo, tag and the release url
+Not released: \(): \() # release line on the card: repo and why nothing was published
+tag \() already on \() without a release # Not released reason on the card: a semver tag is on the merge sha with no release
+not an owner/repo name # Not released reason on the card: the repo argument is malformed
+\() is not a full merge sha # Not released reason on the card: the sha argument is malformed
+the release of \() has no url # Not released reason on the card: gh release view gave no usable url
+the latest release could not be read # Not released reason on the card: gh api releases/latest gave unreadable JSON
+the commits since \() could not be read # Not released reason on the card: the compare or commits answer was unreadable
+the url of release \() could not be read # Not released reason on the card: the release was created but its url is unknown
+the decision file does not fit the commits: \() # Not released reason on the card: parseReleaseDecision refused the decision file
+gh exited \() # Not released reason on the card when gh printed no error text
+usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json> # usage line of the CLI, read by the dispatcher
+could not lock \() # Not released reason on the card: the per-merge lock file could not be taken
+decision file: \() # second line of the CLI's wrong-use output: why parseReleaseDecision refused the file, read by the dispatcher
+Library/Application Support/Cherry Flow/release-locks # file path of the per-user release lock folder, not shown to people
+\() is not a short commit sha # second line of the CLI's wrong-use output: a cited commit is not 4 to 40 hex digits
