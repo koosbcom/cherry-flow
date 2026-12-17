@@ -318,7 +318,9 @@ final class AppModel {
         let own = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
         // Only the added repos the dispatcher kit will take (same rules as the overrides file).
         let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
-        repos = own.map { $0.union(added.keys) }
+        // CF-377: dispatcher.json's repos are served too (a fresh install has no config.json).
+        let fromFile = dispatcherConfig.map { Set($0.repos.keys) }
+        repos = (own ?? fromFile).map { $0.union(added.keys).union(fromFile ?? []) }
         repoBusinesses = data.map(configRepoBusinesses) ?? [:]
         configBusinesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         helper = data.flatMap { loadHelperSetup($0, added: added) }

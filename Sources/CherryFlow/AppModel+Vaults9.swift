@@ -113,7 +113,7 @@ extension AppModel {
     var obsidianRunning: Bool { NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "md.obsidian" } }
 
     /// Writes projects.json with the new folder, throwing when that fails, then saves through `setStep9` (which also rewrites
-    /// dispatcher-overrides.json). If a models problem refuses that, the folder is kept anyway: the vault is already there.
+    /// dispatcher.json). If a models problem refuses that, the folder is kept anyway: the vault is already there.
     private func saveVaultFolder(_ project: String, _ s: ProjectStep9) throws {
         var book = projectBook, p = projectSettings(project)
         p.step9 = s; book.projects[project] = p
@@ -121,7 +121,7 @@ extension AppModel {
         try JSONEncoder().encode(book).write(to: AppModel.support.appendingPathComponent("projects.json"), options: .atomic)
         if !setStep9(project, s).isEmpty {
             setProjectSettings(project, p)
-            writeOverrides()
+            writeDispatcherSettings()
             settingsProblems = [] // the folder is saved; the model problems belong to another change
         }
     }

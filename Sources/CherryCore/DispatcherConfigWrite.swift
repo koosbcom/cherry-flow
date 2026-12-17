@@ -1,6 +1,6 @@
 import Foundation
 
-// CF-377: Settings and Add project… write dispatcher.json itself (no dispatcher-overrides.json any more). Every write goes
+// CF-377: Settings and Add project… write dispatcher.json itself (no separate overrides file any more). Every write goes
 // through the checks the agent runs on reload, then lands with a temporary file and a rename, so a bad file never leaves here.
 
 public enum DispatcherConfigWriteError: Error, Equatable, CustomStringConvertible {
@@ -121,7 +121,7 @@ public func applyingSettings(_ o: DispatcherOverrides, to config: DispatcherConf
     func key(_ b: String) -> String? { c.businesses.keys.first { $0.lowercased() == b.lowercased() } }
     for (b, w) in o.wip { if let k = key(b) { c.businesses[k]?.wip = w } }
     for (b, folder) in o.vaults {
-        let k = key(b) ?? b
+        guard let k = key(b) else { continue } // a business the file does not have gets nothing
         c.vaults[k] = folder
         c.graphifyByBusiness[k] = o.graphify[b] == false ? false : nil
         c.businessModels[k] = o.businessModels[b].map { $0.mapValues(\.t3) }

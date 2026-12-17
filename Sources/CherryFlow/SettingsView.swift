@@ -141,23 +141,13 @@ private struct SettingsProblems: View {
     }
 }
 
-/// Shown while the dispatcher does not read the overrides file yet. The tab reads `overridesApplied` once, when it appears.
-private struct OverridesBanner: View {
-    var body: some View {
-        Section {
-            Label(String(localized: "Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.", table: "Settings", bundle: .cherry), systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(Color.amber).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
 private struct Caption: View {
     let text: Text
     init(_ text: Text) { self.text = text }
     var body: some View { text.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }
 
-/// A text field that saves when he presses Return or leaves it, not on every key (each save rewrites the overrides file).
+/// A text field that saves when he presses Return or leaves it, not on every key (each save rewrites dispatcher.json).
 /// `commit` returns false when the change was refused: the field then shows the saved value again.
 private struct CommitField: View {
     let title: String
@@ -278,9 +268,9 @@ private struct DispatcherFolderSection: View {
             Button(String(localized: "Choose folder", table: "Settings", bundle: .cherry)) { choosing = true }
                 .disabled(model.sample)
                 .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType.folder]) { result in
-                    if case .success(let url) = result { model.folder = url.path; model.writeOverrides() }
+                    if case .success(let url) = result { model.folder = url.path; model.writeDispatcherSettings() }
                 }
-            Caption(Text("Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.", tableName: "Settings", bundle: .cherry))
+            Caption(Text("Cherry Flow only reads from it, and writes its settings into dispatcher.json in Application Support.", tableName: "Settings", bundle: .cherry))
         }
     }
 }
@@ -558,11 +548,9 @@ private struct GlobalRole: View {
 private struct ModelsTab: View {
     @Environment(AppModel.self) private var model
     @State private var refreshing = false
-    @State private var applied = true
 
     var body: some View {
         Form {
-            if !applied { OverridesBanner() }
             SettingsProblems()
             Section {
                 ForEach(ModelRole.allCases.filter { !$0.isDispatcher }, id: \.self) { GlobalRole(role: $0) }
@@ -586,7 +574,6 @@ private struct ModelsTab: View {
         }
         .settingsForm(width: 780, height: 680)
         .task {
-            applied = model.overridesApplied
             if model.modelIDs == nil { await model.readModelIDs() }
         }
     }
@@ -653,16 +640,13 @@ private struct ProjectsTab: View {
 private struct ProjectForm: View {
     let project: String
     @Environment(AppModel.self) private var model
-    @State private var applied = true
     @State private var business = true
-    @State private var graphifyConfigured = true
 
     var body: some View {
         Form {
-            if !applied { OverridesBanner() }
             SettingsProblems()
             VaultSection(project: project)
-            GraphifySection(project: project, configured: graphifyConfigured)
+            GraphifySection(project: project)
             StageDefaults(project: project)
             ProjectDispatcherSection(project: project, business: business)
             ProjectModelsSection(project: project, business: business)
@@ -672,9 +656,7 @@ private struct ProjectForm: View {
         .formStyle(.grouped)
         .onDisappear { model.settingsProblems = [] }
         .task {
-            applied = model.overridesApplied
             business = model.projectBusiness()(project) != nil
-            graphifyConfigured = model.graphifyConfigured
             if model.modelIDs == nil { await model.readModelIDs() }
             if model.toolCheck.isEmpty && !model.sample { await model.checkTools() }
         }
@@ -841,7 +823,6 @@ private struct VaultMoveSheet: View {
 
 private struct GraphifySection: View {
     let project: String
-    let configured: Bool
     @Environment(AppModel.self) private var model
     var body: some View {
         let check = model.toolCheck["graphify"]
@@ -856,9 +837,6 @@ private struct GraphifySection: View {
                 Caption(Text("Applies to new cards.", tableName: "Settings", bundle: .cherry))
             } else {
                 Caption(Text("Needs graphify installed: check it in Advanced. Applies to new cards.", tableName: "Settings", bundle: .cherry))
-            }
-            if !configured {
-                Text("No effect until: bash specs/step-9/apply.sh graphify-on", tableName: "Settings", bundle: .cherry).font(.callout).foregroundStyle(Color.amber).textSelection(.enabled)
             }
         }
     }
@@ -942,7 +920,7 @@ private struct StopBuildingSection: View {
             Button(String(localized: "Stop building", table: "Settings", bundle: .cherry), role: .destructive) { model.stopBuilding(project) }
             Button(String(localized: "Keep building", table: "Settings", bundle: .cherry), role: .cancel) {}
         } message: {
-            Text("Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.", tableName: "Settings", bundle: .cherry)
+            Text("Its repos are taken out of dispatcher.json. Cards on the board, the vault and the repos stay; Add project… can register it again.", tableName: "Settings", bundle: .cherry)
         }
     }
 }
@@ -998,27 +976,32 @@ private struct UrgencySection: View {
 
 private struct DispatcherTab: View {
     @Environment(AppModel.self) private var model
-    @State private var applied = true
     @State private var repos: [String] = []
+    /// dispatcher.json's `mode`, shown only: Add project… and the switch kit change it, Settings never does.
+    @State private var mode: String?
 
     var body: some View {
         Form {
-            if !applied { OverridesBanner() }
             SettingsProblems()
+            Section {
+                // The value is what the file says (off, shadow or live), so it is not translated.
+                if let mode { Text("Mode: \(mode)", tableName: "Settings", bundle: .cherry).textSelection(.enabled) }
+                else { Text("Mode: no dispatcher.json yet", tableName: "Settings", bundle: .cherry) }
+            }
             Section {
                 TriState(title: String(localized: "The reviewer fixes what it finds", table: "Settings", bundle: .cherry), value: model.setting(\.reviewerFixes), unset: String(localized: "Default (On)", table: "Settings", bundle: .cherry))
                 Caption(Text("On by default. On: the reviewer commits a fix for each finding it can fix, and the builder checks only those fixes, once each way; what it can't fix goes to the builder as today. Every repo. Cards already in review switch at their next review.", tableName: "Settings", bundle: .cherry))
             } header: { Text("Reviews", tableName: "Settings", bundle: .cherry) }
             if repos.isEmpty {
-                Section { Caption(Text("No repos yet: they come from the dispatcher's config.json.", tableName: "Settings", bundle: .cherry)) }
+                Section { Caption(Text("No repos yet: Add project… puts them in dispatcher.json.", tableName: "Settings", bundle: .cherry)) }
             }
             ForEach(repos, id: \.self) { RepoSection(repo: $0) }
             Section { Caption(Text("Applies to new cards.", tableName: "Settings", bundle: .cherry)) }
         }
         .settingsForm(width: 720, height: 640)
         .onAppear {
-            applied = model.overridesApplied
             repos = model.settingsRepos
+            mode = model.dispatcherConfig?.mode.rawValue
         }
     }
 }

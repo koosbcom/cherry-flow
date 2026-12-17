@@ -735,12 +735,12 @@
         }
       }
     },
-    "Cherry Flow only reads from it, and writes its own dispatcher-overrides.json in Application Support.": {
+    "Cherry Flow only reads from it, and writes its settings into dispatcher.json in Application Support.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Cherry Flow só lê dessa pasta e grava o próprio dispatcher-overrides.json em Application Support."
+            "value": "O Cherry Flow só lê dessa pasta e grava as próprias configurações no dispatcher.json em Application Support."
           }
         }
       }
@@ -1325,22 +1325,22 @@
         }
       }
     },
-    "Its business and repos are taken out of the dispatcher overrides. Cards on the board, the vault and the repos stay; Add project… can register it again.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O negócio e os repositórios saem dos overrides do dispatcher. Os cartões no board, o vault e os repositórios ficam; Adicionar projeto… pode registrá-lo de novo."
-          }
-        }
-      }
-    },
     "Its remote is %@, not %@.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "O remote dele é %@, não %@."
+          }
+        }
+      }
+    },
+    "Its repos are taken out of dispatcher.json. Cards on the board, the vault and the repos stay; Add project… can register it again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os repositórios saem do dispatcher.json. Os cartões no board, o vault e os repositórios ficam; Adicionar projeto… pode registrá-lo de novo."
           }
         }
       }
@@ -1401,6 +1401,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Máx. de decisões"
+          }
+        }
+      }
+    },
+    "Mode: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modo: %@"
+          }
+        }
+      }
+    },
+    "Mode: no dispatcher.json yet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Modo: ainda não há dispatcher.json"
           }
         }
       }
@@ -1575,16 +1595,6 @@
         }
       }
     },
-    "No effect until: bash specs/step-9/apply.sh graphify-on": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sem efeito até rodar: bash specs/step-9/apply.sh graphify-on"
-          }
-        }
-      }
-    },
     "No effort": {
       "localizations": {
         "pt-BR": {
@@ -1615,12 +1625,12 @@
         }
       }
     },
-    "No repos yet: they come from the dispatcher's config.json.": {
+    "No repos yet: Add project… puts them in dispatcher.json.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum repositório ainda: eles vêm do config.json do dispatcher."
+            "value": "Nenhum repositório ainda: Adicionar projeto… os coloca no dispatcher.json."
           }
         }
       }
@@ -2171,16 +2181,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Board de exemplo: nada está registrado de verdade"
-          }
-        }
-      }
-    },
-    "Saved, not in effect yet: run bash specs/step-9/apply.sh apply once.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Salvo, mas ainda sem efeito: rode bash specs/step-9/apply.sh apply uma vez."
           }
         }
       }

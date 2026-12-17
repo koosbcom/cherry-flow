@@ -2,8 +2,8 @@ import Foundation
 
 // Step 9: Settings. The shared shapes every part builds against (decisions: specs/step-9-settings-decisions.md).
 // Global settings live in `settings.json` (Application Support), per project in `projects.json` (`ProjectSettings`),
-// and what the dispatcher must know goes to `dispatcher-overrides.json`, which the step 9 kit makes it merge over
-// its own config.json. No secrets in any of these files. Every setting applies to new cards only: a card keeps the
+// and what the dispatcher must know is written into `dispatcher.json` (CF-377; it used to be a separate overrides file merged over
+// config.json). No secrets in any of these files. Every setting applies to new cards only: a card keeps the
 // settings it started with.
 
 /// Who runs a model. App helpers first, then the dispatcher's thread roles.
@@ -155,8 +155,8 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     public init() {}
 }
 
-/// `dispatcher-overrides.json`: written only by Cherry Flow, merged by the dispatcher over config.json (step 9 kit).
-/// Keys left out keep config.json's value. Business keys are the keys of config.json's `wip`.
+/// Settings' dispatcher fields, which `applyingSettings(_:to:)` writes into dispatcher.json. Keys left out keep the file's value.
+/// Business keys are dispatcher.json's businesses.
 public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var version = 1
     public var wip: [String: Int] = [:]
