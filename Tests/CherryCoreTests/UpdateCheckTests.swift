@@ -100,6 +100,67 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
         #expect(SemVer("v1.2.x") == nil)
     }
 
+    // Round 1 (F3): a failed look is told apart from a list with nothing newer, so the app clears a kept offer only then.
+    @Test("T45 a failed look is not a list with nothing newer")
+    func lookupKinds() async {
+        func look(_ r: CommandResult) async -> UpdateLookup { await UpdateCheck.lookup(runner: FakeGh(r), current: "0.1.0", repo: repo) }
+        #expect(await look(GhCase.ghMissing.result) == .failed)
+        #expect(await look(GhCase.notLoggedIn.result) == .failed)
+        #expect(await look(CommandResult(status: 0, out: "not json", err: "")) == .failed)
+        #expect(await look(GhCase.same.result) == .upToDate)
+        // The release offered yesterday is a draft again today: nothing newer.
+        #expect(await look(CommandResult(status: 0, out: releases([("v0.1.1", pre: true, draft: true), ("v0.1.0", pre: true, draft: false)]), err: "")) == .upToDate)
+        #expect(await look(CommandResult(status: 0, out: "[]", err: "")) == .upToDate)
+        #expect(await look(GhCase.newer.result) == .offer(GhCase.newer.expected!))
+    }
+
+    // Round 1 (F4): only valid semver is read; numbers compare by their digits, and an identifier with a hyphen is a word.
+    @Test("T45 invalid tags are skipped and identifiers compare as semver says")
+    func strictSemver() async {
+        for bad in ["v09.0.0", "v9.0.0+", "9.0.0-", "1.0.0-01", "1.0.0-a..b", "1.0.0+a..b", "01.0.0", "1.0.0-a_b", " 1.0.0", "1.0.0 "] {
+            #expect(SemVer(bad) == nil, "\(bad)")
+        }
+        #expect(SemVer("1.0.0-0") != nil && SemVer("1.0.0-0a") != nil && SemVer("1.0.0+001") != nil && SemVer("1.0.0--1") != nil)
+        #expect(SemVer("v0.2.0-0")! < SemVer("v0.2.0--1")!)
+        #expect(SemVer("99999999999999999999.0.0")! > SemVer("9.0.0")!)
+        #expect(SemVer("1.0.0-99999999999999999999")! > SemVer("1.0.0-9")!)
+        #expect(SemVer("1.0.0-Beta")! < SemVer("1.0.0-alpha")!) // ASCII: capitals first
+
+        let items: [(String, pre: Bool, draft: Bool)] = [("v09.0.0", pre: false, draft: false), ("v9.0.0+", pre: false, draft: false),
+                                                       ("v0.2.0-0", pre: true, draft: false), ("v0.2.0--1", pre: true, draft: false)]
+        for list in [items, items.reversed()] {
+            let offer = await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repo: repo)
+            #expect(offer?.tag == "v0.2.0--1")
+        }
+    }
+
+    // Round 1 (F5): tags of the same precedence differ only in build metadata; the order of the list never picks one.
+    @Test("T45 a tie between tags is settled the same way in either order")
+    func tieBreak() async {
+        let items: [(String, pre: Bool, draft: Bool)] = [("v0.2.0+one", pre: false, draft: false), ("v0.2.0+two", pre: false, draft: false)]
+        var seen: [UpdateOffer?] = []
+        for list in [items, items.reversed()] {
+            seen.append(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repo: repo))
+        }
+        #expect(seen[0] == seen[1])
+        #expect(seen[0]?.tag == "v0.2.0+two")
+        #expect(seen[0]?.url.absoluteString.hasSuffix("/releases/tag/v0.2.0+two") == true)
+    }
+
+    // Round 1 (F6): once a day, and a clock set back starts the day again without an extra look.
+    @Test("T45 the daily check runs once a day and a clock set back brings no extra look")
+    func daily() {
+        #expect(dailyCheck(now: noon, last: nil) == .run)
+        #expect(dailyCheck(now: noon, last: ago(23 * 60)) == .wait)
+        #expect(dailyCheck(now: noon, last: ago(24 * 60)) == .run)
+        #expect(dailyCheck(now: noon, last: noon) == .wait)
+        // A ten-second correction back: no look, and the next look is a full day after the corrected time.
+        let last = noon.addingTimeInterval(10)
+        #expect(dailyCheck(now: noon, last: last) == .clockMovedBack)
+        #expect(dailyCheck(now: noon.addingTimeInterval(60), last: noon) == .wait)
+        #expect(dailyCheck(now: noon.addingTimeInterval(24 * 60 * 60), last: noon) == .run)
+    }
+
     @Test("T45 a closed line stays closed for that tag and comes back for a newer one")
     func closedLine() {
         let offer = UpdateOffer(tag: "v0.1.1", url: URL(string: "https://github.com/acme/cherry-flow/releases/tag/v0.1.1")!)
