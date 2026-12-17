@@ -45,4 +45,13 @@ import Testing
         #expect(chatComposerCornerRadius(height: 53) == 12)
         #expect(chatComposerLineLimit == 1...8)
     }
+
+    @Test("CF-360 the field's sizing text counts an empty field and a trailing break as a line") func sizingText() {
+        #expect(chatComposerSizingText("") == " ")
+        #expect(chatComposerSizingText("one") == "one")
+        // A break at the end opens a new line in the editor, so the sizing text must have one too.
+        #expect(chatComposerSizingText("one\n") == "one\n ")
+        let twenty = (1...20).map { "line \($0)" }.joined(separator: "\n")
+        #expect(chatComposerSizingText(twenty) == twenty)
+    }
 }
