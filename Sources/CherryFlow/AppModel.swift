@@ -146,6 +146,10 @@ final class AppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private(set) var comments: [String: [TrelloComment]] = [:] // readable by step 12's chat
     @ObservationIgnored private var commentsSeen: [String: Date] = [:]
+    // CF-412: the standalone release jobs of this session (AppModel+ReleaseRule.swift). Nothing about them is stored on disk.
+    @ObservationIgnored var releasesInProgress: Set<String> = []
+    @ObservationIgnored var releaseRetryAt: [String: Date] = [:]
+    @ObservationIgnored var releaseWorker: Task<Void, Never>?
     @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
@@ -456,6 +460,7 @@ final class AppModel {
         snapshot = next
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
+        runDueReleases() // CF-412
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
@@ -2773,6 +2778,9 @@ extension AppModel {
         vaultAnswer(card: card, title: title, text: text)
         hurryTrello()
     }
+
+    /// CF-412: a card's comments as just read, kept so the release check sees its `Released:` line.
+    func keepComments(_ card: String, _ fresh: [TrelloComment]) { comments[card] = fresh }
 
     /// Replaces cached comments for a card after a fresh read (e.g. when a rollout note changed before sending).
     func refreshCardComments(_ card: String, comments fresh: [TrelloComment], from: String) {

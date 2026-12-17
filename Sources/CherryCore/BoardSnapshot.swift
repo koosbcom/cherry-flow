@@ -35,6 +35,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var loop: ReviewLoop? = nil
     /// The card's title exactly as it stands on the board, project and status suffix included. Empty when unknown.
     public var name: String = ""
+    /// CF-412: made on its own, with no Topic:, Stage: or Promote: line and no feature set by hand.
+    public var standalone: Bool = false
 }
 
 public struct Column: Equatable, Sendable {
@@ -90,7 +92,8 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
-                loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name))
+                loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
+                standalone: isStandaloneCard(desc: card.desc) && (features[card.id] ?? "").isEmpty))
         }
     }
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.
