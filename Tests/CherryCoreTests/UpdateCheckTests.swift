@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 // CF-371 (T45): once a day the app asks GitHub, through the user's own gh, whether a release newer than appVersion exists.
-// Every release list and the repo here are invented.
+// Every release list, repo id and page here is invented, except the official repo id the check asks by default.
 
 /// Answers gh by the first matching prefix and records what was asked.
 private final class FakeGh: CommandRunner, @unchecked Sendable {
@@ -13,11 +13,14 @@ private final class FakeGh: CommandRunner, @unchecked Sendable {
     func run(_ args: [String], in dir: URL) -> CommandResult { commands.append(args); return answer }
 }
 
+/// The REST API's release list, with the fields the check reads and one it ignores.
 private func releases(_ items: [(String, pre: Bool, draft: Bool)]) -> String {
-    "[" + items.map { #"{"tagName":"\#($0.0)","isPrerelease":\#($0.pre),"isDraft":\#($0.draft)}"# }.joined(separator: ",") + "]"
+    "[" + items.map {
+        #"{"id":7,"tag_name":"\#($0.0)","prerelease":\#($0.pre),"draft":\#($0.draft),"html_url":"https://github.com/acme/cherry-flow/releases/tag/\#($0.0)"}"#
+    }.joined(separator: ",") + "]"
 }
 
-private let repo = "acme/cherry-flow"
+private let repo = 4242
 
 private let listing = releases([("v0.1.1", pre: true, draft: false), ("v0.1.0", pre: true, draft: false)])
 
@@ -41,11 +44,11 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
     @Test("T45 update check", arguments: GhCase.allCases)
     func t45(_ c: GhCase) async {
         let gh = FakeGh(c.result)
-        let offer = await UpdateCheck.check(runner: gh, current: "0.1.0", repo: repo)
+        let offer = await UpdateCheck.check(runner: gh, current: "0.1.0", repoID: repo)
         #expect(offer == c.expected)
         // It asks for the list of releases, never /latest, which leaves prereleases out.
         #expect(gh.commands.count == 1)
-        #expect(gh.commands.first?.starts(with: ["gh", "release", "list", "--repo", "acme/cherry-flow"]) == true)
+        #expect(gh.commands.first == ["gh", "api", "repositories/4242/releases?per_page=30"])
         #expect(gh.commands.first?.contains { $0.contains("latest") } == false)
     }
 
@@ -58,29 +61,36 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
         let want = UpdateOffer(tag: "v0.2.0-rc.1", url: URL(string: "https://github.com/acme/cherry-flow/releases/tag/v0.2.0-rc.1")!)
         for shuffle in [items, items.reversed(), [items[3], items[0], items[4], items[2], items[1]]] {
             let gh = FakeGh(CommandResult(status: 0, out: releases(shuffle), err: ""))
-            #expect(await UpdateCheck.check(runner: gh, current: "0.1.0", repo: repo) == want)
+            #expect(await UpdateCheck.check(runner: gh, current: "0.1.0", repoID: repo) == want)
         }
         // Only a draft is newer: nothing to offer.
         let onlyDraft = FakeGh(CommandResult(status: 0, out: releases([("v9.0.0", pre: false, draft: true), ("v0.1.0", pre: true, draft: false)]), err: ""))
-        #expect(await UpdateCheck.check(runner: onlyDraft, current: "0.1.0", repo: repo) == nil)
+        #expect(await UpdateCheck.check(runner: onlyDraft, current: "0.1.0", repoID: repo) == nil)
     }
 
     @Test("T45 offline or an answer that is not a release list gives nothing")
     func offlineAndJunk() async {
-        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 1, out: "", err: "error connecting to api.github.com")), current: "0.1.0", repo: repo) == nil)
-        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: "not json", err: "")), current: "0.1.0", repo: repo) == nil)
-        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases([("nightly", pre: true, draft: false)]), err: "")), current: "0.1.0", repo: repo) == nil)
+        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 1, out: "", err: "error connecting to api.github.com")), current: "0.1.0", repoID: repo) == nil)
+        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: "not json", err: "")), current: "0.1.0", repoID: repo) == nil)
+        #expect(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases([("nightly", pre: true, draft: false)]), err: "")), current: "0.1.0", repoID: repo) == nil)
     }
 
-    @Test("T45 only a plain owner/name repo is asked about")
-    func repoShape() async {
-        #expect(UpdateCheck.isRepo("acme/cherry-flow"))
-        for bad in ["", "acme", "acme/cherry/flow", "/cherry-flow", "acme/", "-x/cherry-flow", "acme/cherry flow", "https://github.com/acme/cherry-flow"] {
-            #expect(!UpdateCheck.isRepo(bad), "\(bad)")
+    // Round 2 (F7): the repo is found by its id, the same in every build and never read from the clone's origin.
+    @Test("T45 the official repo is asked by its id, and only a github.com release page is offered")
+    func repoAndPage() async {
+        #expect(UpdateCheck.repoID == 1_493_186_689)
+        let gh = FakeGh(CommandResult(status: 0, out: "[]", err: ""))
+        _ = await UpdateCheck.check(runner: gh, current: "0.1.0")
+        #expect(gh.commands == [["gh", "api", "repositories/1493186689/releases?per_page=30"]])
+
+        #expect(UpdateCheck.isReleasePage(URL(string: "https://github.com/acme/cherry-flow/releases/tag/v0.1.1")!))
+        for bad in ["http://github.com/acme/cherry-flow/releases/tag/v0.1.1", "https://evil.example/acme/cherry-flow/releases/tag/v0.1.1",
+                    "https://me:pw@github.com/acme/cherry-flow/releases/tag/v0.1.1", "https://github.com/acme/cherry-flow/pulls",
+                    "https://github.com/acme/cherry-flow/releases/tag/v0.1.1?x=1"] {
+            #expect(!UpdateCheck.isReleasePage(URL(string: bad)!), "\(bad)")
         }
-        let gh = FakeGh(CommandResult(status: 0, out: listing, err: ""))
-        #expect(await UpdateCheck.check(runner: gh, current: "0.1.0", repo: "acme") == nil)
-        #expect(gh.commands.isEmpty)
+        let odd = #"[{"tag_name":"v0.2.0","prerelease":false,"draft":false,"html_url":"https://evil.example/x"}]"#
+        #expect(UpdateCheck.newest(in: odd, current: "0.1.0") == .failed)
     }
 
     @Test("T45 versions compare by semver, prereleases included, with or without the v")
@@ -103,7 +113,7 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
     // Round 1 (F3): a failed look is told apart from a list with nothing newer, so the app clears a kept offer only then.
     @Test("T45 a failed look is not a list with nothing newer")
     func lookupKinds() async {
-        func look(_ r: CommandResult) async -> UpdateLookup { await UpdateCheck.lookup(runner: FakeGh(r), current: "0.1.0", repo: repo) }
+        func look(_ r: CommandResult) async -> UpdateLookup { await UpdateCheck.lookup(runner: FakeGh(r), current: "0.1.0", repoID: repo) }
         #expect(await look(GhCase.ghMissing.result) == .failed)
         #expect(await look(GhCase.notLoggedIn.result) == .failed)
         #expect(await look(CommandResult(status: 0, out: "not json", err: "")) == .failed)
@@ -129,7 +139,7 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
         let items: [(String, pre: Bool, draft: Bool)] = [("v09.0.0", pre: false, draft: false), ("v9.0.0+", pre: false, draft: false),
                                                        ("v0.2.0-0", pre: true, draft: false), ("v0.2.0--1", pre: true, draft: false)]
         for list in [items, items.reversed()] {
-            let offer = await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repo: repo)
+            let offer = await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repoID: repo)
             #expect(offer?.tag == "v0.2.0--1")
         }
     }
@@ -140,7 +150,7 @@ enum GhCase: String, CaseIterable, CustomTestStringConvertible, Sendable {
         let items: [(String, pre: Bool, draft: Bool)] = [("v0.2.0+one", pre: false, draft: false), ("v0.2.0+two", pre: false, draft: false)]
         var seen: [UpdateOffer?] = []
         for list in [items, items.reversed()] {
-            seen.append(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repo: repo))
+            seen.append(await UpdateCheck.check(runner: FakeGh(CommandResult(status: 0, out: releases(list), err: "")), current: "0.1.0", repoID: repo))
         }
         #expect(seen[0] == seen[1])
         #expect(seen[0]?.tag == "v0.2.0+two")
