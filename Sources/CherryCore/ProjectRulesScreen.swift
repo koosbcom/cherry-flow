@@ -116,10 +116,10 @@ func readProjectRules(url: URL) throws -> ProjectRulesBook {
 }
 
 /// True only when the file does not exist. Any other failure to look (a folder without search permission, say) throws,
-/// so it is never taken for "no rules" (CF-410 F1).
+/// so it is never taken for "no rules" (CF-410 F1). A symlink counts as present even when its target is gone.
 func rulesFileMissing(_ url: URL) throws -> Bool {
     var info = stat()
-    if stat(url.path, &info) == 0 { return false }
+    if lstat(url.path, &info) == 0 { return false }
     if errno == ENOENT { return true }
     throw ProjectRulesFileError.unreadable(url.lastPathComponent)
 }
