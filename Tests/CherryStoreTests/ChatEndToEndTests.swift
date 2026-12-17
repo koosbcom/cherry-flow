@@ -1062,7 +1062,8 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         #expect(try hub.cardDesc("CF-3") == otherDescBefore)
         let after = try hub.loadBoardState()
         #expect(after.lists.first { $0.name == "Backlog" }?.cards.map(\.id) == ["CF-1"])
-        #expect(after.lists.first { $0.name == "Building" }?.cards.isEmpty ?? true)
+        // CF-1 stayed out of Building (CF-4 is there from the fixture, for S6).
+        #expect(!(after.lists.first { $0.name == "Building" }?.cards.contains { $0.id == "CF-1" } ?? false))
         #expect(hub.processHomes.allSatisfy { $0 == hub.home.path })
     }
 
@@ -1073,11 +1074,12 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let board = try hub.loadBoardState()
         let context = chatContext(screen: .board, project: "Sample", openTask: "CF-1", pickedDecision: nil, pickedDeliverable: nil)
 
-        // CF-4 is the card the credential command is for: in Building, and its Needs access line names the key.
-        var material = hub.material(selected: context.card, board: board)
-        let sandbox = ChatCard(id: "CF-4", title: "[Sample] Check the billing webhook on the sandbox", list: .building,
-                               repo: "acme/sample", desc: "Repo: acme/sample\nNeeds access: BILLING_SANDBOX_KEY\n\nPost a test event to the sandbox webhook.")
-        material.cards.append(sandbox)
+        // CF-4, on the board the store serves, is the card the credential command is for: in Building, and its Needs
+        // access line names the key, so `cherry-flow run --card CF-4` finds it and may grant it.
+        let material = hub.material(selected: context.card, board: board)
+        let sandbox = try #require(material.cards.first { $0.id == "CF-4" })
+        let stored = try #require(try hub.freshCard("CF-4"))
+        #expect(stored.list == .building && credentialNeeds(desc: stored.desc) == ["BILLING_SANDBOX_KEY"])
 
         func answer(_ fixture: String) async throws -> ChatTurn {
             var session = ChatSession(support: hub.support)

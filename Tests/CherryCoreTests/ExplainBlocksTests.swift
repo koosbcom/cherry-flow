@@ -125,6 +125,29 @@ import Testing
         #expect(commandProblem(#"echo "$DEPLOY_KEY""#) == nil) // not declared: nothing to check
     }
 
+    @Test("CF-396 F7 a declared credential is expanded by a shell the wrapper starts, never passed to a program as text") func childShellExpands() {
+        let names: Set<String> = ["DEPLOY_KEY"]
+        // The wrapper runs curl with no shell: curl would get the six letters $DEPLOY_KEY.
+        #expect(commandProblem(wrapper + #"curl -H 'Authorization: Bearer $DEPLOY_KEY' https://x.test"#, credentials: names)?.contains("plain text") == true)
+        // Inside sh -c but single-quoted again in the script: the child shell does not expand it either.
+        #expect(commandProblem(wrapper + #"sh -c 'echo '\''$DEPLOY_KEY'\'''"#, credentials: names)?.contains("plain text") == true)
+        for ok in [#"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, #"/bin/bash -c 'curl -u "ci:$DEPLOY_KEY" https://x.test'"#, #"zsh -c './deploy "${DEPLOY_KEY}"'"#] {
+            #expect(commandProblem(wrapper + ok, credentials: names) == nil, "\(ok)")
+        }
+        #expect(firstShellWord(#"'a b'"c d"\ e f"#) == "a bc d e")
+    }
+
+    @Test("CF-396 F6 a % inside a literal value is still the secret; only a bare printf format is a reference") func percentInLiteral() {
+        for leak in ["API_TOKEN='example%value' ./run.sh", #"API_TOKEN="ex%ample" ./run.sh"#, "deploy --password ab%cd",
+                     #"curl -H "Authorization: Bearer ab%cd" https://x.test"#, "curl -u ana:pa%ss https://x.test", "git clone https://ana:pa%ss@git.example.test/r.git"] {
+            #expect(commandProblem(leak) != nil, "\(leak)")
+        }
+        for fine in [#"sh -c 'printf "Authorization: Bearer %s" "$K" | curl -H @- https://x.test'"#, #"API_TOKEN="$(cat ~/.k)" ./run.sh"#, "API_TOKEN=%s ./fmt.sh",
+                     #"curl -H "Authorization: Bearer ${K}" https://x.test"#] {
+            #expect(commandProblem(fine) == nil, "\(fine)")
+        }
+    }
+
     @Test("R106 one label matcher for brief, screen and answers; a trailing period doesn't count") func choices() {
         #expect(sameChoice("Round per line.", "round  per line"))
         #expect(!sameChoice("Round per line", "Round per invoice"))

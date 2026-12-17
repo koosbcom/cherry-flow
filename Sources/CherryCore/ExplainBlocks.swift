@@ -85,10 +85,35 @@ public func commandProblem(_ command: String, credentials: Set<String> = []) -> 
           !command[command.index(command.startIndex, offsetBy: credentialRunPrefix.count)..<cut.lowerBound].contains(" ") else {
         return "it reads \(first) without the wrapper; \(fix)"
     }
-    if let name = used.first(where: { expandsOutsideSingleQuotes(String(command[cut.upperBound...]), name: $0) }) {
+    let wrapped = String(command[cut.upperBound...])
+    if let name = used.first(where: { expandsOutsideSingleQuotes(wrapped, name: $0) }) {
         return "the user's shell would expand \(name) to nothing before the wrapper runs; read it as \"$\(name)\" inside a single-quoted `sh -c '…'`"
     }
+    // The wrapper runs the program itself, with no shell, so only a shell it starts can expand the name.
+    let script = wrapped.firstMatch(of: /^(?:\S*\/)?(?:sh|bash|zsh)\s+-c\s+(.*)$/).map { firstShellWord(String($0.output.1)) }
+    if let name = used.first(where: { name in script.map { !expandsOutsideSingleQuotes($0, name: name) } ?? true }) {
+        return "the wrapped command would get $\(name) as plain text; read it as \"$\(name)\" inside a single-quoted `sh -c '…'`"
+    }
     return nil
+}
+
+/// The first word of a shell line as the shell passes it on: quotes removed, pieces joined, up to unquoted space.
+func firstShellWord(_ line: String) -> String {
+    var out = "", single = false, double = false
+    var chars = line.makeIterator()
+    while let c = chars.next() {
+        if single { if c == "'" { single = false } else { out.append(c) }; continue }
+        if c == "\\" {
+            guard let n = chars.next() else { break }
+            if double && !"$`\"\\".contains(n) { out.append(c) }
+            out.append(n); continue
+        }
+        if c == "'" && !double { single = true; continue }
+        if c == "\"" { double.toggle(); continue }
+        if c.isWhitespace && !double { break }
+        out.append(c)
+    }
+    return out
 }
 
 /// Whether `$name` or `${name}` appears in `line` where a shell would expand it: outside single quotes.
@@ -122,16 +147,30 @@ func inlineSecret(_ command: String) -> String? {
         if n.hasSuffix("tokens") || n.firstMatch(of: /(^|_)(max|min|num|count|limit|budget|len|length|ttl|expiry|expires)(_|$)/) != nil { return false }
         return n.firstMatch(of: /_(file|path|env|name|id|url|dir)$/) == nil
     }
-    let literal = #"("[^"$%]+"|'[^'$%]+'|[^\s"'$%-][^\s]*)"#
-    for m in command.matches(of: try! Regex(#"([A-Za-z_][A-Za-z0-9_]*)="# + literal)) {
-        if let name = m.output[1].substring, secretish(String(name)) { return "the value of \(name)" }
+    // A value is a reference when the shell expands it ($ outside single quotes) or when it is only a printf format
+    // such as %s; anything else, a % inside it included, is the secret itself.
+    func literal(_ raw: Substring) -> Bool {
+        let value = String(raw)
+        if value.firstMatch(of: /^["']?%[-+ #0-9.]*[sbqd]["']?$/) != nil { return false }
+        if value.hasPrefix("'") { return true }
+        return !value.contains("$")
     }
-    for m in command.matches(of: try! Regex(#"(?i)(?:^|\s)--?([a-z][a-z_-]*)(?:=|\s+)"# + literal)) {
-        if let name = m.output[1].substring, secretish(String(name)) { return "the value of --\(name)" }
+    let value = #"("[^"]*"|'[^']*'|[^\s"'-][^\s]*)"#
+    for m in command.matches(of: try! Regex(#"([A-Za-z_][A-Za-z0-9_]*)="# + value)) {
+        if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of \(name)" }
     }
-    if command.firstMatch(of: /(?i)authorization:\s*(bearer|basic|token)\s+[^\s"'$%\\]/) != nil { return "an Authorization value" }
-    if command.firstMatch(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:[^\s"'$%]/) != nil { return "a password after --user" }
-    if command.firstMatch(of: /:\/\/[^\/\s:@]+:[^@\s\/$%]+@/) != nil { return "a password in a URL" }
+    for m in command.matches(of: try! Regex(#"(?i)(?:^|\s)--?([a-z][a-z_-]*)(?:=|\s+)"# + value)) {
+        if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of --\(name)" }
+    }
+    for m in command.matches(of: /(?i)authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) where literal(m.output.1) {
+        return "an Authorization value"
+    }
+    for m in command.matches(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:([^\s"']+)/) where literal(m.output.1) {
+        return "a password after --user"
+    }
+    for m in command.matches(of: /:\/\/[^\/\s:@]+:([^@\s\/]+)@/) where literal(m.output.1) {
+        return "a password in a URL"
+    }
     return nil
 }
 
