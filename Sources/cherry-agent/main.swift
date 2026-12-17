@@ -37,6 +37,8 @@ let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlit
 }
 
 switch command {
+case "--version", "version":
+    say(appVersion)
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
     let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
@@ -128,6 +130,7 @@ case "changes":
     catch { fail("\(error)") }
 default:
     say("""
+    cherry-agent --version
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
