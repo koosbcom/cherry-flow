@@ -67,10 +67,10 @@ import Testing
 
     // MARK: Notifications
 
-    @Test("UI2.4 a plan ready for review has its own notification kind, with sound") func planAlert() {
+    @Test("UI2.4 a plan ready for review has its own notification kind, with the decision sound") func planAlert() {
         let a = Alert(id: "plan-x", kind: .plan, title: "Saved carts is ready for review", body: "5 cards", card: "x")
         #expect(Alert.Kind(rawValue: "plan") == .plan)
-        #expect(a.sound)
+        #expect(attentionCue(for: a) == .decision)
     }
 
     // MARK: Back to the deliverable
