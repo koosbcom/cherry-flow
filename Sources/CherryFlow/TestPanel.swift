@@ -117,13 +117,16 @@ struct TestPanel: View {
                 edits: $edits,
                 without: $without,
                 reason: $reason,
-                scrollTo: scrollTo
+                scrollTo: scrollTo,
+                close: { open = false }
             )
+            // Stays registered so the stack knows it is there, but only its title or arrow closes it (CF-393).
             .dismissOnOutsideClick(
                 id: "test-panel-\(deliverable.id)",
                 isPresented: { open && !model.featureOpen && !model.addingProject },
                 kind: .overlay,
-                zOrder: PanelLayer.inlinePanel
+                zOrder: PanelLayer.inlinePanel,
+                canDismiss: { false }
             ) {
                 open = false
             }
@@ -154,6 +157,8 @@ private struct TestingPanel: View {
     @Binding var without: Bool
     @Binding var reason: String
     let scrollTo: (String) -> Void
+    /// Collapses the panel; the title and arrow are the only way to close it.
+    let close: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -162,7 +167,7 @@ private struct TestingPanel: View {
     var body: some View {
         let suggested = plan.items.contains { $0.suggested }
         VStack(alignment: .leading, spacing: 16) {
-            PanelHeader(plan: plan, checked: checkedCount(run, plan))
+            PanelHeader(plan: plan, checked: checkedCount(run, plan), close: close)
             if let why = run?.resetBecause, !why.isEmpty {
                 Text(shownResetBecause(why)).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
             }
@@ -230,6 +235,8 @@ private struct TestingPanel: View {
 private struct PanelHeader: View {
     let plan: TestPlan
     let checked: Int
+    /// Set on the open panel: only the title and the arrow call it, never the badge, the count or the space between (CF-393).
+    var close: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -242,8 +249,28 @@ private struct PanelHeader: View {
                     Text("\(checked) of \(plan.items.count) checked", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).monospacedDigit()
                 }
             }
-            Text("Test it \(testPlace(plan))", tableName: "Deliverables", bundle: .cherry).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            if let close {
+                HStack(alignment: .center, spacing: 12) {
+                    Button(action: close) { title }.buttonStyle(.plain)
+                    Spacer(minLength: 6)
+                    Button(action: close) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.soft)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    // The title button already reads out and closes the panel.
+                    .accessibilityHidden(true)
+                }
+            } else {
+                title
+            }
         }
+    }
+
+    private var title: some View {
+        Text("Test it \(testPlace(plan))", tableName: "Deliverables", bundle: .cherry).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
     }
 
     private var badge: String {

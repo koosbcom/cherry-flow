@@ -81,6 +81,23 @@ import Testing
         #expect(stack.panels.isEmpty)
     }
 
+    @Test("CF-393 TestPanel overlay with canDismiss false: outside clicks and Escape are ignored, ChatPanel above still closes")
+    func testPanelStaysOpenOnOutsideClick() {
+        var stack = PanelDismissStack()
+        stack.open(id: "test-panel-d1", windowID: mainWindow, zOrder: 5, canDismiss: false, frame: inlineFrame)
+
+        // Outside clicks, in this window or another Cherry Flow window, and Escape leave it open.
+        #expect(stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 100, y: 300))) == .ignore)
+        #expect(stack.apply(.localClick(windowID: settingsWindow, location: PanelPoint(x: 50, y: 50))) == .ignore)
+        #expect(stack.apply(.escape(windowID: mainWindow)) == .ignore)
+        #expect(stack.panels.map(\.id) == ["test-panel-d1"])
+
+        // ChatPanel above it still closes on an outside click, and only ChatPanel closes.
+        stack.open(id: "chat-panel", windowID: mainWindow, zOrder: 20, frame: chatFrame)
+        #expect(stack.apply(.localClick(windowID: mainWindow, location: PanelPoint(x: 100, y: 300))) == .dismiss(panelID: "chat-panel", consumeEvent: true))
+        #expect(stack.panels.map(\.id) == ["test-panel-d1"])
+    }
+
     @Test("Two open overlays: Escape closes only the top panel")
     func escapeClosesOnlyTopOverlay() {
         var stack = PanelDismissStack()
