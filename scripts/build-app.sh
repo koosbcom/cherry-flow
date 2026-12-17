@@ -54,16 +54,28 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
-# Step 13: the commit and clone it was built from, so the app can say when main has moved past it.
-# The clone, not a worktree: a worktree folder is often deleted after its card, and the app would lose its git.
+# Step 13: the commit and repo it was built from, so the app can say when main has moved past it.
+# The shared git folder, not a work tree: a worktree folder is often deleted after its card, and with --separate-git-dir
+# the folder next to it can be another repo. The app runs git inside it.
 if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
-  COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PWD/.git")"
-  REPO="$(dirname "$COMMON")"
+  REPO="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PWD/.git")"
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
   plutil -insert CherryFlowRepo -string "$REPO" "$APP/Contents/Info.plist"
-  # CF-355: the app compares the build with origin/main (else main); say so now when this build lacks main's commits.
-  MAIN="$(git rev-parse --verify --quiet 'origin/main^{commit}' || git rev-parse --verify --quiet 'main^{commit}' || true)"
-  if [ -n "$MAIN" ] && ! git merge-base --is-ancestor "$MAIN" HEAD && ! git diff --quiet HEAD "$MAIN"; then
+  # CF-355: the same rule as the app's buildIsStale, so the warning and the banner agree. Main is the newer of the
+  # remote and local refs, read by full name; each git answer counts only as 0 (yes) or 1 (no), anything else says nothing.
+  anc() { local s=0; git merge-base --is-ancestor "$1" "$2" 2>/dev/null || s=$?; echo "$s"; }
+  REMOTE="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' || true)"
+  LOCAL="$(git rev-parse --verify --quiet 'refs/heads/main^{commit}' || true)"
+  MAIN="${REMOTE:-$LOCAL}"
+  if [ -n "$REMOTE" ] && [ -n "$LOCAL" ] && [ "$REMOTE" != "$LOCAL" ] && [ "$(anc "$REMOTE" "$LOCAL")" = 0 ]; then MAIN="$LOCAL"; fi
+  STALE=no
+  if [ -n "$MAIN" ] && [ "$MAIN" != "$COMMIT" ] && [ "$(anc "$MAIN" "$COMMIT")" = 1 ]; then
+    IN_MAIN="$(anc "$COMMIT" "$MAIN")"
+    if [ "$IN_MAIN" = 1 ]; then STALE=yes
+    elif [ "$IN_MAIN" = 0 ] && [ "$(anc "$COMMIT" "$MAIN^1")" = 0 ]; then STALE=yes
+    fi
+  fi
+  if [ "$STALE" = yes ]; then
     echo "Warning: this build ($(git rev-parse --abbrev-ref HEAD) at ${COMMIT:0:7}) lacks commits on main (${MAIN:0:7}), so the app will show \"Newer code is merged\"."
     echo "         To build main: git switch main && git pull --ff-only, then run this again."
   fi

@@ -169,36 +169,49 @@ public func deliverableAlert(_ d: Deliverable, settings: ProjectSettings? = nil)
 }
 
 /// The running app was built from `built`; `main` is now at `head`. `mainInBuild` is git's answer to "is `head` an ancestor
-/// of `built`" (the build holds every commit of main), and `sameTree` to "do the two commits hold the same code".
-/// Stale only when main has commits the build lacks and they change the code (CF-355): a build equal to main, ahead of it,
-/// or from a branch main merged with nothing else since, is not stale. Anything unknown is not stale either.
-public func buildIsStale(built: String?, head: String?, mainInBuild: Bool?, sameTree: Bool?) -> Bool {
+/// of `built`" (the build holds every commit of main). `mergedByHead` says main's tip is the merge that brought the build in:
+/// the build is an ancestor of `head` but not of its first parent.
+/// Stale only when main has commits the build lacks (CF-355): a build equal to main, ahead of it, or from a branch whose merge
+/// is main's tip is not stale. An old commit of main itself, a merged branch after main moved on, or a build off main is stale.
+/// Anything unknown is not stale.
+public func buildIsStale(built: String?, head: String?, mainInBuild: Bool?, mergedByHead: Bool?) -> Bool {
     guard let b = built?.lowercased(), let h = head?.lowercased(), b.count >= 7, h.count >= 7 else { return false }
     if h.hasPrefix(b) || b.hasPrefix(h) { return false }
-    return mainInBuild == false && sameTree == false
+    return mainInBuild == false && mergedByHead == false
 }
 
-/// Reads main in the repo the app was built from (`origin/main` as last fetched, else the local `main`, which a clone
-/// kept on another branch leaves behind) and asks git whether the build holds it. Local only, no network. A git failure
-/// (no repo, the build commit missing) leaves the answer unknown.
-public func readMainForBuild(built: String, repo: URL, runner: CommandRunner) -> (head: String?, mainInBuild: Bool?, sameTree: Bool?) {
-    var head: String?
-    for ref in ["origin/main", "main"] {
+/// Main in the repo the app was built from: the newer of `refs/remotes/origin/main` (as last fetched) and `refs/heads/main`
+/// (a clone kept on another branch leaves it behind; a pull by URL moves it past the remote ref). Full names, so a tag or
+/// branch called `origin/main` is never read. When the two have diverged, the remote ref wins.
+func mainHead(repo: URL, runner: CommandRunner) -> String? {
+    func resolve(_ ref: String) -> String? {
         let r = runner.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], in: repo)
         let sha = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-        if r.status == 0, !sha.isEmpty { head = sha; break }
+        return r.status == 0 && !sha.isEmpty ? sha : nil
     }
-    guard let head else { return (nil, nil, nil) }
-    func answer(_ args: [String]) -> Bool? {
-        switch runner.run(args, in: repo).status {
+    let remote = resolve("refs/remotes/origin/main"), local = resolve("refs/heads/main")
+    guard let remote, let local, remote != local else { return remote ?? local }
+    return runner.run(["git", "merge-base", "--is-ancestor", remote, local], in: repo).status == 0 ? local : remote
+}
+
+/// Reads main (see `mainHead`) and asks git how the build relates to it. Local only, no network. `repo` may be the work
+/// tree or the git folder itself. A git failure (no repo, the build commit missing) leaves the answer unknown.
+public func readMainForBuild(built: String, repo: URL, runner: CommandRunner) -> (head: String?, mainInBuild: Bool?, mergedByHead: Bool?) {
+    guard let head = mainHead(repo: repo, runner: runner) else { return (nil, nil, nil) }
+    func ancestor(_ a: String, _ b: String) -> Bool? {
+        switch runner.run(["git", "merge-base", "--is-ancestor", a, b], in: repo).status {
         case 0: return true
         case 1: return false
         default: return nil
         }
     }
-    let inBuild = answer(["git", "merge-base", "--is-ancestor", head, built])
+    let inBuild = ancestor(head, built)
     guard inBuild == false else { return (head, inBuild, nil) }
-    return (head, false, answer(["git", "diff", "--quiet", built, head]))
+    guard let inHead = ancestor(built, head) else { return (head, false, nil) }
+    guard inHead else { return (head, false, false) }
+    // In main: merged by its tip only when main's first parent did not hold it yet (an old commit of main always did).
+    guard let inParent = ancestor(built, head + "^1") else { return (head, false, nil) }
+    return (head, false, !inParent)
 }
 
 /// The stale banner shows unless it was closed while `main` was at this same head; a new head brings it back.
