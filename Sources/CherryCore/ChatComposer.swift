@@ -59,3 +59,9 @@ public let chatComposerLineLimit: ClosedRange<Int> = 1...8
 public func chatComposerCornerRadius(height: Double) -> Double {
     height <= chatComposerMinHeight + 0.5 ? chatComposerMinHeight / 2 : 12
 }
+
+/// The text a hidden label lays out to size the field: the draft itself, with a space where the editor shows an empty line
+/// (an empty field, or a break at the end), so the label is never shorter than the editor.
+public func chatComposerSizingText(_ draft: String) -> String {
+    draft.isEmpty || draft.hasSuffix("\n") ? draft + " " : draft
+}

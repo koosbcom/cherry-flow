@@ -334,17 +334,48 @@ struct ChatPanel: View {
                     }
                 }
 
-                // CF-360: grows up to eight lines, then scrolls inside; a capsule while it holds one line.
-                TextField(
-                    model.chat.turns.isEmpty ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry) : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry),
-                    text: draftBinding,
-                    selection: $draftSelection,
-                    axis: .vertical
-                )
-                .lineLimit(chatComposerLineLimit)
-                .textFieldStyle(.plain)
+                // CF-360: grows up to eight lines, then scrolls inside (scroll wheel and keyboard); a capsule while it holds one line.
+                // A hidden label sizes the field; the editor on top of it scrolls when the draft is longer than eight lines.
+                Text(verbatim: chatComposerSizingText(model.chatDraft))
+                    .lineLimit(chatComposerLineLimit)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, editorLinePadding)
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) {
+                        if model.chatDraft.isEmpty {
+                            Text(composerPrompt)
+                                .foregroundStyle(Color.soft)
+                                .lineLimit(1)
+                                .padding(.horizontal, editorLinePadding)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .overlay {
+                        TextEditor(text: draftBinding, selection: $draftSelection)
+                            .scrollContentBackground(.hidden)
+                            .accessibilityLabel(composerPrompt)
+                            .onKeyPress(.return, phases: .down) { press in
+                                switch chatReturnKeyAction(
+                                    shift: press.modifiers.contains(.shift),
+                                    option: press.modifiers.contains(.option),
+                                    command: press.modifiers.contains(.command),
+                                    control: press.modifiers.contains(.control)
+                                ) {
+                                case .send:
+                                    send()
+                                    return .handled
+                                case .newline:
+                                    insertNewline()
+                                    return .handled
+                                case .ignore:
+                                    return .ignored
+                                }
+                            }
+                    }
                 .font(.system(size: 13.5))
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 14 - editorLinePadding)
                 .padding(.vertical, 8)
                 .frame(minHeight: chatComposerMinHeight)
                 .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { fieldHeight = $0 }
@@ -358,24 +389,6 @@ struct ChatPanel: View {
                             lineWidth: droppingFiles ? 1.5 : 1
                         )
                 }
-                .onKeyPress(.return, phases: .down) { press in
-                    switch chatReturnKeyAction(
-                        shift: press.modifiers.contains(.shift),
-                        option: press.modifiers.contains(.option),
-                        command: press.modifiers.contains(.command),
-                        control: press.modifiers.contains(.control)
-                    ) {
-                    case .send:
-                        send()
-                        return .handled
-                    case .newline:
-                        insertNewline()
-                        return .handled
-                    case .ignore:
-                        return .ignored
-                    }
-                }
-                .onSubmit(send)
                 .dropDestination(for: URL.self) { urls, _ in
                     droppingFiles = false
                     guard !model.chat.working else { return }
@@ -401,6 +414,15 @@ struct ChatPanel: View {
         Rectangle()
             .fill(Color.white.opacity(contrast == .increased ? 0.3 : 0.10))
             .frame(height: 1)
+    }
+
+    /// The text editor's own padding at each line's start and end; the hidden sizing label copies it so both wrap alike.
+    private let editorLinePadding: CGFloat = 5
+
+    private var composerPrompt: String {
+        model.chat.turns.isEmpty
+            ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry)
+            : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry)
     }
 
     private var fieldCornerRadius: Double { chatComposerCornerRadius(height: fieldHeight) }
