@@ -232,4 +232,65 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
         #expect(shadowDate("2026-12-08T12:00:00.000+00:00") == noon)
         #expect(shadowDate("yesterday") == nil)
     }
+
+    @Test("Other is reported apart; only alternatives of one phase change share a divergence")
+    func otherApart() {
+        // A note only the Swift wrote is not hidden by a CI rule.
+        let a = log([phase(0, "XQ-3", "building", "ci")])
+        let b = log([phase(1, "XQ-3", "building", "ci"), #"{"t":"\#(at(1.1))","card":"XQ-3","note":"held"}"#])
+        let r1 = compareShadow(node: a, swift: b, known: "XQ-3 CI wait expected", since: nil, now: noon)
+        #expect(r1.divergences.map(\.transition) == [.other])
+        #expect(r1.exitStatus == 1)
+        // A note only the Node wrote does not swallow a merge only the Swift did.
+        let c = log([#"{"t":"\#(at(0))","card":"XQ-8","note":"held"}"#])
+        let d = log([act(1, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.")])
+        let r2 = compareShadow(node: c, swift: d, known: "", since: nil, now: noon)
+        #expect(Set(r2.divergences.map(\.transition)) == [.merge, .other])
+        #expect(r2.verdict != "PASS")
+    }
+
+    @Test("Pairs inside the window win over an event before --since, and a miss does not erase a later hit")
+    func windowAndTicks() {
+        let node = log([act(-20, "start verifier XQ-2"), act(5, "start verifier XQ-2")])
+        let swift = log([act(5, "start verifier XQ-2")])
+        let r = compareShadow(node: node, swift: swift, known: "", since: noon, now: noon)
+        #expect(r.divergences.isEmpty)
+        #expect(r.rows.first { $0.transition == .ciWait }?.hits == 1)
+        // A miss at 0 and a hit at 30 on the same transition.
+        let a = log([act(0, "start verifier XQ-2"), act(30, "comment XQ-2: CI green on abc1234.")])
+        let b = log([act(30, "comment XQ-2: CI green on abc1234.")])
+        let r2 = compareShadow(node: a, swift: b, known: "", since: nil, now: noon)
+        #expect(r2.divergences.count == 1)
+        #expect(r2.rows.first { $0.transition == .ciWait }?.hits == 1)
+    }
+
+    @Test("Both sides' PR links give a MERGE its card")
+    func mergeCardBothSides() {
+        let node = log([act(0, "MERGE https://github.com/acme/shop/pull/8 @ def5678"), act(0.1, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.")])
+        let swift = log([act(0, "MERGE https://github.com/acme/shop/pull/8 @ def5678")])
+        let r = compareShadow(node: node, swift: swift, known: "", since: nil, now: noon)
+        #expect(r.divergences.map(\.card) == ["XQ-8"])
+        #expect(compareShadow(node: node, swift: swift, known: "XQ-8 merge the Swift writes no merged comment", since: nil, now: noon).exitStatus == 0)
+    }
+
+    @Test("Structured values are normalized before they are serialized")
+    func structuredPaths() {
+        let a = log([#"{"t":"\#(at(0))","card":"XQ-1","error":{"path":"/tmp/node dir/out.txt","code":7}}"#])
+        let b = log([#"{"t":"\#(at(0))","card":"XQ-1","error":{"path":"/tmp/swift-run/out.txt","code":7}}"#])
+        #expect(compareShadow(node: a, swift: b, known: "", since: nil, now: noon).divergences.isEmpty)
+    }
+
+    @Test("The kind of event and the JSON type of its value are part of the comparison")
+    func kindsAndTypes() {
+        let a = log([act(0, "[note] stage paused")]), b = log([#"{"t":"\#(at(0))","note":"stage paused"}"#])
+        #expect(!compareShadow(node: a, swift: b, known: "", since: nil, now: noon).divergences.isEmpty)
+        let c = log([#"{"t":"\#(at(0))","error":7}"#]), d = log([#"{"t":"\#(at(0))","error":"7"}"#])
+        #expect(!compareShadow(node: c, swift: d, known: "", since: nil, now: noon).divergences.isEmpty)
+    }
+
+    @Test("Asking to approve a stage is an ask; only the approval covers stage approval")
+    func stageAsk() {
+        #expect(actTransition("comment XQ-11: Sergio ask: Approve the local stage of Shop? The note above has the link.") == .ask)
+        #expect(actTransition("comment XQ-11: Stage approved by Sergio at acme/shop@abc1234.") == .stageApproval)
+    }
 }
