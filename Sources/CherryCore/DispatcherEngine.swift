@@ -4,8 +4,8 @@ import Foundation
 // CI wait and nudges, plus the part of the ask that hands an answer back (an answer, an exact "retry", a PR into another base
 // that was merged by hand). One tick reads the board, moves every tracked card one step, grooms To Do and starts Ready cards up
 // to each business's WIP.
-// Verify, send-back, decider, the rest of the ask, merge and provider switch come later as `extension DispatcherEngine` in
-// files of their own, each adding its phase to `DispatcherEngine.steps`. Names follow the Node ones. No business, repo or person
+// CF-379 adds verify, send-back, the decider, override, merge and the provider switch as `extension DispatcherEngine` in
+// DispatcherEngine+Verify.swift, +Merge.swift and +Providers.swift; their phases are in `DispatcherEngine.steps`. Names follow the Node ones. No business, repo or person
 // is named here: title prefixes, WIP, picks and the owner's name all come from dispatcher.json.
 
 /// A card's place in the dispatcher's flow. A struct, not an enum, so later parts can add phases in their own files.
@@ -34,9 +34,31 @@ public struct DispatcherResume: Codable, Equatable, Sendable {
     public var baseWatch: String?
     /// The ask came from a CI that stayed red.
     public var ci: Bool?
-    public init(to: DispatcherPhase, thread: String? = nil, requestId: String? = nil, baseWatch: String? = nil, ci: Bool? = nil) {
-        self.to = to; self.thread = thread; self.requestId = requestId; self.baseWatch = baseWatch; self.ci = ci
+    /// The decider's one last round after the send-back cap: its answer leaves the builder one more send-back.
+    public var extraRound: Bool?
+    public init(to: DispatcherPhase, thread: String? = nil, requestId: String? = nil, baseWatch: String? = nil, ci: Bool? = nil, extraRound: Bool? = nil) {
+        self.to = to; self.thread = thread; self.requestId = requestId; self.baseWatch = baseWatch; self.ci = ci; self.extraRound = extraRound
     }
+}
+
+/// A decider thread at work on one question: what it was asked and where its answer goes.
+public struct DispatcherDecision: Codable, Equatable, Sendable {
+    public var thread: String
+    public var ask: String
+    public var resume: DispatcherResume
+    /// question, stuck or ci-stuck.
+    public var kind: String
+    public var findings: String
+}
+
+/// A builder thread being moved to another provider after its own ran out. `done`: T3 took the switch.
+public struct DispatcherSwitch: Codable, Equatable, Sendable {
+    public var thread: String
+    public var from: String
+    public var provider: String
+    public var model: String
+    public var effort: String?
+    public var done: Bool?
 }
 
 /// A dependency block the dispatcher checks itself: a PR merged, mergeable, or approved by someone on its current head.
@@ -96,6 +118,18 @@ public struct DispatcherCardRecord: Codable, Equatable, Sendable {
     public var decidedAt: Date?
     public var overrideSeen: Date?
     public var doneAt: Date?
+    // CF-379. Optional, so states saved before it still load.
+    /// The decider thread at work, while the card is deciding.
+    public var decision: DispatcherDecision?
+    public var extraRoundUsed: Bool?
+    public var reverifies: Int?
+    /// The risk level of the last PASS.
+    public var level: RiskLevel?
+    public var switching: DispatcherSwitch?
+    public var switchedAt: Date?
+    public var switchFails: Int?
+    /// An unknown reset first seen on a thread, so the wait for it ends.
+    public var limit: LimitMemory?
 
     public init(shortLink: String, business: String?, repo: String, startedAt: Date) {
         self.shortLink = shortLink; self.business = business; self.repo = repo; self.startedAt = startedAt; phaseAt = startedAt
@@ -223,6 +257,9 @@ struct CardRepo {
     var verifier: DispatcherPick?
     var decider: DispatcherPick?
     var requireCi: JSONValue?
+    var rules: DispatcherRepoRules
+    var mergeGate: String?
+    var maxReverifies: Int?
     var repoRules: String?
     var verifierRules: String?
     var graphify: Bool
@@ -240,7 +277,12 @@ struct CardRepo {
         t3Project = rc["t3Project"]?.string; baseBranch = rc["baseBranch"]?.string; localPath = rc["localPath"]?.string
         worktree = rc["worktree"]?.string
         builder = pick(rc["builder"]); verifier = pick(rc["verifier"]); decider = pick(rc["decider"])
-        requireCi = rc["requireCi"]; repoRules = rc["repoRules"]?.string; verifierRules = rc["verifierRules"]?.string
+        requireCi = rc["requireCi"]
+        rules = DispatcherRepoRules(level: rc["level"]?.string.flatMap(RiskLevel.init(rawValue:)), autoMerge: rc["autoMerge"] == .bool(true),
+                                    mergeOnGreen: rc["mergeOnGreen"] == .bool(true))
+        mergeGate = rc["mergeGate"]?.string
+        if case .number(let n)? = rc["maxReverifies"] { maxReverifies = Int(n) }
+        repoRules = rc["repoRules"]?.string; verifierRules = rc["verifierRules"]?.string
         graphify = rc["graphify"]?.truthy ?? false
         if let f = rc["fallbacks"], f.truthy {
             fallbacks = FallbackSettings(waitMinutes: waitMinutes, builder: picks(f["builder"]), verifier: picks(f["verifier"]), decider: picks(f["decider"]))
@@ -266,6 +308,9 @@ public struct DispatcherEngine: Sendable {
         .ci: { e, c, s in try await e.ci(&c, &s) },
         .asking: { e, c, s in try await e.asking(&c, &s) },
         .waiting: { e, c, s in try await e.waiting(&c, &s) },
+        .verifying: { e, c, s in try await e.verifying(&c, &s) },
+        .deciding: { e, c, s in try await e.deciding(&c, &s) },
+        .approval: { e, c, s in try await e.approval(&c, &s) },
     ]
 
     public let board: any DispatcherBoard
@@ -311,6 +356,8 @@ public struct DispatcherEngine: Sendable {
     var maxBlocked: Int { config.maxBlocked ?? 3 }
     var maxCiFixes: Int { config.maxCiFixes ?? 3 }
     var maxErrors: Int { config.maxErrors ?? 3 }
+    var maxSendBacks: Int { config.maxSendBacks ?? 2 }
+    var maxDecisions: Int { config.maxDecisions ?? 3 }
     var maxPhaseMinutes: Int { config.maxPhaseMinutes ?? 120 }
     var ciWaitMinutes: Int { config.ciWaitMinutes ?? 60 }
     var waitCheckMinutes: Int { config.waitCheckMinutes ?? 30 }
@@ -459,7 +506,7 @@ public struct DispatcherEngine: Sendable {
                 note(s.shortLink, "moved to \(card.list.rawValue) by hand; stop tracking"); enter(&s, .stopped); state.cards[id] = s; save(); continue
             }
             do {
-                if let step = Self.steps[s.phase] { try await step(&self, &card, &s) }
+                if !(try await override(&card, &s)), let step = Self.steps[s.phase] { try await step(&self, &card, &s) }
                 s.errors = 0
             } catch {
                 s.errors += 1
@@ -470,7 +517,7 @@ public struct DispatcherEngine: Sendable {
                 if s.errors == maxErrors && waitingOnOwner {
                     try? await say(card, "Dispatcher error \(s.errors)x while waiting: \(why.jsSlice(300)). Still retrying.")
                 } else if s.errors >= maxErrors && !waitingOnOwner {
-                    let to: DispatcherPhase = s.phase == .verifying ? .ci : s.phase == .deciding ? (s.resume?.to ?? .building) : s.phase
+                    let to: DispatcherPhase = s.phase == .verifying ? .ci : s.phase == .deciding ? (s.decision?.resume.to ?? .building) : s.phase
                     do { try await needOwner(&card, &s, "Dispatcher error \(s.errors)x in \(s.phase): \(why.jsSlice(300)). Reply anything to retry.", DispatcherResume(to: to)) }
                     catch { emit(DispatcherEvent(t: now, card: s.shortLink, error: "escalate: \(Self.message(error))")) }
                 }
@@ -500,11 +547,6 @@ public struct DispatcherEngine: Sendable {
         try await moveTo(&card, .needsYou)
         try await say(card, "\(owner) ask: \(ask)\nReply with a comment on this card; I pass it on and resume.")
         s.resume = resume; s.askAt = now; enter(&s, .asking)
-    }
-
-    /// A question for the decider. The decider thread comes with the decider part; until then the owner answers.
-    func decide(_ card: inout BoardCard, _ s: inout DispatcherCardRecord, _ ask: String, _ resume: DispatcherResume) async throws {
-        try await needOwner(&card, &s, ask, resume)
     }
 
     func blocked(_ card: inout BoardCard, _ s: inout DispatcherCardRecord, _ reason: String, _ text: String) async throws {
@@ -559,8 +601,10 @@ public struct DispatcherEngine: Sendable {
     }
 
     /// A limit, an open request or a failed run on the thread. True when it was dealt with.
-    /// A provider that ran out moves the work to another one in the provider part; here a limit only waits for its reset.
-    func threadTrouble(_ card: inout BoardCard, _ s: inout DispatcherCardRecord, _ tid: String, _ st: T3Status, _ role: String) async throws -> Bool {
+    /// With fallbacks on, a provider that ran out moves the work to another one (DispatcherEngine+Providers.swift); without, a limit
+    /// waits for its reset.
+    mutating func threadTrouble(_ card: inout BoardCard, _ s: inout DispatcherCardRecord, _ tid: String, _ st: T3Status, _ role: String) async throws -> Bool {
+        if try await providerRanOut(&card, &s, tid, st, role) { return true }
         if DispatcherCore.isLimit(st) {
             if !s.limitNoted { s.limitNoted = true; try await say(card, "\(role) hit a provider usage limit; T3 resumes it after reset.") }
             return true
@@ -646,6 +690,7 @@ public struct DispatcherEngine: Sendable {
             _ = try await act("send answer \(s.shortLink)") { try await t3.send(builder, text) }
         }
         if r.to == .building && r.requestId == nil { s.blocked = 0 }
+        if r.extraRound == true { s.sendBacks = max(0, maxSendBacks - 1) }
         if who != owner { s.decidedAt = now; s.overrideSeen = now }
         enter(&s, r.to)
         try await moveTo(&card, r.to == .verifying || r.to == .ci ? .verifying : .building)
@@ -658,7 +703,7 @@ public struct DispatcherEngine: Sendable {
         try await needOwner(&card, &s, "The dispatcher stopped while starting this card. Check T3 for an orphan \"DSP \(s.shortLink) build\" thread, then reply \"retry\".", DispatcherResume(to: .starting))
     }
 
-    func building(_ card: inout BoardCard, _ s: inout DispatcherCardRecord) async throws {
+    mutating func building(_ card: inout BoardCard, _ s: inout DispatcherCardRecord) async throws {
         let builder = s.builder ?? ""
         let st = try await t3.status(builder)
         if try await threadTrouble(&card, &s, builder, st, "Builder") { return }
@@ -738,7 +783,7 @@ public struct DispatcherEngine: Sendable {
                     return try await toBacklog(&card, &s, "CI still red on \(url) after a rerun of the failed jobs: treated as a broken check, not this card. Parked in Backlog; move it back to Ready when the check is fixed.")
                 }
                 if rc.decider != nil && s.ciAction == nil {
-                    return try await decide(&card, &s, "CI still red after \(maxCiFixes) fix rounds on \(url).", DispatcherResume(to: .building, ci: true))
+                    return try await decide(&card, &s, "CI still red after \(maxCiFixes) fix rounds on \(url).", DispatcherResume(to: .building, ci: true), kind: "ci-stuck")
                 }
                 return try await needOwner(&card, &s, "CI still red after \(maxCiFixes) fix rounds and a decider round on \(url).")
             }
@@ -753,7 +798,7 @@ public struct DispatcherEngine: Sendable {
         }
     }
 
-    /// The owner's reply to an ask. Stage, merge, pins and review answers come with their own parts.
+    /// The owner's reply to an ask. Stage, merge, pins and review-ledger answers come with their own parts.
     func asking(_ card: inout BoardCard, _ s: inout DispatcherCardRecord) async throws {
         let all = try await board.comments(card.id)
         // CF-336: a PR into another branch than the base is never reviewed or merged here, but once it shows merged the card is
