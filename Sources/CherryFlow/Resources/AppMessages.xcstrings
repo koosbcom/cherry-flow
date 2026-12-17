@@ -1631,6 +1631,16 @@
         }
       }
     },
+    "T3 rejected Cherry Flow's token. Connect T3 again in Settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O T3 recusou o token do Cherry Flow. Conecte o T3 de novo em Configurações."
+          }
+        }
+      }
+    },
     "That answer could not be taken. The question may have been answered already; reopen its line in the panel to change it.": {
       "localizations": {
         "pt-BR": {
