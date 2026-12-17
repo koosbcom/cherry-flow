@@ -73,4 +73,10 @@ extension AppModel {
             : summary
         await checkAgentVersion()
     }
+
+    /// `--sample --agent-mismatch`: the Agent tab and the sidebar warning with an older agent, for screenshots. No socket is read.
+    func sampleAgent17() {
+        guard sample, CommandLine.arguments.contains("--agent-mismatch") else { return }
+        agent17 = AgentPanel17(state: .mismatch(app: appVersion, agent: "0.0.9"), agentVersion: "0.0.9", installed: true)
+    }
 }
