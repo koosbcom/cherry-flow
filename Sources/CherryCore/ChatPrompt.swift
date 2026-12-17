@@ -93,6 +93,8 @@ public struct ChatMaterial: Equatable, Sendable {
     public var vault: URL?
     public var claude: URL
     public var support: URL
+    /// The block from `projectRulesBlock`, read fresh for every turn; nil without free text.
+    public var projectRules: String?
 
     public init(
         project: String,
@@ -102,7 +104,8 @@ public struct ChatMaterial: Equatable, Sendable {
         history: [String: String] = [:],
         vault: URL? = nil,
         claude: URL,
-        support: URL
+        support: URL,
+        projectRules: String? = nil
     ) {
         self.project = project
         self.cards = cards
@@ -112,6 +115,7 @@ public struct ChatMaterial: Equatable, Sendable {
         self.vault = vault
         self.claude = claude
         self.support = support
+        self.projectRules = projectRules
     }
 }
 
@@ -205,7 +209,7 @@ public func chatPrompt(
 
     \(context.contextBlock)
 
-    === Where to read ===
+    \(projectRulesSection(material.projectRules, "What you answer and propose follows the project's rules below. When asked what the project's rules are, quote these lines."))=== Where to read ===
     - Project cards (`CF-<n>.md`) and commit history (`history-<repo>.md`) folder: \(filesFolder.path)
       Read them with Read, Grep, and Glob. Do not run git; commit history is already in `history-<repo>.md`.
     - History files in \(filesFolder.path):

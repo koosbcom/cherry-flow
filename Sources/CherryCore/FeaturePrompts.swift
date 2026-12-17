@@ -452,7 +452,7 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 /// The first message of the interviewer's thread.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
-                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en) -> String {
+                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
@@ -479,7 +479,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - You may read code, specs and git history. Never read or print secrets.
     - \(materialNote)
 
-    Project: \(project)
+    \(projectRulesSection(projectRules, "What you ask, recommend and propose follows the project's rules below."))Project: \(project)
     Repos: \(repos.isEmpty ? "(none)" : repos.joined(separator: ", "))
 
     \(fenced("His description", description))
@@ -491,6 +491,13 @@ public func interviewerPrompt(project: String, description: String, attachments:
     \(replyFormat(["started", "question", "proposeLock"]))
     """
     return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
+}
+
+/// The "Project rules" section with the block from `projectRulesBlock` and what it means for this agent, or "" without a
+/// block, so a prompt without rules stays byte for byte as it was.
+func projectRulesSection(_ block: String?, _ note: String) -> String {
+    guard let block, !block.isEmpty else { return "" }
+    return "Project rules\n" + note + "\n" + block + "\n\n"
 }
 
 /// Cherry Flow reads the `runsIn` option he picks word for word, so these stay English in every language.
@@ -561,7 +568,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = [],
-                          language: OutputLanguage = .en) -> String {
+                          language: OutputLanguage = .en, projectRules: String? = nil) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let rolloutRule = deliverable.stages.map { stages in
         let local = stages.contains { $0.kind == .local && $0.on }
@@ -621,7 +628,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Leave `checkChanges` empty in this first plan.
     - \(materialNote)
 
-    \(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
+    \(projectRulesSection(projectRules, "Every card you write follows the project's rules below: plan each card so that what it builds and how it checks the work keep to them."))\(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
 
     \(fenced("Research notes", notes))
 
