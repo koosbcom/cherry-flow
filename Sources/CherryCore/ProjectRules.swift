@@ -115,10 +115,24 @@ private func ruleLines(_ text: String) -> [String] {
     }
 }
 
-/// The project name as an XML attribute value: `&`, `"`, `<` and `>` escaped, so every name stays distinct and well formed.
-private func attributeEscaped(_ text: String) -> String {
-    text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-        .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+/// The project name as an XML attribute value, escaped per Unicode scalar (a `&` followed by a combining accent is one
+/// Character but two scalars): `&`, `"`, `<`, `>` as entities, tab, newline and return as character references, so an
+/// XML reader gets the exact name back.
+func attributeEscaped(_ text: String) -> String {
+    var out = ""
+    for scalar in text.unicodeScalars {
+        switch scalar {
+        case "&": out += "&amp;"
+        case "\"": out += "&quot;"
+        case "<": out += "&lt;"
+        case ">": out += "&gt;"
+        case "\t": out += "&#9;"
+        case "\n": out += "&#10;"
+        case "\r": out += "&#13;"
+        default: out.unicodeScalars.append(scalar)
+        }
+    }
+    return out
 }
 
 /// Breaks any opening or closing project-rules tag in user text, so it cannot end or restart the block.

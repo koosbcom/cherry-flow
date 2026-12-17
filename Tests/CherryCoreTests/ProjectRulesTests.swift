@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 import Testing
 @testable import CherryCore
 
@@ -64,6 +67,13 @@ import Testing
         #expect(try tag("Design & QA") == "<project-rules project=\"Design &amp; QA\">")
         #expect(try tag("A < B > C") == "<project-rules project=\"A &lt; B &gt; C\">")
         #expect(try tag("&quot;") == "<project-rules project=\"&amp;quot;\">")
+        #expect(try tag("Studio &\u{301} QA") == "<project-rules project=\"Studio &amp;\u{301} QA\">")
+        #expect(try tag("Design\tQA") == "<project-rules project=\"Design&#9;QA\">")
+        // An XML reader gets every name back exactly.
+        for name in ["Shop \"Beta\"", "Shop 'Beta'", "Design & QA", "A < B > C", "&quot;", "Studio &\u{301} QA", "Design\tQA", "Two\nlines\r"] {
+            let block = try #require(projectRulesBlock(project: name, rules: rules))
+            #expect(readProjectAttribute(block) == name, "\(name.debugDescription)")
+        }
     }
 
     @Test("no free text means no block") func noBlock() {
@@ -126,4 +136,18 @@ import Testing
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectRules.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")
     }
+}
+
+/// Parses a block as XML and returns the `project` attribute of its root tag, or nil when the XML is not well formed.
+private func readProjectAttribute(_ block: String) -> String? {
+    final class Reader: NSObject, XMLParserDelegate {
+        var project: String?
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
+                    attributes: [String: String]) {
+            if name == "project-rules", project == nil { project = attributes["project"] }
+        }
+    }
+    let parser = XMLParser(data: Data(block.utf8)), reader = Reader()
+    parser.delegate = reader
+    return parser.parse() ? reader.project : nil
 }
