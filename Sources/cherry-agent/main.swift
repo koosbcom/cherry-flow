@@ -84,6 +84,8 @@ case "serve":
     }
 case "install", "uninstall":
     // CF-370: a launchd job under dev.cherryflow.agent. --label for manual tests; --migrate-label names an older agent to stop first.
+    // An option with no value never falls back to a default: stop before any job is read or changed.
+    if let problem = missingValue(args, names: ["--label", "--migrate-label", "--from"]) { fail(problem) }
     let label = option("--label") ?? agentLabel
     guard isLaunchdLabel(label) else { fail("not a launchd label: \(label)") }
     let uid = Int(getuid())
@@ -101,11 +103,13 @@ case "install", "uninstall":
     var migrating: MigratingAgent?
     if let old = option("--migrate-label") {
         if let problem = migrationProblem(label: label, migrate: old) { fail(problem) }
-        migrating = MigratingAgent(label: old, pid: installedAgent(label: old, uid: uid, home: home, runner: runner)?.pid)
+        do { migrating = MigratingAgent(label: old, pid: try installedAgent(label: old, uid: uid, home: home, runner: runner)?.pid) }
+        catch let e as InstallFailure { fail(e.message) } catch { fail("\(error)") }
     }
     let from = option("--from") ?? Bundle.main.executablePath ?? CommandLine.arguments[0]
     guard FileManager.default.isExecutableFile(atPath: from) else { fail("no agent to install at \(from)") }
-    let running = installedAgent(label: label, uid: uid, home: home, runner: runner)
+    let running: InstalledAgent?
+    do { running = try installedAgent(label: label, uid: uid, home: home, runner: runner) } catch let e as InstallFailure { fail(e.message) } catch { fail("\(error)") }
     if let running { say("\(label) is loaded (version \(running.version ?? "unknown")); replacing it with \(appVersion)") }
     let steps = installPlan(uid: uid, home: home, appAgent: from, running: running, label: label, migrating: migrating)
     finish(runInstall(steps, runner: runner, sleep: { Thread.sleep(forTimeInterval: $0) }, log: say), "installed \(label) \(appVersion)")

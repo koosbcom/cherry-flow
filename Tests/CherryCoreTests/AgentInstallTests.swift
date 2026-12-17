@@ -122,7 +122,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
     }
 
     @Test("T30 reading what launchctl print says")
-    func readsLaunchctlPrint() {
+    func readsLaunchctlPrint() throws {
         let r = FakeRunner { args in
             if args.starts(with: ["/bin/launchctl", "print"]) { return CommandResult(status: 0, out: "gui/501/dev.cherryflow.agent = {\n\tstate = running\n\tpid = 812\n}\n", err: "") }
             return CommandResult(status: 0, out: "0.0.9\n", err: "")
