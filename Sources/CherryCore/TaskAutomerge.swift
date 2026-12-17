@@ -103,7 +103,8 @@ private let here = FileManager.default.temporaryDirectory
 /// Reads the task PR, decides, and merges it with a merge commit pinned to `expectedHead` when every rule allows it.
 /// `base` is the base configured for the repo; nil reads the default branch with `gh repo view --json defaultBranchRef`.
 /// Never `--admin`, `--squash`, `--rebase` or `--auto`; a failed merge is reported, not retried.
-public func taskAutomerge(repo: String, number: Int, expectedHead: String, singlePR: Bool, base: String?, runner: any CommandRunner) -> TaskAutomergeOutcome {
+public func taskAutomerge(repo: String, number: Int, expectedHead: String, singlePR: Bool, base: String?, runner: any CommandRunner,
+                          ledger: AutomergeLedger) -> TaskAutomergeOutcome {
     guard singlePR else { return TaskAutomergeOutcome(merged: false, line: nil) }
     let name = "\(repo)#\(number)"
     func held(_ why: String) -> TaskAutomergeOutcome { TaskAutomergeOutcome(merged: false, line: "Not automerged: \(name): \(why)") }
@@ -126,9 +127,13 @@ public func taskAutomerge(repo: String, number: Int, expectedHead: String, singl
     guard r.status == 0 else { return held("the PR could not be read: \(message(r))") }
     guard let view = try? JSONDecoder().decode(TaskPRView.self, from: Data(r.out.utf8)) else { return held("the PR could not be read: unreadable answer") }
 
-    // A run after a merge whose record was lost: same head, not the base, already merged. Record it, merge nothing.
-    if view.state == "MERGED", view.headRefOid == expectedHead, view.baseRefName != target, !view.baseRefName.isEmpty {
-        return confirmMerge(repo: repo, number: number, runner: runner, afterMerge: false) ?? held("the PR is MERGED, not OPEN")
+    // A run after a merge this command sent but could not confirm: the ledger holds that attempt for this PR and head.
+    // Any other merged PR (merged by hand, or never past the gate) is not recorded as Automerged.
+    if view.state == "MERGED", view.headRefOid == expectedHead, view.baseRefName != target, !view.baseRefName.isEmpty,
+       ledger.has(repo: repo, number: number, head: expectedHead),
+       let recovered = confirmMerge(repo: repo, number: number, runner: runner, afterMerge: false) {
+        ledger.clear(repo: repo, number: number, head: expectedHead)
+        return recovered
     }
 
     switch taskAutomergeDecision(singlePR: singlePR, base: target, expectedHead: expectedHead, view: view) {
@@ -145,9 +150,17 @@ public func taskAutomerge(repo: String, number: Int, expectedHead: String, singl
     case .method, .none: break
     }
 
+    // Written before the merge, so a run after an unconfirmed merge can tell this attempt from a merge done elsewhere.
+    ledger.mark(repo: repo, number: number, head: expectedHead)
     let merge = runner.run(["gh", "pr", "merge", String(number), "--repo", repo, "--merge", "--match-head-commit", expectedHead], in: here)
-    guard merge.status == 0 else { return held("gh pr merge failed: \(message(merge))") }
-    return confirmMerge(repo: repo, number: number, runner: runner, afterMerge: true) ?? held("the merge could not be confirmed")
+    guard merge.status == 0 else {
+        ledger.clear(repo: repo, number: number, head: expectedHead)
+        return held("gh pr merge failed: \(message(merge))")
+    }
+    let out = confirmMerge(repo: repo, number: number, runner: runner, afterMerge: true) ?? held("the merge could not be confirmed")
+    // Only an unconfirmed merge keeps its attempt for the next run.
+    if !(out.line ?? "").hasPrefix("Merge not confirmed:") { ledger.clear(repo: repo, number: number, head: expectedHead) }
+    return out
 }
 
 /// How many times the PR is read after `gh pr merge` before the merge counts as not confirmed.
@@ -202,7 +215,7 @@ private func mergeQueueMethod(repo: String, branch: String, runner: any CommandR
 
 /// `cherry-flow automerge <owner/repo>#<n> --head <sha> --single-pr on|off [--base <branch>]`: the dispatcher's way in.
 /// `--head` is the full lowercase OID GitHub reports, never an abbreviation. Prints the card line. Exit 0 when merged, 1 when nothing merged, 2 on wrong use (nothing runs).
-public func runAutomergeCommand(_ args: [String], runner: any CommandRunner) -> (code: Int32, output: String) {
+public func runAutomergeCommand(_ args: [String], runner: any CommandRunner, ledger: AutomergeLedger) -> (code: Int32, output: String) {
     let usage = "usage: cherry-flow automerge <owner/repo>#<n> --head <sha> --single-pr on|off [--base <branch>]"
     guard args.first == "automerge", args.count >= 2 else { return (2, usage) }
     var options: [String: String] = [:]
@@ -216,6 +229,43 @@ public func runAutomergeCommand(_ args: [String], runner: any CommandRunner) -> 
     guard let m = args[1].wholeMatch(of: /([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9]+)/), let number = Int(m.2),
           let head = options["--head"], head.wholeMatch(of: /[0-9a-f]{40}|[0-9a-f]{64}/) != nil,
           let mode = options["--single-pr"], mode == "on" || mode == "off" else { return (2, usage) }
-    let out = taskAutomerge(repo: String(m.1), number: number, expectedHead: head, singlePR: mode == "on", base: options["--base"], runner: runner)
+    let out = taskAutomerge(repo: String(m.1), number: number, expectedHead: head, singlePR: mode == "on", base: options["--base"], runner: runner, ledger: ledger)
     return (out.merged ? 0 : 1, out.line ?? "Single PR: off, so task PRs are not automerged.")
+}
+
+// MARK: - The record of merges this command sent
+
+/// The merges `taskAutomerge` sent, per PR and head, kept until one is confirmed or refused. Only a PR found here may have
+/// its `Automerged:` line recovered by a later run.
+public protocol AutomergeLedger: Sendable {
+    func mark(repo: String, number: Int, head: String)
+    func has(repo: String, number: Int, head: String) -> Bool
+    func clear(repo: String, number: Int, head: String)
+}
+
+private func ledgerKey(_ repo: String, _ number: Int, _ head: String) -> String {
+    repo.replacingOccurrences(of: "/", with: "__") + "#\(number)@\(head)"
+}
+
+/// In memory, for tests and one-off runs.
+public final class MemoryAutomergeLedger: AutomergeLedger, @unchecked Sendable {
+    private var keys: Set<String> = []
+    private let lock = NSLock()
+    public init() {}
+    public func mark(repo: String, number: Int, head: String) { lock.withLock { _ = keys.insert(ledgerKey(repo, number, head)) } }
+    public func has(repo: String, number: Int, head: String) -> Bool { lock.withLock { keys.contains(ledgerKey(repo, number, head)) } }
+    public func clear(repo: String, number: Int, head: String) { lock.withLock { _ = keys.remove(ledgerKey(repo, number, head)) } }
+}
+
+/// One empty file per attempt in `folder`, so the record outlives the process.
+public struct FileAutomergeLedger: AutomergeLedger {
+    public var folder: URL
+    public init(folder: URL) { self.folder = folder }
+    private func file(_ repo: String, _ number: Int, _ head: String) -> URL { folder.appendingPathComponent(ledgerKey(repo, number, head)) }
+    public func mark(repo: String, number: Int, head: String) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? Data().write(to: file(repo, number, head))
+    }
+    public func has(repo: String, number: Int, head: String) -> Bool { FileManager.default.fileExists(atPath: file(repo, number, head).path) }
+    public func clear(repo: String, number: Int, head: String) { try? FileManager.default.removeItem(at: file(repo, number, head)) }
 }

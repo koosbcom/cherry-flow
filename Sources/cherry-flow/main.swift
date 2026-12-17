@@ -47,7 +47,8 @@ if args.first == "credentials" {
 
 if args.first == "automerge" {
     // CF-391: the dispatcher asks here to merge a single PR task PR whose target is not the base; it never reaches CherryAgent.
-    let result = runAutomergeCommand(args, runner: ProcessRunner())
+    let ledger = FileAutomergeLedger(folder: URL(fileURLWithPath: home + "/Library/Application Support/Cherry Flow/automerge"))
+    let result = runAutomergeCommand(args, runner: ProcessRunner(), ledger: ledger)
     FileHandle(fileDescriptor: result.code == 0 ? 1 : 2).write(Data((result.output + "\n").utf8))
     exit(result.code)
 }

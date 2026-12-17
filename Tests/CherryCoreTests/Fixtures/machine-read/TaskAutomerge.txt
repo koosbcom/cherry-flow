@@ -3,3 +3,4 @@ Not automerged: \(): \() # card line when a task PR is not automerged, with the 
 Single PR: off, so task PRs are not automerged. # cherry-flow automerge output for the dispatcher's log when the mode is off
 Not automerged: \(): gh pr merge returned, but the PR is \() # card line when gh pr merge returns yet the PR is not merged; the dispatcher posts it
 Merge not confirmed: \(): the merge commit could not be read (\()); run cherry-flow automerge again to record it # card line when the merge is not confirmed; the dispatcher posts it and runs the command again
+Merge not confirmed: # prefix of the unconfirmed-merge card line, matched to keep that attempt in the ledger
