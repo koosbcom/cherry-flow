@@ -132,6 +132,20 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
         }
     }
 
+    @Test("CF-391 AC5 only the Level C sentence Add project writes may mention auto-merge") func automergeRule() {
+        for ok in [levelCRule, "- " + levelCRule, "  - \(levelCRule)  "] {
+            #expect(ruleWarnings(ok).isEmpty, "\(ok)")
+        }
+        for loose in ["Single PR: off. Auto-merge task PRs into the feature branch once checks are green.",
+                      "In single PR mode, auto-merge task PRs into the feature branch even when checks are red.",
+                      "In single PR mode, auto-merge task PRs into release once checks are green.",
+                      "In single PR mode, auto-merge task PRs into the feature branch when any of the required checks pass.",
+                      "In single PR mode, auto-merge task PRs into the feature branch, or stable, once every check is green.",
+                      "auto-merge", levelCRule + " Also auto-merge into main."] {
+            #expect(!ruleWarnings(loose).isEmpty, "\(loose)")
+        }
+    }
+
     @Test("unreadable replies give nil and a problem to send back") func garbage() {
         let bad = [
             "No markers at all.",
@@ -162,7 +176,7 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
         #expect(n.contains("Require CI is on"))
         #expect(n.contains("# Lumen"))
         for fact in ["A reading app that keeps highlights in sync.", "A bad deploy loses highlights.", "acme/lumen-api", "/Users/me/dev/lumen/web",
-                     "TypeScript, pnpm", "develop", "Level C", "staging", "production", "Stay out of the billing account.", "Run pnpm test.", "New Feature"] {
+                     "TypeScript, pnpm", "develop", "Level C", "no auto-merge into the base", "task PRs into the feature branch merge by themselves once every check is green", "staging", "production", "Stay out of the billing account.", "Run pnpm test.", "New Feature"] {
             #expect(n.contains(fact), "missing \(fact)")
         }
         #expect(projectOverviewNote(sheet, now: noon).contains("acme/lumen-web"))

@@ -265,7 +265,7 @@ public func projectOverviewNote(_ sheet: ProjectSheet, detected: [DetectedRepo],
         if let checks = d?.requiredChecks, !checks.isEmpty { parts.append("required checks: \(checks.joined(separator: ", "))") }
         if r.needsRequiredCheck { parts.append("no required check yet (an onboarding card asks for one)") }
         parts.append(r.requireCi ? "Require CI is on" : "Require CI is off")
-        parts.append("Level C: only Sergio merges, no auto-merge")
+        parts.append(levelCRule)
         return "- " + parts.joined(separator: " · ") + "\n"
     }.joined())
     body += "\n## Stages and environments\n\n" + stageList(sheet.stages).map { k in
@@ -364,13 +364,28 @@ public func ruleWarnings(_ text: String) -> [String] {
     let checks: [(Regex<Substring>, String)] = [
         (/\b(?:skip|skipping|disable|disabling|ignore|ignoring|bypass|turn off|switch off|silence)\b[^.\n]{0,40}\b(?:tests?|checks?|CI|lint|linters?|verifier|hooks?)\b/.ignoresCase(),
          coreText("it skips or turns off tests, checks or CI", table: "AddProject")),
-        (/\bauto[- ]?merge\b/.ignoresCase(), coreText("it mentions auto-merge, which Add project… keeps off", table: "AddProject")),
         (/\bmerge\b[^.\n]{0,30}\bwithout\b[^.\n]{0,20}\b(?:review|approval|checks?)\b/.ignoresCase(), coreText("it merges without review or checks", table: "AddProject")),
         (/--no-verify\b/, coreText("it skips git hooks with --no-verify", table: "AddProject")),
         (/\bforce[- ]?push|\bpush\b[^\n]{0,40}(?:--force\b|\s-f\b)/.ignoresCase(), coreText("it force-pushes", table: "AddProject")),
         (/\blevel\s*[ABD]\b|\b(?:not|no longer)\s+level\s*C\b/.ignoresCase(), coreText("it changes level C, where only Sergio merges", table: "AddProject")),
     ]
-    return checks.filter { text.firstMatch(of: $0.0) != nil }.map(\.1)
+    var out = checks.filter { text.firstMatch(of: $0.0) != nil }.map(\.1)
+    // CF-391: auto-merge stays off for the base; the one case let through is single PR task PRs into the feature branch.
+    if text.split(whereSeparator: \.isNewline).contains(where: { refusedAutoMerge(String($0)) }) {
+        out.insert(coreText("it mentions auto-merge, which Add project… keeps off", table: "AddProject"), at: text.firstMatch(of: checks[0].0) != nil ? 1 : 0)
+    }
+    return out
+}
+
+/// The Level C sentence Add project writes in the overview note (CF-391): the only text allowed to mention auto-merge.
+let levelCRule = "Level C: only Sergio merges, no auto-merge into the base; in single PR mode, task PRs into the feature branch merge by themselves once every check is green, and the single PR still waits for his approve"
+
+/// True when the line mentions auto-merge and is not, once trimmed and without a leading `- `, exactly `levelCRule`.
+func refusedAutoMerge(_ line: String) -> Bool {
+    guard line.firstMatch(of: /\bauto[- ]?merg(?:e|es|ed|ing)\b/.ignoresCase()) != nil else { return false }
+    var text = line.trimmingCharacters(in: .whitespaces)
+    if text.hasPrefix("- ") { text = String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces) }
+    return text != levelCRule
 }
 
 /// What in the text looks like a secret: GitHub tokens, AWS access keys, API keys, private keys. Locking is blocked while any is there.

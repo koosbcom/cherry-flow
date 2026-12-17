@@ -13,7 +13,7 @@ Sergio is adding the project \() to his agent board. Cherry Flow has already loo
 He answered your last question: \() You have asked \() question\(). Reply with `propose` now: the whole sheet as you understand it, with anything still uncertain in `check`. \() \() Reply with one question, {"ask": …}, or a proposal, {"propose": …}, as one JSON object between `\()` and `\()`, in the shape given at the start. # project interviewer prompt sent to the helper
 Require CI is on # project overview note in the vault, English like the notes written before languages
 Require CI is off # project overview note in the vault, English like the notes written before languages
-Level C: only Sergio merges, no auto-merge # project overview note in the vault, English like the notes written before languages
+Level C: only Sergio merges, no auto-merge into the base; in single PR mode, task PRs into the feature branch merge by themselves once every check is green, and the single PR still waits for his approve # project overview note in the vault, English like the notes written before languages
 Folder on Sergio's Mac: \() # onboarding card text written to the card for the builder
 Base branch: \() # onboarding card text written to the card for the builder
 Stack Cherry Flow detected: \() # onboarding card text written to the card for the builder
