@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
 # Builds "Cherry Flow.app" into ~/Applications. Use --open to start it, --sample for the invented board,
 # --dest <dir> to build into another folder (a test run that leaves the installed app alone).
+# --release-repo <owner/name> (or CHERRY_FLOW_RELEASE_REPO) names the GitHub repo whose releases the app offers (CF-371);
+# without it the app checks for no update.
 set -euo pipefail
 DEST="$HOME/Applications"
 ACTION=""
+RELEASE_REPO="${CHERRY_FLOW_RELEASE_REPO:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --dest) [ $# -ge 2 ] || { echo "--dest needs a folder"; exit 2; }; DEST="$2"; shift 2 ;;
+    --release-repo) [ $# -ge 2 ] || { echo "--release-repo needs owner/name"; exit 2; }; RELEASE_REPO="$2"; shift 2 ;;
     --open|--sample) ACTION="$1"; shift ;;
     *) echo "Unknown option: $1"; exit 2 ;;
   esac
 done
 # A relative --dest is the caller's folder, so resolve it before moving to the repo root.
 case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
+# Only a plain owner/name: never a URL, so no login can end up in the app.
+if [ -n "$RELEASE_REPO" ] && ! [[ "$RELEASE_REPO" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*$ ]]; then
+  echo "--release-repo must be owner/name, for example acme/cherry-flow"; exit 2
+fi
 cd "$(dirname "$0")/.."
 # One version for the app and the agent (CF-365): the stamp reads VERSION once, writes appVersion and prints the value for the plist.
 VERSION="$(scripts/stamp-version.sh)"
@@ -61,10 +69,11 @@ if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
   plutil -insert CherryFlowRepo -string "$PWD" "$APP/Contents/Info.plist"
 fi
-# CF-371: the GitHub repo (owner/name) whose releases the app checks. Only owner/name: the remote URL may carry a login.
-GH_REPO="$(git remote get-url origin 2>/dev/null | sed -nE 's#^(https://([^@/]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\3#p' | sed -E 's#\.git$##' || true)"
-if [ -n "$GH_REPO" ]; then
-  plutil -insert CherryFlowGitHubRepo -string "$GH_REPO" "$APP/Contents/Info.plist"
+# CF-371: the repo whose releases the app offers, from the packaging options, never from origin (a fork's or an alias's).
+if [ -n "$RELEASE_REPO" ]; then
+  plutil -insert CherryFlowGitHubRepo -string "$RELEASE_REPO" "$APP/Contents/Info.plist"
+else
+  echo "No --release-repo: this copy will not check for updates."
 fi
 # The CLI gets the same ad hoc signature as the app, signed first so the app's seal covers it.
 codesign --force --sign - "$APP/Contents/MacOS/cherry-flow"

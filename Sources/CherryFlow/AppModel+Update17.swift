@@ -10,8 +10,8 @@ extension AppModel {
     static let updateOfferTagKey = "updateOfferTag"
     static let dismissedUpdateTagKey = "dismissedUpdateTag"
 
-    /// The GitHub repo whose releases are checked, `owner/name`, written by build-app.sh from the clone's origin. A build
-    /// without it (`swift run`) checks nothing.
+    /// The GitHub repo whose releases are checked, `owner/name`, from build-app.sh's `--release-repo`. A build without it
+    /// (`swift run`, or a package built without the option) checks nothing.
     var releaseRepo: String? {
         (Bundle.main.object(forInfoDictionaryKey: "CherryFlowGitHubRepo") as? String).flatMap { UpdateCheck.isRepo($0) ? $0 : nil }
     }
@@ -38,21 +38,30 @@ extension AppModel {
         update17.dismissedTag = tag
     }
 
-    /// Asks gh at most once a day, off the main actor. Failures say nothing and wait for the next day.
+    /// Asks gh at most once a day, off the main actor. A failed look says nothing and changes nothing kept; a list with
+    /// nothing newer clears the kept offer. A clock set back starts the day again without an extra look.
     func checkForUpdate(now: Date = Date()) {
         guard !sample, !update17.running, let repo = releaseRepo else { return }
-        let last = UserDefaults.standard.object(forKey: Self.updateCheckedAtKey) as? Date ?? .distantPast
-        guard now.timeIntervalSince(last) >= 24 * 60 * 60 || now < last else { return }
-        UserDefaults.standard.set(now, forKey: Self.updateCheckedAtKey)
+        switch dailyCheck(now: now, last: UserDefaults.standard.object(forKey: Self.updateCheckedAtKey) as? Date) {
+        case .wait: return
+        case .clockMovedBack: UserDefaults.standard.set(now, forKey: Self.updateCheckedAtKey); return
+        case .run: UserDefaults.standard.set(now, forKey: Self.updateCheckedAtKey)
+        }
         update17.running = true
         let runner = AppModel.toolRunner
         Task.detached {
-            let offer = await UpdateCheck.check(runner: runner, current: appVersion, repo: repo)
+            let found = await UpdateCheck.lookup(runner: runner, current: appVersion, repo: repo)
             await MainActor.run {
                 self.update17.running = false
-                guard let offer else { return }
-                self.update17.offer = offer
-                UserDefaults.standard.set(offer.tag, forKey: Self.updateOfferTagKey)
+                switch found {
+                case .failed: break
+                case .upToDate:
+                    self.update17.offer = nil
+                    UserDefaults.standard.removeObject(forKey: Self.updateOfferTagKey)
+                case .offer(let offer):
+                    self.update17.offer = offer
+                    UserDefaults.standard.set(offer.tag, forKey: Self.updateOfferTagKey)
+                }
             }
         }
     }
