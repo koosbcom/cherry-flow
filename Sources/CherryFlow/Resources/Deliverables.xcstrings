@@ -973,6 +973,26 @@
         }
       }
     },
+    "Copy all": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar tudo"
+          }
+        }
+      }
+    },
+    "Copy all the commands": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar todos os comandos"
+          }
+        }
+      }
+    },
     "Copy the card": {
       "localizations": {
         "pt-BR": {

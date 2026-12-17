@@ -54,6 +54,44 @@ public struct OptionCompare: Codable, Equatable, Sendable {
 public struct Step: Codable, Equatable, Sendable { public var text: String; public var state: StepState; public init(_ text: String, _ state: StepState) { self.text = text; self.state = state } }
 public struct Check: Codable, Equatable, Sendable { public var text: String; public var state: CheckState; public init(_ text: String, _ state: CheckState) { self.text = text; self.state = state } }
 public struct DiffLine: Codable, Equatable, Sendable { public var kind: DiffKind; public var text: String; public init(_ kind: DiffKind, _ text: String) { self.kind = kind; self.text = text } }
+/// One command Sergio can copy and run, with a short label that says what it does. The command is shown whole, on one line.
+public struct CopyCommand: Codable, Equatable, Sendable {
+    public var label: String
+    public var command: String
+    public init(_ label: String, _ command: String) { self.label = label; self.command = command }
+}
+
+/// What Copy all puts on the clipboard: every command, in order, one per line.
+public func copyAllText(_ commands: [CopyCommand]) -> String { commands.map(\.command).joined(separator: "\n") }
+
+/// Why a command can't be shown, or nil when it can. A command is never cut short, so one that is too long or spans lines
+/// is refused, and so is one that writes a credential's value inline: that must go through `cherry-flow run`.
+public func commandProblem(_ command: String) -> String? {
+    if command.contains(where: \.isNewline) { return "put it on one line, or split it into several commands" }
+    if command.count > ExplainLimits.command { return "it is \(command.count) characters, at most \(ExplainLimits.command)" }
+    if let name = inlineSecretName(command) {
+        return "it writes the value of \(name) inline; never show a secret, wrap the command in `cherry-flow run --card <card id> --` and let it supply \(name)"
+    }
+    return nil
+}
+
+/// The name of a credential-like variable that the command sets to a literal value (`API_TOKEN=abc`, `--password hunter2`),
+/// or nil. A reference such as `$API_TOKEN` is fine: it names the secret without showing it.
+func inlineSecretName(_ command: String) -> String? {
+    // A name that points at the secret (a file, a path, an env var's name) is not the secret.
+    func secretish(_ name: String) -> Bool {
+        let n = name.lowercased().replacingOccurrences(of: "-", with: "_")
+        guard n.firstMatch(of: /token|secret|passw(or)?d|api_?key|private_?key|access_?key|credential/) != nil else { return false }
+        return n.firstMatch(of: /_(file|path|env|name|id)$/) == nil
+    }
+    for m in command.matches(of: /([A-Za-z_][A-Za-z0-9_]*)=("[^"$]+"|'[^']+'|[^\s"'$][^\s]*)/) where secretish(String(m.output.1)) {
+        return String(m.output.1)
+    }
+    for m in command.matches(of: /(?i)\s--?([a-z][a-z_-]*)(?:=|\s+)("[^"$]+"|'[^']+'|[^\s"'$-][^\s]*)/) where secretish(String(m.output.1)) {
+        return "--" + String(m.output.1)
+    }
+    return nil
+}
 
 /// What the app knows how to draw. Anything else in a reply is dropped and counted.
 public enum ExplainBlock: Equatable, Sendable {
@@ -68,11 +106,13 @@ public enum ExplainBlock: Equatable, Sendable {
     /// A fact the helper read, with where it read it. Never a number it worked out.
     case fact(label: String, value: String, source: String)
     case sources(checked: [String], assumed: [String])
+    /// Commands to run, each with a Copy button, and Copy all for the lot.
+    case commands([CopyCommand])
 }
 
 /// Limits that keep a block small enough to read at a glance.
 public enum ExplainLimits {
-    public static let blocks = 6, items = 8, text = 320, label = 60, diffLines = 16
+    public static let blocks = 6, items = 8, text = 320, label = 60, diffLines = 16, command = 1000
 }
 
 /// The shapes, for a prompt. Keep in step with `explainBlocks(from:)`.
@@ -86,6 +126,7 @@ Blocks you may use, as JSON objects with a "type" field. Use the fewest that mak
 - {"type":"diff","file":"path/in/repo","lines":[{"kind":"add|remove|context","text":"one line of code"}]}  at most \(ExplainLimits.diffLines) lines
 - {"type":"fact","label":"short label","value":"what you read","source":"where you read it"}  never a number you worked out
 - {"type":"sources","checked":["what you looked at"],"assumed":["what you did not check"]}
+- {"type":"commands","commands":[{"label":"what it does, in a few words","command":"the whole command, on one line"}]}  every command he should run, never inside other text. A command that needs a credential runs as `cherry-flow run --card <card id> -- <command>` and never shows the secret's value
 At most \(ExplainLimits.blocks) blocks and \(ExplainLimits.items) items in a list. Each text at most \(ExplainLimits.text) characters, each label \(ExplainLimits.label).
 """
 
@@ -151,6 +192,17 @@ public func explainBlocks(from json: Any?) -> (blocks: [ExplainBlock], problems:
             let checked = strings(o["checked"]), assumed = strings(o["assumed"])
             if checked.isEmpty && assumed.isEmpty { problems.append("\(at) (sources) needs \"checked\" or \"assumed\""); continue }
             blocks.append(.sources(checked: checked, assumed: assumed))
+        case "commands":
+            guard let l = list("commands") else { continue }
+            let commands = l.enumerated().compactMap { i, x -> CopyCommand? in
+                guard let label = (x["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+                      let command = (x["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !command.isEmpty else {
+                    problems.append("\(at) (commands): every command needs \"label\" and \"command\""); return nil
+                }
+                if let why = commandProblem(command) { problems.append("\(at) (commands): command \(i + 1) can't be shown: \(why)"); return nil }
+                return CopyCommand(String(label.prefix(ExplainLimits.label)), command)
+            }
+            if !commands.isEmpty { blocks.append(.commands(commands)) }
         default: problems.append("\(at) has the unknown type \"\(type)\"; use only the types listed")
         }
     }
@@ -170,6 +222,7 @@ extension ExplainBlock {
         case .diff(let f, _): [f] // code is code
         case .fact(let l, let v, let s): [l, v, s]
         case .sources(let c, let a): c + a
+        case .commands(let c): c.map(\.label) // commands are code
         }
     }
 }

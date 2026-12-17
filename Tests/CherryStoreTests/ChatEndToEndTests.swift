@@ -1065,4 +1065,51 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         #expect(after.lists.first { $0.name == "Building" }?.cards.isEmpty ?? true)
         #expect(hub.processHomes.allSatisfy { $0 == hub.home.path })
     }
+
+    @Test("CF-396 S6 the answer that was three paragraphs comes as steps, a checklist and a commands block")
+    func s6VisualAnswerInsteadOfParagraphs() async throws {
+        let hub = try ChatHub()
+        defer { hub.stop() }
+        let board = try hub.loadBoardState()
+        let context = chatContext(screen: .board, project: "Sample", openTask: "CF-1", pickedDecision: nil, pickedDeliverable: nil)
+
+        func answer(_ fixture: String) async throws -> ChatTurn {
+            var session = ChatSession(support: hub.support)
+            await session.ask(
+                "How do I get CF-1 moving?",
+                context: context,
+                material: hub.material(selected: context.card, board: board),
+                decisions: board.snapshot.decisions,
+                run: hub.claudeRunner(replyFixture: fixture)
+            )
+            #expect(session.problem == nil)
+            return try #require(session.turns.last)
+        }
+
+        // Before: three paragraphs of text, the commands buried in the last one.
+        let before = try await answer("replies/s6-before-three-paragraphs.txt")
+        #expect(before.blocks == nil)
+        #expect(before.answer?.components(separatedBy: "\n\n").count == 3)
+        #expect(before.answer?.contains("cherry-flow run --card CF-1 --") == true)
+
+        // After: the same facts as visual blocks, at most three, every command in a commands block.
+        let after = try await answer("replies/s6-visual.txt")
+        #expect(after.answer == nil)
+        let blocks = try #require(after.blocks)
+        #expect(blocks.count <= 3)
+        #expect(!blocks.contains { if case .note = $0 { true } else { false } })
+        #expect(blocks.contains { switch $0 { case .steps, .checklist, .compare: true; default: false } })
+        let commands = blocks.compactMap { if case .commands(let c) = $0 { c } else { nil } }.flatMap { $0 }
+        #expect(commands.map(\.command) == ["swift test --filter BillingTests", "cherry-flow run --card CF-1 -- ./scripts/billing-sandbox.sh"])
+        #expect(copyAllText(commands) == "swift test --filter BillingTests\ncherry-flow run --card CF-1 -- ./scripts/billing-sandbox.sh")
+        let prose = blocks.flatMap(\.texts).joined(separator: "\n")
+        #expect(!prose.contains("swift test") && !prose.contains("cherry-flow run"))
+        #expect(prose.contains("webhook schema") && prose.contains("half-to-even"))
+
+        // The prompt sent asked for exactly that.
+        let lastLaunch = try #require(try hub.promptLaunches().last)
+        let prompt = try #require(promptArgument(lastLaunch))
+        #expect(prompt.contains("Put every command the user should run in a `commands` block"))
+        #expect(prompt.contains("Be short."))
+    }
 }

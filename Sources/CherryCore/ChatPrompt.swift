@@ -195,10 +195,15 @@ public func chatPrompt(
 
     \(plainWritingRules)
 
+    How to answer:
+    - Be short. Show, don't tell: prefer a visual block (steps, checklist, compare, diff) to a paragraph. Use 3 blocks or fewer when that is enough, and a note only for what fits no other block.
+    - Put every command the user should run in a `commands` block, one command per item with a short label, never inside a sentence or a note.
+    - A command that needs a project credential runs as `cherry-flow run --card <card id> -- <command>`, with the real card id. Write it whole and never write the secret's value.
+
     Reply shape:
     End your reply with one JSON object between a line `\(ChatPromptFormat.replyStart)` and a line `\(ChatPromptFormat.replyEnd)`:
-    {"answer": [...], "proposals": [...]}
-    - "answer" is a list of explain blocks from the catalog below.
+    {"blocks": [...], "proposals": [...]}
+    - "blocks" is a list of explain blocks from the catalog below. Use "answer" (one plain sentence, instead of "blocks") only for a reply so small no block fits.
     - "proposals" is a list of proposal objects using the exact six kinds and field names above, or [] when you propose no changes.
 
     \(explainCatalog)

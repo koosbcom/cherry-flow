@@ -230,6 +230,8 @@ private struct BlockView: View {
             FactBlock(label: label, value: value, source: source)
         case .sources(let checked, let assumed):
             SourcesBlock(checked: checked, assumed: assumed)
+        case .commands(let commands):
+            CommandsBlock(commands: commands)
         }
     }
 }
@@ -519,6 +521,78 @@ private struct FactBlock: View {
         .textSelection(.enabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(label): \(value). Read in \(source)", tableName: "Deliverables", bundle: .cherry))
+    }
+}
+
+/// Commands in a monospaced box, each whole on one line (scroll sideways for a long one), with its own Copy button.
+/// Copy all puts every command on the clipboard, one per line.
+private struct CommandsBlock: View {
+    let commands: [CopyCommand]
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(commands.enumerated()), id: \.offset) { _, c in
+                CommandRow(command: c)
+            }
+            if commands.count > 1 {
+                CopyButton(text: copyAllText(commands), title: String(localized: "Copy all", table: "Deliverables", bundle: .cherry),
+                           spoken: String(localized: "Copy all the commands", table: "Deliverables", bundle: .cherry))
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.code, in: shape)
+        .overlay { shape.strokeBorder(Ink.border(contrast), lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+private struct CommandRow: View {
+    let command: CopyCommand
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(command.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 10) {
+                ScrollView(.horizontal) {
+                    Text(verbatim: command.command)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .textSelection(.enabled)
+                        .padding(.vertical, 2)
+                }
+                .scrollIndicators(.automatic)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                CopyButton(text: command.command, title: String(localized: "Copy", table: "Deliverables", bundle: .cherry),
+                           spoken: String(localized: "Copy the command", table: "Deliverables", bundle: .cherry))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "\(command.label): \(command.command)"))
+    }
+}
+
+private struct CopyButton: View {
+    let text: String
+    let title: String
+    let spoken: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            model.copy(text)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.6)); copied = false }
+        } label: {
+            Label(copied ? String(localized: "Copied", table: "Deliverables", bundle: .cherry) : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+                .frame(minWidth: 64)
+        }
+        .buttonStyle(.bordered).controlSize(.small)
+        .accessibilityLabel(copied ? String(localized: "Copied", table: "Deliverables", bundle: .cherry) : spoken)
+        .animation(Motion.a(Motion.snap, still), value: copied)
     }
 }
 

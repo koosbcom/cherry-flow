@@ -1,0 +1,3 @@
+=== CHAT REPLY ===
+{"answer": "CF-1 is still in Backlog. Its comments say it waits on the billing webhook schema confirmation, and Billing Notes.md in the vault asks for half-to-even rounding in minor units before it moves on.\n\nTo get it moving, first confirm the webhook schema with the billing team, then write down the rounding rule on the card. Once both are settled you can move it to To Do so the dispatcher picks it up.\n\nIf you want to check the tests locally first, run swift test --filter BillingTests in the storefront clone, and then cherry-flow run --card CF-1 -- ./scripts/billing-sandbox.sh to try the webhook against the sandbox with the saved key.", "proposals": []}
+=== END ===
