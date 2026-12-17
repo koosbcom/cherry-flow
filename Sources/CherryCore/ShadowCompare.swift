@@ -63,10 +63,15 @@ public let shadowCapDays = 10
 struct ShadowEvent {
     let at: Date
     var card: String
+    /// What the report shows.
     let action: String
+    /// What pairing compares: the kind of line and the JSON type of its value, so an act never equals a note with the same words.
+    let key: String
     let transition: ShadowTransition
     /// A PR link in the raw line, used to give a card to a `MERGE` that names none.
     let pr: String?
+    /// The phase left, for a phase change; two different phase changes from one phase are alternatives of one step.
+    let from: String?
 }
 
 /// A matched pair, or an event only one side has.
@@ -83,18 +88,16 @@ public func compareShadow(node: Data, swift: Data, known: String, since: Date?, 
     let rules = knownDifferences(known)
     // Read one tick before --since, so a pair cut in half by it still pairs.
     let from = since?.addingTimeInterval(-tick)
-    let a = Dictionary(grouping: shadowEvents(node, since: from, tick: tick), by: \.card)
-    let b = Dictionary(grouping: shadowEvents(swift, since: from, tick: tick), by: \.card)
+    let (left, right) = withMergeCards(shadowEvents(node, since: from), shadowEvents(swift, since: from), tick: tick)
+    let a = Dictionary(grouping: left, by: \.card), b = Dictionary(grouping: right, by: \.card)
     var hits: [ShadowTransition: Int] = [:], misses: [ShadowTransition: Int] = [:], explainedCount: [ShadowTransition: Int] = [:]
     var divergences: [ShadowDivergence] = [], explained: [ShadowDivergence] = []
     for card in Set(a.keys).union(b.keys).sorted() {
-        var items = match(a[card] ?? [], b[card] ?? [], within: tick)
-        if let since { items = items.filter { ($0.node?.at ?? .distantPast) >= since || ($0.swift?.at ?? .distantPast) >= since } }
-        for moment in moments(items, tick: tick) {
-            let open = moment.filter { !$0.matched }
-            let openKinds = Set(open.map(\.transition))
-            for t in Set(moment.filter(\.matched).map(\.transition)) where !openKinds.contains(t) { hits[t, default: 0] += 1 }
-            for d in split(open, card: card) {
+        let items = match(a[card] ?? [], b[card] ?? [], within: tick, since: since)
+        let open = items.filter { !$0.matched }
+        for (t, n) in hitTicks(items, open: open, tick: tick) { hits[t, default: 0] += n }
+        for moment in moments(open, tick: tick) {
+            for d in split(moment, card: card) {
                 let reason = rules.first { ($0.card == "*" || $0.card == card) && $0.transition == d.transition }?.reason
                 let full = ShadowDivergence(card: d.card, tick: d.tick, transition: d.transition, node: d.node, swift: d.swift, reason: reason)
                 if reason == nil { divergences.append(full); misses[d.transition, default: 0] += 1 }
@@ -182,38 +185,59 @@ func knownDifferences(_ text: String) -> [KnownDifference] {
 
 // MARK: - Reading and normalizing
 
-func shadowEvents(_ data: Data, since: Date?, tick: TimeInterval) -> [ShadowEvent] {
-    var events: [ShadowEvent] = data.split(separator: UInt8(ascii: "\n")).compactMap { line in
+func shadowEvents(_ data: Data, since: Date?) -> [ShadowEvent] {
+    data.split(separator: UInt8(ascii: "\n")).compactMap { line in
         guard let o = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
               let t = o["t"] as? String, let at = shadowDate(t) else { return nil }
         if let since, at < since { return nil }
         let card = o["card"] as? String
         if let to = o["to"] as? String {
             let from = o["from"] as? String ?? "-"
-            return ShadowEvent(at: at, card: card ?? "-", action: "[phase] \(from) -> \(to)", transition: phaseTransition(from: from, to: to), pr: nil)
+            return ShadowEvent(at: at, card: card ?? "-", action: "[phase] \(from) -> \(to)", key: "phase\u{1F}\(from)\u{1F}\(to)",
+                               transition: phaseTransition(from: from, to: to), pr: nil, from: from)
         }
         if let act = o["act"] as? String {
             let text = normalized(act)
-            return ShadowEvent(at: at, card: card ?? actCard(act) ?? "-", action: text, transition: actTransition(text), pr: prLink(act))
+            return ShadowEvent(at: at, card: card ?? actCard(act) ?? "-", action: text, key: "act\u{1F}" + text,
+                               transition: actTransition(text), pr: prLink(act), from: nil)
         }
-        // Notes, errors and any other shape keep their kind, so an act and a note with the same words differ.
-        let rest = o.filter { !["t", "dry", "card"].contains($0.key) }.sorted { $0.key < $1.key }
-        let text = rest.map { key, value in "[\(key)] " + normalized(jsonText(value)) }.joined(separator: " ")
-        return ShadowEvent(at: at, card: card ?? "-", action: text, transition: .other, pr: nil)
+        // Notes, errors and any other shape: strings normalized first, then serialized with their JSON types.
+        let rest = o.filter { !["t", "dry", "card"].contains($0.key) }.mapValues(normalizedJSON)
+        let text = rest.sorted { $0.key < $1.key }.map { key, value in "[\(key)] " + ((value as? String) ?? jsonText(value)) }.joined(separator: " ")
+        return ShadowEvent(at: at, card: card ?? "-", action: text, key: "other\u{1F}" + jsonText(rest), transition: .other, pr: nil, from: nil)
     }
-    // A MERGE names only its PR; within one tick, the card that names the same PR owns it.
-    for i in events.indices where events[i].card == "-" {
-        guard let pr = events[i].pr else { continue }
-        let owner = events.filter { $0.card != "-" && $0.pr == pr && abs($0.at.timeIntervalSince(events[i].at)) <= tick }
-            .min { abs($0.at.timeIntervalSince(events[i].at)) < abs($1.at.timeIntervalSince(events[i].at)) }
-        if let owner { events[i].card = owner.card }
-    }
-    return events
 }
 
+/// A MERGE names only its PR. Within one tick, the card that names the same PR on either side owns it, so both sides agree.
+func withMergeCards(_ a: [ShadowEvent], _ b: [ShadowEvent], tick: TimeInterval) -> ([ShadowEvent], [ShadowEvent]) {
+    let owners = (a + b).filter { $0.card != "-" && $0.pr != nil }
+    func assign(_ events: [ShadowEvent]) -> [ShadowEvent] {
+        events.map { e in
+            guard e.card == "-", let pr = e.pr else { return e }
+            let near = owners.filter { $0.pr == pr && abs($0.at.timeIntervalSince(e.at)) <= tick }
+                .min { abs($0.at.timeIntervalSince(e.at)) < abs($1.at.timeIntervalSince(e.at)) }
+            var copy = e
+            if let near { copy.card = near.card }
+            return copy
+        }
+    }
+    return (assign(a), assign(b))
+}
+
+private func normalizedJSON(_ value: Any) -> Any {
+    if let s = value as? String {
+        // A value that is a temp path is one path, spaces and all.
+        return s.prefixMatch(of: tempStart) != nil ? "<tmp>" : normalized(s)
+    }
+    if let list = value as? [Any] { return list.map(normalizedJSON) }
+    if let object = value as? [String: Any] { return object.mapValues(normalizedJSON) }
+    return value
+}
+
+/// JSON with sorted keys and unescaped slashes; a bare string comes back quoted, so "7" and 7 differ.
 private func jsonText(_ value: Any) -> String {
-    if let s = value as? String { return s }
-    if JSONSerialization.isValidJSONObject(value), let d = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) { return String(decoding: d, as: UTF8.self) }
+    let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed]
+    if let d = try? JSONSerialization.data(withJSONObject: value, options: options) { return String(decoding: d, as: UTF8.self) }
     return "\(value)"
 }
 
@@ -221,6 +245,7 @@ nonisolated(unsafe) private let threadPattern = try! Regex(#"thread:[^\s()"',\]]
 nonisolated(unsafe) private let quotedTemp = try! Regex(#""(?:/private)?(?:/var/folders|/tmp)/[^"]*""#)
 nonisolated(unsafe) private let singleQuotedTemp = try! Regex(#"'(?:/private)?(?:/var/folders|/tmp)/[^']*'"#)
 nonisolated(unsafe) private let bareTemp = try! Regex(#"(?:/private)?(?:/var/folders|/tmp)/[^\s:,)\]"']*"#)
+nonisolated(unsafe) private let tempStart = try! Regex(#"(?:/private)?(?:/var/folders|/tmp)/"#)
 nonisolated(unsafe) private let prPattern = try! Regex(#"https://github\.com/[^\s/]+/[^\s/]+/pull/\d+"#)
 
 /// Thread ids and temporary paths differ between two runs of the same decision; other ids stay, since they name real targets.
@@ -266,7 +291,7 @@ private let commentRules: [(String, ShadowTransition)] = [
     ("Verifier: FAIL", .verifyFail), ("Verifier PASS", .verifyPass),
     ("The decider dropped the remaining findings", .reviewLoopRound), ("Follow-ups (not blocking)", .reviewLoopRound),
     ("decider decision", .decider), ("Decider started on:", .decider),
-    ("Sergio ask: Approve the local stage", .stageApproval), ("Stage approved by", .stageApproval),
+    ("Stage approved by", .stageApproval),
     ("Sergio ask:", .ask), ("Got Sergio's answer", .ask), ("Sergio's override sent", .ask),
     ("PR merged:", .merge),
     ("The builder's provider ran out", .providerFallback),
@@ -312,27 +337,57 @@ func actTransition(_ act: String) -> ShadowTransition {
 
 // MARK: - Pairing
 
-/// For each action, the earliest Node event pairs with the earliest Swift event within one tick: with one tolerance on sorted
-/// times this greedy match is the largest, so a missing tick on one side never steals the partner of the next.
-private func match(_ a: [ShadowEvent], _ b: [ShadowEvent], within tick: TimeInterval) -> [Item] {
+/// Largest one-to-one match of two sorted time lists within one tick: earliest with earliest.
+private func greedy(_ x: [ShadowEvent], _ y: [ShadowEvent], within tick: TimeInterval) -> (pairs: [Item], x: [ShadowEvent], y: [ShadowEvent]) {
+    var pairs: [Item] = [], lx: [ShadowEvent] = [], ly: [ShadowEvent] = []
+    var i = 0, j = 0
+    while i < x.count || j < y.count {
+        guard i < x.count else { ly.append(y[j]); j += 1; continue }
+        guard j < y.count else { lx.append(x[i]); i += 1; continue }
+        let d = x[i].at.timeIntervalSince(y[j].at)
+        if abs(d) <= tick { pairs.append(Item(node: x[i], swift: y[j])); i += 1; j += 1 }
+        else if d < 0 { lx.append(x[i]); i += 1 }
+        else { ly.append(y[j]); j += 1 }
+    }
+    return (pairs, lx, ly)
+}
+
+/// Pairs events with the same key. Inside the --since window first; only what is left there may pair with an event just
+/// before the cut, and events before the cut with no partner inside are dropped.
+private func match(_ a: [ShadowEvent], _ b: [ShadowEvent], within tick: TimeInterval, since: Date?) -> [Item] {
     var out: [Item] = []
-    let left = Dictionary(grouping: a, by: \.action), right = Dictionary(grouping: b, by: \.action)
-    for action in Set(left.keys).union(right.keys) {
-        let x = (left[action] ?? []).sorted { $0.at < $1.at }, y = (right[action] ?? []).sorted { $0.at < $1.at }
-        var i = 0, j = 0
-        while i < x.count || j < y.count {
-            guard i < x.count else { out.append(Item(node: nil, swift: y[j])); j += 1; continue }
-            guard j < y.count else { out.append(Item(node: x[i], swift: nil)); i += 1; continue }
-            let d = x[i].at.timeIntervalSince(y[j].at)
-            if abs(d) <= tick { out.append(Item(node: x[i], swift: y[j])); i += 1; j += 1 }
-            else if d < 0 { out.append(Item(node: x[i], swift: nil)); i += 1 }
-            else { out.append(Item(node: nil, swift: y[j])); j += 1 }
-        }
+    let left = Dictionary(grouping: a, by: \.key), right = Dictionary(grouping: b, by: \.key)
+    let cut = since ?? .distantPast
+    for key in Set(left.keys).union(right.keys) {
+        let x = (left[key] ?? []).sorted { $0.at < $1.at }, y = (right[key] ?? []).sorted { $0.at < $1.at }
+        let inside = greedy(x.filter { $0.at >= cut }, y.filter { $0.at >= cut }, within: tick)
+        let late = greedy(inside.x, y.filter { $0.at < cut }, within: tick)
+        let early = greedy(x.filter { $0.at < cut }, inside.y, within: tick)
+        out += inside.pairs + late.pairs + early.pairs
+        out += late.x.map { Item(node: $0, swift: nil) } + early.y.map { Item(node: nil, swift: $0) }
     }
     return out
 }
 
-/// One card's items cut where nothing happened for more than a tick; each piece counts at most one hit per transition.
+/// Hits per transition: matched events cut into ticks (gaps over half a tick); a tick counts unless an unmatched event
+/// of the same transition sits within half a tick of it.
+private func hitTicks(_ items: [Item], open: [Item], tick: TimeInterval) -> [ShadowTransition: Int] {
+    var out: [ShadowTransition: Int] = [:]
+    let half = tick / 2
+    for (t, group) in Dictionary(grouping: items.filter(\.matched), by: \.transition) {
+        let misses = open.filter { $0.transition == t }.map(\.at)
+        var ticks: [[Date]] = []
+        for at in group.map(\.at).sorted() {
+            if let last = ticks.last?.last, at.timeIntervalSince(last) <= half { ticks[ticks.count - 1].append(at) } else { ticks.append([at]) }
+        }
+        out[t] = ticks.filter { dates in
+            !misses.contains { $0 >= dates.first!.addingTimeInterval(-half) && $0 <= dates.last!.addingTimeInterval(half) }
+        }.count
+    }
+    return out
+}
+
+/// Unmatched events of one card cut where nothing happened for more than a tick.
 private func moments(_ items: [Item], tick: TimeInterval) -> [[Item]] {
     var out: [[Item]] = []
     for item in items.sorted(by: { $0.at < $1.at }) {
@@ -341,17 +396,20 @@ private func moments(_ items: [Item], tick: TimeInterval) -> [[Item]] {
     return out
 }
 
-/// One divergence per transition the Node side got wrong; Swift events of transitions Node did not take join the first,
-/// so "Node moved to Verifying, Swift asked" is one divergence.
+/// One divergence per transition. The only mixing: when the two sides left the same phase for different ones (Node to
+/// verifying, Swift to asking), the Swift side's transition joins the Node side's, as in T34. `other` never mixes.
 private func split(_ open: [Item], card: String) -> [ShadowDivergence] {
-    guard !open.isEmpty else { return [] }
     let nodeSide = open.compactMap(\.node), swiftSide = open.compactMap(\.swift)
-    let order = ShadowTransition.allCases
-    let nodeKinds = order.filter { t in nodeSide.contains { $0.transition == t } }
-    let kinds = nodeKinds.isEmpty ? order.filter { t in swiftSide.contains { $0.transition == t } } : nodeKinds
-    return kinds.enumerated().map { index, t in
-        let n = nodeSide.filter { $0.transition == t }
-        let s = swiftSide.filter { $0.transition == t || (index == 0 && !kinds.contains($0.transition)) }
+    var joins: [ShadowTransition: ShadowTransition] = [:]
+    for n in nodeSide where n.from != nil && n.transition != .other {
+        for s in swiftSide where s.from == n.from && s.transition != .other && s.transition != n.transition && joins[s.transition] == nil {
+            joins[s.transition] = n.transition
+        }
+    }
+    func root(_ t: ShadowTransition) -> ShadowTransition { joins[t] ?? t }
+    let kinds = ShadowTransition.allCases.filter { t in (nodeSide + swiftSide).contains { root($0.transition) == t } }
+    return kinds.map { t in
+        let n = nodeSide.filter { root($0.transition) == t }, s = swiftSide.filter { root($0.transition) == t }
         let first = (n + s).map(\.at).min() ?? .distantPast
         return ShadowDivergence(card: card, tick: first, transition: t, node: n.map(\.action).sorted(), swift: s.map(\.action).sorted(), reason: nil)
     }
