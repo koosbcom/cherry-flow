@@ -278,7 +278,7 @@ private struct LoopWorld {
         return DispatcherLoop(configURL: config, dataFolder: data, board: DispatcherBoardStore(store: store), state: SQLiteStateStore(store: store),
                               t3: { t3Made.record("t3"); return t3 }, runner: runner,
                               tools: DispatcherTools(gh: "/opt/fake/gh", aws: nil, security: "/usr/bin/security"),
-                              github: realGitHub ? nil : gh, access: nil, clock: clock, secrets: [], log: { logged.record($0) })
+                              github: realGitHub ? nil : gh, access: nil, clock: clock, log: { logged.record($0) })
     }
 
     var events: String { (try? String(contentsOf: data.appendingPathComponent("events.jsonl"), encoding: .utf8)) ?? "" }
