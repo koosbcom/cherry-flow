@@ -141,16 +141,26 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
         let result = found?["result"] as? [String: Any]
         let versions = result?["supportedVersions"] as? [String] ?? []
         #expect(versions.contains("2026-07-28") && versions.contains("2025-11-25"))
-        #expect((result?["serverInfo"] as? [String: Any])?["name"] as? String == "cherry-flow" && (result?["capabilities"] as? [String: Any])?["tools"] != nil)
+        let info = (result?["_meta"] as? [String: Any])?["io.modelcontextprotocol/serverInfo"] as? [String: Any]
+        #expect(info?["name"] as? String == "cherry-flow" && (result?["capabilities"] as? [String: Any])?["tools"] != nil)
+        #expect(result?["resultType"] as? String == "complete" && result?["ttlMs"] as? Int == 3_600_000 && result?["cacheScope"] as? String == "public")
         let meta = #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}"#
         let list = try rpc(server, #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{\#(meta)}}"#)
         let listed = list?["result"] as? [String: Any]
-        #expect(listed?["resultType"] as? String == "complete")
+        #expect(listed?["resultType"] as? String == "complete" && listed?["ttlMs"] as? Int == 300_000 && listed?["cacheScope"] as? String == "public")
         let names = (listed?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
         #expect(names == ["cherry_flow_board", "cherry_flow_card", "cherry_flow_create_task", "cherry_flow_answer", "cherry_flow_done_since"])
         let called = try rpc(server, #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cherry_flow_board","arguments":{},\#(meta)}}"#)
         #expect((called?["result"] as? [String: Any])?["resultType"] as? String == "complete")
         #expect(text(called).1 && text(called).0.contains("CherryAgent is not running"))
+        // Modern requests get protocol errors for a bad tool name or arguments, and no ping.
+        let unknown = try rpc(server, #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cherry_flow_merge","arguments":{},\#(meta)}}"#)
+        #expect((unknown?["error"] as? [String: Any])?["code"] as? Int == -32602 && unknown?["result"] == nil)
+        let badArgs = try rpc(server, #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"cherry_flow_board","arguments":[],\#(meta)}}"#)
+        #expect((badArgs?["error"] as? [String: Any])?["code"] as? Int == -32602 && badArgs?["result"] == nil)
+        let ping = try rpc(server, #"{"jsonrpc":"2.0","id":6,"method":"ping","params":{\#(meta)}}"#)
+        #expect((ping?["error"] as? [String: Any])?["code"] as? Int == -32601)
+        #expect((try rpc(server, #"{"jsonrpc":"2.0","id":7,"method":"ping"}"#))?["result"] != nil)
     }
 
     @Test("T42 unknown version is refused") func unknownVersion() throws {
@@ -161,6 +171,9 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
         #expect(error?["code"] as? Int == -32022)
         let supported = (error?["data"] as? [String: Any])?["supported"] as? [String] ?? []
         #expect(supported.contains("2026-07-28") && supported.contains("2025-11-25"))
+        #expect((error?["data"] as? [String: Any])?["requested"] as? String == "1999-01-01")
+        let listed = parseMachineReadLines(fixture: "MCP")
+        #expect(listed.contains(error?["message"] as? String ?? "-"))
     }
 
     @Test("CF-366 the help names any MCP client and is listed as machine-read") func usageText() throws {
@@ -171,5 +184,15 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
             .appendingPathComponent("CherryCoreTests/Fixtures/machine-read/MCP.txt")
         let listed = try String(contentsOf: fixture, encoding: .utf8)
         #expect(listed.contains(line + " # CLI usage text printed by cherry-flow, read by agents"))
+    }
+}
+
+/// The strings listed in one machine-read fixture, reason cut off.
+private func parseMachineReadLines(fixture: String) -> [String] {
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("CherryCoreTests/Fixtures/machine-read/\(fixture).txt")
+    let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").filter { !$0.hasPrefix("#") }.compactMap { line in
+        line.range(of: " # ", options: .backwards).map { String(line[..<$0.lowerBound]) }
     }
 }
