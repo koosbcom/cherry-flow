@@ -1,0 +1,25 @@
+flow.test.mjs :: PR from another repo is never reviewed or merged
+flow.test.mjs :: PR against a non-base branch is never reviewed or merged
+flow.test.mjs :: failed start goes to the owner and is not retried every tick
+flow.test.mjs :: a non-pilot Alpha repo can never auto-merge, even if configured to
+flow.test.mjs :: question -> Needs the owner -> answer resumes builder
+flow.test.mjs :: T3 pending question is answered on the request id
+flow.test.mjs :: access block goes straight to the owner; flaky blocks retry until the cap
+flow.test.mjs :: red CI sends builder back, capped
+flow.test.mjs :: WIP limit and scope: only pilot cards, at most wip.alpha at once
+flow.test.mjs :: dry run writes nothing
+flow.test.mjs :: starting card restarts only on an exact 'retry'
+flow.test.mjs :: a builder stuck running reaches Needs the owner after 3x maxPhaseMinutes
+flow.test.mjs :: one answer is consumed once
+flow.test.mjs :: first-turn T3 error is resent once without counting as a block
+flow.test.mjs :: groomer decides open questions, records them on the card, waits for deps, then moves to Ready
+flow.test.mjs :: groomer escalation goes to Needs the owner and the owner's answer is recorded
+flow.test.mjs :: existing PR goes into the builder prompt
+flow.test.mjs :: full config: only Pilot and Gamma can auto-merge; Alpha repos never
+flow.test.mjs :: dependency on something unreachable goes to Backlog, never Needs the owner
+flow.test.mjs :: dependency on another PR parks the card in Ready and resumes it when that PR merges
+flow.test.mjs :: waiting on someone else's review resumes on their approval of the current head
+flow.test.mjs :: a wait reaches the owner only after 3 business days, once, and goes back to waiting on his reply
+flow.test.mjs :: builder CARD NOTE is posted on the card by the dispatcher
+flow.test.mjs :: missing access keeps the card in To Do and lists it on one digest card
+flow.test.mjs :: an AC that needs an owner signature becomes a readiness question for the decider
