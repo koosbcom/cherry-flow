@@ -163,16 +163,6 @@
         }
       }
     },
-    "node was not found, and t3ctl runs on node" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "o node não foi encontrado, e o t3ctl roda no node"
-          }
-        }
-      }
-    },
     "Not found at %@" : {
       "localizations" : {
         "pt-BR" : {
@@ -199,16 +189,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não instalado. Instale com: %@"
-          }
-        }
-      }
-    },
-    "Not set: the dispatcher's config.json names no t3ctl" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não configurado: o config.json do dispatcher não indica nenhum t3ctl"
           }
         }
       }

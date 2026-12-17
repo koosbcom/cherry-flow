@@ -190,23 +190,26 @@ public func t3Folder(for folder: String, detected: [DetectedRepo]) -> String {
 }
 
 /// `t3 project add <folder>` (skipped when T3 already has it, and never run again once `alreadyAdded`), then the id whose
-/// workspace root is the folder (as real paths), from `node <t3ctl> projects`. A t3ctl that cannot list projects fails the step,
+/// workspace root is the folder (as real paths), from T3's own project list (`threads`). A list that cannot be read fails the step,
 /// so nothing is added blind. Without `t3`, he adds the folder in T3 himself.
-public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any CommandRunner, alreadyAdded: Bool = false) throws -> (id: String, done: String) {
+public func addT3Project(folder: String, t3: String?, threads: any T3Threads, runner: any CommandRunner, alreadyAdded: Bool = false) async throws -> (id: String, done: String) {
     let dir = URL(fileURLWithPath: folder, isDirectory: true), want = realPath(folder)
-    func lookup() throws -> String? {
-        let r = runner.run(["node", t3ctl, "projects"], in: dir)
-        guard r.status == 0 else { throw SetupFailure(coreText("T3's project list could not be read (%@). Is T3 running? Retry when it is.", table: "AddProject", said(r))) }
-        return parseT3Projects(r.out).first { realPath($0.root) == want }?.id
+    func lookup() async throws -> String? {
+        let list: [T3Project]
+        do { list = try await threads.projects() } catch {
+            let why = (error as? T3Error)?.message ?? "\(error)"
+            throw SetupFailure(coreText("T3's project list could not be read (%@). Is T3 running? Retry when it is.", table: "AddProject", why))
+        }
+        return list.first { realPath($0.path) == want }?.id
     }
-    if let id = try lookup() { return (id, alreadyAdded ? coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id) : coreText("T3 already has this folder as project %@.", table: "AddProject", id)) }
+    if let id = try await lookup() { return (id, alreadyAdded ? coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id) : coreText("T3 already has this folder as project %@.", table: "AddProject", id)) }
     if alreadyAdded { throw SetupFailure(coreText("T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder)) }
     guard let t3 else { throw SetupFailure(coreText("Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject")) }
     let add = runner.run([t3, "project", "add", folder], in: dir)
     guard add.status == 0 else { throw SetupFailure(coreText("T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder, said(add))) }
     let found: String?
-    do { found = try lookup() } catch let f as SetupFailure { throw SetupFailure(f.description, afterAdd: true) }
-    guard let id = found else { throw SetupFailure(coreText("T3 added %@, but t3ctl does not list it yet. Retry in a moment.", table: "AddProject", folder), afterAdd: true) }
+    do { found = try await lookup() } catch let f as SetupFailure { throw SetupFailure(f.description, afterAdd: true) }
+    guard let id = found else { throw SetupFailure(coreText("T3 added %@, but does not list it yet. Retry in a moment.", table: "AddProject", folder), afterAdd: true) }
     return (id, coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id))
 }
 

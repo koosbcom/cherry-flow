@@ -128,17 +128,16 @@ private let good = #"""
 
 // Sergio, 2026-12-10 14:17: explaining took too long; use a smaller model with lower effort.
 @Suite struct BriefSpeedTests {
-    private let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "garden-proj", folder: nil)])
+    private let setup = HelperSetup(repos: ["acme/garden": .init(project: "garden-proj", folder: nil)])
 
     @Test("R107 a brief runs on Haiku at low effort, and can start without the effort setting") func model() throws {
-        let args = try #require(briefStart(setup, repo: "acme/garden", link: "CF-12", promptFile: "/tmp/p"))
-        #expect(args.contains("claude-haiku-5-5") && !args.contains("claude-sonnet-5-5"))
-        #expect(args.firstIndex(of: "--effort").map { args[$0 + 1] } == "low")
-        let plain = try #require(briefStart(setup, repo: "acme/garden", link: "CF-12", promptFile: "/tmp/p", effort: nil))
-        #expect(!plain.contains("--effort") && plain.contains("claude-haiku-5-5"))
-        #expect(briefStart(setup, repo: "other/repo", link: "CF-12", promptFile: "/tmp/p") == nil)
+        let start = try #require(briefStart(setup, repo: "acme/garden", link: "CF-12", prompt: "p"))
+        #expect(start.pick == T3Pick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low"))
+        let plain = try #require(briefStart(setup, repo: "acme/garden", link: "CF-12", prompt: "p", effort: nil))
+        #expect(plain.pick == T3Pick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: nil))
+        #expect(briefStart(setup, repo: "other/repo", link: "CF-12", prompt: "p") == nil)
         // Questions asked before any brief still start on the larger model.
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-12", promptFile: "/tmp/p")?.contains("claude-sonnet-5-5") == true)
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-12", prompt: "p")?.pick.model == "claude-sonnet-5-5")
     }
 
     @Test("R107 the brief works from the material first and looks at code only when it must") func quick() {

@@ -61,7 +61,7 @@ final class AppModel {
     var settingsFileProblem: String?           // settings.json or projects.json could not be read and was kept aside
     @ObservationIgnored var nudgeBook = NudgeBook() // nudges.json
     var vaultMoves: [String: String] = [:]     // project → what its move or adoption is doing now
-    var modelIDs: [String: [String]]?          // `t3ctl models`, by provider; nil until read
+    var modelIDs: [String: [String]]?          // the models T3 has run, by provider; nil until read
     var toolCheck: [String: String] = [:]      // tool → version or problem, from Settings ▸ Advanced ▸ Check
     // Step 10: Add project… (AppModel+AddProject10.swift, project-drafts.json). One draft at a time.
     var projectDraft: ProjectDraft?
@@ -186,7 +186,7 @@ final class AppModel {
     @ObservationIgnored private var nextDisk = Date.distantPast
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var nextT3 = Date.distantPast
-    @ObservationIgnored private var t3Token: String?
+    @ObservationIgnored var t3Token: String?
     @ObservationIgnored private var filesStamp = ""
     @ObservationIgnored private var configStamp: String?
     @ObservationIgnored private var unread: Set<String> = []
@@ -543,13 +543,12 @@ final class AppModel {
             }
             do {
                 guard let helper, let context = helperContext(decision, helper), let repo = repo(of: decision), let card = decision.card else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
+                let t3 = try await t3Threads()
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision), language: .app)
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
-                let said: String
-                do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
-                catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
-                guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+                let thread: String
+                do { thread = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await t3.start(try required(briefStart(helper, repo: repo, link: card.shortLink, prompt: prompt, pick: pick), repo: repo)) } }
+                catch where !isQuotaProblem("\(error)") { thread = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await t3.start(try required(briefStart(helper, repo: repo, link: card.shortLink, prompt: prompt, effort: nil, pick: pick), repo: repo)) } }
                 helperThreads.set(decision, thread: thread)
                 saveTalks()
                 await followTalk(decision, atLeast: 0)
@@ -585,12 +584,11 @@ final class AppModel {
             }
             do {
                 guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
+                let t3 = try await t3Threads()
                 if let thread = helperThreads.thread(decision) {
-                    _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
+                    try await t3.send(thread, helperFollowUp(question))
                 } else {
-                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question, language: .app)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
-                    guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+                    let thread = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await t3.start(try required(helperStart(helper, repo: repo, link: card.shortLink, prompt: helperPrompt(context, question: question, language: .app), pick: pick), repo: repo)) }
                     helperThreads.set(decision, thread: thread)
                     saveTalks()
                 }
@@ -645,9 +643,9 @@ final class AppModel {
                     if talk.turns.count < want.count || talk.fixesAsked < fixes { misses += 1; problem = String(localized: "The question is not in the thread yet", table: "AppMessages", bundle: .cherry) }
                     else if !early {
                         misses = 0
-                        if let due = fixToSend(talk, sentHere: fixesSent.contains(thread)), let helper, let node = Node.find(dispatcher: folder) {
+                        if let due = fixToSend(talk, sentHere: fixesSent.contains(thread)), let t3 = try? await t3Threads() {
                             fixesSent.insert(thread)
-                            if (try? await node.run(prompt: fixRequest(due.problems, brief: due.brief), { helperSend(helper, thread: thread, promptFile: $0) })) != nil {
+                            if (try? await t3.send(thread, fixRequest(due.problems, brief: due.brief))) != nil {
                                 // Shown as still working until the fixed reply is in.
                                 var fixing = talk
                                 if due.brief { fixing.briefing = true } else { fixing.working = true }
@@ -684,8 +682,7 @@ final class AppModel {
         saveTalks()
         let open = Set(snapshot.decisions.map(choiceKey))
         talks = talks.filter { open.contains($0.key) }
-        guard let helper, let node = Node.find(dispatcher: folder) else { return }
-        Task { for thread in ended { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) } }
+        settleThreads(ended)
     }
 
     private func saveTalks() { try? JSONEncoder().encode(helperThreads).write(to: helperFile, options: .atomic) }
@@ -912,10 +909,8 @@ final class AppModel {
     func startHelper(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
         guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
         guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "None of its cards names a repo the dispatcher knows", table: "AppMessages", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-        let said = try await withAppPick(.question, repo: repo, project: cards.first.map { parseTitle($0.title).project }) { pick in try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } }
-        guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-        return thread
+        let t3 = try await t3Threads()
+        return try await withAppPick(.question, repo: repo, project: cards.first.map { parseTitle($0.title).project }) { pick in try await t3.start(try required(helperStart(helper, repo: repo, link: title, prompt: prompt, pick: pick), repo: repo)) }
     }
 
     /// Waits for the helper. Gives up after half an hour, or when T3 can't be read for five minutes.
@@ -941,8 +936,7 @@ final class AppModel {
     }
 
     func settleHelper(_ thread: String) {
-        guard let helper, let node = Node.find(dispatcher: folder) else { return }
-        Task { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
+        settleThreads([thread])
     }
 
     // MARK: Notifications
@@ -1307,11 +1301,9 @@ final class AppModel {
         Task {
             do {
                 guard let helper, helper.repos[repo] != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-                let said = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
-                    taskStart(helper, repo: repo, promptFile: $0, pick: pick) ?? []
-                } }
-                guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+                let t3 = try await t3Threads()
+                let prompt = taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))
+                let thread = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await t3.start(try required(taskStart(helper, repo: repo, prompt: prompt, pick: pick), repo: repo)) }
                 taskDraft.thread = thread
                 await followDraft(thread)
             } catch { taskDraft = TaskDraftState(problem: String(localized: "The helper could not start: \(String(describing: error))", table: "AppMessages", bundle: .cherry)) }
@@ -1329,7 +1321,7 @@ final class AppModel {
                   let answer = talk.turns.last?.answer else { continue }
             if let d = parseTaskDraft(answer) { taskDraft = TaskDraftState(title: d.title, desc: d.desc, thread: thread) }
             else { taskDraft = TaskDraftState(problem: String(localized: "The helper answered without a card. Its answer:\n\(String(answer.prefix(1500)))", table: "AppMessages", bundle: .cherry), thread: thread) }
-            if let helper, let node = Node.find(dispatcher: folder) { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
+            settleThreads([thread])
             return
         }
         if taskDraft.thread == thread { taskDraft = TaskDraftState(problem: String(localized: "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.", table: "AppMessages", bundle: .cherry)) }
@@ -2402,22 +2394,21 @@ final class AppModel {
         }
         guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
         guard let repo = featureRepos(draft.project).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "The dispatcher has no T3 project for the repos of \(draft.project)", table: "AppMessages", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
+        let t3 = try await t3Threads()
         let thread: String, turn: Int
         if !fresh, let t = draft.threads[role] {
             guard let talk = await readTalk(t) else { throw Problem(description: String(localized: "The \(role.displayName)'s thread could not be read in T3, so its answer could not be told apart from the last one.", table: "AppMessages", bundle: .cherry)) }
             if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             try Task.checkCancellation()
             turn = talk.turns.count + 1
-            _ = try await node.run(prompt: prompt) { helperSend(helper, thread: t, promptFile: $0) }
+            try await t3.send(t, prompt)
             if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             try Task.checkCancellation()
             thread = t
         } else {
             let name = draft.deliverable.feature.isEmpty ? String(draft.description.prefix(40)) : draft.deliverable.feature
-            guard featureStart(helper, role: role, repo: repo, title: name, promptFile: "") != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
-            let said = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await node.run(prompt: prompt) { featureStart(helper, role: role, repo: repo, title: name, promptFile: $0, pick: pick) ?? [] } }
-            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+            _ = try required(featureStart(helper, role: role, repo: repo, title: name, prompt: prompt), repo: repo)
+            let t = try await withAppPick(role.modelRole, repo: repo, project: draft.project) { pick in try await t3.start(try required(featureStart(helper, role: role, repo: repo, title: name, prompt: prompt, pick: pick), repo: repo)) }
             if cancelledForDeletion(id) { settleHelper(t); throw CancellationError() }
             if let old = draft.threads[role] { settleHelper(old) }
             changeFeature(id) { $0.threads[role] = t }
@@ -2432,7 +2423,7 @@ final class AppModel {
             received(files, by: role, for: id, couldNotRead: parseCouldNotRead(answer))
             return reply
         case .failure(let problem):
-            _ = try await node.run(prompt: retryPrompt(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
+            try await t3.send(thread, retryPrompt(problem))
             if cancelledForDeletion(id) { settleHelper(thread); throw CancellationError() }
             try Task.checkCancellation()
             let second = try await featureAnswer(in: thread, turn: turn + 1)
@@ -2690,7 +2681,7 @@ extension AppModel {
 
     /// R165: a short digest by Haiku, once per card done. A failure leaves the facts.
     private func startDigest(_ card: String) {
-        guard let helper, let node = Node.find(dispatcher: folder), let c = trelloCard(card), digesting.insert(card).inserted,
+        guard let helper, let c = trelloCard(card), digesting.insert(card).inserted,
               let repo = repoLine(c.desc), helper.repos[repo] != nil else { return }
         let (project, title) = parseTitle(c.name)
         let feature = boardCards.first { $0.id == card }?.feature ?? nil
@@ -2708,8 +2699,8 @@ extension AppModel {
             let facts = VaultCardFacts(id: card, project: project, title: title, feature: feature, repo: repo, pr: pr, phase: "done",
                                        created: nil, started: nil, done: nil, reviews: [], decisions: [], discarded: false, language: language)
             let prompt = digestPrompt(facts: facts, cardText: c.desc, language: language)
-            guard let said = try? await withAppPick(.digest, repo: repo, project: project, { pick in try await node.run(prompt: prompt, { briefStart(helper, repo: repo, link: "\(c.shortLink) digest", promptFile: $0, pick: pick) ?? [] }) }),
-                  let thread = startedThread(said) else { return }
+            guard let t3 = try? await t3Threads(),
+                  let thread = try? await withAppPick(.digest, repo: repo, project: project, { pick in try await t3.start(try required(briefStart(helper, repo: repo, link: "\(c.shortLink) digest", prompt: prompt, pick: pick), repo: repo)) }) else { return }
             if let text = try? await answer(in: thread), !text.isEmpty {
                 vaultAdd(VaultEvent(id: "\(card)/digest", project: project, message: "\(card): digest", changes: [.digest(card: card, text: digestText(text))], at: Date()))
             }

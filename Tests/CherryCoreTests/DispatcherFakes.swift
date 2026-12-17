@@ -34,7 +34,14 @@ final class FakeT3: CallLog, T3Threads, @unchecked Sendable {
     private var _statuses: [String: T3Status] = [:], _replies: [String: String] = [:], _selections: [String: T3Pick] = [:]
     private var _limitList: [T3Limit] = [], _pending: [String: [T3Pending]] = [:], _projects: [T3Project] = []
     private var _limitsBroken = false, _failSend = 0, _failSwitch = 0, _lostSwitch = 0, started = 0
+    private var _threadStatuses: [String: T3ThreadStatus] = [:], _models: [String: [String]] = [:]
     var health: T3Health = .ok("0.0.0-test")
+    /// What `status(thread:)` answers for a thread; without one it follows `statuses`.
+    var threadStatuses: [String: T3ThreadStatus] { get { locked { _threadStatuses } } set { locked { _threadStatuses = newValue } } }
+    var modelList: [String: [String]] { get { locked { _models } } set { locked { _models = newValue } } }
+    private var _projectsDown: String?
+    /// Why `projects()` fails, nil while it answers.
+    var projectsDown: String? { get { locked { _projectsDown } } set { locked { _projectsDown = newValue } } }
 
     var statuses: [String: T3Status] { get { locked { _statuses } } set { locked { _statuses = newValue } } }
     var replies: [String: String] { get { locked { _replies } } set { locked { _replies = newValue } } }
@@ -64,6 +71,17 @@ final class FakeT3: CallLog, T3Threads, @unchecked Sendable {
     func pending(_ thread: String) async throws -> [T3Pending] { record("pending", [thread]); return locked { _pending[thread] ?? [] } }
     func answer(_ thread: String, request: String, text: String) async throws { record("answer", [thread, request, text]) }
     func stop(_ thread: String) async throws { record("stop", [thread]) }
+    func stop(_ thread: String, reason: String) async throws { record("stop", [thread, reason]) }
+    func status(thread: String) async throws -> T3ThreadStatus {
+        record("status", [thread, "detail"])
+        if let s = locked({ _threadStatuses[thread] }) { return s }
+        switch locked({ _statuses[thread] ?? .working }) {
+        case .working: return T3ThreadStatus(state: "running")
+        case .waiting: return T3ThreadStatus(state: "waiting")
+        case .failed, .limit: return T3ThreadStatus(state: "error")
+        case .finished: return T3ThreadStatus(state: "idle")
+        }
+    }
     func settle(_ thread: String) async throws { record("settle", [thread]) }
     func limits() async throws -> [T3Limit] {
         let broken = limitsBroken
@@ -87,7 +105,13 @@ final class FakeT3: CallLog, T3Threads, @unchecked Sendable {
         guard let s = locked({ _selections[thread] }) else { throw FakeError(message: "no thread \(thread)") }
         return s
     }
-    func projects() async throws -> [T3Project] { record("projects", []); return projectList }
+    func projects() async throws -> [T3Project] {
+        let down = projectsDown
+        record("projects", down.map { ["failed: \($0)"] } ?? [])
+        if let down { throw T3Error.unreachable(down) }
+        return projectList
+    }
+    func availableModels() async throws -> [String: [String]] { record("availableModels", []); return modelList }
     func selfTest() async -> T3Health { record("selfTest", []); return health }
 
     /// The thread stopped because its provider ran out; `minutes` until the reset, nil when T3 does not know it.

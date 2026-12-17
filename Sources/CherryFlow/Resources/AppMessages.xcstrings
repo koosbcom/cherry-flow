@@ -679,6 +679,16 @@
         }
       }
     },
+    "Connect T3 in Settings first": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecte o T3 em Configurações primeiro"
+          }
+        }
+      }
+    },
     "Connect T3 in Settings to see stuck tasks": {
       "localizations": {
         "pt-BR": {
@@ -1601,16 +1611,6 @@
         }
       }
     },
-    "T3 did not name the new thread": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O T3 não informou o nome da nova thread"
-          }
-        }
-      }
-    },
     "T3 did not return a token": {
       "localizations": {
         "pt-BR": {
@@ -2017,16 +2017,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O entrevistador está lendo o código"
-          }
-        }
-      }
-    },
-    "The node command was not found": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O comando node não foi encontrado"
           }
         }
       }
@@ -2694,16 +2684,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível entender o state.json"
-          }
-        }
-      }
-    },
-    "t3ctl failed": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O t3ctl falhou"
           }
         }
       }

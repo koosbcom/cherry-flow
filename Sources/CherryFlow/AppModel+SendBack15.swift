@@ -165,13 +165,12 @@ extension AppModel {
 
     /// `since` is the id of the approval-ask comment the send-back was made for: every move depends on it.
     private func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
-        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
+        let building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
             readState: { await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value },
             tellBuilder: { thread, text in
-                guard let helper, let node else { return SendBackProblem(message: String(localized: "t3ctl or node was not found, so the builder could not be told.", table: "SendBack", bundle: .cherry)) }
-                do { _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }; return nil }
+                do { try await self.t3Threads().send(thread, text); return nil }
                 catch { return SendBackProblem(message: "\(error)") }
             },
             comment: { text in
