@@ -73,4 +73,29 @@ import Testing
         // A project with no free text gives no block, so the app passes nil.
         #expect(projectRulesBlock(project: "Storefront", rules: ProjectRules(release: true)) == nil)
     }
+
+    @Test("F1 every interviewer turn carries the rules as they are now") func interviewerTurnsCarryRules() {
+        let draft = FeatureDraft(project: "Storefront", description: "Saved carts", at: Date(timeIntervalSince1970: 0))
+        let first = interviewerTurn(draft: draft, projectRules: block)
+        #expect(first.contains("Project rules\nThe project's rules as they are now, in place of any earlier version. What you ask, recommend and propose follows them.\n" + block))
+        #expect(first.range(of: block)!.lowerBound < first.range(of: "Reply with")!.lowerBound)
+        #expect(interviewerTurn(reopen: .promise, draft: draft, projectRules: block).contains(block))
+        #expect(interviewerTurn(more: "Also guests", draft: draft, projectRules: block).contains(block))
+        #expect(interviewerTurn(draft: draft) == interviewerTurn(draft: draft, projectRules: nil))
+        #expect(!interviewerTurn(draft: draft).contains("Project rules"))
+    }
+
+    @Test("F2 both planner revisions carry the rules as they are now") func plannerRevisionsCarryRules() {
+        let findings = [RefuterVerdict.Finding(card: "D1", problem: "No test")]
+        let checked = plannerRevision(findings: findings, projectRules: block)
+        #expect(checked.contains("Project rules\nThe project's rules as they are now, in place of any earlier version. plan each card"))
+        #expect(checked.contains(block))
+        let asked = plannerRevision(request: "Split D1", projectRules: block)
+        #expect(asked.contains(block))
+        #expect(asked.range(of: block)!.lowerBound > asked.range(of: "=== His request ===")!.lowerBound)
+        #expect(plannerRevision(findings: findings) == plannerRevision(findings: findings, projectRules: nil))
+        #expect(plannerRevision(request: "Split D1") == plannerRevision(request: "Split D1", projectRules: nil))
+        #expect(!plannerRevision(findings: findings).contains("Project rules"))
+        #expect(!plannerRevision(request: "Split D1").contains("Project rules"))
+    }
 }

@@ -9,5 +9,8 @@ A card whose work needs a credential names it on its `Needs access:` line and wr
 # CF-408: the "Project rules" section notes in FeaturePrompts.swift and CherryApp.swift, sent to the interviewer, the planner and the card-draft helper.
 Project rules # heading of the project rules section in the interviewer, planner, card-draft and chat prompts
 What you ask, recommend and propose follows the project's rules below. # note above the project rules block in the interviewer prompt
-Every card you write follows the project's rules below: plan each card so that what it builds and how it checks the work keep to them. # note above the project rules block in the planner prompt
+Every card you write follows the project's rules below: \() # note above the project rules block in the planner prompt
 The card you draft follows the project's rules below: write its scope, acceptance criteria and verify steps so that they keep to them. # note above the project rules block in the card-draft prompt
+plan each card so that what it builds and how it checks the work keep to them. # CF-408: what the project rules mean for the planner, in its first prompt and in every revision
+The project's rules as they are now, in place of any earlier version. # CF-408 F1/F2: lead-in of the project rules re-sent with every interviewer turn and planner revision
+What you ask, recommend and propose follows them. # CF-408 F1: note on the project rules in every interviewer turn

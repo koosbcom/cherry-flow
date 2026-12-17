@@ -1958,7 +1958,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -1970,7 +1970,7 @@ final class AppModel {
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -1982,7 +1982,7 @@ final class AppModel {
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
@@ -1992,7 +1992,7 @@ final class AppModel {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget), expecting: self.turnKinds, files: new)
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(d.project)), expecting: self.turnKinds, files: new)
             self.take(first, for: id)
         }
     }
@@ -2067,7 +2067,7 @@ final class AppModel {
                     + "\n\n" + plannerRevision(request: text, plan: d.plan)
                 new = d.files
             } else {
-                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new) // his edited text goes along, to be kept
+                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new, projectRules: self.projectRulesText(d.project)) // his edited text goes along, to be kept
             }
             let research = d.plan?.research ?? []
             guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, files: new), for: id) else { return }
@@ -2096,7 +2096,7 @@ final class AppModel {
             featureWork[id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)
             changeFeature(id) { $0.phase = .cards }
             let before = plan.checkChanges
-            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: FeatureReplyKind.plan), for: id) else { return }
+            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found, projectRules: self.projectRulesText(d.project)), expecting: FeatureReplyKind.plan), for: id) else { return }
             changeFeature(id) { d in
                 if d.plan?.research.isEmpty == true { d.plan?.research = plan.research }
                 let said = d.plan?.checkChanges ?? []
@@ -2382,7 +2382,8 @@ final class AppModel {
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)
                 let budget = appSettings.upkeep.interviewBudget
-                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget)
+                let rules = projectRulesText(d.project)
+                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget, projectRules: rules) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget, projectRules: rules)
                 interview(id, prompt: turn, expecting: turnKinds, files: new)
             }
         case .research: planFeature(id)
