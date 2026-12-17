@@ -184,7 +184,7 @@ private func cli(_ args: [String], env: [String: String]) throws -> (code: Int32
         defer { try? FileManager.default.removeItem(at: dir) }
         // A missing socket file, and a socket file nobody listens on (ECONNREFUSED).
         let missing = dir.appendingPathComponent("missing.sock").path, refused = dir.appendingPathComponent("refused.sock").path
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = socket(AF_UNIX, streamType, 0) // Int32 on Linux, as Agent.swift sets it
         var addr = AgentServer.address(refused)
         let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
         #expect(bound == 0)
