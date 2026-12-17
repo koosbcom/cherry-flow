@@ -114,6 +114,7 @@ final class AppModel {
     let storeName = "Cherry Flow"
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
+    var update17 = Update17State() // CF-371: a newer release on GitHub, and the tag whose line was closed
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
@@ -277,6 +278,7 @@ final class AppModel {
         settingsTick()
         checkBuild(now: now)
         await checkAgentVersion()
+        checkForUpdate(now: now) // CF-371: once a day
         watch()
         lastTick = Date()
     }
