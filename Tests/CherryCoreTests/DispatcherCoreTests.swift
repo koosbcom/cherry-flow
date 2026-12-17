@@ -33,7 +33,7 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
 @Suite struct DispatcherCoreTests {
     typealias C = DispatcherCore
 
-    @Test("1 core repoOf / businessOf") func repoAndBusiness() {
+    @Test("N core.test.mjs repoOf / businessOf") func repoAndBusiness() {
         #expect(C.repoOf("Type: build\nRepo: acme/pilot · Path: src/x") == "acme/pilot")
         #expect(C.repoOf("no repo") == nil)
         #expect(C.businessOf("[Alpha] Pilot — I1", businesses: businesses) == "alpha")
@@ -42,14 +42,14 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(C.businessOf("[Team] x", businesses: businesses) == nil)
     }
 
-    @Test("2 core parseResult takes the last RESULT line") func parseResult() {
+    @Test("N core.test.mjs parseResult takes the last RESULT line") func parseResult() {
         #expect(C.parseResult("x\nRESULT: QUESTION: a?\nmore\nRESULT: PR https://github.com/acme/pilot/pull/12") == .pr(url: "https://github.com/acme/pilot/pull/12"))
         #expect(C.parseResult("**RESULT:** BLOCKED access: no token") == .blocked(reason: "access", text: "no token"))
         #expect(C.parseResult("RESULT: QUESTION: which env?") == .question("which env?"))
         #expect(C.parseResult("all done") == .none)
     }
 
-    @Test("3 core parseVerdict") func parseVerdict() {
+    @Test("N core.test.mjs parseVerdict") func parseVerdict() {
         guard case .pass = C.parseVerdict("blah\nVERDICT: PASS") else { Issue.record("not a pass"); return }
         guard case .fail(let findings) = C.parseVerdict("notes\nVERDICT: FAIL\n1. a.js:3 bad") else { Issue.record("not a fail"); return }
         #expect(findings.contains("a.js:3"))
@@ -57,7 +57,7 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(C.parseVerdict("nothing") == .none)
     }
 
-    @Test("4 core ciState") func ciState() {
+    @Test("N core.test.mjs ciState") func ciState() {
         #expect(C.ciState([]) == .none)
         #expect(C.ciState([PRCheck(bucket: "pass"), PRCheck(bucket: "skipping")]) == .pass)
         #expect(C.ciState([PRCheck(bucket: "pass"), PRCheck(bucket: "pending")]) == .pending)
@@ -65,7 +65,7 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(C.ciState([PRCheck(bucket: "pass"), PRCheck(bucket: "cancel")]) == .pending)
     }
 
-    @Test("5 core scoreRisk: pilot small change auto-merges; protected path or big diff does not") func scoreRiskPilot() {
+    @Test("N core.test.mjs scoreRisk: pilot small change auto-merges; protected path or big diff does not") func scoreRiskPilot() {
         #expect(score(pr([PRFile(path: "src/a.ts")], additions: 20, deletions: 5), repo: "acme/pilot") == .init(level: .a, reasons: [], autoMerge: true))
         let p = score(pr([PRFile(path: ".github/workflows/ci.yml")], additions: 2))
         #expect(p.level == .b); #expect(p.autoMerge == false)
@@ -76,14 +76,14 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(score(pr([PRFile(path: "src/a.ts")], additions: 1), repo: "acme/other").autoMerge == false)
     }
 
-    @Test("6 core protected path patterns") func protectedPaths() {
+    @Test("N core.test.mjs protected path patterns") func protectedPaths() {
         for p in ["src/auth/login.ts", "terraform/x.tf", "db/migrate/2.sql", "package-lock.json", ".claude/hooks/test-lock.mjs", ".env.prod"] {
             #expect(score(pr([PRFile(path: p)], additions: 1)).autoMerge == false, "\(p)")
         }
         #expect(score(pr([PRFile(path: "src/authorship.ts")], additions: 1), repo: "x/y").autoMerge == true)
     }
 
-    @Test("7 core humanComments drops signed bot comments and old ones") func humanComments() {
+    @Test("N core.test.mjs humanComments drops signed bot comments and old ones") func humanComments() {
         let at = { (m: Double) in noon.addingTimeInterval(m * 60) }
         let cs = [
             CardComment(date: at(-120), text: "old"),
@@ -94,13 +94,13 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(C.humanComments(cs, since: ago(60)).map(\.text) == ["APPROVE abc1234"])
     }
 
-    @Test("8 core threadFinished requires a reply after phase start") func threadFinished() {
+    @Test("N core.test.mjs threadFinished requires a reply after phase start") func threadFinished() {
         #expect(C.threadFinished(.finished(at: ago(1)), since: noon) == false)
         #expect(C.threadFinished(.finished(at: noon.addingTimeInterval(60)), since: noon) == true)
         #expect(C.threadFinished(.working, since: noon) == false)
     }
 
-    @Test("9 core size counts non-test code only") func sizeCountsCode() {
+    @Test("N core.test.mjs size counts non-test code only") func sizeCountsCode() {
         var p = PRInfo(additions: 456, deletions: 19, changedFiles: 4, files: [
             PRFile(path: "src/__tests__/integration/sync/dedupe.test.ts", additions: 128, deletions: 0),
             PRFile(path: "src/__tests__/regression/bugs/x.test.ts", additions: 189, deletions: 0),
@@ -114,7 +114,7 @@ private func score(_ p: PRInfo, _ rc: DispatcherRepoRules = pilot, repo: String 
         #expect(score(pr([PRFile(path: "src/a.ts")], additions: 500), repo: "acme/pilot").autoMerge == false, "no per-file counts falls back to total")
     }
 
-    @Test("10 core .env is protected, .env.example is not") func envProtected() {
+    @Test("N core.test.mjs .env is protected, .env.example is not") func envProtected() {
         #expect(score(pr([PRFile(path: ".env.prod", additions: 1, deletions: 0)]), repo: "x/y").autoMerge == false)
         #expect(score(pr([PRFile(path: ".env", additions: 1, deletions: 0)]), repo: "x/y").autoMerge == false)
         #expect(score(pr([PRFile(path: ".env.example", additions: 3, deletions: 0)]), repo: "x/y").autoMerge == true)

@@ -53,13 +53,13 @@ private func temp() throws -> URL {
 @Suite struct DispatcherOverridesTests {
     // MARK: merge rules
 
-    @Test("1 overrides no overrides file leaves config.json exactly as it was") func noFile() {
+    @Test("N overrides.test.mjs no overrides file leaves config.json exactly as it was") func noFile() {
         let (cfg, logs) = merged(nil)
         #expect(cfg == fileCfg()); #expect(logs.isEmpty)
         #expect(OverridesMerge.merge(fileCfg(), [:]) == fileCfg())
     }
 
-    @Test("2 overrides wip, vaults and fallback are merged over config.json; a business config.json does not have is ignored") func wipVaultsFallback() {
+    @Test("N overrides.test.mjs wip, vaults and fallback are merged over config.json; a business config.json does not have is ignored") func wipVaultsFallback() {
         let fb: JSONValue = ["waitMinutes": 15, "builder": [A], "verifier": [A], "decider": [A]]
         let (cfg, logs) = merged(["wip": ["orchard": 5, "meadow": 4], "vaults": ["harbor": "/Volumes/Data/Harbor"], "fallback": ["builder": [B, C]], "fallbackWaitMinutes": 40], ["fallback": fb])
         #expect(cfg["wip"] == ["orchard": 5, "harbor": 1])
@@ -68,7 +68,7 @@ private func temp() throws -> URL {
         #expect(count(logs, "meadow") == 1)
     }
 
-    @Test("3 overrides repo settings and picks go over the repo; the decider keeps its authority; a repo config.json does not have is ignored") func repoSettings() {
+    @Test("N overrides.test.mjs repo settings and picks go over the repo; the decider keeps its authority; a repo config.json does not have is ignored") func repoSettings() {
         let (cfg, _) = merged(["repos": [ALPHA: ["requireCi": false, "converge": true, "maxReverifies": 1, "maxRulings": 2, "builder": A, "decider": ["provider": "codex", "model": "model-d"]],
                                          "example-org/unknown": ["converge": true]]])
         let rc = cfg["repos"]![ALPHA]!
@@ -79,7 +79,7 @@ private func temp() throws -> URL {
         #expect(cfg["repos"]![BETA] == fileCfg()["repos"]![BETA])
     }
 
-    @Test("4 overrides a wrong type ignores that key with one log line; unknown keys are ignored; the rest still applies") func wrongTypes() {
+    @Test("N overrides.test.mjs a wrong type ignores that key with one log line; unknown keys are ignored; the rest still applies") func wrongTypes() {
         let (cfg, w) = merged(["wip": "lots", "future": ["x": 1], "vaults": ["orchard": 7], "repos": [ALPHA: ["maxRulings": "5", "converge": true, "colour": "red"]], "fallbackWaitMinutes": "soon"])
         #expect(cfg["wip"] == fileCfg()["wip"])
         #expect(cfg["vaults"]!["orchard"] == "~/Vaults/Orchard")
@@ -89,7 +89,7 @@ private func temp() throws -> URL {
         for k in ["wip", #"vaults\.orchard"#, "maxRulings", "fallbackWaitMinutes"] { #expect(count(w, k) == 1, "\(k)") }
     }
 
-    @Test("5 overrides a pick whose provider is unknown is ignored with a log line") func unknownProvider() {
+    @Test("N overrides.test.mjs a pick whose provider is unknown is ignored with a log line") func unknownProvider() {
         let mystery: JSONValue = ["provider": "mystery", "model": "m"]
         let (cfg, logs) = merged(["repos": [ALPHA: ["builder": mystery]], "businessModels": ["orchard": ["builder": mystery]], "fallback": ["verifier": [mystery, A]]],
                                  ["fallback": ["verifier": [C]]])
@@ -99,13 +99,13 @@ private func temp() throws -> URL {
         #expect(count(logs, "mystery") == 3)
     }
 
-    @Test("6 overrides an override that would put builder and verifier on one provider is ignored") func sameProvider() {
+    @Test("N overrides.test.mjs an override that would put builder and verifier on one provider is ignored") func sameProvider() {
         let (cfg, logs) = merged(["repos": [ALPHA: ["builder": B]]])
         #expect(cfg["repos"]![ALPHA]!["builder"] == C)
         #expect(logs.count == 1)
     }
 
-    @Test("7 overrides unreadable or missing files: missing says nothing, bad JSON is ignored whole with one log line") func unreadable() throws {
+    @Test("N overrides.test.mjs unreadable or missing files: missing says nothing, bad JSON is ignored whole with one log line") func unreadable() throws {
         let dir = try temp(); defer { try? FileManager.default.removeItem(at: dir) }
         var logs: [String] = []
         #expect(OverridesMerge.read(dir.appendingPathComponent("none.json").path) { logs.append($0) } == nil)
@@ -122,14 +122,14 @@ private func temp() throws -> URL {
 
     // MARK: graphify per business
 
-    @Test("8 overrides graphify: on for every business by default, off where the overrides say false") func graphifyDefault() {
+    @Test("N overrides.test.mjs graphify: on for every business by default, off where the overrides say false") func graphifyDefault() {
         let (cfg, _) = merged(["graphify": ["harbor": false]], ["graphify": GRAPH])
         #expect(settings(cfg, ALPHA, "orchard").graphify == true)
         #expect(settings(cfg, ALPHA, "harbor").graphify == false)
         #expect(cfg["graphify"] == GRAPH)
     }
 
-    @Test("9 overrides graphify: true in the overrides without config.json's graphify object cannot run: off, logged once per business") func graphifyWithoutObject() {
+    @Test("N overrides.test.mjs graphify: true in the overrides without config.json's graphify object cannot run: off, logged once per business") func graphifyWithoutObject() {
         let (cfg, logs) = merged(["graphify": ["orchard": true, "harbor": true]])
         #expect(settings(cfg, ALPHA, "orchard").graphify == false)
         #expect(settings(cfg, ALPHA, "harbor").graphify == false)
@@ -140,7 +140,7 @@ private func temp() throws -> URL {
 
     // MARK: model picks
 
-    @Test("10 overrides a repo pick beats a business pick; a business pick beats config.json; a business pick onto the verifier's provider is ignored") func pickOrder() {
+    @Test("N overrides.test.mjs a repo pick beats a business pick; a business pick beats config.json; a business pick onto the verifier's provider is ignored") func pickOrder() {
         let D = pick("claudeAgent", "model-d")
         let (cfg, _) = merged(["repos": [ALPHA: ["builder": A]],
                                "businessModels": ["orchard": ["builder": pick("antigravity", "model-z"), "decider": D], "harbor": ["builder": pick("claudeAgent", "model-y")]]])
@@ -152,7 +152,7 @@ private func temp() throws -> URL {
         #expect(settings(cfg, BETA, "harbor").builder == B, "verifier of beta is claudeAgent: that builder pick is ignored")
     }
 
-    @Test("11 overrides maxRulings and maxReverifies: the repo's value first, then the global one") func limits() {
+    @Test("N overrides.test.mjs maxRulings and maxReverifies: the repo's value first, then the global one") func limits() {
         let (cfg, _) = merged(["repos": [ALPHA: ["maxReverifies": 0, "maxRulings": 1]]], ["maxRulings": 6])
         #expect(settings(cfg, ALPHA, "orchard").maxReverifies == 0)
         #expect(settings(cfg, ALPHA, "orchard").maxRulings == 1)
@@ -163,7 +163,7 @@ private func temp() throws -> URL {
 
     // MARK: restart signature
 
-    @Test("12 overrides the restart signature changes when the overrides file appears, changes or goes") func signatureAppears() throws {
+    @Test("N overrides.test.mjs the restart signature changes when the overrides file appears, changes or goes") func signatureAppears() throws {
         let dir = try temp(); defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("overrides.json").path
         let none = OverridesMerge.signature(file)
@@ -180,7 +180,7 @@ private func temp() throws -> URL {
 
     // MARK: the engine: snapshot at start, every later decision reads it
 
-    @Test("13 overrides a card snapshots its settings when it starts; a change afterwards reaches only new cards") func snapshot() {
+    @Test("N overrides.test.mjs a card snapshots its settings when it starts; a change afterwards reaches only new cards") func snapshot() {
         let first = merged(["repos": [ALPHA: ["builder": A, "maxReverifies": 0, "maxRulings": 1, "requireCi": false]], "graphify": ["orchard": false]], ["graphify": GRAPH]).cfg
         let snap = OverridesMerge.freeze(first, ALPHA, "orchard")
         #expect(snap == ["builder": A, "graphify": false, "maxReverifies": 0, "maxRulings": 1, "requireCi": false], "only what the file set is frozen")
@@ -198,19 +198,19 @@ private func temp() throws -> URL {
         #expect(c2["maxReverifies"] == 5)
     }
 
-    @Test("14 overrides a card that was running before the kit (no snapshot) uses the merged config, as today") func noSnapshot() {
+    @Test("N overrides.test.mjs a card that was running before the kit (no snapshot) uses the merged config, as today") func noSnapshot() {
         let cfg = merged(["repos": [ALPHA: ["verifier": A]]]).cfg
         #expect(t3(settings(cfg, ALPHA, "orchard").verifier)?.provider == "claudeAgent")
     }
 
-    @Test("15 overrides converge and requireCi come from the snapshot") func convergeFromSnapshot() {
+    @Test("N overrides.test.mjs converge and requireCi come from the snapshot") func convergeFromSnapshot() {
         let snap = OverridesMerge.freeze(merged(["repos": [ALPHA: ["converge": true]]]).cfg, ALPHA, "orchard")
         #expect(snap["converge"] == true)
         #expect(OverridesMerge.cardRc(merged(nil).cfg, ALPHA, snap)["converge"] == true, "converge runs for c1 although config.json has no converge")
         #expect(OverridesMerge.cardRc(merged(nil).cfg, ALPHA, [:])["converge"] == nil)
     }
 
-    @Test("16 overrides the authors rule holds whatever the overrides say: a provider never reviews code it wrote") func authorsRule() async throws {
+    @Test("N overrides.test.mjs the authors rule holds whatever the overrides say: a provider never reviews code it wrote") func authorsRule() async throws {
         let fb: JSONValue = ["waitMinutes": 15, "builder": [A, B], "verifier": [A, C, B], "decider": [A]]
         let cfg = merged(["repos": [ALPHA: ["verifier": A]]], ["fallback": fb]).cfg
         let rc = OverridesMerge.cardRc(cfg, ALPHA, OverridesMerge.freeze(cfg, ALPHA, "orchard"))
@@ -225,7 +225,7 @@ private func temp() throws -> URL {
 
     // MARK: part 2 additions: global models, fallback only over an existing one, version
 
-    @Test("17 overrides a file whose version is not 1 is ignored whole, with one log line") func version() {
+    @Test("N overrides.test.mjs a file whose version is not 1 is ignored whole, with one log line") func version() {
         for o: JSONValue in [["version": 2, "wip": ["orchard": 9]], ["wip": ["orchard": 9]], ["version": "1", "wip": ["orchard": 9]]] {
             var logs: [String] = []
             #expect(OverridesMerge.merge(fileCfg(), o) { logs.append($0) } == fileCfg())
@@ -233,13 +233,13 @@ private func temp() throws -> URL {
         }
     }
 
-    @Test("18 overrides fallback and fallbackWaitMinutes replace config.json's only when config.json has a fallback") func fallbackOnlyOverExisting() {
+    @Test("N overrides.test.mjs fallback and fallbackWaitMinutes replace config.json's only when config.json has a fallback") func fallbackOnlyOverExisting() {
         let (cfg, logs) = merged(["fallback": ["builder": [A]], "fallbackWaitMinutes": 30])
         #expect(cfg["fallback"] == nil)
         #expect(count(logs, "fallback") == 2)
     }
 
-    @Test("19 overrides global models: repo pick > business pick > global pick > config.json") func globalOrder() {
+    @Test("N overrides.test.mjs global models: repo pick > business pick > global pick > config.json") func globalOrder() {
         let G = pick("antigravity", "model-g"), Z = pick("codex", "model-z")
         let (cfg, logs) = merged(["models": ["builder": G, "decider": pick("codex", "model-gd")], "businessModels": ["harbor": ["builder": Z]], "repos": [ALPHA: ["builder": A]]])
         #expect(logs.isEmpty)
@@ -250,7 +250,7 @@ private func temp() throws -> URL {
         #expect(settings(cfg, BETA, "harbor").builder == Z, "business beats global")
     }
 
-    @Test("20 overrides global models: unknown provider ignored; builder and verifier never on one provider") func globalSafety() {
+    @Test("N overrides.test.mjs global models: unknown provider ignored; builder and verifier never on one provider") func globalSafety() {
         let (cfg, logs) = merged(["models": ["builder": ["provider": "mystery", "model": "m"], "verifier": C]])
         #expect(count(logs, "mystery") == 1)
         #expect(settings(cfg, BETA, "orchard").verifier == C)
@@ -262,7 +262,7 @@ private func temp() throws -> URL {
         #expect(settings(both.cfg, BETA, "orchard").verifier == A)
     }
 
-    @Test("21 overrides a card snapshots the global pick it started with") func snapshotGlobal() {
+    @Test("N overrides.test.mjs a card snapshots the global pick it started with") func snapshotGlobal() {
         let c1 = OverridesMerge.freeze(merged(["models": ["builder": A]]).cfg, ALPHA, "orchard")
         #expect(t3(c1["builder"])?.provider == "claudeAgent")
         let c2 = OverridesMerge.freeze(merged(["models": ["builder": pick("antigravity", "model-n")]]).cfg, ALPHA, "orchard")
@@ -272,7 +272,7 @@ private func temp() throws -> URL {
 
     // MARK: review fixes
 
-    @Test("22 overrides never crashes on odd input: a repo with no picks, __proto__ / constructor / prototype keys") func oddInput() throws {
+    @Test("N overrides.test.mjs never crashes on odd input: a repo with no picks, __proto__ / constructor / prototype keys") func oddInput() throws {
         var cfg = fileCfg()
         var repos = cfg["repos"]!.object!; repos["example-org/bare"] = ["t3Project": "p"]; cfg["repos"] = .object(repos)
         _ = OverridesMerge.merge(cfg, ["version": 1, "repos": ["example-org/bare": ["converge": true, "builder": A]]])
@@ -285,13 +285,13 @@ private func temp() throws -> URL {
         #expect(settings(merged(nil).cfg, "toString", "orchard").builder == .null, "an inherited name is not a repo")
     }
 
-    @Test("23 overrides an empty fallback list is ignored with a warning") func emptyFallback() {
+    @Test("N overrides.test.mjs an empty fallback list is ignored with a warning") func emptyFallback() {
         let (cfg, logs) = merged(["fallback": ["builder": []]], ["fallback": ["builder": [A]]])
         #expect(cfg["fallback"]!["builder"] == [A])
         #expect(count(logs, #"fallback\.builder"#) == 1)
     }
 
-    @Test("24 overrides a dropped business or global pick is logged once per business at load, never per card") func droppedOnce() {
+    @Test("N overrides.test.mjs a dropped business or global pick is logged once per business at load, never per card") func droppedOnce() {
         let (cfg, logs) = merged(["businessModels": ["harbor": ["builder": pick("claudeAgent", "y")]]])
         #expect(logs == ["overrides: businessModels.harbor: builder and verifier would share a provider on \(BETA); those picks are not used there"])
         for _ in 0..<3 { #expect(settings(cfg, BETA, "harbor").builder == B) }
@@ -299,7 +299,7 @@ private func temp() throws -> URL {
         #expect(g.warns == ["overrides: models: builder and verifier would share a provider on \(ALPHA); those picks are not used there"])
     }
 
-    @Test("25 overrides the restart signature follows the file's bytes, not its time or size") func signatureBytes() throws {
+    @Test("N overrides.test.mjs the restart signature follows the file's bytes, not its time or size") func signatureBytes() throws {
         let dir = try temp(); defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("o.json")
         func write(_ text: String, at seconds: Double) throws {
@@ -313,14 +313,14 @@ private func temp() throws -> URL {
         #expect(OverridesMerge.signature(file.path) == one)
     }
 
-    @Test("26 overrides without an overrides file a running card follows config.json after a restart, as in step 8 (decider removed)") func noFileFollowsConfig() {
+    @Test("N overrides.test.mjs without an overrides file a running card follows config.json after a restart, as in step 8 (decider removed)") func noFileFollowsConfig() {
         #expect(OverridesMerge.freeze(merged(nil).cfg, ALPHA, "orchard") == [:])
         var c2 = fileCfg()
         var repos = c2["repos"]!.object!; var alpha = repos[ALPHA]!.object!; alpha["decider"] = nil; repos[ALPHA] = .object(alpha); c2["repos"] = .object(repos)
         #expect(OverridesMerge.cardRc(OverridesMerge.merge(c2, nil), ALPHA, [:])["decider"] == nil, "no decider: the card asks its owner")
     }
 
-    @Test("27 overrides config.json's decider authority and requireCi reach a running card; a picked decider keeps the live authority") func liveAuthority() {
+    @Test("N overrides.test.mjs config.json's decider authority and requireCi reach a running card; a picked decider keeps the live authority") func liveAuthority() {
         var c1 = fileCfg()
         var repos = c1["repos"]!.object!; var alpha = repos[ALPHA]!.object!
         alpha["decider"] = with(C, ["authority": "full"]); alpha["requireCi"] = false
@@ -334,7 +334,7 @@ private func temp() throws -> URL {
         #expect(rc["requireCi"] != false, "requireCi tightened in config.json: the card waits for CI")
     }
 
-    @Test("28 overrides fallback lists are frozen per card; providers use the card's lists") func fallbackFrozen() {
+    @Test("N overrides.test.mjs fallback lists are frozen per card; providers use the card's lists") func fallbackFrozen() {
         let fb: JSONValue = ["waitMinutes": 15, "builder": [B], "verifier": [C], "decider": [A]]
         let c1 = OverridesMerge.freeze(OverridesMerge.merge(fileCfg(["fallback": fb]), ["version": 1, "fallback": ["builder": [A]]]), ALPHA, "orchard")
         #expect(c1 == ["fallbacks": ["builder": [A]]])
@@ -346,7 +346,7 @@ private func temp() throws -> URL {
         #expect(p.pick(.builder, ProviderRoles(builder: t3(C)!, verifier: t3(B)!), banned: ["antigravity"]) == t3(B))
     }
 
-    @Test("29 overrides a file of empty sections, as the app writes it, changes nothing and logs nothing") func emptySections() {
+    @Test("N overrides.test.mjs a file of empty sections, as the app writes it, changes nothing and logs nothing") func emptySections() {
         let (cfg, logs) = merged(["wip": [:], "graphify": [:], "vaults": [:], "repos": [:], "businessModels": [:], "fallback": [:]])
         #expect(logs.isEmpty)
         var rest = cfg; rest["configJson"] = nil; rest["fromFile"] = nil
