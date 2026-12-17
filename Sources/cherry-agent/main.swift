@@ -126,6 +126,25 @@ case "changes":
     guard let since = option("--since").flatMap(isoDate) else { fail("usage: cherry-agent changes --since 2026-12-10T21:00:00Z [--db PATH]") }
     do { for c in try open().changes(since: since) { say("\(c.at)\t\(c.card)\t\(c.kind)\t\(c.author)\t\(c.detail.replacingOccurrences(of: "\n", with: " ⏎ "))") } }
     catch { fail("\(error)") }
+case "shadow-compare":
+    // Node's events.jsonl against the Swift shadow's; exit 1 when a divergence has no explanation (CF-364).
+    let usage = "usage: cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]"
+    guard let nodePath = option("--node"), let swiftPath = option("--swift") else { fail(usage) }
+    guard let node = FileManager.default.contents(atPath: nodePath) else { fail("Could not read \(nodePath)") }
+    guard let shadow = FileManager.default.contents(atPath: swiftPath) else { fail("Could not read \(swiftPath)") }
+    var known = ""
+    if let path = option("--known") {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("Could not read \(path)") }
+        known = text
+    }
+    var since: Date?
+    if let text = option("--since") {
+        guard let date = isoDate(text) else { fail(usage) }
+        since = date
+    }
+    let report = compareShadow(node: node, swift: shadow, known: known, since: since, now: Date())
+    FileHandle.standardOutput.write(Data(renderShadowReport(report).utf8))
+    exit(report.exitStatus)
 default:
     say("""
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
@@ -133,6 +152,7 @@ default:
     cherry-agent rewrite-state STATE_JSON [--db PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
+    cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]
     cherry-agent device add NAME | device list | device remove NAME
     """)
 }

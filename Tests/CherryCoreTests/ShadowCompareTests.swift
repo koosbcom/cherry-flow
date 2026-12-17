@@ -29,8 +29,9 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
     add(.ask) { [phase($0, "XQ-7", "building", "asking"), act($0, "move XQ-7 -> Needs Sergio", dry: dry)] }
     add(.merge) { [act($0, "MERGE https://github.com/acme/shop/pull/8 @ def5678", dry: dry), act($0, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.", dry: dry)] }
     add(.providerFallback) { [act($0, "continue XQ-9 on claudeAgent", dry: dry)] }
-    add(.reviewLoopRound) { [act($0, "comment XQ-10: Verifier: FAIL (send-back 1/2). Round 1: F1 new.", dry: dry)] }
-    add(.stageApproval) { [act($0, "comment XQ-11: Stage approved by Sergio at acme/shop@abc1234.", dry: dry)] }
+    // Both come in the same tick as a phase change, and still count as their own transition.
+    add(.reviewLoopRound) { [phase($0, "XQ-10", "verifying", "building"), act($0, "comment XQ-10: Verifier: FAIL (send-back 1/2). Round 1: F1 new.", dry: dry)] }
+    add(.stageApproval) { [phase($0, "XQ-11", "approval", "done"), act($0, "comment XQ-11: Stage approved by Sergio at acme/shop@abc1234.", dry: dry)] }
     return lines
 }
 
@@ -122,7 +123,7 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
         switch c {
         case .allCovered:
             #expect(report.verdict == "PASS")
-            #expect(report.rows.allSatisfy { $0.hits == 1 && $0.misses == 0 })
+            #expect(report.rows.allSatisfy { $0.hits >= 1 && $0.misses == 0 })
         case .mergeMissing:
             #expect(report.verdict == "NOT YET: merge")
         case .day11:
