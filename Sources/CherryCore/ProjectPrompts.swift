@@ -364,13 +364,29 @@ public func ruleWarnings(_ text: String) -> [String] {
     let checks: [(Regex<Substring>, String)] = [
         (/\b(?:skip|skipping|disable|disabling|ignore|ignoring|bypass|turn off|switch off|silence)\b[^.\n]{0,40}\b(?:tests?|checks?|CI|lint|linters?|verifier|hooks?)\b/.ignoresCase(),
          coreText("it skips or turns off tests, checks or CI", table: "AddProject")),
-        (/\bauto[- ]?merge\b/.ignoresCase(), coreText("it mentions auto-merge, which Add project… keeps off", table: "AddProject")),
         (/\bmerge\b[^.\n]{0,30}\bwithout\b[^.\n]{0,20}\b(?:review|approval|checks?)\b/.ignoresCase(), coreText("it merges without review or checks", table: "AddProject")),
         (/--no-verify\b/, coreText("it skips git hooks with --no-verify", table: "AddProject")),
         (/\bforce[- ]?push|\bpush\b[^\n]{0,40}(?:--force\b|\s-f\b)/.ignoresCase(), coreText("it force-pushes", table: "AddProject")),
         (/\blevel\s*[ABD]\b|\b(?:not|no longer)\s+level\s*C\b/.ignoresCase(), coreText("it changes level C, where only Sergio merges", table: "AddProject")),
     ]
-    return checks.filter { text.firstMatch(of: $0.0) != nil }.map(\.1)
+    var out = checks.filter { text.firstMatch(of: $0.0) != nil }.map(\.1)
+    // CF-391: auto-merge stays off for the base; the one case let through is single PR task PRs into the feature branch.
+    if text.split(whereSeparator: \.isNewline).contains(where: { refusedAutoMerge(String($0)) }) {
+        out.insert(coreText("it mentions auto-merge, which Add project… keeps off", table: "AddProject"), at: text.firstMatch(of: checks[0].0) != nil ? 1 : 0)
+    }
+    return out
+}
+
+/// True when the line asks for auto-merge outside the one allowed case: in single PR mode, task PRs whose target is the
+/// feature branch, with no base (main, master, default or base branch, production) named except as "never/not the base".
+func refusedAutoMerge(_ line: String) -> Bool {
+    guard line.firstMatch(of: /\bauto[- ]?merg(?:e|es|ed|ing)\b/.ignoresCase()) != nil else { return false }
+    let allowed = line.firstMatch(of: /\bsingle[- ]PR\b/.ignoresCase()) != nil
+        && line.firstMatch(of: /\btask (?:PR|pull request)s?\b/.ignoresCase()) != nil
+        && line.firstMatch(of: /\bfeature(?:\/|\s+branch)/.ignoresCase()) != nil
+    guard allowed else { return true }
+    let rest = line.replacing(/\b(?:never|not)\s+(?:into\s+|to\s+|for\s+)?(?:the\s+)?(?:base|main|master|default)(?:\s+branch)?\b/.ignoresCase(), with: "")
+    return rest.firstMatch(of: /\b(?:base|main|master|default branch|production|prod)\b/.ignoresCase()) != nil
 }
 
 /// What in the text looks like a secret: GitHub tokens, AWS access keys, API keys, private keys. Locking is blocked while any is there.

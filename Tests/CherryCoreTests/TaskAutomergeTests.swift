@@ -29,7 +29,7 @@ private func view(head: String = head, review: String = "", checks: String = gre
 
 private func gh(_ prView: String, base: String = "main") -> FakeGh {
     FakeGh([(["gh", "repo", "view"], ok(#"{"defaultBranchRef":{"name":"\#(base)"}}"#)),
-            (["gh", "pr", "view", "7", "--repo", repo, "--json", "headRefOid"], ok(prView)),
+            (["gh", "pr", "view", "7", "--repo", repo, "--json", "headRefOid,reviewDecision,statusCheckRollup,state,baseRefName"], ok(prView)),
             (["gh", "pr", "merge"], ok()),
             (["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], ok(#"{"state":"MERGED","mergeCommit":{"oid":"\#(mergeSHA)"}}"#))])
 }
@@ -183,6 +183,15 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
                                checks: [TaskPRCheck(name: "test", status: "COMPLETED", conclusion: "SUCCESS", state: nil)],
                                state: "OPEN", baseRefName: "feature/x")
         #expect(taskAutomergeDecision(singlePR: true, base: "main", expectedHead: head, view: ready) == .merge)
+    }
+}
+
+@Suite struct TaskAutomergeTextTests {
+    @Test("CF-391 the card lines stay English and are listed as machine-read") func machineRead() throws {
+        let found = untranslatedSentences(in: try sourceLines("Sources/CherryCore/TaskAutomerge.swift"), allow: "TaskAutomerge")
+        #expect(found == [], "\(found.joined(separator: "\n"))")
+        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/TaskAutomerge.txt")
+        #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
     }
 }
 

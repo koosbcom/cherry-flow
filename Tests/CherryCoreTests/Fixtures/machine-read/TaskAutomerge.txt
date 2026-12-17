@@ -1,0 +1,3 @@
+# CF-391: lines the task PR automerge writes to the card and prints for the dispatcher. They stay English. Each line: <string> # <reason>.
+Not automerged: \(): \() # card line when a task PR is not automerged, with the reason; the dispatcher posts it on the card
+Single PR: off, so task PRs are not automerged. # cherry-flow automerge output for the dispatcher's log when the mode is off

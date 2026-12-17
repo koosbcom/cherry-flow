@@ -45,6 +45,13 @@ if args.first == "credentials" {
     exit(result.code)
 }
 
+if args.first == "automerge" {
+    // CF-391: the dispatcher asks here to merge a single PR task PR whose target is not the base; it never reaches CherryAgent.
+    let result = runAutomergeCommand(args, runner: ProcessRunner())
+    FileHandle(fileDescriptor: result.code == 0 ? 1 : 2).write(Data((result.output + "\n").utf8))
+    exit(result.code)
+}
+
 if args.first == "run" {
     // --socket is wrong use (2). The card and the names index come from the user's own CherryAgent and support folder,
     // found through the account's home in the user database. A caller's CHERRY_FLOW_SOCKET (tests) is followed only with no
