@@ -168,8 +168,18 @@ final class FakeGitHub: CallLog, GitHubPRs, @unchecked Sendable {
     var requiredChecks: [PRCheck] { get { locked { _required } } set { locked { _required = newValue } } }
     var allChecks: [PRCheck] { get { locked { _all } } set { locked { _all = newValue } } }
     var reviewState: PRReviews { get { locked { _reviews } } set { locked { _reviews = newValue } } }
+    private var _byURL: [String: PRInfo] = [:], _prDown: String?
+    /// What `pr` answers for one URL; other URLs get `info`.
+    var prByURL: [String: PRInfo] { get { locked { _byURL } } set { locked { _byURL = newValue } } }
+    /// Why `pr` fails, nil while it answers.
+    var prDown: String? { get { locked { _prDown } } set { locked { _prDown = newValue } } }
 
-    func pr(_ url: String) async throws -> PRInfo { record("pr", [url]); return info }
+    func pr(_ url: String) async throws -> PRInfo {
+        let down = prDown
+        record("pr", [url] + (down.map { ["failed: \($0)"] } ?? []))
+        if let down { throw FakeError(message: down) }
+        return locked { _byURL[url] ?? _info }
+    }
     func checks(_ url: String, requiredOnly: Bool) async throws -> [PRCheck] {
         record("checks", [url, requiredOnly ? "required" : "all"])
         return requiredOnly ? requiredChecks : allChecks

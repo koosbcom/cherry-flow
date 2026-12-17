@@ -1,8 +1,8 @@
 import Foundation
 
 // CF-379: the verify half of the Node dispatcher's lib/engine.mjs: the verifier's verdict, send-backs with their cap, the decider
-// that answers builder questions and stuck cards, the owner's "override:" and the re-verify when a head moves. The review ledger
-// of repos with `converge` is not ported here. Names follow the Node ones.
+// that answers builder questions and stuck cards, the owner's "override:" and the re-verify when a head moves. CF-380: the review
+// ledger of repos with `converge` lives in DispatcherEngine+Review.swift and is called from here. Names follow the Node ones.
 
 extension DispatcherEngine {
     /// The verifier's thread: a PASS goes to the merge gate, a FAIL back to the builder until the cap, anything else to the owner.
@@ -13,9 +13,11 @@ extension DispatcherEngine {
         let st = try await t3.status(verifier)
         if try await threadTrouble(&card, &s, verifier, st, "Verifier") { return }
         if !DispatcherCore.threadFinished(st, since: s.phaseAt) { return try await aged(&card, &s) }
-        let v = DispatcherCore.parseVerdict(try await t3.read(verifier))
+        let full = try await t3.read(verifier), v = DispatcherCore.parseVerdict(full)
         _ = try await act("settle verifier \(verifier)") { try await t3.settle(verifier) }
         switch v {
+        case .fail(let findings) where conv(s):
+            try await convergeFail(&card, &s, findings, full)
         case .fail(let findings):
             if s.sendBacks >= maxSendBacks {
                 let ask = "Verifier failed it \(s.sendBacks + 1) times. Decide what the builder should do in one last round, or escalate."
@@ -30,7 +32,8 @@ extension DispatcherEngine {
             s.sendBacks += 1
             enter(&s, .building); try await moveTo(&card, .building)
             try await say(card, "Verifier: FAIL (send-back \(s.sendBacks)/\(maxSendBacks)). Findings sent to builder:\n\(findings.jsSlice(1200))")
-        case .pass:
+        case .pass(let findings):
+            if conv(s) { try await convergePass(&card, &s, findings) }
             try await passed(&card, &s)
         case .ambiguous, .none:
             let what = v == .ambiguous ? "more than one VERDICT line" : "no VERDICT line"
@@ -43,16 +46,20 @@ extension DispatcherEngine {
     func decide(_ card: inout BoardCard, _ s: inout DispatcherCardRecord, _ ask: String, _ resume: DispatcherResume,
                 kind: String = "question", findings: String = "") async throws {
         let rc = repoSettings(of: s)
-        guard let decider = rc.decider, (s.decisions ?? 0) < maxDecisions else { return try await needOwner(&card, &s, ask, resume) }
+        // Rulings on a ledger (disputes, drift) have their own cap, so they never use up the rounds for builder questions.
+        let ruling = rc.converge && (kind == "dispute" || kind == "drift")
+        guard let decider = rc.decider, startsStopped == nil, ruling ? (s.rulings ?? 0) < rc.maxRulings : (s.decisions ?? 0) < maxDecisions else {
+            return try await needOwner(&card, &s, ask, resume)
+        }
         let who = rc.roles.flatMap { providers().pick(.decider, $0) } ?? decider.t3
         let decisions = await decisionsOf(card)
         let text = withRules(rc, try prompt("decider", [
             "card_url": cardURL(card.id), "card_title": card.title, "card_desc": card.desc, "repo": s.repo, "pr_url": s.pr ?? "none yet",
             "authority": try authorityText(rc), "kind": kind, "ask": ask, "findings": findings, "decisions": decisions,
-        ], business: s.business))
+        ], business: s.business)) + (rc.converge && !(s.ledger ?? []).isEmpty ? "\n\n" + (try prompt("deciderLedger", business: s.business)) : "")
         let start = T3Start(project: rc.t3Project ?? "", title: "DSP \(s.shortLink) decide", prompt: text, pick: who)
         guard let tid = try await act("start decider \(s.shortLink)", { try await t3.start(start) }) else { return }
-        s.decisions = (s.decisions ?? 0) + 1
+        if ruling { s.rulings = (s.rulings ?? 0) + 1 } else { s.decisions = (s.decisions ?? 0) + 1 }
         s.decision = DispatcherDecision(thread: tid, ask: ask, resume: resume, kind: kind, findings: findings)
         enter(&s, .deciding)
         try await say(card, "Decider started on: \(ask.jsSlice(300)) (T3 thread \(tid)).")
@@ -71,7 +78,8 @@ extension DispatcherEngine {
             if !hit.back { state.depleted[from] = hit.until }
             if repoSettings(of: s).roles.flatMap({ providers().pick(.decider, $0) }) != nil {
                 _ = try await act("settle decider \(d.thread)") { try await t3.settle(d.thread) }
-                s.decisions = max(0, (s.decisions ?? 0) - 1)
+                if repoSettings(of: s).converge && (d.kind == "dispute" || d.kind == "drift") { s.rulings = max(0, (s.rulings ?? 0) - 1) }
+                else { s.decisions = max(0, (s.decisions ?? 0) - 1) }
                 return try await decide(&card, &s, d.ask, d.resume, kind: d.kind, findings: d.findings)
             }
         }
@@ -97,8 +105,15 @@ extension DispatcherEngine {
             if case .escalate(let e) = out { why = e }
             return try await needOwner(&card, &s, "\(d.ask)\nDecider escalated: \(why.jsSlice(800))", d.resume)
         }
-        let id = card.id, logged = "Decider | \(d.ask.jsSlice(300))\nDecision: \(text.jsSlice(1500))\n\(owner): comment \"override: <your call>\" here to change it."
+        // Rulings on the review ledger (DROP / KEEP lines) come before the decision, for repos with converge.
+        let rulings = d.resume.ci != true && conv(s) && !(s.ledger ?? []).isEmpty ? applyRulings(&s, try await t3.read(d.thread)) : ""
+        let id = card.id, logged = mask("Decider | \(d.ask.jsSlice(300))\n\(rulings)Decision: \(text.jsSlice(1500))\n\(owner): comment \"override: <your call>\" here to change it.")
         _ = try await act("comment \(id): decider decision") { try await board.comment(id, logged) }
+        if d.resume.ci != true && conv(s) && !(s.ledger ?? []).isEmpty && openOf(s).isEmpty {
+            if d.resume.extraRound == true { s.sendBacks = max(0, maxSendBacks - 1) }
+            s.decidedAt = now; s.overrideSeen = now
+            return try await confirmReview(&card, &s, "The decider dropped the remaining findings.")
+        }
         guard d.resume.ci == true else { return try await deliver(&card, &s, text, d.resume, who: who) }
         let a = DispatcherCore.ciAction(text)
         s.ciAction = a.kind
@@ -137,6 +152,7 @@ extension DispatcherEngine {
             .filter { JSRegex(#"^\s*override:"#, "i").test($0.text) }
         guard let last = ov.last else { return false }
         s.overrideSeen = last.date
+        if conv(s) { s.lastVerdict = "override" } // the builder may rightly push nothing after an override: it is reviewed, not nudged
         if s.phase == .verifying, let v = s.verifier { _ = try await act("abandon verifier \(v)") { try await t3.settle(v) } }
         let text = try prompt("answer", ["answer": last.text.jsReplace(#"^\s*override:\s*"#, with: "", flags: "i"),
                                          "who": "\(owner) (override; this replaces any earlier instruction that conflicts)"], business: s.business)

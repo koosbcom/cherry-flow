@@ -32,7 +32,7 @@ private struct World {
 }
 
 @Suite struct DispatcherProvidersTests {
-    @Test("1 providers a builder that runs out goes on in the same thread with the next provider") func builderMoves() async throws {
+    @Test("N providers.test.mjs a builder that runs out goes on in the same thread with the next provider") func builderMoves() async throws {
         var w = World(); w.t3.selections["T1"] = G
         var memory: LimitMemory?
         let hit = try #require(await w.p.ranOut("T1", w.out(240), memory: &memory))
@@ -44,7 +44,7 @@ private struct World {
         #expect(w.t3.calls == ["limits"])
     }
 
-    @Test("2 providers a reset within 15 minutes is waited for, and said once") func shortResetWaits() async {
+    @Test("N providers.test.mjs a reset within 15 minutes is waited for, and said once") func shortResetWaits() async {
         let w = World(); var memory: LimitMemory?
         let st = w.out(14)
         let hit = await w.p.ranOut("T1", st, memory: &memory)
@@ -53,7 +53,7 @@ private struct World {
         #expect(await w.p.ranOut("T1", st, memory: &memory)?.until == hit?.until)
     }
 
-    @Test("3 providers new tasks skip a provider that is out, and come back to it after the reset") func newTasksSkip() async {
+    @Test("N providers.test.mjs new tasks skip a provider that is out, and come back to it after the reset") func newTasksSkip() async {
         var w = World(); var memory: LimitMemory?
         let hit = await w.p.ranOut("T1", w.out(60), memory: &memory)!
         w.p.mark("antigravity", until: hit.until)
@@ -64,7 +64,7 @@ private struct World {
         #expect(w3.p.pick(.builder, rc) == G)
     }
 
-    @Test("4 providers nothing starts while every builder provider is out") func allOut() {
+    @Test("N providers.test.mjs nothing starts while every builder provider is out") func allOut() {
         var w = World(); let t = w.at(120)
         w.p.depleted = ["antigravity": t, "claudeAgent": t, "codex": t]
         #expect(w.p.pick(.builder, rc) == nil)
@@ -72,7 +72,7 @@ private struct World {
         #expect(w.p.pick(.builder, rc) == G)
     }
 
-    @Test("5 providers a reviewer that runs out is replaced by a fresh one from a provider that did not build") func reviewerReplaced() async throws {
+    @Test("N providers.test.mjs a reviewer that runs out is replaced by a fresh one from a provider that did not build") func reviewerReplaced() async throws {
         var w = World(); var card = ProviderCard(builder: "T1", authors: ["antigravity"])
         #expect(try await w.p.reviewer(&card, rc) == X)
         var memory: LimitMemory?
@@ -81,7 +81,7 @@ private struct World {
         #expect(try await w.p.reviewer(&card, rc) == C)
     }
 
-    @Test("6 providers nobody reviews code it wrote: after a builder switch both providers are excluded") func nobodyReviewsOwnCode() async throws {
+    @Test("N providers.test.mjs nobody reviews code it wrote: after a builder switch both providers are excluded") func nobodyReviewsOwnCode() async throws {
         var w = World(); var card = ProviderCard(builder: "T1", authors: ["antigravity", "claudeAgent"])
         #expect(try await w.p.reviewer(&card, rc) == X)
         w.p.mark("codex", until: w.at(240))
@@ -94,7 +94,7 @@ private struct World {
         #expect(try await w2.p.reviewer(&card2, rc)?.provider == "claudeAgent") // not codex, although it is the repo's reviewer
     }
 
-    @Test("7 providers a builder never moves to the last provider that could review it") func keepsAReviewer() async throws {
+    @Test("N providers.test.mjs a builder never moves to the last provider that could review it") func keepsAReviewer() async throws {
         var w = World(); var card = ProviderCard(builder: "T1", authors: ["antigravity"])
         w.p.mark("antigravity", until: w.at(240))
         #expect(try await w.p.nextBuilder(&card, rc, current: "antigravity") == C)
@@ -102,7 +102,7 @@ private struct World {
         #expect(try await w.p.nextBuilder(&card, rc, current: "claudeAgent") == nil)
     }
 
-    @Test("8 providers a card from before this change learns its builder from T3") func learnsBuilder() async throws {
+    @Test("N providers.test.mjs a card from before this change learns its builder from T3") func learnsBuilder() async throws {
         var w = World(); w.t3.selections["T1"] = T3Pick(provider: "claudeAgent", model: "old")
         var card = ProviderCard(builder: "T1", authors: nil)
         w.p.mark("codex", until: w.at(240))
@@ -110,7 +110,7 @@ private struct World {
         #expect(w.t3.calls.contains("models T1")); #expect(card.authors == ["claudeAgent"])
     }
 
-    @Test("9 providers a message that did not get through after the switch is sent again, without another switch") func resendAfterSwitch() async throws {
+    @Test("N providers.test.mjs a message that did not get through after the switch is sent again, without another switch") func resendAfterSwitch() async throws {
         // The resend itself is the engine's (its card keeps: one switch, one message sent after the retry). Here: a failed message
         // blames nobody, so the next look still picks the same provider and nothing new is out.
         var w = World(); var memory: LimitMemory?
@@ -124,7 +124,7 @@ private struct World {
         #expect(w.p.depleted == ["antigravity": hit.until]); #expect(!w.p.isOut("claudeAgent"))
     }
 
-    @Test("10 providers a switch that worked although T3 did not say so is not done twice, and does not blame the new provider") func lostSwitch() async throws {
+    @Test("N providers.test.mjs a switch that worked although T3 did not say so is not done twice, and does not blame the new provider") func lostSwitch() async throws {
         // After a lost switch T3 runs the thread on claudeAgent. The engine's card keeps: one switch, authors [antigravity, claudeAgent].
         // Here: asked who wrote the code, the providers read the new provider from T3, and nothing marks it as out.
         var w = World(); w.t3.selections["T1"] = C
@@ -135,7 +135,7 @@ private struct World {
         #expect(w.p.depleted["claudeAgent"] == nil)
     }
 
-    @Test("11 providers a switch that keeps failing ends in waiting, not in a question to the owner") func switchKeepsFailing() async throws {
+    @Test("N providers.test.mjs a switch that keeps failing ends in waiting, not in a question to the owner") func switchKeepsFailing() async throws {
         // Eight ticks: each one sees the same run-out and gets the same answer, never nil (which would make it a question).
         // The engine's card keeps: the card stays in Building and the "could not" comment is said once.
         var w = World(); var memory: LimitMemory?
@@ -153,13 +153,13 @@ private struct World {
         #expect(Set(w.p.depleted.keys) == ["antigravity"])
     }
 
-    @Test("12 providers other errors that mention a limit do not mark a provider as out") func otherLimits() async {
+    @Test("N providers.test.mjs other errors that mention a limit do not mark a provider as out") func otherLimits() async {
         let w = World(); var memory: LimitMemory?
         #expect(await w.p.ranOut("T1", .failed("context window limit exceeded"), memory: &memory) == nil)
         #expect(w.p.depleted.isEmpty)
     }
 
-    @Test("13 providers without the T3 list, a clear message is enough, and an unknown reset counts as an hour") func noList() async throws {
+    @Test("N providers.test.mjs without the T3 list, a clear message is enough, and an unknown reset counts as an hour") func noList() async throws {
         let w = World(); w.t3.limitsBroken = true; var memory: LimitMemory?
         let hit = try #require(await w.p.ranOut("T1", .failed("Quota exceeded for this model"), memory: &memory))
         let left = hit.until.timeIntervalSince(noon)
@@ -167,7 +167,7 @@ private struct World {
         #expect(memory?.thread == "T1")
     }
 
-    @Test("14 providers a decider that runs out is restarted elsewhere with the same question and findings") func deciderMoves() async {
+    @Test("N providers.test.mjs a decider that runs out is restarted elsewhere with the same question and findings") func deciderMoves() async {
         var w = World(); var memory: LimitMemory?
         #expect(w.p.pick(.decider, rc) == G)
         let hit = await w.p.ranOut("T3", w.out("T3", 240), memory: &memory)!
@@ -175,7 +175,7 @@ private struct World {
         #expect(w.p.pick(.decider, rc) == C)
     }
 
-    @Test("15 providers a groomer that runs out is restarted elsewhere instead of an hour later") func groomerMoves() async {
+    @Test("N providers.test.mjs a groomer that runs out is restarted elsewhere instead of an hour later") func groomerMoves() async {
         var w = World(); var memory: LimitMemory?
         #expect(w.p.pick(.decider, rc)?.provider == "antigravity")
         let hit = await w.p.ranOut("T1", w.out(240), memory: &memory)!
@@ -183,7 +183,7 @@ private struct World {
         #expect(w.p.pick(.decider, rc)?.provider == "claudeAgent")
     }
 
-    @Test("16 providers without the setting nothing changes") func noSetting() async throws {
+    @Test("N providers.test.mjs without the setting nothing changes") func noSetting() async throws {
         let w = World(fb: nil); var memory: LimitMemory?
         #expect(!w.p.on)
         #expect(await w.p.ranOut("T1", w.out(240), memory: &memory) == nil)
@@ -192,7 +192,7 @@ private struct World {
         #expect(DispatcherCore.isLimit(w.t3.statuses["T1"])) // the engine says T3 resumes it after reset
     }
 
-    @Test("17 providers after a short wait the builder goes on where it was, if T3 did not resume it") func shortWaitResumes() async {
+    @Test("N providers.test.mjs after a short wait the builder goes on where it was, if T3 did not resume it") func shortWaitResumes() async {
         let w = World(); var memory: LimitMemory?
         let st = w.out(10)
         let first = await w.p.ranOut("T1", st, memory: &memory)!
@@ -203,7 +203,7 @@ private struct World {
         #expect(await w.p.ranOut("T1", st, memory: &memory)?.back == true)
     }
 
-    @Test("18 providers a reset nobody knows is tried again after an hour when there was nowhere to go") func unknownReset() async throws {
+    @Test("N providers.test.mjs a reset nobody knows is tried again after an hour when there was nowhere to go") func unknownReset() async throws {
         var w = World(); let late = w.at(480); w.p.depleted = ["claudeAgent": late, "codex": late]
         var memory: LimitMemory?
         let st = w.out(nil)
@@ -218,7 +218,7 @@ private struct World {
         #expect(await w.p.ranOut("T1", st, memory: &memory)?.back == true)
     }
 
-    @Test("19 providers a reviewer that waited for its own provider starts again after the reset") func reviewerWaits() async throws {
+    @Test("N providers.test.mjs a reviewer that waited for its own provider starts again after the reset") func reviewerWaits() async throws {
         var w = World(); var memory: LimitMemory?
         let hit = await w.p.ranOut("T2", w.out("T2", 10), memory: &memory)!
         #expect(w.p.soon(hit.until)); w.p.mark("codex", until: hit.until)
@@ -227,7 +227,7 @@ private struct World {
         #expect(try await w.p.reviewer(&card, rc) == X)
     }
 
-    @Test("20 providers a waiting builder moves as soon as another provider is back") func movesWhenBack() async throws {
+    @Test("N providers.test.mjs a waiting builder moves as soon as another provider is back") func movesWhenBack() async throws {
         var w = World(); w.p.depleted = ["claudeAgent": w.at(30), "codex": w.at(480)]
         var memory: LimitMemory?
         let hit = await w.p.ranOut("T1", w.out(600), memory: &memory)!
@@ -238,7 +238,7 @@ private struct World {
         #expect(try await w.p.nextBuilder(&card, rc, current: "antigravity")?.provider == "claudeAgent")
     }
 
-    @Test("21 providers the live setting keeps reviewers apart and names complete choices") func liveSetting() {
+    @Test("N providers.test.mjs the live setting keeps reviewers apart and names complete choices") func liveSetting() {
         for role in ProviderRole.allCases {
             for c in live[role] { #expect(!c.provider.isEmpty && !c.model.isEmpty, "\(role)"); #expect(DispatcherProviders.providers.contains(c.provider)) }
         }
@@ -246,7 +246,7 @@ private struct World {
         #expect(live.waitMinutes == 15)
     }
 
-    @Test("22 providers the t3ctl calls") func t3Calls() async throws {
+    @Test("N providers.test.mjs the t3ctl calls") func t3Calls() async throws {
         // The port declares both calls (the adapter's own test comes with the adapter card); the providers read limits through it.
         let limits: (any T3Threads) async throws -> [T3Limit] = { try await $0.limits() }
         let switchTo: (any T3Threads, String, T3Pick) async throws -> Void = { try await $0.switchModel($1, to: $2) }
