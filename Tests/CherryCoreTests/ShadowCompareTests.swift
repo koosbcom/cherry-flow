@@ -29,9 +29,8 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
     add(.ask) { [phase($0, "XQ-7", "building", "asking"), act($0, "move XQ-7 -> Needs Sergio", dry: dry)] }
     add(.merge) { [act($0, "MERGE https://github.com/acme/shop/pull/8 @ def5678", dry: dry), act($0, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.", dry: dry)] }
     add(.providerFallback) { [act($0, "continue XQ-9 on claudeAgent", dry: dry)] }
-    // Both come in the same tick as a phase change, and still count as their own transition.
-    add(.reviewLoopRound) { [phase($0, "XQ-10", "verifying", "building"), act($0, "comment XQ-10: Verifier: FAIL (send-back 1/2). Round 1: F1 new.", dry: dry)] }
-    add(.stageApproval) { [phase($0, "XQ-11", "approval", "done"), act($0, "comment XQ-11: Stage approved by Sergio at acme/shop@abc1234.", dry: dry)] }
+    add(.reviewLoopRound) { [act($0, "comment XQ-10: Verifier: FAIL (send-back 1/2). Round 1: F1 new.", dry: dry)] }
+    add(.stageApproval) { [act($0, "comment XQ-11: Stage approved by Sergio at acme/shop@abc1234.", dry: dry)] }
     return lines
 }
 
@@ -105,9 +104,12 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
         let report = compareShadow(node: node, swift: swift, known: "", since: nil, now: noon)
         #expect(report.rows.count == 11)
         #expect(report.divergences.map(\.transition) == [.other])
-        #expect(report.verdict == "NOT YET: 1 unexplained divergence")
+        // The decider's rule: other never blocks PASS, but it is still listed and still exits 1.
+        #expect(report.verdict == "PASS")
+        #expect(report.exitStatus == 1)
+        #expect(renderShadowReport(report).contains("[note] waiting on a lock"))
         let explained = compareShadow(node: node, swift: swift, known: "XQ-12 other notes are free text", since: nil, now: noon)
-        #expect(explained.verdict == "PASS")
+        #expect(explained.verdict == "PASS" && explained.exitStatus == 0)
     }
 
     enum Case: String, CaseIterable { case allCovered, mergeMissing, day11 }
@@ -123,7 +125,7 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
         switch c {
         case .allCovered:
             #expect(report.verdict == "PASS")
-            #expect(report.rows.allSatisfy { $0.hits >= 1 && $0.misses == 0 })
+            #expect(report.rows.allSatisfy { $0.hits == 1 && $0.misses == 0 })
         case .mergeMissing:
             #expect(report.verdict == "NOT YET: merge")
         case .day11:
@@ -139,5 +141,95 @@ private func everyTransition(except skipped: Set<ShadowTransition> = [], thread:
         let report = compareShadow(node: node, swift: swift, known: "", since: noon.addingTimeInterval(-60), now: noon)
         #expect(report.divergences.isEmpty)
         #expect(compareShadow(node: node, swift: swift, known: "", since: nil, now: noon).divergences.count == 1)
+    }
+
+    @Test("Transitions sharing a tick each count once, whatever the order")
+    func sharedTick() {
+        let lines = [
+            phase(0, "XQ-4", "verifying", "done"),
+            act(0.1, "comment XQ-4: Verifier PASS and CI green on abc1234."),
+            act(0.2, "MERGE https://github.com/acme/shop/pull/8 @ def5678"),
+            act(0.3, "comment XQ-4: PR merged: https://github.com/acme/shop/pull/8."),
+        ]
+        let report = compareShadow(node: log(lines), swift: log(lines.reversed()), known: "", since: nil, now: noon)
+        #expect(report.divergences.isEmpty)
+        #expect(report.rows.first { $0.transition == .verifyPass }?.hits == 1)
+        #expect(report.rows.first { $0.transition == .merge }?.hits == 1)
+    }
+
+    @Test("A diverging note beside a matching CI step is an other divergence, and a CI rule does not hide it")
+    func noteBesideCI() {
+        let node = log([phase(0, "XQ-3", "building", "ci"), #"{"t":"\#(at(0.1))","card":"XQ-3","note":"lock held"}"#])
+        let swift = log([phase(2, "XQ-3", "building", "ci"), #"{"t":"\#(at(2.1))","card":"XQ-3","note":"lock free"}"#])
+        let report = compareShadow(node: node, swift: swift, known: "XQ-3 CI wait expected", since: nil, now: noon)
+        #expect(report.rows.first { $0.transition == .ciWait }?.hits == 1)
+        #expect(report.divergences.map(\.transition) == [.other])
+        #expect(report.exitStatus == 1)
+    }
+
+    @Test("A Merge with no card takes the card that names its PR in the same tick")
+    func mergeCard() {
+        let node = log([act(0, "MERGE https://github.com/acme/shop/pull/8 @ def5678"), act(0.1, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.")])
+        let swift = log([act(0, "comment XQ-8: PR merged: https://github.com/acme/shop/pull/8.")])
+        let report = compareShadow(node: node, swift: swift, known: "", since: nil, now: noon)
+        #expect(report.divergences.map(\.card) == ["XQ-8"])
+        #expect(compareShadow(node: node, swift: swift, known: "XQ-8 merge the Swift leaves merging to gh", since: nil, now: noon).exitStatus == 0)
+    }
+
+    @Test("Pairing keeps the match when one side skipped a tick, and across the --since cut")
+    func pairing() {
+        let node = log([act(0, "start builder XQ-2 on acme/shop"), act(30, "start verifier XQ-2")])
+        let swift = log([act(30, "start verifier XQ-2")])
+        let report = compareShadow(node: node, swift: swift, known: "", since: nil, now: noon)
+        #expect(report.divergences.count == 1)
+        #expect(report.divergences.first?.transition == .builderStart)
+        #expect(report.rows.first { $0.transition == .ciWait }?.hits == 1)
+        // Ticks at 0/30 on one side and 10/24 on the other still pair one to one.
+        let a = log([act(0, "start builder XQ-2 on acme/shop"), act(30, "start verifier XQ-2")])
+        let b = log([act(10, "start builder XQ-2 on acme/shop"), act(24, "start verifier XQ-2")])
+        #expect(compareShadow(node: a, swift: b, known: "", since: nil, now: noon).divergences.isEmpty)
+        // The same event 5 s apart, with --since between them.
+        let c = log([act(0, "start verifier XQ-2")]), d = log([act(5, "start verifier XQ-2")])
+        #expect(compareShadow(node: c, swift: d, known: "", since: noon.addingTimeInterval(2), now: noon).divergences.isEmpty)
+    }
+
+    @Test("Acts are classified by their format, not by any word in them")
+    func classification() {
+        #expect(actTransition("stop XQ-1: local stage still running") == .other)
+        #expect(actTransition("comment XQ-1: Stage approved by Sergio at acme/shop@abc1234.") == .stageApproval)
+        #expect(actTransition("comment XQ-1: builder note about the Round 2 table") == .other)
+        #expect(actTransition("comment XQ-1: Verifier: FAIL (send-back 1/2). Round 1: F1 new.") == .reviewLoopRound)
+    }
+
+    @Test("A known line needs a reason, and any whitespace separates it")
+    func knownLines() {
+        #expect(knownDifferences("XQ-1 CI wait").isEmpty)
+        #expect(knownDifferences("XQ-1 ci-wait").isEmpty)
+        let tabbed = knownDifferences("XQ-1\tCI wait\tthe Swift is stricter")
+        #expect(tabbed.count == 1 && tabbed.first?.transition == .ciWait && tabbed.first?.reason == "the Swift is stricter")
+    }
+
+    @Test("Normalizing hides thread ids and temp paths, and keeps other ids")
+    func normalizing() {
+        #expect(normalized("settle builder thread:project/abc:def/1") == normalized("settle builder thread:project/xyz:uvw/2"))
+        #expect(normalized(#"log at "/var/folders/ab/c d/T/run 1/out.txt" saved"#) == normalized(#"log at "/private/var/folders/zz/q/T/run 9/x.txt" saved"#))
+        #expect(normalized("retry target 3f2b1c4d-0000-4000-8000-000000000001") != normalized("retry target 3f2b1c4d-0000-4000-8000-000000000002"))
+    }
+
+    @Test("Other events keep their kind and content")
+    func otherKinds() {
+        let structured = log([#"{"t":"\#(at(0))","card":"XQ-1","error":{"code":7,"text":"boom"}}"#])
+        let report = compareShadow(node: structured, swift: log([]), known: "", since: nil, now: noon)
+        #expect(report.divergences.count == 1)
+        let a = log([act(0, "note stage paused")]), b = log([#"{"t":"\#(at(0))","note":"stage paused"}"#])
+        #expect(compareShadow(node: a, swift: b, known: "", since: nil, now: noon).divergences.count >= 1)
+    }
+
+    @Test("--since takes ISO dates with an offset")
+    func sinceDates() {
+        #expect(shadowDate("2026-12-08T12:00:00Z") == noon)
+        #expect(shadowDate("2026-12-08T09:00:00-03:00") == noon)
+        #expect(shadowDate("2026-12-08T12:00:00.000+00:00") == noon)
+        #expect(shadowDate("yesterday") == nil)
     }
 }
