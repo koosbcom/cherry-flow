@@ -231,6 +231,31 @@ private final class LinesBox: @unchecked Sendable {
         #expect(releaseDecisionShapeProblem(#"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e","a1b2c3d"]}"#) == nil)
     }
 
+    @Test("F9 F10 a malformed citation exits 2 before gh even when the sha has a release") func malformedCitations() {
+        let args = ["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"]
+        for cited in [#"["b2c3 banana"]"#, #"["b2c3d4e","b2c3ffff","b2c3","banana"]"#, #"["banana"]"#] {
+            let released = FakeRunner()
+            released.tags = [("v2.0.0", merge)]; released.releases = ["v2.0.0"]
+            let file: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":\#(cited)}"# }
+            let r = runReleaseCommand(args, runner: released, readFile: file, lockFolder: testLocks)
+            #expect(r.code == 2, "\(cited)")
+            #expect(released.commands.isEmpty, "\(cited)")
+        }
+    }
+
+    @Test("F10 201 valid citations, all in the range, are accepted") func manyCitations() {
+        let commits = (1...201).map { ReleaseCommit(sha: String(format: "%08x", $0) + String(repeating: "0", count: 32), subject: "fix: \($0)", body: "") }
+        let page = "{\"commits\":[" + commits.map { #"{"sha":"\#($0.sha)","commit":{"message":"\#($0.subject)"}}"# }.joined(separator: ",") + "]}"
+        let cited = commits.map { "\"\($0.sha.prefix(8))\"" }.joined(separator: ",")
+        let fake = FakeRunner()
+        fake.comparePages = [page]
+        let file: (String) -> String? = { _ in #"{"level":"patch","why":"Many fixes.","commits":[\#(cited)]}"# }
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"], runner: fake, readFile: file, lockFolder: testLocks)
+        #expect(r.code != 2)
+        #expect(r == (0, "Released: \(repo)@v1.4.3 https://github.com/\(repo)/releases/tag/v1.4.3"))
+        #expect(fake.creates.count == 1)
+    }
+
     @Test("F1 the lock is per user, with the repo name in lowercase") func lockKey() {
         let folder = URL(fileURLWithPath: "/locks")
         #expect(releaseLockFile(in: folder, repo: "Acme/Garden-App", mergeSha: merge.uppercased())

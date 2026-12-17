@@ -84,6 +84,22 @@ public func parseReleaseDecision(_ reply: String, range: [ReleaseCommit]) -> Res
 }
 
 private func readReleaseDecision(_ reply: String, range: [ReleaseCommit]) throws -> ReleaseDecision {
+    let (level, why, cited) = try readReleaseReplyFields(reply)
+    var commits: [ReleaseCommit] = []
+    for item in cited {
+        let sha = item.trimmingCharacters(in: .whitespaces).lowercased()
+        let matches = sha.count < 4 ? [] : range.filter { $0.sha.lowercased().hasPrefix(sha) }
+        guard matches.count == 1 else {
+            throw ReplyProblem("Commit \(sha) is not one of the commits listed. Cite only the short shas shown in the list.")
+        }
+        if !commits.contains(matches[0]) { commits.append(matches[0]) }
+    }
+    return ReleaseDecision(level: level, why: why, commits: commits)
+}
+
+/// The reply's fields before any commit is matched: the level, the why and the cited entries as written. Every check that
+/// does not need the range is here, with the same refusals.
+func readReleaseReplyFields(_ reply: String) throws -> (level: ReleaseLevel, why: String, cited: [String]) {
     // A reply sent again after `retryPrompt` comes between the reply markers; read the block inside them. Only a marker on
     // a line of its own counts, so `=== REPLY ===` quoted inside a JSON string is just text.
     let lines = reply.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -124,16 +140,7 @@ private func readReleaseDecision(_ reply: String, range: [ReleaseCommit]) throws
     guard let cited = list as? [String], list.allSatisfy({ $0 is String }) else {
         throw ReplyProblem("Every entry in commits must be a short sha in quotes, as a JSON string.")
     }
-    var commits: [ReleaseCommit] = []
-    for item in cited {
-        let sha = item.trimmingCharacters(in: .whitespaces).lowercased()
-        let matches = sha.count < 4 ? [] : range.filter { $0.sha.lowercased().hasPrefix(sha) }
-        guard matches.count == 1 else {
-            throw ReplyProblem("Commit \(sha) is not one of the commits listed. Cite only the short shas shown in the list.")
-        }
-        if !commits.contains(matches[0]) { commits.append(matches[0]) }
-    }
-    return ReleaseDecision(level: level, why: why, commits: commits)
+    return (level, why, cited)
 }
 
 /// How deep a release reply may nest: the object, its `commits` list, and room to spare.

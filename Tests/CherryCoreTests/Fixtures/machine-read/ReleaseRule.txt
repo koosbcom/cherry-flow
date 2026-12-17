@@ -41,4 +41,3 @@ could not lock \() # Not released reason on the card: the per-merge lock file co
 decision file: \() # second line of the CLI's wrong-use output: why parseReleaseDecision refused the file, read by the dispatcher
 Library/Application Support/Cherry Flow/release-locks # file path of the per-user release lock folder, not shown to people
 \() is not a short commit sha # second line of the CLI's wrong-use output: a cited commit is not 4 to 40 hex digits
-too many commits cited # second line of the CLI's wrong-use output: the decision cites more than 200 commits

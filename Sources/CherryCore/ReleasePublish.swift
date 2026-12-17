@@ -222,7 +222,7 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
     guard let repo = options["--repo"], repo.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil,
           let sha = options["--sha"]?.lowercased(), sha.wholeMatch(of: /[0-9a-f]{40}/) != nil,
           let file = options["--decision-file"], let reply = readFile(file) else { return (2, usage) }
-    // With no commits to match, a well-formed decision fails only on its first cited commit; anything else is wrong use.
+    // A decision that is not well formed is wrong use; whether its commits are in the range is checked after they are read.
     if let problem = releaseDecisionShapeProblem(reply) { return (2, usage + "\n" + "decision file: \(problem)") }
     let line = publish(repo: repo, mergeSha: sha, runner: runner, lockFolder: lockFolder) { range in
         switch parseReleaseDecision(reply, range: range) {
@@ -237,27 +237,15 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
 /// The usage line of `cherry-flow release`.
 public let releaseUsage = "usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json>"
 
-/// Why the reply is not a well-formed decision, before the commits are known; nil when it is. `parseReleaseDecision`
-/// reads it against stand-in commits, one per cited short sha, so only membership in the real range is left for later;
-/// each cited sha must be 4 to 40 hex digits.
+/// Why the reply is not a well-formed decision, before the commits are known; nil when it is. The fields are read as
+/// `parseReleaseDecision` reads them, and each cited entry, trimmed and lowercased as the parser does, must be 4 to 40
+/// hex digits. Whether each one is in the range is checked once the commits are read.
 func releaseDecisionShapeProblem(_ reply: String) -> String? {
-    var standIns: [ReleaseCommit] = []
-    for _ in 0...200 {
-        switch parseReleaseDecision(reply, range: standIns) {
-        case .success: return nil
-        case .failure(let p):
-            guard isCitationProblem(p) else { return p.message }
-            let cited = String(p.message.dropFirst("Commit ".count).prefix { $0 != " " })
-            guard cited.wholeMatch(of: /[0-9a-f]{4,40}/) != nil else { return "\(cited) is not a short commit sha" }
-            // Already stood in for: two citations share a prefix, which only the real range can settle.
-            if standIns.contains(where: { $0.sha.hasPrefix(cited) }) { return nil }
-            standIns.append(ReleaseCommit(sha: cited + String(repeating: "0", count: 40 - cited.count), subject: "", body: ""))
-        }
+    let cited: [String]
+    do { cited = try readReleaseReplyFields(reply).cited } catch { return (error as? ReplyProblem)?.message ?? "\(error)" }
+    for item in cited {
+        let sha = item.trimmingCharacters(in: .whitespaces).lowercased()
+        if sha.wholeMatch(of: /[0-9a-f]{4,40}/) == nil { return "\(sha) is not a short commit sha" }
     }
-    return "too many commits cited"
-}
-
-/// The refusal `parseReleaseDecision` gives for a cited commit not in the range, the only one that depends on the range.
-private func isCitationProblem(_ p: ReplyProblem) -> Bool {
-    p.message.hasPrefix("Commit ") && p.message.hasSuffix("is not one of the commits listed. Cite only the short shas shown in the list.")
+    return nil
 }
