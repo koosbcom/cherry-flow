@@ -149,7 +149,13 @@ private let both: Set<String> = ["acme/lumen-api", "acme/lumen-web"]
                       "In single PR mode, auto-merge task PRs into the feature branch once checks are green, and merge them to release too.",
                       "In single PR mode, auto-merge task PRs into the feature branch and into release once checks are green.",
                       "In single PR mode, auto-merge task PRs into the feature branch once checks are green or pending.",
-                      "In single PR mode, auto-merge task PRs into the feature branch."] {
+                      "In single PR mode, auto-merge task PRs into the feature branch.",
+                      // CF-391 round 2 F7: every check green, and no target besides the feature branch.
+                      "In single PR mode, auto-merge task PRs into the feature branch if at least one check is green.",
+                      "In single PR mode, auto-merge task PRs into the feature branch when any check passes.",
+                      "In single PR mode, auto-merge task PRs into the feature branch when one check is green.",
+                      "In single PR mode, auto-merge task PRs targeting integration or the feature branch once every check is green.",
+                      "In single PR mode, auto-merge task PRs targeting the feature branch or integration once every check is green."] {
             #expect(!ruleWarnings(loose).isEmpty, "\(loose)")
         }
     }

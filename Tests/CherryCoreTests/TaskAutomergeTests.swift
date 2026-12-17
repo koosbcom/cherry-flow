@@ -36,8 +36,9 @@ private func gh(_ prView: String, base: String = "main") -> FakeGh {
             (["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], ok(#"{"state":"MERGED","mergeCommit":{"oid":"\#(mergeSHA)"}}"#))])
 }
 
-private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, expected: String = head) -> TaskAutomergeOutcome {
-    taskAutomerge(repo: repo, number: 7, expectedHead: expected, singlePR: singlePR, base: base, runner: fake)
+private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, expected: String = head,
+                 ledger: AutomergeLedger = MemoryAutomergeLedger()) -> TaskAutomergeOutcome {
+    taskAutomerge(repo: repo, number: 7, expectedHead: expected, singlePR: singlePR, base: base, runner: fake, ledger: ledger)
 }
 
 @Suite struct TaskAutomergeTests {
@@ -210,10 +211,42 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
     }
 
     @Test("CF-391 round 1 F4 a run after an unconfirmed merge recovers the record, without merging again") func recovers() {
+        // The first run sent the merge, then could not read it back.
+        let ledger = MemoryAutomergeLedger()
+        let first = gh(view())
+        first.rules.insert((["gh", "pr", "view", "7", "--repo", repo, "--json", "state,mergeCommit"], fail("HTTP 502")), at: 0)
+        #expect(run(first, ledger: ledger).line?.hasPrefix("Merge not confirmed:") == true)
         let fake = gh(view(state: "MERGED"))
-        let out = run(fake)
+        let out = run(fake, ledger: ledger)
         #expect(out.merged && !fake.merged)
         #expect(out.line == "Automerged: acme/garden-app#7@\(mergeSHA)")
+        // Recorded once: a third run has nothing to recover.
+        #expect(run(gh(view(state: "MERGED")), ledger: ledger).line == "Not automerged: acme/garden-app#7: the PR is MERGED, not OPEN")
+    }
+
+    @Test("CF-391 round 2 F9 a PR merged without an automerge attempt is never recorded as Automerged") func noAttemptNoRecovery() {
+        let fake = gh(view(review: "CHANGES_REQUESTED", checks: "[]", state: "MERGED"))
+        let out = run(fake)
+        #expect(!out.merged && !fake.merged)
+        #expect(out.line == "Not automerged: acme/garden-app#7: the PR is MERGED, not OPEN")
+    }
+
+    @Test("CF-391 round 2 F9 the attempt is bound to the PR and its head") func attemptBound() {
+        let ledger = MemoryAutomergeLedger()
+        ledger.mark(repo: repo, number: 8, head: head)
+        ledger.mark(repo: repo, number: 7, head: otherHead)
+        #expect(!run(gh(view(state: "MERGED")), ledger: ledger).merged)
+    }
+
+    @Test("CF-391 round 2 F9 the file ledger keeps an attempt across runs and forgets it when cleared") func fileLedger() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf391-ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = FileAutomergeLedger(folder: dir)
+        a.mark(repo: repo, number: 7, head: head)
+        #expect(FileAutomergeLedger(folder: dir).has(repo: repo, number: 7, head: head))
+        #expect(!FileAutomergeLedger(folder: dir).has(repo: repo, number: 7, head: otherHead))
+        a.clear(repo: repo, number: 7, head: head)
+        #expect(!FileAutomergeLedger(folder: dir).has(repo: repo, number: 7, head: head))
     }
 
     @Test("CF-391 round 1 F4 a merged PR on another head, or into the base, is not recorded as Automerged") func noFalseRecovery() {
@@ -259,20 +292,20 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
 @Suite struct TaskAutomergeCommandTests {
     @Test("CF-391 cherry-flow automerge prints the card line and exits 0 when merged") func merged() {
         let fake = gh(view())
-        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "on"], runner: fake)
+        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "on"], runner: fake, ledger: MemoryAutomergeLedger())
         #expect(r.code == 0 && r.output == "Automerged: acme/garden-app#7@\(mergeSHA)")
     }
 
     @Test("CF-391 cherry-flow automerge exits 1 with the reason when nothing merged") func held() {
         let fake = gh(view(base: "main"))
-        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "on", "--base", "main"], runner: fake)
+        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "on", "--base", "main"], runner: fake, ledger: MemoryAutomergeLedger())
         #expect(r.code == 1 && r.output.hasPrefix("Not automerged: acme/garden-app#7: it targets the base branch main"))
         #expect(!fake.merged)
     }
 
     @Test("CF-391 AC4 cherry-flow automerge with --single-pr off runs nothing") func off() {
         let fake = gh(view())
-        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "off"], runner: fake)
+        let r = runAutomergeCommand(["automerge", "acme/garden-app#7", "--head", head, "--single-pr", "off"], runner: fake, ledger: MemoryAutomergeLedger())
         #expect(r.code == 1 && fake.commands.isEmpty)
         #expect(!r.output.hasPrefix("Automerged:"))
     }
@@ -286,7 +319,7 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
     ])
     func usage(_ args: [String]) {
         let fake = gh(view())
-        #expect(runAutomergeCommand(args, runner: fake).code == 2)
+        #expect(runAutomergeCommand(args, runner: fake, ledger: MemoryAutomergeLedger()).code == 2)
         #expect(fake.commands.isEmpty)
     }
 }
