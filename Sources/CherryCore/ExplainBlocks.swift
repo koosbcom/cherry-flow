@@ -75,7 +75,8 @@ public let credentialRunPrefix = #""$HOME/Library/Application Support/Cherry Flo
 public func commandProblem(_ command: String, credentials: Set<String> = []) -> String? {
     if command.contains(where: \.isNewline) { return "put it on one line, or split it into several commands" }
     let fix = "run it as `\(credentialRunPrefix)<card id> -- sh -c '… \"$NAME\" …'` and let the wrapper supply the value"
-    if let what = inlineSecret(command) { return "it shows \(what) inline; never show a secret, \(fix)" }
+    // In the exact wrapper shape the child shell reads the script, so its own quotes decide; anything else is read as typed.
+    if let what = inlineSecret(wrappedScript(command) ?? command) { return "it shows \(what) inline; never show a secret, \(fix)" }
     let used = credentials.sorted().filter { name in
         (try? Regex(#"\$\{?"# + name + "(?![A-Za-z0-9_])")).map { command.firstMatch(of: $0) != nil } ?? false
     }
@@ -106,22 +107,40 @@ public func commandProblem(_ command: String, credentials: Set<String> = []) -> 
 }
 
 /// The first word of a shell line as the shell passes it on: quotes removed, pieces joined, up to unquoted space.
-func firstShellWord(_ line: String) -> String {
+func firstShellWord(_ line: String) -> String { shellWord(line).word }
+
+/// The first shell word of `line` and what follows it, unparsed.
+func shellWord(_ line: String) -> (word: String, rest: Substring) {
     var out = "", single = false, double = false
-    var chars = line.makeIterator()
-    while let c = chars.next() {
+    var i = line.startIndex
+    while i < line.endIndex {
+        let c = line[i]
+        i = line.index(after: i)
         if single { if c == "'" { single = false } else { out.append(c) }; continue }
         if c == "\\" {
-            guard let n = chars.next() else { break }
+            guard i < line.endIndex else { break }
+            let n = line[i]
+            i = line.index(after: i)
             if double && !"$`\"\\".contains(n) { out.append(c) }
             out.append(n); continue
         }
         if c == "'" && !double { single = true; continue }
         if c == "\"" { double.toggle(); continue }
-        if c.isWhitespace && !double { break }
+        if c.isWhitespace && !double { return (out, line[line.index(before: i)...]) }
         out.append(c)
     }
-    return out
+    // An unclosed quote is not one word: hand back the whole line as unread.
+    return (out, single || double ? line[...] : line[line.endIndex...])
+}
+
+/// The script of a command in the exact wrapper shape: `credentialRunPrefix` + card id + ` -- ` + `sh|bash|zsh -c` and one
+/// shell word, with nothing after it. Nil for any other command.
+func wrappedScript(_ command: String) -> String? {
+    guard command.hasPrefix(credentialRunPrefix) else { return nil }
+    let after = command.dropFirst(credentialRunPrefix.count)
+    guard let m = after.wholeMatch(of: /[^\s]+ -- (?:\S*\/)?(?:sh|bash|zsh)\s+-c\s+(.+)/) else { return nil }
+    let (word, rest) = shellWord(String(m.output.1))
+    return rest.isEmpty ? word : nil
 }
 
 /// Whether `$name` or `${name}` appears in `line` where a shell would expand it: outside single quotes, not after `$$`.

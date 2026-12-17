@@ -133,7 +133,9 @@ import Testing
         #expect(commandProblem(wrapper + #"curl --data-urlencode key=$DEPLOY_KEY https://x.test"#, credentials: names)?.contains("expand") == true)
         // Inside sh -c but single-quoted again in the script: the child shell does not expand it either.
         #expect(commandProblem(wrapper + #"sh -c 'echo '\''$DEPLOY_KEY'\'''"#, credentials: names)?.contains("plain text") == true)
-        for ok in [#"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, #"/bin/bash -c './deploy --key "$DEPLOY_KEY"'"#, #"zsh -c './deploy "${DEPLOY_KEY}"'"#] {
+        for ok in [#"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, #"/bin/bash -c './deploy --key "$DEPLOY_KEY"'"#,
+                   #"sh -c 'curl -u "ci:$DEPLOY_KEY" https://x.test'"#, #"sh -c 'curl -H "Authorization: Bearer $DEPLOY_KEY" https://x.test'"#,
+                   #"sh -c 'git clone https://ci:$DEPLOY_KEY@git.example.test/r.git'"#, #"zsh -c './deploy "${DEPLOY_KEY}"'"#] {
             #expect(commandProblem(wrapper + ok, credentials: names) == nil, "\(ok)")
         }
         #expect(firstShellWord(#"'a b'"c d"\ e f"#) == "a bc d e")
@@ -145,6 +147,16 @@ import Testing
         #expect(commandProblem(#"curl -H "Authorization: Bearer %s" https://x.test"#) != nil) // no printf fills it
         let s6 = credentialRunPrefix + #"CF-4 -- sh -c 'printf "Authorization: Bearer %s" "$BILLING_SANDBOX_KEY" | curl -H @- https://sandbox.example.test/webhook'"#
         #expect(commandProblem(s6, credentials: ["BILLING_SANDBOX_KEY"]) == nil)
+    }
+
+    @Test("CF-396 F10 inside the wrapper the child script's own quotes decide; a value it single-quotes is still refused") func childScriptQuotes() {
+        let names: Set<String> = ["DEPLOY_KEY"]
+        #expect(commandProblem(wrapper + #"sh -c 'curl -u "ci:$DEPLOY_KEY" https://x.test'"#, credentials: names) == nil)
+        #expect(commandProblem(wrapper + #"sh -c 'curl -H "Authorization: Bearer "$DEPLOY_KEY"" https://x.test'"#, credentials: names) == nil)
+        #expect(commandProblem(wrapper + #"sh -c 'git clone https://ci:$DEPLOY_KEY@git.example.test/r.git'"#, credentials: names) == nil)
+        #expect(commandProblem(wrapper + #"sh -c 'curl -u '\''ci:$DEPLOY_KEY'\'' https://x.test'"#, credentials: names) != nil)
+        // Anything after the -c word: read as typed, so the outer single quotes still count.
+        #expect(commandProblem(wrapper + #"sh -c 'curl -u "ci:$DEPLOY_KEY" https://x.test' extra"#, credentials: names) != nil)
     }
 
     @Test("CF-396 F6 round 4: %s passes only as printf's own format argument, not when printf appears elsewhere") func percentOnlyInPrintfFormat() {
