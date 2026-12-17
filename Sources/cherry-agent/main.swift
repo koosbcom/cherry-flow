@@ -129,6 +129,10 @@ case "changes":
 case "shadow-compare":
     // Node's events.jsonl against the Swift shadow's; exit 1 when a divergence has no explanation (CF-364).
     let usage = "usage: cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]"
+    // An option given with no value is an error, never a silent default.
+    for name in ["--node", "--swift", "--known", "--since"] where args.contains(name) {
+        guard let value = option(name), !value.hasPrefix("--") else { fail("\(name) needs a value.\n\(usage)") }
+    }
     guard let nodePath = option("--node"), let swiftPath = option("--swift") else { fail(usage) }
     guard let node = FileManager.default.contents(atPath: nodePath) else { fail("Could not read \(nodePath)") }
     guard let shadow = FileManager.default.contents(atPath: swiftPath) else { fail("Could not read \(swiftPath)") }
@@ -139,7 +143,7 @@ case "shadow-compare":
     }
     var since: Date?
     if let text = option("--since") {
-        guard let date = isoDate(text) else { fail(usage) }
+        guard let date = shadowDate(text) else { fail("--since takes an ISO 8601 date, such as 2026-12-17T00:00:00Z or 2026-12-17T00:00:00-03:00.") }
         since = date
     }
     let report = compareShadow(node: node, swift: shadow, known: known, since: since, now: Date())
