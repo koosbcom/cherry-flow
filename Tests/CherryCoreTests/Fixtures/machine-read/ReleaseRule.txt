@@ -1,0 +1,25 @@
+# CF-406: English text in Sources/CherryCore/ReleaseDecision.swift. It goes to the release agent or to GitHub, so it stays English.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+
+# releaseLevelPrompt: the prompt sent to the release agent.
+The commits since \(): # prompt line before the commit list, sent to the release agent
+There is no release yet. The commits so far: # prompt line before the commit list when the repo has no release, sent to the release agent
+Choose the semantic version level of the next release of \(). \() \() Rules: - Use "patch" for fixes only, "minor" for new features that break nothing, and "major" when a user must change something to keep working. - A commit subject with `!:` or a body with BREAKING CHANGE is at least major, whatever you choose. - Cite the commits that decided the level by the short sha shown above. - Write "why" in English: it is published as the release notes. - For "major", say in "why" what breaks, in at least \() characters. Reply with only this JSON object, nothing before or after it: {"level":"patch|minor|major","why":"<one or two sentences>","commits":["<short sha>"]} # the prompt sent to the release agent, with the JSON request line it must answer
+- \() \() # one commit line of the prompt and of the notes: short sha and subject
+
+# parseReleaseDecision: refusals sent back to the release agent through retryPrompt.
+The reply is not valid JSON\(). Reply with only the JSON object. # refusal sent back to the release agent
+The reply must be one JSON object, in braces. # refusal sent back to the release agent
+The level is missing; use one of: \(). # refusal sent back to the release agent
+\"\()\" is not a level; use one of: \(). # refusal sent back to the release agent
+The why is empty. Say in one or two sentences why this level fits. # refusal sent back to the release agent
+A major release needs a reason of at least \() characters that says what breaks. # refusal sent back to the release agent
+Every entry in commits must be a short sha in quotes, as a JSON string. # refusal sent back to the release agent
+No commit is cited. List in commits the short shas of the commits that decided the level. # refusal sent back to the release agent
+Commit \() is not one of the commits listed. Cite only the short shas shown in the list. # refusal sent back to the release agent
+
+# releaseNotes: the release notes published on GitHub.
+Level: \() # first line of the release notes on GitHub
+ (agent chose \(); raised by BREAKING CHANGE) # level line suffix on GitHub when the floor raised the agent's level
+ (agent chose \(); raised by BREAKING CHANGE in \()) # level line suffix on GitHub naming the breaking commits
+Commits: # heading of the cited commits in the release notes on GitHub
