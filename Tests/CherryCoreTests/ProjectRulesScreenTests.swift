@@ -206,4 +206,30 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(book.rules.count == 32)
         #expect((0..<32).allSatisfy { book["Project \($0)"]?.text == "Rule \($0)" })
     }
+
+    @Test("a file the folder's permissions hide is reported, not taken as missing") func untraversable() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try ProjectRulesBook(rules: ["Garden": ProjectRules(text: "Ask before deploying")]).save(url: url)
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+
+        var screen = ProjectRulesScreen(project: "Garden", url: url)
+        screen.load()
+        #expect(screen.problem != nil)
+        #expect(throws: (any Error).self) { try moveProjectRules(url: url, from: "Garden", to: "Shed") }
+        #expect(throws: (any Error).self) { try dropProjectRules(url: url, project: "Garden") }
+    }
+
+    @Test("the reason in a problem is translated too") func translatedReason() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: url)
+        let problem = withCoreText({ key, table in "[\(table)] \(key)" }) {
+            var screen = ProjectRulesScreen(project: "Garden", url: url)
+            screen.load()
+            return screen.problem
+        }
+        #expect(problem?.contains("[ProjectRules] project-rules.json could not be read") == true)
+    }
 }
