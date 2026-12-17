@@ -37,6 +37,35 @@ let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlit
     do { return try Store(path: dbPath, credentialIndex: credentialIndexURL(home: home)) } catch { fail("Could not open \(dbPath): \(error)") }
 }
 
+/// CF-383: T3 on this Mac for the dispatcher, from T3's server-runtime.json and the token the app saved in the login keychain
+/// (service cherry-flow, account t3-token). The token is read once it is first needed and kept; the runtime file each time, since
+/// T3's port can change.
+final class AgentT3: @unchecked Sendable {
+    let home: URL
+    private let lock = NSLock()
+    private var saved: String?
+    init(home: URL) { self.home = home }
+    var token: String? { lock.withLock { saved } }
+
+    struct Missing: Error, CustomStringConvertible { let description: String }
+
+    func client() throws -> any T3Threads {
+        let t3Home = home.appendingPathComponent(".t3")
+        guard let runtime = ["userdata", "dev"].lazy.compactMap({ FileManager.default.contents(atPath: t3Home.appendingPathComponent("\($0)/server-runtime.json").path) }).first else {
+            throw Missing(description: "T3 is not running (no server-runtime.json)")
+        }
+        let token: String = try lock.withLock {
+            if let saved { return saved }
+            let r = ProcessRunner().run(["/usr/bin/security", "find-generic-password", "-s", "cherry-flow", "-a", "t3-token", "-w"], in: home)
+            let value = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard r.status == 0, !value.isEmpty else { throw Missing(description: "no T3 token; connect T3 in Settings") }
+            saved = value
+            return value
+        }
+        return try T3Client.local(runtimeJSON: runtime, token: token)
+    }
+}
+
 switch command {
 case "--version", "version":
     say(appVersion)
@@ -80,6 +109,17 @@ case "serve":
     if tools.gh == nil { say("gh not found") } else {
         Thread.detachNewThread { say(ghAuthLine(tools, runner: ProcessRunner(environment: tools.childEnvironment()), in: home)) }
     }
+    // CF-383: the Swift dispatcher, in the mode dispatcher.json names (off until it says otherwise), read again every tick.
+    // Its events go to events.jsonl or shadow-events.jsonl in the data folder.
+    let agentT3 = AgentT3(home: home)
+    let dispatcherLoop = DispatcherLoop(
+        configURL: support.appendingPathComponent("dispatcher.json"), dataFolder: support,
+        board: DispatcherBoardStore(store: store), state: SQLiteStateStore(store: store),
+        t3: { try agentT3.client() }, runner: ProcessRunner(environment: tools.childEnvironment()), tools: DispatcherTools(tools),
+        prompts: DispatcherPromptBook(overridesDir: support.appendingPathComponent("prompts")),
+        secrets: { DispatcherEngine.secrets(environment: ProcessInfo.processInfo.environment, extra: agentT3.token.map { [$0] } ?? []) },
+        log: say)
+    Task.detached { await dispatcherLoop.run() }
     while true {
         server.serveOne(waitingAtMost: 60_000)
         housekeeping.tick(now: Date())
@@ -284,7 +324,7 @@ default:
     cherry-agent --version
     cherry-agent install [--from AGENT_BINARY] [--label LABEL] [--migrate-label OLD_LABEL]
     cherry-agent uninstall [--label LABEL]
-    cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
+    cherry-agent serve [--data FOLDER] [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
     cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]
