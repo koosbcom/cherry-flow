@@ -82,6 +82,33 @@ case "serve":
         server.serveOne(waitingAtMost: 60_000)
         housekeeping.tick(now: Date())
     }
+case "install", "uninstall":
+    // CF-370: a launchd job under dev.cherryflow.agent. --label for manual tests; --migrate-label names an older agent to stop first.
+    let label = option("--label") ?? agentLabel
+    guard isLaunchdLabel(label) else { fail("not a launchd label: \(label)") }
+    let uid = Int(getuid())
+    let runner = ProcessRunner()
+    func finish(_ result: InstallResult, _ done: String) -> Never {
+        switch result {
+        case .done: say(done); exit(0)
+        case .failed(let why): fail(why)
+        }
+    }
+    if command == "uninstall" {
+        finish(runInstall(uninstallPlan(uid: uid, home: home, label: label), runner: runner, sleep: { Thread.sleep(forTimeInterval: $0) }, log: say),
+               "uninstalled \(label); the database and backups are kept")
+    }
+    var migrating: MigratingAgent?
+    if let old = option("--migrate-label") {
+        if let problem = migrationProblem(label: label, migrate: old) { fail(problem) }
+        migrating = MigratingAgent(label: old, pid: installedAgent(label: old, uid: uid, home: home, runner: runner)?.pid)
+    }
+    let from = option("--from") ?? Bundle.main.executablePath ?? CommandLine.arguments[0]
+    guard FileManager.default.isExecutableFile(atPath: from) else { fail("no agent to install at \(from)") }
+    let running = installedAgent(label: label, uid: uid, home: home, runner: runner)
+    if let running { say("\(label) is loaded (version \(running.version ?? "unknown")); replacing it with \(appVersion)") }
+    let steps = installPlan(uid: uid, home: home, appAgent: from, running: running, label: label, migrating: migrating)
+    finish(runInstall(steps, runner: runner, sleep: { Thread.sleep(forTimeInterval: $0) }, log: say), "installed \(label) \(appVersion)")
 case "import":
     guard let board = option("--board"), let actions = option("--actions") else { fail("usage: cherry-agent import --board FILE --actions FILE [--db PATH]") }
     do {
@@ -141,6 +168,8 @@ case "changes":
 default:
     say("""
     cherry-agent --version
+    cherry-agent install [--from AGENT_BINARY] [--label LABEL] [--migrate-label OLD_LABEL]
+    cherry-agent uninstall [--label LABEL]
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
