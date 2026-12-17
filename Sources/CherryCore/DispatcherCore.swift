@@ -42,8 +42,9 @@ public struct AutoMergePolicy: Equatable, Sendable {
 public struct RiskRules: Equatable, Sendable {
     public var protectedPaths: [String]
     public var testPaths: [String]
-    public var maxDiffLines: Int
-    public init(protectedPaths: [String] = [], testPaths: [String] = [], maxDiffLines: Int = 400) {
+    /// 0 or nil means the default, 400, as in the Node config.
+    public var maxDiffLines: Int?
+    public init(protectedPaths: [String] = [], testPaths: [String] = [], maxDiffLines: Int? = nil) {
         self.protectedPaths = protectedPaths; self.testPaths = testPaths; self.maxDiffLines = maxDiffLines
     }
 }
@@ -56,14 +57,14 @@ public enum DispatcherCore {
     }
 
     public static func businessName(_ s: String) -> String {
-        s.trimmingCharacters(in: .whitespacesAndNewlines).jsReplaceAll(#"\s+"#, with: " ").lowercased()
+        s.jsTrimmed.jsReplaceAll(#"\s+"#, with: " ").lowercased()
     }
 
     public static func businessOf(_ title: String, businesses: [DispatcherBusiness]) -> String? {
         for b in businesses { if let p = b.pattern, JSRegex(p, "i").test(title) { return b.key } }
         guard let m = JSRegex(#"^\s*\[([^\]\n]+)\]"#).first(title), let raw = m[1] else { return nil }
         let name = businessName(raw)
-        return businesses.first { $0.pattern == nil && businessName($0.key) == name }?.key
+        return businesses.first { $0.pattern == nil && Array(businessName($0.key).utf16) == Array(name.utf16) }?.key
     }
 
     // MARK: Agent replies
@@ -78,7 +79,7 @@ public enum DispatcherCore {
     /// Last RESULT line in a builder reply.
     public static func parseResult(_ text: String) -> BuilderResult {
         guard let l = lines(text).last(where: { JSRegex(#"^\s*\**RESULT:"#, "i").test($0) }) else { return .none }
-        let body = l.jsReplace(#"^\s*\**RESULT:\**\s*"#, with: "", options: .caseInsensitive).trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = l.jsReplace(#"^\s*\**RESULT:\**\s*"#, with: "", flags: "i").jsTrimmed
         if let m = JSRegex(#"^PR\s+(https://github\.com/[\w.-]+/[\w.-]+/pull/\d+)"#, "i").first(body) { return .pr(url: m[1]!) }
         if let m = JSRegex(#"^BLOCKED\s+([a-z-]+)\s*:\s*(.*)$"#, "i").first(body) { return .blocked(reason: m[1]!.lowercased(), text: m[2] ?? "") }
         if let m = JSRegex(#"^QUESTION\s*:\s*(.*)$"#, "i").first(body) { return .question(m[1] ?? "") }
@@ -96,7 +97,7 @@ public enum DispatcherCore {
         let all = JSRegex(#"^\s*\**VERDICT:\**\s*(PASS|FAIL)\b"#, "im").all(text)
         guard let m = all.first else { return .none }
         if all.count > 1 { return .ambiguous }
-        let findings = String(text[m.range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let findings = String(text[m.range.upperBound...]).jsTrimmed
         return m[1]!.uppercased() == "PASS" ? .pass(findings: findings) : .fail(findings: findings)
     }
 
@@ -109,7 +110,7 @@ public enum DispatcherCore {
     /// Decider output: last "DECISION:" or "ESCALATE:" line; the text runs to the end of the message.
     public static func parseDecision(_ text: String) -> Decision {
         guard let m = JSRegex(#"^\s*\**(DECISION|ESCALATE):\**\s*"#, "im").all(text).last else { return .none }
-        let body = String(text[m.range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = String(text[m.range.upperBound...]).jsTrimmed
         if body.isEmpty { return .none }
         return m[1]!.uppercased() == "DECISION" ? .decision(body) : .escalate(body)
     }
@@ -157,17 +158,19 @@ public enum DispatcherCore {
         var level = rc.level ?? .c
         var reasons: [String] = []
         let files = pr.files.map(\.path)
+        // A protected pattern that does not compile protects every path, so a bad setting never opens auto-merge.
         let prot = cfg.protectedPaths.map { JSRegex($0, "i") }
-        let hits = files.filter { f in prot.contains { $0.test(f) } }
+        let hits = files.filter { f in prot.contains { !$0.valid || $0.test(f) } }
         if !hits.isEmpty { level = level.bumped; reasons.append("protected paths: \(hits.prefix(5).joined(separator: ", "))") }
         if pr.changedFiles >= 100 || files.count >= 100 { level = .c; reasons.append("100+ files: file list may be truncated") }
         // Size counts non-test code only; falls back to the PR total when per-file counts are missing.
-        let tests = cfg.testPaths.map { JSRegex($0, "i") }
+        let tests = cfg.testPaths.map { JSRegex($0, "i") }.filter(\.valid) // a test pattern that does not compile marks nothing as test
         let perFile = pr.files.allSatisfy { $0.additions != nil }
         let size = perFile
             ? pr.files.filter { f in !tests.contains { $0.test(f.path) } }.reduce(0) { $0 + ($1.additions ?? 0) + ($1.deletions ?? 0) }
             : pr.additions + pr.deletions
-        if size > cfg.maxDiffLines { level = level.bumped; reasons.append("non-test diff \(size) lines > \(cfg.maxDiffLines)") }
+        let limit = cfg.maxDiffLines.flatMap { $0 == 0 ? nil : $0 } ?? 400
+        if size > limit { level = level.bumped; reasons.append("non-test diff \(size) lines > \(limit)") }
         var rules = rc; rules.level = level
         let autoMerge = (level == .a || rc.mergeOnGreen) && autoMergeAllowed(repo.isEmpty ? "unknown/unknown" : repo, rules, policy: policy)
         return RiskScore(level: level, reasons: reasons, autoMerge: autoMerge)
@@ -187,7 +190,7 @@ public enum DispatcherCore {
 
     /// The thread's run finished after `since`.
     public static func threadFinished(_ st: T3Status?, since: Date) -> Bool {
-        if case .finished(let at)? = st { return at > since }
+        if case .finished(let at?)? = st { return at > since }
         return false
     }
 
@@ -213,10 +216,10 @@ public enum DispatcherCore {
     public static func openQuestions(_ desc: String) -> [OpenQuestion] {
         desc.components(separatedBy: "\n").compactMap { line in
             guard let m = JSRegex(#"^\s*[-*]\s*\[NEEDS CLARIFICATION:\s*(.*)\]\s*$"#).first(line) else { return nil }
-            let body = (m[1] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (m[1] ?? "").jsTrimmed
             let d = JSRegex(#"^(.*?)\s+—\s+default:\s+(.*?)(?:\s+—\s+owner:.*)?$"#).first(body)
-            let q = (d.map { $0[1] ?? "" } ?? body.jsReplace(#"\s+—\s+owner:.*$"#, with: "")).trimmingCharacters(in: .whitespacesAndNewlines)
-            return OpenQuestion(line: line, question: q, defaultAnswer: d?[2]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            let q = (d.map { $0[1] ?? "" } ?? body.jsReplace(#"\s+—\s+owner:.*$"#, with: "")).jsTrimmed
+            return OpenQuestion(line: line, question: q, defaultAnswer: d?[2]?.jsTrimmed,
                                 worker: JSRegex(#"\b(worker|no brief names|none assigned)\b"#, "i").test(body))
         }
     }
@@ -245,9 +248,10 @@ public enum DispatcherCore {
         guard let start = JSRegex(#"^\s*\**DECISIONS:\**\s*$"#, "im").first(text) else { return nil }
         var out: [Int: GroomAnswer] = [:]
         for m in JSRegex(#"^\s*[-*]?\s*Q(\d+):\s*(.+)$"#, "im").all(String(text[start.range.lowerBound...])) {
-            let k = Int(m[1]!)!, v = m[2]!.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let k = Int(m[1]!) else { continue } // an index past Int.max can never be one of Q1…Qn
+            let v = m[2]!.jsTrimmed
             out[k] = JSRegex(#"^ESCALATE\b"#, "i").test(v)
-                ? GroomAnswer(escalate: true, text: v.jsReplace(#"^ESCALATE\b[:\s]*"#, with: "", options: .caseInsensitive))
+                ? GroomAnswer(escalate: true, text: v.jsReplace(#"^ESCALATE\b[:\s]*"#, with: "", flags: "i"))
                 : GroomAnswer(escalate: false, text: v)
         }
         if n > 0, (1...n).contains(where: { out[$0] == nil }) { return nil }
@@ -276,15 +280,15 @@ public enum DispatcherCore {
     /// The builder's "CARD NOTE:" block (everything after that line, up to the RESULT line): the dispatcher posts it on the card.
     public static func cardNote(_ text: String) -> String? {
         guard let m = JSRegex(#"^\s*\**CARD NOTE:\**"#, "im").first(text) else { return nil }
-        let rest = String(text[m.range.lowerBound...]).jsReplace(#"^\s*\**CARD NOTE:\**\s*"#, with: "", options: .caseInsensitive)
-        let body = JSRegex(#"^\s*\**RESULT:"#, "im").split(rest)[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = String(text[m.range.lowerBound...]).jsReplace(#"^\s*\**CARD NOTE:\**\s*"#, with: "", flags: "i")
+        let body = JSRegex(#"^\s*\**RESULT:"#, "im").split(rest)[0].jsTrimmed
         return body.isEmpty ? nil : body
     }
 
     /// "Needs access: aws profile `name`, Keychain `name/account`". Names only, never values.
     public static func accessNeeds(_ desc: String) -> [AccessNeed] {
         let line = JSRegex(#"^\s*Needs access:(.*)$"#, "im").first(desc)?[1] ?? ""
-        if line.trimmingCharacters(in: .whitespaces).isEmpty || JSRegex(#"^\s*none\b"#, "i").test(line) { return [] }
+        if line.jsTrimmed.isEmpty || JSRegex(#"^\s*none\b"#, "i").test(line) { return [] }
         return JSRegex(#"(aws profile|keychain)\s+`([^`]+)`"#, "i").all(line).map { m in
             if JSRegex("aws", "i").test(m[1]!) { return .aws(m[2]!) }
             let parts = m[2]!.components(separatedBy: "/")
@@ -293,12 +297,14 @@ public enum DispatcherCore {
     }
 
     /// Acceptance-criterion lines that need an owner's signature after the build. Each becomes a readiness question.
-    public static func signQuestions(_ desc: String) -> [OpenQuestion] {
-        let sign = JSRegex(#"\b(signed|sign-?off|signs off|owner readback|readback from (the )?owner|sergio (posts|confirms|approves|signs|gives))\b"#, "i")
+    /// `owners`: names that, followed by posts/confirms/approves/signs/gives, also ask for a signature.
+    public static func signQuestions(_ desc: String, owners: [String] = []) -> [OpenQuestion] {
+        let named = owners.isEmpty ? "" : "|(?:" + owners.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|") + ") (posts|confirms|approves|signs|gives)"
+        let sign = JSRegex(#"\b(signed|sign-?off|signs off|owner readback|readback from (the )?owner"# + named + #")\b"#, "i")
         return desc.components(separatedBy: "\n").filter {
             JSRegex(#"^\s*[-*]\s+"#).test($0) && sign.test($0) && !JSRegex(#"^\s*[-*]\s*(Decided|Resolved)\b"#).test($0) && !$0.contains("NEEDS CLARIFICATION")
         }.map { line in
-            let ac = String(line.jsReplace(#"^\s*[-*]\s*(\[[ xX]\]\s*)?"#, with: "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+            let ac = line.jsReplace(#"^\s*[-*]\s*(\[[ xX]\]\s*)?"#, with: "").jsTrimmed.jsSlice(300)
             return OpenQuestion(line: line, question: "This acceptance criterion needs an owner signature after the build: \"\(ac)\". Rewrite it as evidence the verifier can check (a test, log, PR state or diff); ESCALATE only if a human must decide something before the build", defaultAnswer: nil, worker: false, sign: true)
         }
     }
@@ -312,9 +318,9 @@ public enum DispatcherCore {
     /// Decider answer for a card whose CI stayed red: "RERUN: why", "RESCOPE: …", "DISCARD: why", or a plain fix instruction.
     public static func ciAction(_ text: String) -> CIAction {
         if let m = JSRegex(#"^\s*(RERUN|RESCOPE|DISCARD)\b[:\s-]*([\s\S]*)$"#, "i").first(text) {
-            return CIAction(kind: m[1]!.lowercased(), text: (m[2] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            return CIAction(kind: m[1]!.lowercased(), text: (m[2] ?? "").jsTrimmed)
         }
-        return CIAction(kind: "fix", text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        return CIAction(kind: "fix", text: text.jsTrimmed)
     }
 
     /// Whole weekdays (Mon-Fri) between two instants, in UTC.
@@ -340,7 +346,7 @@ public enum DispatcherCore {
 
     static let followups = JSRegex(#"^[\s#*_]*follow[ -]?ups?\b"#, "i")
     static func fileOf(_ text: String) -> String? {
-        JSRegex(#"`?([\w./-]*\w\.[A-Za-z][A-Za-z0-9]{0,5})(?::\d+)?`?"#).first(String(text.prefix(160)))?[1]
+        JSRegex(#"`?([\w./-]*\w\.[A-Za-z][A-Za-z0-9]{0,5})(?::\d+)?`?"#).first(text.jsSlice(160))?[1]
     }
 
     /// Numbered findings before any "Follow-ups" heading. The first may start at any number; then each must be the next one,
@@ -355,7 +361,7 @@ public enum DispatcherCore {
             else if !items.isEmpty { items[items.count - 1].append(line) }
         }
         return items.map { l in
-            let t = l.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = l.joined(separator: "\n").jsTrimmed
             return Finding(text: t, file: fileOf(t))
         }
     }
@@ -380,11 +386,11 @@ public enum DispatcherCore {
         let fu = all.firstIndex { followups.test($0) }
         for line in fu.map({ Array(all[..<$0]) }) ?? all {
             if let m = mark.first(line) {
-                let why = (m[3] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).jsReplace(#"^[.:;,—–-]+\s*"#, with: "")
+                let why = (m[3] ?? "").jsTrimmed.jsReplace(#"^[.:;,—–-]+\s*"#, with: "")
                 marks[m[1]!.uppercased()] = Mark(status: m[2]!.lowercased(), why: why)
             } else { rest.append(line) }
         }
-        let follow = fu.map { all[($0 + 1)...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let follow = fu.map { all[($0 + 1)...].joined(separator: "\n").jsTrimmed } ?? ""
         return Recheck(marks: marks, fresh: parseNumbered(rest.joined(separator: "\n")), followups: follow)
     }
 
@@ -398,7 +404,7 @@ public enum DispatcherCore {
     public static func parseReplies(_ text: String) -> [String: Reply] {
         var out: [String: Reply] = [:]
         for m in JSRegex(#"^[ \t]*[-*]?[ \t]*\**(F\d+)\**[ \t]*[:—–-][ \t]*\**(FIXED|DISPUTED?)\**[ \t]*[:—–-]?[ \t]*(.*)$"#, "im").all(text) {
-            out[m[1]!.uppercased()] = Reply(kind: m[2]!.lowercased() == "fixed" ? "fixed" : "dispute", why: (m[3] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            out[m[1]!.uppercased()] = Reply(kind: m[2]!.lowercased() == "fixed" ? "fixed" : "dispute", why: (m[3] ?? "").jsTrimmed)
         }
         return out
     }
@@ -416,7 +422,7 @@ public enum DispatcherCore {
         var out = Rulings(drop: [], keep: [])
         for m in JSRegex(#"^[ \t]*[-*]?[ \t]*\**(DROP|KEEP)\**[ \t]+(F\d+)\b[ \t]*[:—–-]?[ \t]*(.*)$"#, "im").all(text) {
             let id = m[2]!.uppercased()
-            if m[1]!.uppercased() == "DROP" { out.drop.append((id, (m[3] ?? "").trimmingCharacters(in: .whitespacesAndNewlines))) } else { out.keep.append(id) }
+            if m[1]!.uppercased() == "DROP" { out.drop.append((id, (m[3] ?? "").jsTrimmed)) } else { out.keep.append(id) }
         }
         return out
     }
@@ -440,12 +446,21 @@ public enum DispatcherCore {
     }
 
     static func idRanges(_ ids: [String]) -> String {
-        let n = ids.compactMap { Int($0.dropFirst()) }.sorted()
+        // Numeric order; an id too large for Int sorts after the others and never joins a range.
+        let n = ids.map { (id: $0, n: Int($0.dropFirst())) }.sorted { a, b in
+            switch (a.n, b.n) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.id.count != b.id.count ? a.id.count < b.id.count : a.id < b.id
+            }
+        }
+        func name(_ e: (id: String, n: Int?)) -> String { e.n.map { "F\($0)" } ?? e.id }
         var out: [String] = [], i = 0
         while i < n.count {
             var j = i
-            while j + 1 < n.count && n[j + 1] == n[j] + 1 { j += 1 }
-            out.append(j > i ? "F\(n[i])–F\(n[j])" : "F\(n[i])")
+            while j + 1 < n.count, let a = n[j].n, let b = n[j + 1].n, a < Int.max, b == a + 1 { j += 1 }
+            out.append(j > i ? "\(name(n[i]))–\(name(n[j]))" : name(n[i]))
             i = j + 1
         }
         return out.joined(separator: ", ")
@@ -470,7 +485,7 @@ public enum DispatcherCore {
     public static func promoteOf(_ desc: String) -> String? { JSRegex(#"^Promote:\s*(feature/[\w./-]+)\s*$"#, "m").first(desc)?[1] }
     public static func stageOf(_ desc: String) -> String? { JSRegex(#"^Stage:\s*(local|dev|prod)\s*$"#, "m").first(desc)?[1] }
     public static func topicOf(_ desc: String) -> String {
-        (JSRegex(#"^Topic:\s*(.+?)\s*$"#, "m").first(desc)?[1] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        (JSRegex(#"^Topic:\s*(.+?)\s*$"#, "m").first(desc)?[1] ?? "").jsTrimmed
     }
 
     /// The last RESULT line says the stage is ready for the owner.
@@ -489,24 +504,24 @@ public enum DispatcherCore {
     static func pins(after heading: String, in text: String) -> [String] {
         let parts = JSRegex(heading, "im").split(text)
         let after = parts.count > 1 ? parts[1] : ""
-        return lines(after).map { $0.trimmingCharacters(in: .whitespaces) }.filter { pin.test($0) }
+        return lines(after).map { $0.jsTrimmed }.filter { pin.test($0) }
     }
     static func reject(_ t: String) -> StageAnswer? {
-        JSRegex(#"^reject\s*:\s*([\s\S]+)$"#, "i").first(t).map { .reject(String($0[1]!.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1500))) }
+        JSRegex(#"^reject\s*:\s*([\s\S]+)$"#, "i").first(t).map { .reject($0[1]!.jsTrimmed.jsSlice(1500)) }
     }
 
     /// The owner's answer on a stage card: approve (with the pins Cherry Flow adds) or reject with what is wrong.
     public static func stageAnswer(_ text: String) -> StageAnswer? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = text.jsTrimmed
         if JSRegex(#"^approve\b"#, "i").test(t) { return .approve(pins: pins(after: #"^\s*Approved pins:\s*$"#, in: t)) }
         return reject(t)
     }
 
     /// The owner's choice when prod would ship other commits than approved: "ship anyway: <reason>" then "Ship pins:", or "reject: …".
     public static func pinsAnswer(_ text: String) -> StageAnswer? {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = text.jsTrimmed
         if let ship = JSRegex(#"^ship anyway\s*:\s*([^\n]*)"#, "i").first(t) {
-            return .ship(reason: String((ship[1] ?? "").trimmingCharacters(in: .whitespaces).prefix(500)), pins: pins(after: #"^\s*Ship pins:\s*$"#, in: t))
+            return .ship(reason: (ship[1] ?? "").jsTrimmed.jsSlice(500), pins: pins(after: #"^\s*Ship pins:\s*$"#, in: t))
         }
         return reject(t)
     }
@@ -546,9 +561,12 @@ public enum DispatcherCore {
     }
 }
 
-// MARK: - Regex with JavaScript flags
+// MARK: - Regex with JavaScript semantics
 
-/// NSRegularExpression with the flags the Node code uses: "i" ignores case, "m" makes ^ and $ match at line breaks.
+/// A JavaScript regex (no `u` flag) run on NSRegularExpression, which uses ICU. The pattern is rewritten so it means what it means
+/// in JavaScript: `\d`, `\w` and `\b` are ASCII, `\s` and `.` use JavaScript's space and line-break sets, `^` and `$` follow the `m` flag,
+/// `[]` matches nothing, and `i` folds case the way JavaScript does. A pattern that still does not compile never matches and
+/// leaves `valid` false: nothing here stops the process.
 struct JSRegex: @unchecked Sendable {
     struct Match {
         let groups: [String?]
@@ -557,23 +575,138 @@ struct JSRegex: @unchecked Sendable {
     }
 
     let re: NSRegularExpression
+    let valid: Bool
 
     init(_ pattern: String, _ flags: String = "") {
-        var o: NSRegularExpression.Options = []
-        if flags.contains("i") { o.insert(.caseInsensitive) }
-        if flags.contains("m") { o.insert(.anchorsMatchLines) }
-        re = try! NSRegularExpression(pattern: pattern, options: o)
+        let icu = Self.translate(pattern, ignoreCase: flags.contains("i"), multiline: flags.contains("m"))
+        if let re = try? NSRegularExpression(pattern: icu) { self.re = re; valid = true }
+        else { re = try! NSRegularExpression(pattern: "(?!)"); valid = false }
+    }
+
+    // JavaScript's WhiteSpace and LineTerminator characters, as ICU set members.
+    static let spaces = #"\t\n\x{0B}\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}"#
+    static let breaks = #"\n\r\x{2028}\x{2029}"#
+    static let word = "A-Za-z0-9_"
+    static let boundary = "(?:(?<=[\(word)])(?![\(word)])|(?<![\(word)])(?=[\(word)]))"
+    static let notBoundary = "(?:(?<=[\(word)])(?=[\(word)])|(?<![\(word)])(?![\(word)]))"
+
+    /// The characters JavaScript's `i` flag lets `c` match: its simple upper case, and what upper-cases to the same.
+    static func caseVariants(_ c: Unicode.Scalar) -> [Unicode.Scalar] {
+        func canon(_ s: Unicode.Scalar) -> Unicode.Scalar {
+            let u = String(s).uppercased().unicodeScalars
+            guard u.count == 1, let x = u.first else { return s }
+            return s.value >= 128 && x.value < 128 ? s : x
+        }
+        let target = canon(c)
+        var out: [Unicode.Scalar] = [c]
+        for cand in [target] + String(target).lowercased().unicodeScalars + String(c).lowercased().unicodeScalars
+        where !out.contains(cand) && canon(cand) == target { out.append(cand) }
+        return out
+    }
+
+    static func lit(_ c: Unicode.Scalar, inClass: Bool) -> String {
+        let special: Set<Character> = inClass ? ["\\", "[", "]", "&", "^", "$", "{", "}", "-"] : ["\\", "[", "]", "(", ")", "{", "}", "^", "$", ".", "|", "?", "*", "+", "/"]
+        if c.value < 32 || c.value > 126 { return String(format: "\\x{%X}", c.value) }
+        return special.contains(Character(c)) ? "\\" + String(c) : String(c)
+    }
+
+    static func translate(_ p: String, ignoreCase: Bool, multiline: Bool) -> String {
+        let s = Array(p.unicodeScalars)
+        var out = "", i = 0
+        func folded(_ c: Unicode.Scalar, inClass: Bool) -> String {
+            let v = ignoreCase ? caseVariants(c) : [c]
+            if v.count == 1 { return lit(c, inClass: inClass) }
+            let body = v.map { lit($0, inClass: true) }.joined()
+            return inClass ? body : "[\(body)]"
+        }
+        while i < s.count {
+            let c = s[i]
+            switch c {
+            case "\\" where i + 1 < s.count:
+                let e = s[i + 1]; i += 2
+                switch e {
+                case "d": out += "[0-9]"
+                case "D": out += "[^0-9]"
+                case "w": out += "[\(word)]"
+                case "W": out += "[^\(word)]"
+                case "s": out += "[\(spaces)]"
+                case "S": out += "[^\(spaces)]"
+                case "b": out += boundary
+                case "B": out += notBoundary
+                default:
+                    if e.properties.isAlphabetic || ("0"..."9").contains(e) { out += "\\" + String(e) } // \n, \x41, A, \1 …
+                    else { out += folded(e, inClass: false) }
+                }
+            case "[":
+                i += 1
+                var negate = false
+                if i < s.count, s[i] == "^" { negate = true; i += 1 }
+                if i < s.count, s[i] == "]" { i += 1; out += negate ? #"[\x{0}-\x{10FFFF}]"# : "(?!)"; continue } // [] and [^]
+                var body = ""
+                while i < s.count, s[i] != "]" {
+                    var atom: Unicode.Scalar?
+                    if s[i] == "\\", i + 1 < s.count {
+                        let e = s[i + 1]; i += 2
+                        switch e {
+                        case "d": body += "0-9"
+                        case "D": body += "[^0-9]"
+                        case "w": body += word
+                        case "W": body += "[^\(word)]"
+                        case "s": body += spaces
+                        case "S": body += "[^\(spaces)]"
+                        case "b": body += #"\x{8}"#
+                        default:
+                            if e.properties.isAlphabetic || ("0"..."9").contains(e) { body += "\\" + String(e) } else { atom = e }
+                        }
+                    } else { atom = s[i]; i += 1 }
+                    guard let a = atom else { continue }
+                    // A range a-b of plain characters.
+                    if i + 1 < s.count, s[i] == "-", s[i + 1] != "]", s[i + 1] != "\\", s[i + 1].value >= a.value {
+                        let b = s[i + 1]; i += 2
+                        body += lit(a, inClass: true) + "-" + lit(b, inClass: true)
+                        if ignoreCase, b.value - a.value <= 2000 {
+                            var extra: [Unicode.Scalar] = []
+                            for v in a.value...b.value { if let u = Unicode.Scalar(v) { for x in caseVariants(u) where !(a.value...b.value).contains(x.value) && !extra.contains(x) { extra.append(x) } } }
+                            body += extra.map { lit($0, inClass: true) }.joined()
+                        }
+                    } else {
+                        body += folded(a, inClass: true)
+                    }
+                }
+                i += 1 // the closing ]
+                out += "[" + (negate ? "^" : "") + body + "]"
+            case "{":
+                // A quantifier stays; any other brace is a literal, as in JavaScript.
+                let rest = String(String.UnicodeScalarView(s[i...]))
+                if let r = rest.range(of: #"^\{[0-9]+(,[0-9]*)?\}"#, options: .regularExpression) { out += rest[r]; i += rest[r].unicodeScalars.count }
+                else { out += "\\{"; i += 1 }
+            case "}": out += "\\}"; i += 1
+            case "]": out += "\\]"; i += 1
+            case ".": out += "[^\(breaks)]"; i += 1
+            case "^": out += multiline ? "(?:^|(?<=[\(breaks)]))" : "^"; i += 1
+            case "$": out += multiline ? "(?=[\(breaks)]|\\z)" : "\\z"; i += 1
+            case "(" where i + 3 < s.count && s[i + 1] == "?" && s[i + 2] == "<" && s[i + 3] != "=" && s[i + 3] != "!":
+                // A named group: its name is copied as written.
+                while i < s.count, s[i] != ">" { out += String(s[i]); i += 1 }
+                if i < s.count { out += ">"; i += 1 }
+            case "(", ")", "|", "?", "*", "+": out += String(c); i += 1
+            default: out += folded(c, inClass: false); i += 1
+            }
+        }
+        return out
     }
 
     func all(_ s: String) -> [Match] {
-        re.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { r in
-            Match(groups: (0..<r.numberOfRanges).map { i in Range(r.range(at: i), in: s).map { String(s[$0]) } }, range: Range(r.range, in: s)!)
-        }
+        re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { match(s, $0) }
     }
 
     func first(_ s: String) -> Match? {
-        guard let r = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
-        return Match(groups: (0..<r.numberOfRanges).map { i in Range(r.range(at: i), in: s).map { String(s[$0]) } }, range: Range(r.range, in: s)!)
+        re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)).flatMap { match(s, $0) }
+    }
+
+    private func match(_ s: String, _ r: NSTextCheckingResult) -> Match? {
+        guard let whole = Range(r.range, in: s) else { return nil }
+        return Match(groups: (0..<r.numberOfRanges).map { i in Range(r.range(at: i), in: s).map { String(s[$0]) } }, range: whole)
     }
 
     func test(_ s: String) -> Bool { first(s) != nil }
@@ -594,14 +727,25 @@ struct JSRegex: @unchecked Sendable {
 
 extension String {
     /// Replaces the first match only, as JavaScript's `replace` does with a regex that has no `g` flag.
-    func jsReplace(_ pattern: String, with: String, options: NSRegularExpression.Options = []) -> String {
-        let re = try! NSRegularExpression(pattern: pattern, options: options)
-        guard let r = re.firstMatch(in: self, range: NSRange(startIndex..., in: self)), let range = Range(r.range, in: self) else { return self }
-        return replacingCharacters(in: range, with: with)
+    func jsReplace(_ pattern: String, with: String, flags: String = "") -> String {
+        guard let m = JSRegex(pattern, flags).first(self) else { return self }
+        return String(self[..<m.range.lowerBound]) + with + String(self[m.range.upperBound...])
     }
 
     /// Replaces every match, as JavaScript's `replace` does with the `g` flag.
     func jsReplaceAll(_ pattern: String, with: String) -> String {
         JSRegex(pattern).replace(self) { _ in with }
+    }
+
+    /// JavaScript's `trim()`: its space and line-break characters, BOM included.
+    var jsTrimmed: String {
+        let ws = CharacterSet(charactersIn: "\t\n\u{0B}\u{0C}\r \u{A0}\u{1680}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}")
+            .union(CharacterSet(charactersIn: "\u{2000}"..."\u{200A}"))
+        return trimmingCharacters(in: ws)
+    }
+
+    /// JavaScript's `slice(0, n)`: the first n UTF-16 units.
+    func jsSlice(_ n: Int) -> String {
+        utf16.count <= n ? self : String(decoding: Array(utf16.prefix(n)), as: UTF16.self)
     }
 }

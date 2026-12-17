@@ -19,25 +19,40 @@ public struct T3Pick: Equatable, Hashable, Codable, Sendable {
 }
 
 /// What a new thread needs: where it runs, what it is called and its first message.
+/// `worktree`: the base ref T3 makes the thread's git worktree from. Nil for a multi-repo project: its prompt makes its own worktree.
 public struct T3Start: Equatable, Sendable {
     public var project: String
     public var title: String
     public var prompt: String
     public var pick: T3Pick
-    public init(project: String, title: String, prompt: String, pick: T3Pick) {
-        self.project = project; self.title = title; self.prompt = prompt; self.pick = pick
+    public var worktree: String?
+    public init(project: String, title: String, prompt: String, pick: T3Pick, worktree: String? = nil) {
+        self.project = project; self.title = title; self.prompt = prompt; self.pick = pick; self.worktree = worktree
     }
 }
 
-/// Where a thread stands. `finished(at:)` carries the time of its last reply.
+/// Where a thread stands.
 public enum T3Status: Equatable, Sendable {
+    /// Running, or work is still queued on it.
     case working
-    case finished(at: Date)
-    /// It asks something (a question or an approval) and waits for an answer.
+    /// Its turn ended (T3 `idle`, `asked-you` or `plan-ready`) and nothing is queued. `at`: its last reply, nil when it never replied.
+    case finished(at: Date?)
+    /// It has an open request (a question or an approval) and waits for an answer (T3 `waiting`).
     case waiting
     case failed(String)
     /// T3 itself says the provider ran out of usage.
     case limit
+
+    /// From the fields T3 reports, the way the Node dispatcher reads them.
+    public init(state: String, queued: Int = 0, lastReplyAt: Date? = nil, lastError: String? = nil) {
+        switch state {
+        case "running": self = .working
+        case "idle", "asked-you", "plan-ready": self = queued > 0 ? .working : .finished(at: lastReplyAt)
+        case "waiting": self = .waiting
+        case "error": self = .failed(lastError ?? "")
+        default: self = .failed(lastError ?? state)
+        }
+    }
 }
 
 /// An open request of a thread: a question it asks or an approval it needs.
@@ -130,16 +145,23 @@ public struct PRFile: Equatable, Sendable {
 }
 
 public struct PRInfo: Equatable, Sendable {
+    public var number: Int
     public var state: String
     public var baseRef: String
     public var headSha: String
+    public var isDraft: Bool
     public var additions: Int
     public var deletions: Int
     public var changedFiles: Int
     public var files: [PRFile]
-    public init(state: String = "OPEN", baseRef: String = "main", headSha: String = "", additions: Int = 0, deletions: Int = 0, changedFiles: Int = 0, files: [PRFile] = []) {
-        self.state = state; self.baseRef = baseRef; self.headSha = headSha
+    public var mergedAt: Date?
+    /// The merge commit, once merged: what a stage pins.
+    public var mergeCommit: String?
+    public init(number: Int = 1, state: String = "OPEN", baseRef: String = "main", headSha: String = "", isDraft: Bool = false, additions: Int = 0, deletions: Int = 0,
+                changedFiles: Int = 0, files: [PRFile] = [], mergedAt: Date? = nil, mergeCommit: String? = nil) {
+        self.number = number; self.state = state; self.baseRef = baseRef; self.headSha = headSha; self.isDraft = isDraft
         self.additions = additions; self.deletions = deletions; self.changedFiles = changedFiles; self.files = files
+        self.mergedAt = mergedAt; self.mergeCommit = mergeCommit
     }
 }
 
@@ -150,13 +172,34 @@ public struct PRCheck: Equatable, Sendable {
     public init(name: String = "ci", bucket: String) { self.name = name; self.bucket = bucket }
 }
 
+public enum MergeMethod: String, Sendable { case squash, merge }
+
+/// One review: who, APPROVED/CHANGES_REQUESTED/COMMENTED, and the commit it was given on (nil when GitHub does not say).
+public struct PRReview: Equatable, Sendable {
+    public var author: String
+    public var state: String
+    public var commit: String?
+    public init(author: String, state: String, commit: String? = nil) { self.author = author; self.state = state; self.commit = commit }
+}
+
+/// What a wait on a PR reads: its reviews, head and whether it merges cleanly (MERGEABLE, CONFLICTING or UNKNOWN).
+public struct PRReviews: Equatable, Sendable {
+    public var state: String
+    public var headSha: String
+    public var mergeable: String
+    public var reviews: [PRReview]
+    public init(state: String = "OPEN", headSha: String = "", mergeable: String = "UNKNOWN", reviews: [PRReview] = []) {
+        self.state = state; self.headSha = headSha; self.mergeable = mergeable; self.reviews = reviews
+    }
+}
+
 public protocol GitHubPRs: Sendable {
     func pr(_ url: String) async throws -> PRInfo
-    func checks(_ url: String) async throws -> [PRCheck]
+    /// The required checks only, or every check on the PR (mergeOnGreen repos gate on all of them).
+    func checks(_ url: String, requiredOnly: Bool) async throws -> [PRCheck]
     /// Merges the PR at this head commit, so a newer push is never merged unseen.
-    func merge(_ url: String, head: String) async throws
-    /// Review state per reviewer login.
-    func reviews(_ url: String) async throws -> [String: String]
+    func merge(_ url: String, head: String, method: MergeMethod) async throws
+    func reviews(_ url: String) async throws -> PRReviews
     /// Reruns the failed checks and returns how many it reran.
     func rerunFailed(_ url: String) async throws -> Int
 }
