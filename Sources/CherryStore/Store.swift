@@ -175,7 +175,8 @@ public final class Store {
     }
 
     private func allComments(_ c: StoredCard) throws -> [TrelloComment] {
-        try db.query("SELECT at, text FROM comments WHERE card = ? ORDER BY at, id", [.int(c.seq)]).map { TrelloComment(at: Date(timeIntervalSince1970: $0[0].real ?? 0), text: $0[1].text ?? "") }
+        // With the ids `comments` gives, so an answer can name the question it answers (CF-382).
+        try db.query("SELECT at, text, id FROM comments WHERE card = ? ORDER BY at, id", [.int(c.seq)]).map { TrelloComment(at: Date(timeIntervalSince1970: $0[0].real ?? 0), text: $0[1].text ?? "", id: "c\($0[2].int ?? 0)") }
     }
 
     private func labelsByCard() throws -> [Int64: [(id: String, name: String)]] {
@@ -499,6 +500,21 @@ public final class Store {
         }
         try comment(c.cf, reply, by: .agent(agent))
         return reply
+    }
+
+    /// CF-382: the user's answer from the app, with the checks `AnswerSender` makes: somebody will read it, nobody answered yet,
+    /// the question is still the one answered (`ask`, its comment id, when given), and the dispatcher would read the text.
+    @discardableResult public func answer(_ idOrAlias: String, text: String, ask: String?, dispatcher: DispatcherData) throws -> String {
+        let c = try need(idOrAlias), comments = try allComments(c)
+        let window: AnswerWindow
+        switch answerable(card: c.cf, dispatcher: dispatcher, comments: comments) {
+        case .yes(let w): window = w
+        case .no(let why): throw StoreError.notAllowed(why.isEmpty ? "Nobody would read an answer on \(c.cf) now." : why)
+        }
+        if let ask, latestAsk(comments)?.id != ask { throw StoreError.notAllowed("The question on the card changed.") }
+        if let problem = answerProblem(text, window) { throw StoreError.notAllowed(problem) }
+        try comment(c.cf, text, by: .user)
+        return text
     }
 
     // MARK: Import and the change report

@@ -598,12 +598,19 @@
         }
       }
     },
-    "Answers are posted on Trello as you": {
+    "Answers are posted on the cards as you": {
+      "comment": "Note at the foot of the sidebar.",
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answers are posted on the cards as you"
+          }
+        },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "As respostas são publicadas no Trello em seu nome"
+            "value": "As respostas são postadas nos cards em seu nome"
           }
         }
       }

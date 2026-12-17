@@ -9,11 +9,13 @@ import Testing
 
 @Suite struct CherryAppTests {
     @Test("E1 the dispatcher's config says where the cards live") func store() {
-        #expect(cardStore(config: Data(#"{"boardId":"b"}"#.utf8)) == .trello)
-        #expect(cardStore(config: Data(#"{"store":{"kind":"trello"}}"#.utf8)) == .trello)
+        // CF-382: always CherryAgent; a config that names no socket of its own means the installer's default one.
+        let fallback = CardStore.cherry(socket: CherryApp.defaultSocket())
+        #expect(cardStore(config: Data(#"{"boardId":"b"}"#.utf8)) == fallback)
+        #expect(cardStore(config: Data(#"{"store":{"kind":"trello"}}"#.utf8)) == fallback)
         #expect(cardStore(config: Data(#"{"store":{"kind":"cherry","socket":"/x/agent.sock"}}"#.utf8)) == .cherry(socket: "/x/agent.sock"))
-        #expect(cardStore(config: Data(#"{"store":{"kind":"cherry"}}"#.utf8)) == .trello) // the dispatcher would refuse to start too
-        #expect(cardStore(config: Data("not json".utf8)) == .trello)
+        #expect(cardStore(config: Data(#"{"store":{"kind":"cherry"}}"#.utf8)) == fallback)
+        #expect(cardStore(config: Data("not json".utf8)) == fallback)
     }
 
     @Test("E2 a Trello request becomes the same request to CherryAgent, without the key, and writes say they are the user's") func route() throws {

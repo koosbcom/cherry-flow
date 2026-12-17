@@ -3,12 +3,34 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// The only thing in Cherry Flow that can change Trello. It can add a comment, and nothing else.
+/// Posts the user's answer to a decision. On Trello it adds a comment and nothing else; the app uses `.agent`, which sends the
+/// answer to CherryAgent's `POST agent/answer` (CF-382).
 public struct TrelloWriter: Sendable {
     let key, token: String
-    public init(key: String, token: String) { self.key = key; self.token = token }
+    let forAgent: Bool
+    public init(key: String, token: String) { self.key = key; self.token = token; forAgent = false }
+    private init() { key = ""; token = ""; forAgent = true }
+
+    /// Answers go to CherryAgent's own route, which checks the question and the text again before it writes the comment.
+    public static let agent = TrelloWriter()
+
+    /// The answer to `ask`, the dispatcher's latest question on the card. The agent refuses it when another question came since.
+    public func answer(card: String, text: String, ask: TrelloComment?) -> URLRequest {
+        guard forAgent else { return comment(card: card, text: text) }
+        var c = URLComponents()
+        c.scheme = "http"; c.host = agentHost; c.path = "/agent/answer"
+        var r = URLRequest(url: c.url!)
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body = ["card": card, "text": text]
+        if let id = ask?.id { body["ask"] = id }
+        r.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return r
+    }
 
     public func comment(card: String, text: String) -> URLRequest {
+        // A free comment (an override, a stage approval) answers no open question, so it takes the agent's plain comment route.
+        if forAgent { return CherryWriter().comment(card: card, text: text) }
         var c = URLComponents()
         c.scheme = "https"; c.host = "api.trello.com"; c.path = "/1/cards/\(card)/actions/comments"
         var r = URLRequest(url: c.url!)
@@ -62,11 +84,13 @@ public struct AnswerSender: Sendable {
         if let problem = answerProblem(answer.text, window) { return .notSent(problem) }
         if let check, let why = check(before) { return .notSent(why) }
 
-        let status = await web(writer.comment(card: answer.id, text: answer.text)).status
+        let posted = await web(writer.answer(card: answer.id, text: answer.text, ask: latestAsk(before))) // the fresh read carries the question's id
+        let status = posted.status
         switch status {
         case 200?: return .sent(window)
         case 429?: return .notSent(trelloBusy)
-        case let s? where (400..<500).contains(s): return .notSent(coreText("Trello refused the comment%@.", table: "Decisions", code(s)))
+        // CherryAgent says why it refused (the version gate's 426 included); Trello only gives a status.
+        case let s? where (400..<500).contains(s): return .notSent(refusal(posted.data) ?? coreText("Trello refused the comment%@.", table: "Decisions", code(s)))
         default: break
         }
         // No clear reply, so it may be on the card. Nobody had answered a moment ago, so this text can only be ours.
@@ -83,6 +107,11 @@ public struct AnswerSender: Sendable {
             : .unsure(coreText("Trello did not confirm it%@. It may have arrived, so look at the card first.", table: "Decisions", code(status)) + (busy ? " \(trelloBusy)" : ""))
     }
 
+    private func refusal(_ data: Data) -> String? {
+        struct Reply: Decodable { var error: String }
+        guard let text = (try? JSONDecoder().decode(Reply.self, from: data))?.error.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
     private func found(_ r: (status: Int?, data: Data)) -> [TrelloComment]? { r.status == 200 ? try? decodeComments(r.data) : nil }
     private func code(_ status: Int?) -> String { status.map { " " + coreText("(error %lld)", table: "Decisions", $0) } ?? "" }
     private func words(_ s: String) -> [Substring] { s.split(whereSeparator: \.isWhitespace) }

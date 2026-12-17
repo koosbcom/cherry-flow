@@ -222,11 +222,16 @@ public final class Router: @unchecked Sendable {
             return try ok(["moved": try store.discard(body.cards, by: a)])
         }
         if route("POST", "agent/answer") != nil {
-            struct Answer: Decodable { var card: String; var agent: String }
+            // An agent sends `agent` and gets the dispatcher's own retry or wait words; the app (CF-382) sends Sergio's `text`.
+            struct Answer: Decodable { var card: String; var agent: String?; var text: String?; var ask: String? }
             let a = try decode(Answer.self, r.body)
             guard let data = dispatcher() else { throw StoreError.notAllowed("The dispatcher's state.json could not be read, so nobody can tell whether it would read an answer. Try again in a minute.") }
             let card = try store.resolve(a.card)?.cf ?? a.card
-            return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
+            if let text = a.text {
+                guard r.headers["x-cherry-author"] == "user" else { throw StoreError.notAllowed("Only the user answers in their own words.") }
+                return try ok(["card": card, "reply": try store.answer(a.card, text: text, ask: a.ask, dispatcher: data)])
+            }
+            return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent ?? ""), dispatcher: data)])
         }
         // CF-369: the Node dispatcher's state.json, copied in by the process that owns the database. Socket only.
         if route("POST", "agent/dispatcher/import-state") != nil {

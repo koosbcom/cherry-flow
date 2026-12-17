@@ -123,7 +123,9 @@ struct RootView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if !model.loaded {
+        if model.agentNotRunning && !model.sample {
+            AgentNotRunning() // CF-382: no board without the agent, and no fall back to Trello
+        } else if !model.loaded {
             Waiting()
         } else {
             switch model.screen {
@@ -143,6 +145,23 @@ struct RootView: View {
                 .surfaceCapsule()
                 .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+/// CF-382: nothing answers on the agent's socket, so there is no board to show. The app never falls back to Trello.
+private struct AgentNotRunning: View {
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsKeys.tab) private var tab: SettingsTab = .general
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "server.rack").font(.system(size: 34)).foregroundStyle(Color.amber)
+            Text("Agent not running", tableName: "Agent", bundle: .cherry).font(.system(size: 28, weight: .semibold))
+            Text(agentNotRunningText).foregroundStyle(Color.soft).multilineTextAlignment(.center).frame(maxWidth: 460)
+            Button { tab = .agent; openSettings() } label: { Text("Open Settings ▸ Agent", tableName: "Agent", bundle: .cherry).padding(.horizontal, 8) }
+                .buttonStyle(.glass).controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -181,7 +200,7 @@ private struct Sidebar: View {
             VStack(alignment: .leading, spacing: 8) {
                 AgentMismatchBanner() // CF-376
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                Text("Answers are posted on Trello as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Answers are posted on the cards as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 10)
         }

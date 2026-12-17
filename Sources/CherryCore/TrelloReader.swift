@@ -36,7 +36,12 @@ public struct TrelloComment: Codable, Equatable, Sendable {
 public struct TrelloReader: Sendable {
     public let boardID: String
     let key, token: String
-    public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token }
+    /// CF-382: the app builds its reads for CherryAgent, with no key or token. False only for Trello itself.
+    let forAgent: Bool
+    public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token; forAgent = false }
+    /// The same reads, addressed to CherryAgent's socket.
+    public static func agent(boardID: String) -> TrelloReader { TrelloReader(boardID: boardID) }
+    private init(boardID: String) { self.boardID = boardID; key = ""; token = ""; forAgent = true }
 
     public func board() -> URLRequest {
         get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name,idBoard"])
@@ -50,11 +55,11 @@ public struct TrelloReader: Sendable {
 
     private func get(_ path: String, _ query: [String: String]) -> URLRequest {
         var c = URLComponents()
-        c.scheme = "https"; c.host = "api.trello.com"; c.path = path
+        c.scheme = forAgent ? "http" : "https"; c.host = forAgent ? agentHost : "api.trello.com"; c.path = path
         c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         var r = URLRequest(url: c.url!)
         r.httpMethod = "GET"
-        r.setValue("OAuth oauth_consumer_key=\"\(key)\", oauth_token=\"\(token)\"", forHTTPHeaderField: "Authorization")
+        if !forAgent { r.setValue("OAuth oauth_consumer_key=\"\(key)\", oauth_token=\"\(token)\"", forHTTPHeaderField: "Authorization") }
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         return r
     }
