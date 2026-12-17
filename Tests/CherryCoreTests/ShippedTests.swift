@@ -235,8 +235,8 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
         let repo = URL(fileURLWithPath: "/tmp/cherry-flow")
         let oldSHA = self.oldSHA, mainSHA = self.mainSHA
         let behind = BuildRunner { args in
-            if args == ["git", "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}"] { return CommandResult(status: 0, out: mainSHA + "\n", err: "") }
-            if args == ["git", "rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}"] { return CommandResult(status: 1, out: "", err: "") }
+            if args == ["git", "show-ref", "--verify", "--hash", "refs/remotes/origin/main"] { return CommandResult(status: 0, out: mainSHA + "\n", err: "") }
+            if args == ["git", "show-ref", "--verify", "--hash", "refs/heads/main"] { return CommandResult(status: 1, out: "", err: "") }
             if args == ["git", "merge-base", "--is-ancestor", mainSHA, oldSHA] { return CommandResult(status: 1, out: "", err: "") }
             if args == ["git", "merge-base", "--is-ancestor", oldSHA, mainSHA] { return CommandResult(status: 0, out: "", err: "") }
             if args == ["git", "merge-base", "--is-ancestor", oldSHA, mainSHA + "^1"] { return CommandResult(status: 0, out: "", err: "") }
@@ -245,7 +245,7 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
         let r = readMainForBuild(built: oldSHA, repo: repo, runner: behind)
         #expect(r.head == mainSHA && r.mainInBuild == false && r.mergedByHead == false)
 
-        let unknownCommit = BuildRunner { args in args[1] == "rev-parse" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 128, out: "", err: "bad object") }
+        let unknownCommit = BuildRunner { args in args[1] == "show-ref" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 128, out: "", err: "bad object") }
         let u = readMainForBuild(built: oldSHA, repo: repo, runner: unknownCommit)
         #expect(u.mainInBuild == nil && u.mergedByHead == nil)
 
@@ -333,6 +333,11 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
         // A tag called origin/main pointing at the build is never read.
         g.run("tag", "origin/main", old)
         #expect(g.stale(old) == true)
+        // No remote ref, and a tag named like it pointing past the build: only local main counts, which equals the build.
+        g.run("update-ref", "-d", "refs/remotes/origin/main")
+        g.run("tag", "refs/remotes/origin/main", tip)
+        g.run("update-ref", "refs/heads/main", old)
+        #expect(g.stale(old) == false)
     }
 
     @Test("CF-337 closing the banner hides it until main moves") func staleBannerDismissal() {

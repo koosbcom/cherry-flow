@@ -185,7 +185,8 @@ public func buildIsStale(built: String?, head: String?, mainInBuild: Bool?, merg
 /// branch called `origin/main` is never read. When the two have diverged, the remote ref wins.
 func mainHead(repo: URL, runner: CommandRunner) -> String? {
     func resolve(_ ref: String) -> String? {
-        let r = runner.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], in: repo)
+        // show-ref --verify takes only that exact ref; rev-parse would fall back to a tag of the same name.
+        let r = runner.run(["git", "show-ref", "--verify", "--hash", ref], in: repo)
         let sha = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
         return r.status == 0 && !sha.isEmpty ? sha : nil
     }

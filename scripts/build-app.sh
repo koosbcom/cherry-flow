@@ -62,10 +62,10 @@ if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
   plutil -insert CherryFlowRepo -string "$REPO" "$APP/Contents/Info.plist"
   # CF-355: the same rule as the app's buildIsStale, so the warning and the banner agree. Main is the newer of the
-  # remote and local refs, read by full name; each git answer counts only as 0 (yes) or 1 (no), anything else says nothing.
+  # remote and local refs, read by exact name (show-ref, never a tag of that name); each git answer counts only as 0 (yes) or 1 (no), anything else says nothing.
   anc() { local s=0; git merge-base --is-ancestor "$1" "$2" 2>/dev/null || s=$?; echo "$s"; }
-  REMOTE="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' || true)"
-  LOCAL="$(git rev-parse --verify --quiet 'refs/heads/main^{commit}' || true)"
+  REMOTE="$(git show-ref --verify --hash refs/remotes/origin/main 2>/dev/null || true)"
+  LOCAL="$(git show-ref --verify --hash refs/heads/main 2>/dev/null || true)"
   MAIN="${REMOTE:-$LOCAL}"
   if [ -n "$REMOTE" ] && [ -n "$LOCAL" ] && [ "$REMOTE" != "$LOCAL" ] && [ "$(anc "$REMOTE" "$LOCAL")" = 0 ]; then MAIN="$LOCAL"; fi
   STALE=no
