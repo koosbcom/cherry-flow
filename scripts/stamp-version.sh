@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Writes Sources/CherryCore/AppVersion.swift from VERSION, so CherryCore (which has no resources) knows the version.
+# Writes Sources/CherryCore/AppVersion.swift from VERSION, so CherryCore (which has no resources) knows the version,
+# and prints the version it wrote. The one reader of VERSION: scripts/build-app.sh takes the printed value for the plist.
 # Run it after changing VERSION and commit both. A second run writes the same bytes. Optional argument: another output file.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/Sources/CherryCore/AppVersion.swift}"
-# Trimmed of surrounding whitespace and the trailing newline, as scripts/build-app.sh reads it.
-VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+RAW="$(cat "$ROOT/VERSION")"
+# Only the edges are trimmed (the trailing newline included); whitespace inside stays and fails the check below.
+VERSION="${RAW#"${RAW%%[![:space:]]*}"}"
+VERSION="${VERSION%"${VERSION##*[![:space:]]}"}"
 case "$VERSION" in
   ''|*[!0-9A-Za-z.+-]*) echo "VERSION must be one word such as 0.1.0, got: '$VERSION'" >&2; exit 2 ;;
 esac
@@ -15,3 +18,4 @@ cat > "$OUT" <<SWIFT
 /// The version of the app and of cherry-agent, from the VERSION file at the repo root.
 public let appVersion = "$VERSION"
 SWIFT
+echo "$VERSION"

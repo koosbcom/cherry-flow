@@ -12,9 +12,7 @@ func versionFile() throws -> String {
 
 @Suite struct VersionTests {
     @Test("T43 VERSION is read the same everywhere") func sameEverywhere() throws {
-        let version = try versionFile()
-        #expect(version == "0.1.0")
-        #expect(appVersion == version)
+        #expect(appVersion == (try versionFile()))
     }
 
     @Test("T43 stamp-version.sh writes the checked-in file, byte for byte") func stampIsStable() throws {

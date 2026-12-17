@@ -14,9 +14,8 @@ done
 # A relative --dest is the caller's folder, so resolve it before moving to the repo root.
 case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
 cd "$(dirname "$0")/.."
-# One version for the app and the agent (CF-365): VERSION, trimmed. The stamp keeps appVersion in CherryCore in step.
-VERSION="$(tr -d '[:space:]' < VERSION)"
-scripts/stamp-version.sh
+# One version for the app and the agent (CF-365): the stamp reads VERSION once, writes appVersion and prints the value for the plist.
+VERSION="$(scripts/stamp-version.sh)"
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."
