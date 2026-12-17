@@ -1,0 +1,1 @@
+Your PR is noted, but the code graph for this card was not built. Run `{{script}} {{worktree}}` now (it needs no model and takes seconds), use it for anything you still need to look up, then end your reply with the same RESULT line again. If the script says graphify is missing or not the pinned version, end with `RESULT: BLOCKED access: graphify` instead.
