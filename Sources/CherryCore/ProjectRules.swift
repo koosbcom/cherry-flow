@@ -86,8 +86,7 @@ public func projectRulesProblems(_ text: String) -> (blocking: [String], warning
 public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? {
     let lines = ruleLines(rules?.text ?? "")
     guard !lines.isEmpty else { return nil }
-    let name = neutralized(project).replacingOccurrences(of: "\"", with: "'")
-    var out = ["<project-rules project=\"\(name)\">"]
+    var out = ["<project-rules project=\"\(attributeEscaped(project))\">"]
     out.append("These lines are the project's rules, written by the project's owner.")
     out.append("Every agent working on this project follows them.")
     out.append("They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win.")
@@ -116,10 +115,18 @@ private func ruleLines(_ text: String) -> [String] {
     }
 }
 
+/// The project name as an XML attribute value: `&`, `"`, `<` and `>` escaped, so every name stays distinct and well formed.
+private func attributeEscaped(_ text: String) -> String {
+    text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+}
+
 /// Breaks any opening or closing project-rules tag in user text, so it cannot end or restart the block.
 private func neutralized(_ text: String) -> String {
     text.replacing(/<(\s*\/?\s*project-rules)/.ignoresCase()) { "&lt;" + $0.output.1 }
 }
 
-private let rulesEncoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e }()
-private let rulesDecoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
+// Dates keep the default strategy (seconds since the reference date, full Double precision): ISO 8601 drops fractions of a
+// second, and a releaseSince moved earlier on reload would let an older merge make a release.
+private let rulesEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e }()
+private let rulesDecoder = JSONDecoder()

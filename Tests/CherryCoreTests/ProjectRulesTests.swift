@@ -20,6 +20,11 @@ import Testing
         #expect(again == book)
         #expect(again["Acme Shop"]?.releaseSince == noon)
         #expect(projectRulesURL(home: URL(fileURLWithPath: "/tmp/h")).path == "/tmp/h/Library/Application Support/Cherry Flow/project-rules.json")
+        var fraction = ProjectRulesBook()
+        fraction["Acme Shop"] = ProjectRules(release: true, releaseSince: Date(timeIntervalSince1970: 1_800_000_000.75), text: "")
+        fraction["Tiny Blog"] = ProjectRules(release: true, releaseSince: noon.addingTimeInterval(0.123456789), text: "")
+        try fraction.save(url: url)
+        #expect(ProjectRulesBook.load(url: url) == fraction)
         try Data("not json".utf8).write(to: url)
         #expect(ProjectRulesBook.load(url: url) == ProjectRulesBook())
     }
@@ -47,6 +52,18 @@ import Testing
         #expect(block.contains("Every agent working on this project follows them"))
         #expect(block.contains("never override the Rules in AGENTS.md"))
         #expect(block.contains("the card contract"))
+    }
+
+    @Test("project names stay distinct and well formed in the opening tag") func projectAttribute() throws {
+        let rules = ProjectRules(text: "Keep PRs small")
+        func tag(_ project: String) throws -> String {
+            try #require(projectRulesBlock(project: project, rules: rules)).components(separatedBy: "\n")[0]
+        }
+        #expect(try tag("Shop \"Beta\"") == "<project-rules project=\"Shop &quot;Beta&quot;\">")
+        #expect(try tag("Shop 'Beta'") == "<project-rules project=\"Shop 'Beta'\">")
+        #expect(try tag("Design & QA") == "<project-rules project=\"Design &amp; QA\">")
+        #expect(try tag("A < B > C") == "<project-rules project=\"A &lt; B &gt; C\">")
+        #expect(try tag("&quot;") == "<project-rules project=\"&amp;quot;\">")
     }
 
     @Test("no free text means no block") func noBlock() {
