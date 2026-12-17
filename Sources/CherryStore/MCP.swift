@@ -114,7 +114,14 @@ extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 /// MCP over stdio: one JSON-RPC message per line in, one per line out.
 public struct MCPServer {
     let call: AgentCall
-    static let versions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+    /// Versions a client may ask for in initialize; the first is the answer to a version we don't know.
+    static let versions = ["2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05"]
+    /// Versions a client may name per request in `_meta`, with no initialize first (2026-07-28 and later).
+    static let supportedVersions = ["2026-07-28", "2025-11-25"]
+    static let versionKey = "io.modelcontextprotocol/protocolVersion"
+    static var capabilities: [String: Any] { ["tools": ["listChanged": false]] }
+    static var serverInfo: [String: Any] { ["name": "cherry-flow", "version": "1"] }
+    static let instructions = "Cherry Flow holds Sergio's tasks. You may read the board and cards, create tasks in To Do or Backlog, and answer only a retry or a wait."
 
     public init(call: @escaping AgentCall) { self.call = call }
 
@@ -124,24 +131,40 @@ public struct MCPServer {
         guard let method = message["method"] as? String else { return reply(id: message["id"] ?? NSNull(), error: (-32600, "Invalid request")) }
         guard let id = message["id"] else { return nil } // a notification
         let params = message["params"] as? [String: Any] ?? [:]
+        // A 2026-07-28 client names its version on each request and never calls initialize, so the reply keeps no state.
+        let perRequest = (params["_meta"] as? [String: Any])?[MCPServer.versionKey] as? String
+        if let perRequest, !MCPServer.supportedVersions.contains(perRequest) {
+            return reply(id: id, error: (-32022, "Unsupported protocol version: \(perRequest)"), data: ["supported": MCPServer.supportedVersions, "requested": perRequest])
+        }
+        func answer(_ result: [String: Any]) -> Data? {
+            var result = result
+            if perRequest == "2026-07-28" { result["resultType"] = "complete" }
+            return reply(id: id, result: result)
+        }
         switch method {
+        case "server/discover":
+            return answer(["supportedVersions": MCPServer.supportedVersions, "capabilities": MCPServer.capabilities,
+                           "serverInfo": MCPServer.serverInfo, "instructions": MCPServer.instructions])
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
-            return reply(id: id, result: ["protocolVersion": MCPServer.versions.contains(asked) ? asked : MCPServer.versions[0], "capabilities": ["tools": ["listChanged": false]],
-                                          "serverInfo": ["name": "cherry-flow", "version": "1"],
-                                          "instructions": "Cherry Flow holds Sergio's tasks. You may read the board and cards, create tasks in To Do or Backlog, and answer only a retry or a wait."])
-        case "ping": return reply(id: id, result: [:])
-        case "tools/list": return reply(id: id, result: ["tools": Tools.list])
+            return reply(id: id, result: ["protocolVersion": MCPServer.versions.contains(asked) ? asked : MCPServer.versions[0], "capabilities": MCPServer.capabilities,
+                                          "serverInfo": MCPServer.serverInfo, "instructions": MCPServer.instructions])
+        case "ping": return answer([:])
+        case "tools/list": return answer(["tools": Tools.list])
         case "tools/call":
             guard let name = params["name"] as? String else { return reply(id: id, error: (-32602, "tools/call needs a name")) }
             let outcome = Tools.run(name, params["arguments"] as? [String: Any] ?? [:], call)
-            return reply(id: id, result: ["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError])
+            return answer(["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError])
         default: return reply(id: id, error: (-32601, "Method not found: \(method)"))
         }
     }
 
     private func reply(id: Any, result: [String: Any]) -> Data? { encode(["jsonrpc": "2.0", "id": id, "result": result]) }
-    private func reply(id: Any, error: (Int, String)) -> Data? { encode(["jsonrpc": "2.0", "id": id, "error": ["code": error.0, "message": error.1]]) }
+    private func reply(id: Any, error: (Int, String), data: [String: Any]? = nil) -> Data? {
+        var body: [String: Any] = ["code": error.0, "message": error.1]
+        if let data { body["data"] = data }
+        return encode(["jsonrpc": "2.0", "id": id, "error": body])
+    }
     private func encode(_ o: [String: Any]) -> Data? { try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]) }
 }
 
@@ -153,7 +176,7 @@ public func runCommand(_ args: [String], call: AgentCall, readFile: (String) -> 
     cherry-flow create --list "To Do"|Backlog --title TITLE --agent NAME [--desc-file FILE]
     cherry-flow answer ID --agent NAME
     cherry-flow done-since ISO_DATE
-    cherry-flow mcp            (MCP server on stdin and stdout, for OpenBot)
+    cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex)
     """
     func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
     let positional = args.dropFirst().first { !$0.hasPrefix("--") && !(args.firstIndex(of: $0).map { $0 > 0 && args[$0 - 1].hasPrefix("--") } ?? false) }

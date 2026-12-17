@@ -1,0 +1,3 @@
+# CF-366: text from Sources/CherryStore/MCP.swift that stays English, because agents and MCP clients read it.
+# One `<string> # <reason>` per line.
+cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex) # CLI usage text printed by cherry-flow, read by agents
