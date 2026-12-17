@@ -611,6 +611,8 @@ private struct ChatProposalBox: View {
     @Environment(\.accessibilityReduceMotion) private var still
     /// CF-390: bumped once when Applied arrives, to pulse the check.
     @State private var pulse = 0
+    /// The pulse waiting for the Applied label to come in; cancelled if Reduce Motion turns on first.
+    @State private var pendingPulse: Task<Void, Never>?
 
     private var displayed: CheckedProposal {
         if case .stale(_, let fresh) = item.state, let fresh {
@@ -850,12 +852,26 @@ private struct ChatProposalBox: View {
             .animation(Motion.a(.cherrySpring, still), value: phase)
         }
         .onChange(of: phase) { old, new in
+            pendingPulse?.cancel()
+            pendingPulse = nil
             guard chatApplyPulses(from: old, to: new, reduceMotion: still) else { return }
             // Bump after the Applied label is in, so its symbol effect sees the change.
-            Task { @MainActor in
+            pendingPulse = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
                 pulse += 1
             }
+        }
+        // Reduce Motion turned on during the wait drops the pulse, so the check never moves (AC3).
+        .onChange(of: still) { _, now in
+            if now {
+                pendingPulse?.cancel()
+                pendingPulse = nil
+            }
+        }
+        .onDisappear {
+            pendingPulse?.cancel()
+            pendingPulse = nil
         }
         .padding(.top, 2)
     }
