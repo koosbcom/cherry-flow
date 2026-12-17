@@ -33,7 +33,7 @@ func fail(_ message: String) -> Never { FileHandle.standardError.write(Data((mes
 let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlite").path
 @MainActor func open() -> Store {
     try? FileManager.default.createDirectory(atPath: (dbPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    do { return try Store(path: dbPath, credentialIndex: credentialIndexURL(home: home)) } catch { fail("Could not open \(dbPath): \(error)") }
+    do { return try Store(path: dbPath, credentialIndex: credentialIndexURL(home: home), projectRules: projectRulesURL(home: home)) } catch { fail("Could not open \(dbPath): \(error)") }
 }
 
 switch command {

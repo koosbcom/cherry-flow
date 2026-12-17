@@ -20,8 +20,9 @@ public let toDoContractRules: String = """
 - \(credentialRunRule)
 """
 
-/// Why a card can't go to To Do, or nil when the dispatcher can work from it.
-public func toDoProblems(title: String, desc: String, cardExists: (String) throws -> Bool) rethrows -> String? {
+/// Why a card can't go to To Do, or nil when the dispatcher can work from it. `new`: the text is for a card being created, so
+/// it counts whole; for a card that exists, the rules block CherryAgent appended doesn't count (`withoutProjectRulesBlock`).
+public func toDoProblems(title: String, desc: String, new: Bool = false, cardExists: (String) throws -> Bool) rethrows -> String? {
     var missing: [String] = []
     if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
     if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
@@ -33,6 +34,6 @@ public func toDoProblems(title: String, desc: String, cardExists: (String) throw
             }
         }
     } else { missing.append("a Depends on: line (or Depends on: none)") }
-    if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
+    if (new ? desc : withoutProjectRulesBlock(desc)).utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
     return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
 }
