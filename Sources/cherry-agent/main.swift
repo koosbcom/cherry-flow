@@ -21,7 +21,6 @@ unblockStopSignals()
 /// Unbuffered, so each line reaches the launchd log at once.
 func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
 let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
-let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
 let command = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "help"
 let args = Array(CommandLine.arguments.dropFirst(2))
 
@@ -29,6 +28,8 @@ let args = Array(CommandLine.arguments.dropFirst(2))
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
+// --data: another support folder (tests); dispatcher.json, the database and the socket default to it.
+let support = option("--data").map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent("Library/Application Support/Cherry Flow")
 func fail(_ message: String) -> Never { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
 let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlite").path
 @MainActor func open() -> Store {
@@ -59,7 +60,8 @@ case "serve":
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
-    }, devices: Devices(folder: support), support: support)
+    }, devices: Devices(folder: support), support: support,
+       slots: Slots(config: support.appendingPathComponent("dispatcher.json"), log: say))
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")

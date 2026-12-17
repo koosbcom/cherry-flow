@@ -5,6 +5,8 @@ import CherryStore
 import Foundation
 #if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
 #endif
 
 let env = ProcessInfo.processInfo.environment
@@ -70,6 +72,14 @@ if args.first == "run" {
     let trusted: AgentCall = { method, target, body in agentRequest(socket: source.socket, method: method, target: target, body: body) }
     let code = runCredentialCommand(args, call: trusted, vault: vault, index: CredentialIndex(url: source.index), baseEnv: baseEnv, spawner: ProcessMaskedSpawner(),
                                     stdout: { FileHandle.standardOutput.write($0) }, stderr: { FileHandle.standardError.write($0) })
+    exit(code)
+}
+
+if args.first == "slot" {
+    // CF-375: the command keeps this terminal's stdin, stdout and stderr; only the waiting and agent messages are ours.
+    let code = runSlotCommand(args, socket: path, call: call, pid: getpid(), spawner: InheritingSpawner(),
+                              stdout: { FileHandle.standardOutput.write(Data(($0 + "\n").utf8)) },
+                              stderr: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
     exit(code)
 }
 

@@ -107,9 +107,11 @@ public final class Router: @unchecked Sendable {
     let support: URL?
     /// The clock the snapshot reads, so tests can fix it.
     let now: () -> Date
+    /// The heavy-command slots (CF-375). Nil: this agent hands out none.
+    let slots: Slots?
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init) {
-        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init, slots: Slots? = nil) {
+        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now; self.slots = slots
     }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
@@ -243,6 +245,18 @@ public final class Router: @unchecked Sendable {
         // The iPad's routes (RemoteRoutes.swift).
         if route("GET", "remote/snapshot") != nil { return try remoteSnapshot() }
         if route("POST", "remote/feature-ideas") != nil { return addFeatureIdea(r) }
+        // CF-375: slots. A take answers at once; a caller that got none asks again.
+        if route("POST", "agent/slots/take") != nil {
+            struct Take: Decodable { var pid: Int32; var command: String }
+            let t = try decode(Take.self, r.body)
+            guard t.pid > 0 else { throw BadRequest(message: "A slot needs the pid of the process that holds it.") }
+            return try ok(Slots.json(try slotTable().take(pid: t.pid, command: String(t.command.prefix(500)))))
+        }
+        if route("POST", "agent/slots/release") != nil {
+            struct Release: Decodable { var id: String }
+            return try ok(["released": try slotTable().release(try decode(Release.self, r.body).id)])
+        }
+        if route("GET", "agent/slots") != nil { return try ok(Slots.json(try slotTable().status())) }
         if let id = route("GET", "agent/cards/*")?.first { return HTTPResponse(status: 200, body: try store.status(id)) }
         if route("GET", "changes") != nil {
             guard let since = r.query["since"].flatMap(isoDate) else { throw BadRequest(message: "Send since as an ISO 8601 date.") }
@@ -259,6 +273,10 @@ public final class Router: @unchecked Sendable {
         HTTPResponse(status: status, body: (try? JSONSerialization.data(withJSONObject: ["error": message], options: [.sortedKeys])) ?? Data())
     }
 
+    private func slotTable() throws -> Slots {
+        guard let slots else { throw StoreError.notAllowed("This agent hands out no slots.") }
+        return slots
+    }
     private func paired() throws -> Devices {
         guard let devices else { throw StoreError.notAllowed("This agent keeps no devices.") }
         return devices
