@@ -162,7 +162,7 @@ public struct DispatcherConfig: Codable, Equatable, Sendable {
 
     /// ~/Library/Application Support/Cherry Flow/dispatcher.json
     public static func defaultURL(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Cherry Flow/dispatcher.json")
+        cherryDataFolder(home: home).appendingPathComponent("dispatcher.json")
     }
 
     // MARK: What the engine reads

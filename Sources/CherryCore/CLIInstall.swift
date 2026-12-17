@@ -5,7 +5,7 @@ import Foundation
 
 /// Where agents find the CLI: `<home>/Library/Application Support/Cherry Flow/bin/cherry-flow`.
 public func cherryFlowCLIURL(home: URL) -> URL {
-    home.appendingPathComponent("Library/Application Support/Cherry Flow/bin/cherry-flow")
+    cherryDataFolder(home: home).appendingPathComponent("bin/cherry-flow")
 }
 
 /// Points the fixed CLI path at `bundleBinary`. Creates the `bin` folder, replaces a link that points elsewhere and leaves a

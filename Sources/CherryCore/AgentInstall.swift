@@ -51,7 +51,7 @@ public enum InstallResult: Equatable, Sendable {
 
 /// Where the installed copy of the agent lives; the plist points here, not into the app, so moving the app keeps it running.
 public func installedAgentPath(home: URL) -> String {
-    home.appendingPathComponent("Library/Application Support/Cherry Flow/bin/cherry-agent").path
+    cherryDataFolder(home: home).appendingPathComponent("bin/cherry-agent").path
 }
 
 public func launchAgentPlist(label: String, home: URL) -> String {

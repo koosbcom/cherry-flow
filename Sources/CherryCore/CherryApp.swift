@@ -21,7 +21,7 @@ public func cardStore(config: Data) -> CardStore { CherryApp.store(config: confi
 public enum CherryApp {
     /// Where `cherry-agent install` puts the agent's socket.
     public static func defaultSocket(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
-        home.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path
+        cherryDataFolder(home: home).appendingPathComponent("agent.sock").path
     }
 
     /// The agent's socket. A config without a Cherry Flow store, or no config at all, means the default socket.

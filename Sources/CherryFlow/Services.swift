@@ -33,7 +33,7 @@ enum Keychain {
 
     static func save(service: String, account: String, secret: String) async throws {
         guard secret.allSatisfy({ $0.isASCII && !$0.isWhitespace && $0 != "\"" && $0 != "\\" && $0 != "'" }) else { throw Problem(description: String(localized: "The token has unexpected characters", table: "AppMessages", bundle: .cherry)) }
-        _ = try await run(tool, ["-i"], input: "add-generic-password -U -s \(service) -a \(account) -w \(secret)\n")
+        _ = try await run(tool, ["-i"], input: "add-generic-password -U -s \"\(service)\" -a \"\(account)\" -w \(secret)\n")
         guard try await read(service: service, account: account) == secret else { throw Problem(description: String(localized: "The token could not be saved", table: "AppMessages", bundle: .cherry)) }
     }
 }
@@ -64,8 +64,9 @@ enum Web {
 }
 
 /// The part of the dispatcher's files that says what it is waiting for.
-func readDispatcherState(_ folder: String) throws -> DispatcherData {
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
+/// CF-386: the dispatcher's state.json in the data folder, where cherry-agent mirrors its state.
+func readDispatcherState() throws -> DispatcherData {
+    guard let data = try? Data(contentsOf: AppModel.support.appendingPathComponent("state.json")) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
     guard let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { throw Problem(description: String(localized: "state.json could not be understood", table: "AppMessages", bundle: .cherry)) }
     return DispatcherData(cards: cards, readiness: readiness)
 }

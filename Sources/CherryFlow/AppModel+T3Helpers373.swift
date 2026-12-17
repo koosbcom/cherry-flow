@@ -6,7 +6,7 @@ import CherryCore
 extension AppModel {
     /// T3 on this Mac, with Cherry Flow's token. Throws a sentence the screen can show.
     func t3Threads() async throws -> any T3Threads {
-        if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+        if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
         guard let token = t3Token else { throw Problem(description: String(localized: "Connect T3 in Settings first", table: "AppMessages", bundle: .cherry)) }
         guard let runtime = T3.runtime() else { throw Problem(description: String(localized: "T3 is not running", table: "AppMessages", bundle: .cherry)) }
         return try T3Client.local(runtimeJSON: runtime, token: token)

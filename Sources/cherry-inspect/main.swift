@@ -1,14 +1,18 @@
-// Prints what Cherry Flow reads from a dispatcher folder, to compare with the live system. Reads only.
+// Prints what Cherry Flow reads from the data folder (or a dispatcher folder given), to compare with the live system. Reads only.
 import CherryCore
 import Foundation
 
-guard CommandLine.arguments.count == 3, let now = Double(CommandLine.arguments[2]) else {
-    print("usage: cherry-inspect <dispatcher folder> <now, in seconds since 1970>")
+// CF-386: the folder is optional; without it, the data folder in Application Support.
+let given = Array(CommandLine.arguments.dropFirst())
+guard (1...2).contains(given.count), let now = Double(given[given.count - 1]) else {
+    print("usage: cherry-inspect [folder] <now, in seconds since 1970>")
     exit(2)
 }
-let folder = URL(fileURLWithPath: CommandLine.arguments[1])
-let cards = try loadState(Data(contentsOf: folder.appendingPathComponent("state.json")))
-let events = loadEvents(try Data(contentsOf: folder.appendingPathComponent("events.jsonl")))
+let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
+let folder = given.count == 2 ? URL(fileURLWithPath: given[0]) : cherryDataFolder(home: home)
+let snapshot = try readDispatcherSnapshot(dispatcherReadFiles(data: folder, legacy: nil, mode: nil))
+let cards = snapshot.data.cards
+let events = snapshot.data.events
 
 print("cards \(cards.count)")
 for (phase, n) in Dictionary(grouping: cards.values, by: { "\($0.phase)" }).mapValues(\.count).sorted(by: { $0.key < $1.key }) { print("phase \(phase) \(n)") }

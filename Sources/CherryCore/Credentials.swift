@@ -164,7 +164,7 @@ public func credentialGrant(project: String, list: String, desc: String, vault: 
 
 /// The one default place of the names index, next to `agent.sock`.
 public func credentialIndexURL(home: URL) -> URL {
-    home.appendingPathComponent("Library/Application Support/Cherry Flow/credential-names.json")
+    cherryDataFolder(home: home).appendingPathComponent("credential-names.json")
 }
 
 /// `credential-names.json`: `{"<project>": ["NAME", …]}`. Names only, never values, so it can be read without the Keychain.

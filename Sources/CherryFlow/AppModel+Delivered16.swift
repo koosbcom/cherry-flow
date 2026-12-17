@@ -88,7 +88,7 @@ extension AppModel {
         guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder, let done = lists[.done], let needs = lists[.needsYou] else {
             say(String(localized: "The board is being read again. Try in a moment.", table: "MarkDelivered", bundle: .cherry)); return
         }
-        let id = card.id, folder = folder
+        let id = card.id
         let steps = DeliveredSteps(
             readComments: {
                 let r = await Web.load(CherryWriter().comments(card: id), store: pinned)
@@ -98,7 +98,7 @@ extension AppModel {
                 // F8: the card's builder, from a fresh read of the dispatcher's state, is stopped and confirmed stopped before
                 // the card is Done. Anything that cannot be confirmed leaves the card where it is.
                 func failed(_ why: String) -> SendBackProblem { SendBackProblem(message: String(localized: "The builder could not be stopped, so nothing was done: \(why)", table: "MarkDelivered", bundle: .cherry)) }
-                let read = await Task.detached { Result { try readDispatcherState(folder) } }.value
+                let read = await Task.detached { Result { try readDispatcherState() } }.value
                 guard case .success(let state) = read else { return failed(String(localized: "the dispatcher's state could not be read.", table: "MarkDelivered", bundle: .cherry)) }
                 guard let builder = state.cards[id]?.builder, !builder.isEmpty else { return nil }
                 // The interrupt takes a moment to settle, so the status is read up to five times, a second apart.

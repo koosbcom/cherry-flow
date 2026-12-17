@@ -165,10 +165,10 @@ extension AppModel {
 
     /// `since` is the id of the approval-ask comment the send-back was made for: every move depends on it.
     private func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
-        let building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
+        let building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
-            readState: { await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value },
+            readState: { await Task.detached { (try? readDispatcherState())?.cards[id] }.value },
             tellBuilder: { thread, text in
                 do { try await self.t3Threads().send(thread, text); return nil }
                 catch { return SendBackProblem(message: "\(error)") }
@@ -255,10 +255,10 @@ extension AppModel {
         guard !sendBack15.sending.contains(id) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
-        let folder = folder, needs = lists[.needsYou], building = lists[.building]
+        let needs = lists[.needsYou], building = lists[.building]
         // Nil when state.json could not be read: that decides nothing, the next look tries again.
         let read: CardState?? = await Task.detached { () -> CardState?? in
-            do { return .some(try readDispatcherState(folder).cards[id]) } catch { return nil }
+            do { return .some(try readDispatcherState().cards[id]) } catch { return nil }
         }.value
         switch bringBackStep(read: read, head: head) {
         case .retry:
