@@ -31,7 +31,7 @@ public struct ProjectRulesScreen: Sendable {
             problem = nil
         } catch {
             saved = nil
-            problem = rulesProblem(error)
+            problem = coreText("The rules could not be read: %@", table: "ProjectRules", reason(error))
         }
         release = saved?.release ?? false
         text = saved?.text ?? ""
@@ -76,8 +76,11 @@ public struct ProjectRulesScreen: Sendable {
 }
 
 private func rulesProblem(_ error: Error) -> String {
-    coreText("The rules could not be saved: %@", table: "ProjectRules",
-             (error as? ProjectRulesFileError)?.description ?? error.localizedDescription)
+    coreText("The rules could not be saved: %@", table: "ProjectRules", reason(error))
+}
+
+private func reason(_ error: Error) -> String {
+    (error as? ProjectRulesFileError)?.description ?? error.localizedDescription
 }
 
 /// After a project is renamed: its rules follow the new name. No file: nothing to do. An unreadable file throws.
@@ -96,8 +99,8 @@ public enum ProjectRulesFileError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .unreadable(let path): "\(path) could not be read; it was left as it is"
-        case .cannotLock(let path): "\(path) could not be locked"
+        case .unreadable(let path): coreText("%@ could not be read; it was left as it is", table: "ProjectRules", path)
+        case .cannotLock(let path): coreText("%@ could not be locked", table: "ProjectRules", path)
         }
     }
 }
@@ -105,11 +108,20 @@ public enum ProjectRulesFileError: Error, CustomStringConvertible {
 /// The book in the file. Missing file: no rules. A file that cannot be read or decoded throws, unlike
 /// `ProjectRulesBook.load`, so a write never replaces rules it could not see (CF-410 F1).
 func readProjectRules(url: URL) throws -> ProjectRulesBook {
-    guard FileManager.default.fileExists(atPath: url.path) else { return ProjectRulesBook() }
+    if try rulesFileMissing(url) { return ProjectRulesBook() }
     guard let data = try? Data(contentsOf: url),
           let rules = try? JSONDecoder().decode([String: ProjectRules].self, from: data)
     else { throw ProjectRulesFileError.unreadable(url.lastPathComponent) }
     return ProjectRulesBook(rules: rules)
+}
+
+/// True only when the file does not exist. Any other failure to look (a folder without search permission, say) throws,
+/// so it is never taken for "no rules" (CF-410 F1).
+func rulesFileMissing(_ url: URL) throws -> Bool {
+    var info = stat()
+    if stat(url.path, &info) == 0 { return false }
+    if errno == ENOENT { return true }
+    throw ProjectRulesFileError.unreadable(url.lastPathComponent)
 }
 
 enum MissingRulesFile { case create, skip }
@@ -117,7 +129,7 @@ enum MissingRulesFile { case create, skip }
 /// Read, change and write under an exclusive flock on `<file>.lock`, so writers in other threads or processes never
 /// drop each other's projects (CF-410 F3). Writes only when the book changed.
 func changeProjectRules(url: URL, missingFile: MissingRulesFile, _ change: (inout ProjectRulesBook) -> Void) throws {
-    if missingFile == .skip, !FileManager.default.fileExists(atPath: url.path) { return }
+    if missingFile == .skip, try rulesFileMissing(url) { return }
     let folder = url.deletingLastPathComponent()
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let lockPath = folder.appendingPathComponent(url.lastPathComponent + ".lock").path
@@ -128,7 +140,7 @@ func changeProjectRules(url: URL, missingFile: MissingRulesFile, _ change: (inou
     while locked != 0 && errno == EINTR { locked = flock(fd, LOCK_EX) }
     guard locked == 0 else { throw ProjectRulesFileError.cannotLock(lockPath) }
 
-    if missingFile == .skip, !FileManager.default.fileExists(atPath: url.path) { return }
+    if missingFile == .skip, try rulesFileMissing(url) { return }
     let before = try readProjectRules(url: url)
     var after = before
     change(&after)
