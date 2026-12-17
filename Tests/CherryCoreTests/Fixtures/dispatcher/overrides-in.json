@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "wip": { "orchard": 3, "meadow": 4 },
+  "vaults": { "harbor": "/Volumes/Data/Harbor" },
+  "graphify": { "harbor": false },
+  "businessModels": {
+    "harbor": { "builder": { "provider": "claudeAgent", "model": "model-y" } },
+    "orchard": { "decider": { "provider": "claudeAgent", "model": "model-d" } }
+  },
+  "models": {
+    "builder": { "provider": "antigravity", "model": "model-g" },
+    "decider": { "provider": "codex", "model": "model-gd" }
+  },
+  "repos": {
+    "example-org/alpha-api": { "builder": { "provider": "claudeAgent", "model": "model-a" }, "maxRulings": 2, "converge": true },
+    "example-org/unknown": { "converge": true }
+  },
+  "fallback": { "builder": [{ "provider": "codex", "model": "model-b", "effort": "high" }, { "provider": "antigravity", "model": "model-c" }] },
+  "fallbackWaitMinutes": 20,
+  "added": {
+    "businesses": { "Glass Meadow": 2 },
+    "repos": {
+      "example-org/meadow-app": {
+        "t3Project": "p-meadow", "localPath": "~/dev/meadow-app", "baseBranch": "main", "level": "C", "autoMerge": false,
+        "business": "glass meadow", "converge": true,
+        "builder": { "provider": "antigravity", "model": "model-c" },
+        "verifier": { "provider": "claudeAgent", "model": "model-a" },
+        "decider": { "provider": "codex", "model": "model-b", "effort": "medium" }
+      }
+    }
+  }
+}

@@ -1,0 +1,282 @@
+{
+  "example-org/alpha-api": {
+    "Glass Meadow": {
+      "builder": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-gd",
+        "provider": "codex"
+      },
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 2,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    },
+    "harbor": {
+      "builder": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-gd",
+        "provider": "codex"
+      },
+      "graphify": false,
+      "maxReverifies": 3,
+      "maxRulings": 2,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    },
+    "orchard": {
+      "builder": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-d",
+        "provider": "claudeAgent"
+      },
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 2,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    }
+  },
+  "example-org/beta-web": {
+    "Glass Meadow": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    },
+    "harbor": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": false,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    },
+    "orchard": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    }
+  },
+  "example-org/delta-site": {
+    "Glass Meadow": {
+      "builder": {
+        "model": "model-b",
+        "provider": "codex"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": false,
+      "verifier": {
+        "model": "model-c",
+        "provider": "antigravity"
+      }
+    },
+    "harbor": {
+      "builder": {
+        "model": "model-y",
+        "provider": "claudeAgent"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": false,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": false,
+      "verifier": {
+        "model": "model-c",
+        "provider": "antigravity"
+      }
+    },
+    "orchard": {
+      "builder": {
+        "model": "model-b",
+        "provider": "codex"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": false,
+      "verifier": {
+        "model": "model-c",
+        "provider": "antigravity"
+      }
+    }
+  },
+  "example-org/gamma-docs": {
+    "Glass Meadow": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 1,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    },
+    "harbor": {
+      "builder": {
+        "model": "model-y",
+        "provider": "claudeAgent"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": false,
+      "maxReverifies": 1,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    },
+    "orchard": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": false,
+      "decider": null,
+      "graphify": true,
+      "maxReverifies": 1,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "effort": "high",
+        "model": "model-b",
+        "provider": "codex"
+      }
+    }
+  },
+  "example-org/meadow-app": {
+    "Glass Meadow": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-gd",
+        "provider": "codex"
+      },
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    },
+    "harbor": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-gd",
+        "provider": "codex"
+      },
+      "graphify": false,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    },
+    "orchard": {
+      "builder": {
+        "model": "model-g",
+        "provider": "antigravity"
+      },
+      "converge": true,
+      "decider": {
+        "authority": "technical",
+        "model": "model-d",
+        "provider": "claudeAgent"
+      },
+      "graphify": true,
+      "maxReverifies": 3,
+      "maxRulings": 4,
+      "requireCi": true,
+      "verifier": {
+        "model": "model-a",
+        "provider": "claudeAgent"
+      }
+    }
+  }
+}

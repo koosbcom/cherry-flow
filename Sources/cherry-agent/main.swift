@@ -149,6 +149,55 @@ case "shadow-compare":
     let report = compareShadow(node: node, swift: shadow, known: known, since: since, now: Date())
     FileHandle.standardOutput.write(Data(renderShadowReport(report).utf8))
     exit(report.exitStatus)
+case "migrate-config":
+    // dispatcher.json from the Node dispatcher's config.json and overrides file (CF-368). Reads them, writes only the output.
+    let usage = "usage: cherry-agent migrate-config CONFIG_JSON [OVERRIDES_JSON] [--out PATH] [--core CORE_MJS] [--mode off|shadow|live]"
+    for name in ["--out", "--core", "--mode"] where args.contains(name) {
+        guard let value = option(name), !value.hasPrefix("--") else { fail("\(name) needs a value.\n\(usage)") }
+    }
+    var files: [String] = [], i = 0
+    while i < args.count {
+        if ["--out", "--core", "--mode"].contains(args[i]) { i += 2; continue }
+        if !args[i].hasPrefix("--") { files.append(args[i]) }
+        i += 1
+    }
+    guard let configPath = files.first, files.count <= 2 else { fail(usage) }
+    guard let config = FileManager.default.contents(atPath: configPath) else { fail("Could not read \(configPath)") }
+    let configDir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+    // Without a second file, the overrides file config.json names, when it is there.
+    var overridesPath = files.count == 2 ? files[1] : nil
+    if overridesPath == nil, let named = (try? JSONValue.parse(config))?["overrides"]?.string {
+        let path = named.hasPrefix("~/") ? home.appendingPathComponent(String(named.dropFirst(2))).path : named
+        if FileManager.default.fileExists(atPath: path) { overridesPath = path; say("overrides: \(path), as config.json names it") }
+    }
+    var overrides: Data?
+    if let path = overridesPath {
+        guard let data = FileManager.default.contents(atPath: path) else { fail("Could not read \(path)") }
+        overrides = data
+    }
+    // core.mjs's fixed title regexes, from --core or from lib/core.mjs beside config.json.
+    let corePath = option("--core") ?? configDir.appendingPathComponent("lib/core.mjs").path
+    var patterns: [String: String] = [:]
+    if let core = try? String(contentsOfFile: corePath, encoding: .utf8) { patterns = nodeTitlePatterns(core: core) }
+    else if option("--core") != nil { fail("Could not read \(corePath)") }
+    guard let mode = DispatcherMode(rawValue: option("--mode") ?? "off") else { fail("--mode takes off, shadow or live.\n\(usage)") }
+    let out = URL(fileURLWithPath: option("--out") ?? DispatcherConfig.defaultURL(home: home).path)
+    do {
+        let migrated = try migrateConfig(config: config, overrides: overrides, titlePatterns: patterns, mode: mode)
+        for note in migrated.notes { say(note) }
+        let data = try migrated.config.fileData()
+        // Never write a file the dispatcher would reject on reload.
+        if case .failure(let e) = DispatcherConfig.load(data) { fail("config rejected: \(e.reason)") }
+        try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: out.path) {
+            let backup = out.path + ".bak"
+            try? FileManager.default.removeItem(atPath: backup)
+            try FileManager.default.copyItem(atPath: out.path, toPath: backup)
+            say("kept the old file as \(backup)")
+        }
+        try data.write(to: out, options: .atomic)
+        say("wrote \(out.path): \(migrated.config.businesses.count) businesses, \(migrated.config.repos.count) repos, mode \(mode.rawValue)")
+    } catch { fail("\(error)") }
 default:
     say("""
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
@@ -157,6 +206,7 @@ default:
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
     cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]
+    cherry-agent migrate-config CONFIG_JSON [OVERRIDES_JSON] [--out PATH] [--core CORE_MJS] [--mode off|shadow|live]
     cherry-agent device add NAME | device list | device remove NAME
     """)
 }
