@@ -29,6 +29,8 @@ struct ChatPanel: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var importingFiles = false
     @State private var droppingFiles = false
+    @State private var draftSelection: TextSelection?
+    @State private var fieldHeight: Double = chatComposerMinHeight
 
     private var draftBinding: Binding<String> {
         Binding(get: { model.chatDraft }, set: { model.chatDraft = $0 })
@@ -309,7 +311,7 @@ struct ChatPanel: View {
                 }
                 .foregroundStyle(Color.cherryLight)
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 Button {
                     importingFiles = true
                 } label: {
@@ -332,17 +334,57 @@ struct ChatPanel: View {
                     }
                 }
 
-                TextField(
-                    model.chat.turns.isEmpty ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry) : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry),
-                    text: draftBinding
-                )
-                .textFieldStyle(.plain)
+                // CF-360: grows up to eight lines, then scrolls inside (scroll wheel and keyboard); a capsule while it holds one line.
+                // A hidden label sizes the field; the editor on top of it scrolls when the draft is longer than eight lines.
+                Text(verbatim: chatComposerSizingText(model.chatDraft))
+                    .lineLimit(chatComposerLineLimit)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, editorLinePadding)
+                    .hidden()
+                    .accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) {
+                        if model.chatDraft.isEmpty {
+                            Text(composerPrompt)
+                                .foregroundStyle(Color.soft)
+                                .lineLimit(1)
+                                .padding(.horizontal, editorLinePadding)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .overlay {
+                        TextEditor(text: draftBinding, selection: $draftSelection)
+                            .scrollContentBackground(.hidden)
+                            // No scroller, so the editor wraps at the same width as the sizing label; the wheel still scrolls.
+                            .scrollIndicators(.never)
+                            .accessibilityLabel(composerPrompt)
+                            // Return and the keypad Enter (U+0003) behave alike.
+                            .onKeyPress(keys: [.return, KeyEquivalent("\u{3}")], phases: .down) { press in
+                                switch chatReturnKeyAction(
+                                    shift: press.modifiers.contains(.shift),
+                                    option: press.modifiers.contains(.option),
+                                    command: press.modifiers.contains(.command),
+                                    control: press.modifiers.contains(.control)
+                                ) {
+                                case .send:
+                                    send()
+                                    return .handled
+                                case .newline:
+                                    insertNewline()
+                                    return .handled
+                                case .ignore:
+                                    return .ignored
+                                }
+                            }
+                    }
                 .font(.system(size: 13.5))
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(Color.black.opacity(0.45), in: .capsule)
+                .padding(.horizontal, 14 - editorLinePadding)
+                .padding(.vertical, 8)
+                .frame(minHeight: chatComposerMinHeight)
+                .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { fieldHeight = $0 }
+                .background(Color.black.opacity(0.45), in: .rect(cornerRadius: fieldCornerRadius))
                 .overlay {
-                    Capsule()
+                    RoundedRectangle(cornerRadius: fieldCornerRadius)
                         .strokeBorder(
                             droppingFiles
                                 ? Color.cherryLight
@@ -350,7 +392,6 @@ struct ChatPanel: View {
                             lineWidth: droppingFiles ? 1.5 : 1
                         )
                 }
-                .onSubmit(send)
                 .dropDestination(for: URL.self) { urls, _ in
                     droppingFiles = false
                     guard !model.chat.working else { return }
@@ -376,6 +417,31 @@ struct ChatPanel: View {
         Rectangle()
             .fill(Color.white.opacity(contrast == .increased ? 0.3 : 0.10))
             .frame(height: 1)
+    }
+
+    /// The text editor's own padding at each line's start and end; the hidden sizing label copies it so both wrap alike.
+    private let editorLinePadding: CGFloat = 5
+
+    private var composerPrompt: String {
+        model.chat.turns.isEmpty
+            ? String(localized: "Ask about this screen\u{2026}", table: "Shell", bundle: .cherry)
+            : String(localized: "Ask a follow-up\u{2026}", table: "Shell", bundle: .cherry)
+    }
+
+    private var fieldCornerRadius: Double { chatComposerCornerRadius(height: fieldHeight) }
+
+    /// CF-360: Shift+Return puts a line break where the cursor is, or in place of the selected text.
+    private func insertNewline() {
+        let text = model.chatDraft
+        var range: Range<Int>?
+        if case .selection(let selected)? = draftSelection?.indices,
+           selected.lowerBound <= text.endIndex, selected.upperBound <= text.endIndex {
+            range = selected.lowerBound.utf16Offset(in: text)..<selected.upperBound.utf16Offset(in: text)
+        }
+        let edit = chatInsertingNewline(into: text, utf16Range: range)
+        model.chatDraft = edit.text
+        let cursor = String.Index(utf16Offset: edit.cursor, in: edit.text)
+        draftSelection = TextSelection(insertionPoint: cursor)
     }
 
     private func send() {
