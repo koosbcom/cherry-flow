@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 // CF-411: publish at most one release per merge through `gh`, and say so in one line: `Released:` with the link, or
 // `Not released:` with the reason. Every line goes to the card or the dispatcher, so it stays English (ReleaseRule.txt).
@@ -33,19 +38,30 @@ public func parseReleaseLines(_ text: String) -> [ReleaseLine] {
 
 // MARK: - Reading GitHub
 
-/// The `gh` arguments that list the commits of the next release: the compare from the last release to `head`, or, with
-/// no release yet, the latest 50 commits of `head`.
+/// The `gh` arguments that list the commits of the next release: every page of the compare from the last release to
+/// `head`, or, with no release yet, the latest 50 commits of `head`. The base is percent-encoded, so a tag with `#`, `?`
+/// or `%` stays part of the path.
 public func releaseCommitsCommand(repo: String, base: String?, head: String) -> [String] {
     guard let base else { return ["gh", "api", "repos/\(repo)/commits?sha=\(head)&per_page=50"] }
-    return ["gh", "api", "repos/\(repo)/compare/\(base)...\(head)"]
+    return ["gh", "api", "repos/\(repo)/compare/\(pathRef(base))...\(pathRef(head))?per_page=100", "--paginate", "--slurp"]
 }
 
-/// The commits in a compare answer (`{"commits":[…]}`) or a commits answer (`[…]`); nil when it cannot be read.
+/// A ref as one piece of a URL path: everything but letters, digits, `-._~` and `/` is percent-encoded.
+private func pathRef(_ ref: String) -> String {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
+    return ref.addingPercentEncoding(withAllowedCharacters: allowed) ?? ref
+}
+
+/// The commits in a compare answer (`{"commits":[…]}`), a commits answer (`[…]`), or either one's pages slurped into a
+/// list by `gh api --paginate --slurp`; nil when it cannot be read.
 public func parseReleaseCommits(_ json: String) -> [ReleaseCommit]? {
     struct Item: Decodable { struct C: Decodable { var message: String }; var sha: String; var commit: C }
     struct Compare: Decodable { var commits: [Item] }
     let data = Data(json.utf8), decoder = JSONDecoder()
-    guard let items = (try? decoder.decode(Compare.self, from: data))?.commits ?? (try? decoder.decode([Item].self, from: data)) else { return nil }
+    guard let items = (try? decoder.decode(Compare.self, from: data))?.commits
+            ?? (try? decoder.decode([Item].self, from: data))
+            ?? (try? decoder.decode([Compare].self, from: data))?.flatMap(\.commits)
+            ?? (try? decoder.decode([[Item]].self, from: data))?.flatMap({ $0 }) else { return nil }
     return items.map { item in
         let message = item.commit.message.replacingOccurrences(of: "\r\n", with: "\n")
         let parts = message.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
@@ -64,6 +80,7 @@ func isReleaseSemver(_ tag: String) -> Bool {
 /// Publishes the release of `mergeSha` with the checked `decision`, and returns its line. In order: the tags (a semver
 /// tag already on the sha is reused, never created again), the latest release, the commits since it, `gh release
 /// create` on the merge sha, and the release url. Any `gh` error is one `Not released:` line with its first line.
+/// Runs for the same repo and sha, in this process or another of this user, take turns, so two never both create.
 public func publishRelease(repo: String, mergeSha: String, decision: ReleaseDecision, floor: ReleaseLevel?, runner: any CommandRunner) -> String {
     releaseLineText(publish(repo: repo, mergeSha: mergeSha, runner: runner) { _ in .success((decision, floor)) })
 }
@@ -76,29 +93,37 @@ private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
     func stop(_ why: String) -> PublishStop { PublishStop(line: .notReleased(repo: repo, why: why)) }
     func gh(_ args: [String]) throws -> String {
         let r = runner.run(args, in: here)
-        guard r.status == 0 else { throw stop(firstLine(r.err) ?? firstLine(r.out) ?? "gh exited \(r.status)") }
+        guard r.status == 0 else { throw stop(ghError(r)) }
         return r.out
     }
+    let mergeSha = mergeSha.lowercased()
+    guard repo.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil else { return .notReleased(repo: repo, why: "not an owner/repo name") }
+    guard mergeSha.wholeMatch(of: /[0-9a-f]{40}/) != nil else { return .notReleased(repo: repo, why: "\(mergeSha) is not a full merge sha") }
+    // One run at a time per repo and sha: the check for an existing tag and the create happen as one step.
+    let lock = here.appendingPathComponent("cherry-flow-release-\(repo.replacingOccurrences(of: "/", with: "__"))-\(mergeSha).lock")
+    let fd = open(lock.path, O_CREAT | O_RDWR, 0o600)
+    guard fd >= 0 else { return .notReleased(repo: repo, why: "could not lock \(lock.path)") }
+    defer { _ = close(fd) } // closing drops the lock
+    var locked = flock(fd, LOCK_EX)
+    while locked != 0 && errno == EINTR { locked = flock(fd, LOCK_EX) }
+    guard locked == 0 else { return .notReleased(repo: repo, why: "could not lock \(lock.path)") }
     do {
-        guard repo.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil else { throw stop("not an owner/repo name") }
-        guard mergeSha.wholeMatch(of: /[0-9a-f]{40}/) != nil else { throw stop("\(mergeSha) is not a full merge sha") }
-
-        // 1. A semver tag already on the sha: its release, or a stop. A retry never creates a second release.
+        // 1. A semver tag already on the sha: the release of any of them, or a stop. A retry never creates a second release.
         let tags = try gh(["gh", "api", "repos/\(repo)/tags", "--paginate", "--jq", ".[] | .name + \" \" + .commit.sha"])
             .split(whereSeparator: \.isNewline).compactMap { line -> (name: String, sha: String)? in
                 let parts = line.split(separator: " ")
                 return parts.count == 2 ? (String(parts[0]), String(parts[1]).lowercased()) : nil
             }
         let semver = tags.filter { isReleaseSemver($0.name) }
-        if let onSha = semver.first(where: { $0.sha == mergeSha }) {
-            let view = runner.run(["gh", "release", "view", onSha.name, "--repo", repo, "--json", "url"], in: here)
-            if view.status != 0, view.err.lowercased().contains("not found") {
-                throw stop("tag \(onSha.name) already on \(mergeSha) without a release")
-            }
-            guard view.status == 0 else { throw stop(firstLine(view.err) ?? "gh exited \(view.status)") }
-            guard let url = releaseURL(view.out) else { throw stop("the release of \(onSha.name) has no url") }
-            return .released(repo: repo, tag: onSha.name, url: url)
+        let onSha = semver.filter { $0.sha == mergeSha }
+        for tag in onSha {
+            let view = runner.run(["gh", "release", "view", tag.name, "--repo", repo, "--json", "url"], in: here)
+            if view.status != 0, (view.err + view.out).lowercased().contains("release not found") { continue }
+            guard view.status == 0 else { throw stop(ghError(view)) }
+            guard let url = releaseURL(view.out) else { throw stop("the release of \(tag.name) has no url") }
+            return .released(repo: repo, tag: tag.name, url: url)
         }
+        if let first = onSha.first { throw stop("tag \(first.name) already on \(mergeSha) without a release") }
 
         // 2. The latest release, any tag: only the start of the commit range. 404 means none yet.
         var base: String?
@@ -109,8 +134,8 @@ private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
                 throw stop("the latest release could not be read")
             }
             base = tag
-        } else if !latest.err.contains("HTTP 404") {
-            throw stop(firstLine(latest.err) ?? "gh exited \(latest.status)")
+        } else if !(latest.err + latest.out).contains("HTTP 404") {
+            throw stop(ghError(latest))
         }
         guard let range = parseReleaseCommits(try gh(releaseCommitsCommand(repo: repo, base: base, head: mergeSha))) else {
             throw stop("the commits since \(base ?? "the start") could not be read")
@@ -120,16 +145,14 @@ private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
         // 3. The new tag above the highest semver tag, created on the merge sha, not on HEAD.
         let tag = nextReleaseTag(tags: semver.map(\.name), level: finalReleaseLevel(decision: decision, floor: floor))
         let notes = releaseNotes(decision: decision, floor: floor, range: range)
-        let created = try gh(["gh", "release", "create", tag, "--repo", repo, "--target", mergeSha,
-                              "--generate-notes", "--notes", notes, "--latest", "--fail-on-no-commits"])
+        _ = try gh(["gh", "release", "create", tag, "--repo", repo, "--target", mergeSha,
+                    "--generate-notes", "--notes", notes, "--latest", "--fail-on-no-commits"])
 
-        // 4. The url GitHub gives the release; `gh release create` prints it too, for when the view fails.
-        let view = runner.run(["gh", "release", "view", tag, "--repo", repo, "--json", "url"], in: here)
-        if view.status == 0, let url = releaseURL(view.out) { return .released(repo: repo, tag: tag, url: url) }
-        if let url = created.split(whereSeparator: \.isWhitespace).map(String.init).last(where: { $0.hasPrefix("https://") }) {
-            return .released(repo: repo, tag: tag, url: url)
+        // 4. The url GitHub gives the release. If it cannot be read the line says so; a retry finds the release.
+        guard let url = releaseURL(try gh(["gh", "release", "view", tag, "--repo", repo, "--json", "url"])) else {
+            throw stop("the url of release \(tag) could not be read")
         }
-        throw stop(firstLine(view.err) ?? "the url of release \(tag) could not be read")
+        return .released(repo: repo, tag: tag, url: url)
     } catch let s as PublishStop {
         return s.line
     } catch {
@@ -138,6 +161,11 @@ private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
 }
 
 private let here = FileManager.default.temporaryDirectory
+
+/// The first line `gh` printed about its failure, on stderr or, failing that, stdout.
+private func ghError(_ r: CommandResult) -> String {
+    firstLine(r.err) ?? firstLine(r.out) ?? "gh exited \(r.status)"
+}
 
 private func releaseURL(_ json: String) -> String? {
     struct View: Decodable { var url: String }
@@ -157,7 +185,8 @@ private func oneLine(_ text: String) -> String {
 // MARK: - CLI
 
 /// `cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json>`: publishes the merge's release with the
-/// agent's reply in the file, checked by `parseReleaseDecision` against the commits of the release. Prints the line.
+/// agent's reply in the file. Before any `gh` call the file must hold a well-formed decision (`parseReleaseDecision`);
+/// the commits it cites are checked once the release's commits are read. Prints the line.
 /// Exit 0 when released (now or before), 1 when not released, 2 on wrong use (nothing runs).
 public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readFile: (String) -> String?) -> (code: Int32, output: String) {
     let usage = "usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json>"
@@ -171,8 +200,12 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
         i += 2
     }
     guard let repo = options["--repo"], repo.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil,
-          let sha = options["--sha"], sha.wholeMatch(of: /[0-9a-f]{40}/) != nil,
+          let sha = options["--sha"]?.lowercased(), sha.wholeMatch(of: /[0-9a-f]{40}/) != nil,
           let file = options["--decision-file"], let reply = readFile(file) else { return (2, usage) }
+    // With no commits to match, a well-formed decision fails only on its first cited commit; anything else is wrong use.
+    if case .failure(let p) = parseReleaseDecision(reply, range: []), !isCitationProblem(p) {
+        return (2, usage + "\n" + "decision file: \(p.message)")
+    }
     let line = publish(repo: repo, mergeSha: sha, runner: runner) { range in
         switch parseReleaseDecision(reply, range: range) {
         case .success(let d): return .success((d, releaseFloor(range)))
@@ -181,4 +214,9 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
     }
     if case .released = line { return (0, releaseLineText(line)) }
     return (1, releaseLineText(line))
+}
+
+/// The refusal `parseReleaseDecision` gives for a cited commit not in the range, the only one that depends on the range.
+private func isCitationProblem(_ p: ReplyProblem) -> Bool {
+    p.message.hasPrefix("Commit ") && p.message.hasSuffix("is not one of the commits listed. Cite only the short shas shown in the list.")
 }

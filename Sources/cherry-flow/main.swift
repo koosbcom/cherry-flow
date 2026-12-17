@@ -13,8 +13,8 @@ var args = Array(CommandLine.arguments.dropFirst())
 var socket = env["CHERRY_FLOW_SOCKET"] ?? home + "/Library/Application Support/Cherry Flow/agent.sock"
 // `run` reads the Keychain on CherryAgent's word, so it takes no --socket, and then `run --socket …` is wrong use (2);
 // it follows CHERRY_FLOW_SOCKET only without the Keychain.
-// `credentials` never reaches CherryAgent, so its arguments are left as given.
-if args.first != "run", args.first != "credentials", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+// `credentials` and `release` never reach CherryAgent, so their arguments are left as given (`release --socket …` is wrong use).
+if args.first != "run", args.first != "credentials", args.first != "release", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)) }
 let path = socket
 let call: AgentCall = { method, target, body in agentRequest(socket: path, method: method, target: target, body: body) }
 

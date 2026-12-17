@@ -20,14 +20,29 @@ private let compareJSON = """
 {"commits":[{"sha":"\(fix.sha)","commit":{"message":"\(fix.subject)"}},{"sha":"\(feat.sha)","commit":{"message":"\(feat.subject)\\n\\n\(feat.body)"}}]}
 """
 
-/// Answers `gh` like GitHub would for a repo whose tags, latest release and releases are given.
+/// Answers `gh` like GitHub would for a repo whose tags, latest release and releases are given. Safe to call from
+/// several threads; `tagsDelay` holds the tag listing so two runs can overlap.
 private final class FakeRunner: CommandRunner, @unchecked Sendable {
     var commands: [[String]] = []
     var tags: [(name: String, sha: String)] = [("v1.4.2", older), ("nightly", older)]
     var latest: String? = "v1.4.2"
     var releases: Set<String> = ["v1.4.2"]
     var create: CommandResult?
+    var view: CommandResult?
+    /// The compare answer, as `gh api --paginate --slurp` gives it: one entry per page.
+    var comparePages: [String] = [compareJSON]
+    var tagsDelay: TimeInterval = 0
+    private let lock = NSLock()
     func run(_ args: [String], in dir: URL) -> CommandResult {
+        if args.starts(with: ["gh", "api", "repos/\(repo)/tags"]), tagsDelay > 0 {
+            let listed = lock.withLock { tags.map { "\($0.name) \($0.sha)\n" }.joined() }
+            Thread.sleep(forTimeInterval: tagsDelay)
+            lock.withLock { commands.append(args) }
+            return ok(listed)
+        }
+        return lock.withLock { answer(args) }
+    }
+    private func answer(_ args: [String]) -> CommandResult {
         commands.append(args)
         guard args.first == "gh" else { return fail("not gh") }
         if args.starts(with: ["gh", "api", "repos/\(repo)/tags"]) {
@@ -38,7 +53,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
             return ok(#"{"tag_name":"\#(latest)","html_url":"https://github.com/\#(repo)/releases/tag/\#(latest)"}"#)
         }
         if args.count > 2, args[0...1] == ["gh", "api"], args[2].hasPrefix("repos/\(repo)/compare/") || args[2].hasPrefix("repos/\(repo)/commits?") {
-            return ok(compareJSON)
+            return ok(args.contains("--slurp") ? "[" + comparePages.joined(separator: ",") + "]" : compareJSON)
         }
         if args.starts(with: ["gh", "release", "create"]) {
             if let create { return create }
@@ -46,12 +61,20 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
             return ok("https://github.com/\(repo)/releases/tag/\(args[3])\n")
         }
         if args.starts(with: ["gh", "release", "view"]) {
+            if let view, args[3] != "v1.4.2" { return view }
             guard releases.contains(args[3]) else { return fail("release not found") }
             return ok(#"{"url":"https://github.com/\#(repo)/releases/tag/\#(args[3])"}"#)
         }
         return fail("unexpected: \(args.joined(separator: " "))")
     }
-    var creates: [[String]] { commands.filter { $0.starts(with: ["gh", "release", "create"]) } }
+    var creates: [[String]] { lock.withLock { commands.filter { $0.starts(with: ["gh", "release", "create"]) } } }
+}
+
+private final class LinesBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+    var all: [String] { lock.withLock { lines } }
 }
 
 @Suite struct ReleasePublishTests {
@@ -70,7 +93,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
         // The order the card sets: tags, latest release, the commits, create, then the url.
         let order = fake.commands.map { $0.prefix(3).joined(separator: " ") }
         #expect(order == ["gh api repos/\(repo)/tags", "gh api repos/\(repo)/releases/latest",
-                          "gh api repos/\(repo)/compare/v1.4.2...\(merge)", "gh release create", "gh release view"])
+                          "gh api repos/\(repo)/compare/v1.4.2...\(merge)?per_page=100", "gh release create", "gh release view"])
     }
 
     @Test("a breaking floor raises the tag; no release yet reads the commits of the sha") func floorAndFirst() throws {
@@ -88,7 +111,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
         let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
         #expect(line == "Released: \(repo)@1.11.0 https://github.com/\(repo)/releases/tag/1.11.0")
         // A non-semver latest release is still the base of the commit range.
-        #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/compare/nightly...\(merge)"]))
+        #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/compare/nightly...\(merge)?per_page=100", "--paginate", "--slurp"]))
         #expect(releaseCommitsCommand(repo: repo, base: nil, head: merge) == ["gh", "api", "repos/\(repo)/commits?sha=\(merge)&per_page=50"])
     }
 
@@ -155,13 +178,21 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 
     @Test("cli wrong use exits 2 and runs nothing") func cliWrongUse() {
         let fake = FakeRunner()
-        let file: (String) -> String? = { $0 == "/d.json" ? #"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"]}"# : nil }
+        let file: (String) -> String? = {
+            switch $0 {
+            case "/d.json": return #"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"]}"#
+            case "/notjson.json": return "not json"
+            case "/nocommit.json": return #"{"level":"minor","why":"Adds alert sounds.","commits":[]}"#
+            default: return nil
+            }
+        }
         let wrong: [[String]] = [
             ["release"],
             ["release", "--repo", repo, "--sha", merge],
             ["release", "--repo", "garden", "--sha", merge, "--decision-file", "/d.json"],
             ["release", "--repo", repo, "--sha", "abc123", "--decision-file", "/d.json"],
-            ["release", "--repo", repo, "--sha", merge.uppercased(), "--decision-file", "/d.json"],
+            ["release", "--repo", repo, "--sha", merge, "--decision-file", "/notjson.json"],
+            ["release", "--repo", repo, "--sha", merge, "--decision-file", "/nocommit.json"],
             ["release", "--repo", repo, "--sha", merge, "--decision-file", "/missing.json"],
             ["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json", "--extra", "x"],
             ["release", "--repo", repo, "--repo", repo, "--sha", merge, "--decision-file", "/d.json"],
@@ -172,6 +203,77 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
             #expect(r.output.hasPrefix("usage: cherry-flow release"), "\(args)")
         }
         #expect(fake.commands.isEmpty)
+
+        // F6: a release already on the sha does not let a malformed file through.
+        let released = FakeRunner()
+        released.tags = [("v2.0.0", merge)]; released.releases = ["v2.0.0"]
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/notjson.json"], runner: released, readFile: file)
+        #expect(r.code == 2)
+        #expect(released.commands.isEmpty)
+    }
+
+    @Test("F7 an uppercase sha is the same merge") func uppercaseSha() {
+        let fake = FakeRunner()
+        fake.tags = [("v2.0.0", merge)]; fake.releases = ["v2.0.0"]
+        let good: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"]}"# }
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge.uppercased(), "--decision-file", "/d.json"], runner: fake, readFile: good)
+        #expect(r == (0, "Released: \(repo)@v2.0.0 https://github.com/\(repo)/releases/tag/v2.0.0"))
+        #expect(publishRelease(repo: repo, mergeSha: merge.uppercased(), decision: decision, floor: nil, runner: fake) == r.output)
+    }
+
+    @Test("F1 two overlapping runs on one sha create one release") func overlapping() {
+        let fake = FakeRunner()
+        fake.tagsDelay = 0.2
+        let patch = ReleaseDecision(level: .patch, why: "Fixes the sidebar.", commits: [fix])
+        let lines = LinesBox()
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            lines.add(publishRelease(repo: repo, mergeSha: merge, decision: i == 0 ? decision : patch, floor: nil, runner: fake))
+        }
+        #expect(fake.creates.count == 1)
+        #expect(Set(lines.all).count == 1)
+        #expect(lines.all.allSatisfy { $0.hasPrefix("Released: \(repo)@v1.") })
+    }
+
+    @Test("F2 two semver tags on the sha: the one with a release is reused") func twoTagsOnSha() {
+        let fake = FakeRunner()
+        fake.tags = [("v2.0.0", merge), ("v2.0.1", merge)]; fake.releases = ["v2.0.1"]
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+            == "Released: \(repo)@v2.0.1 https://github.com/\(repo)/releases/tag/v2.0.1")
+        #expect(fake.creates.isEmpty)
+    }
+
+    @Test("F3 a latest tag with reserved characters stays in the compare path") func encodedBase() {
+        let fake = FakeRunner()
+        fake.latest = "nightly#1"
+        _ = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/compare/nightly%231...\(merge)?per_page=100", "--paginate", "--slurp"]))
+        #expect(releaseCommitsCommand(repo: repo, base: "a?b%c d", head: merge)[2] == "repos/\(repo)/compare/a%3Fb%25c%20d...\(merge)?per_page=100")
+    }
+
+    @Test("F4 a breaking commit on a later compare page raises the floor and can be cited") func laterPage() {
+        let breaking = ReleaseCommit(sha: "c3d4e5f60718293a4b5c6d7e8f9012345678901a", subject: "fix: card ids from the file name", body: "BREAKING CHANGE: rename old card files.")
+        let fake = FakeRunner()
+        fake.comparePages = [compareJSON, #"{"commits":[{"sha":"\#(breaking.sha)","commit":{"message":"\#(breaking.subject)\n\n\#(breaking.body)"}}]}"#]
+        let reply: (String) -> String? = { _ in #"{"level":"patch","why":"Fixes card ids.","commits":["c3d4e5f"]}"# }
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"], runner: fake, readFile: reply)
+        #expect(r == (0, "Released: \(repo)@v2.0.0 https://github.com/\(repo)/releases/tag/v2.0.0"))
+    }
+
+    @Test("F5 a failed view after the create is Not released with its first line") func viewFails() {
+        let fake = FakeRunner()
+        fake.view = CommandResult(status: 1, out: "network timeout\nretry later", err: "")
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake) == "Not released: \(repo): network timeout")
+        let latest = FakeRunner()
+        latest.latest = nil
+        final class OutOnly: CommandRunner, @unchecked Sendable {
+            let inner: FakeRunner
+            init(_ inner: FakeRunner) { self.inner = inner }
+            func run(_ args: [String], in dir: URL) -> CommandResult {
+                if args.starts(with: ["gh", "api", "repos/\(repo)/releases/latest"]) { return CommandResult(status: 1, out: "HTTP 502: Bad Gateway", err: "") }
+                return inner.run(args, in: dir)
+            }
+        }
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: OutOnly(latest)) == "Not released: \(repo): HTTP 502: Bad Gateway")
     }
 
     @Test("cli publishes with the decision file, exits 0, and 1 when nothing is released") func cliRuns() {
