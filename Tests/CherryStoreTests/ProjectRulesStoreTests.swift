@@ -85,4 +85,34 @@ private struct Rules {
         let made = try JSONSerialization.jsonObject(with: plain.createCard(list: "l", name: "[Acme] X", desc: "same", by: .dispatcher)) as? [String: Any]
         #expect(made?["desc"] as? String == "same")
     }
+
+    @Test("F1 the project in the title matches the rules whatever its case") func anyCase() throws {
+        let r = try Rules()
+        try r.save("Plum", "Keep PRs small")
+        let desc = try r.create("[plum] Fix login", "Repo: plum/app").stored
+        #expect(desc.contains("<project-rules project=\"Plum\">"))
+        #expect(desc.contains("- Keep PRs small"))
+    }
+
+    @Test("F2 the rules block does not count toward the 8,000 characters of a To Do card") func blockOutsideLimit() throws {
+        let r = try Rules()
+        try r.save("Acme", String(repeating: "Write every commit subject in Portuguese\n", count: 8))
+        let head = "Repo: acme/shop\nDepends on: none\n\n## Acceptance criteria\n- [ ] works\n"
+        let own = head + String(repeating: "x", count: 7_900 - head.utf16.count)
+        let stored = try r.create("[Acme] Fix login", own).stored
+        #expect(stored.utf16.count > 8_000)
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: stored) { _ in true } == nil)
+        let over = own + String(repeating: "y", count: 101)
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: try r.create("[Acme] Too long", over).stored) { _ in true }?.contains("8,000") == true)
+    }
+
+    @Test("F3 a rule with a NUL character reaches the database whole") func nulCharacter() throws {
+        let r = try Rules()
+        try FileManager.default.createDirectory(at: r.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"Acme":{"release":false,"text":"Keep\u0000 PRs small\nTest first"}}"#.utf8).write(to: r.url)
+        let desc = try r.create("[Acme] Fix login", "Repo: acme/shop")
+        #expect(desc.stored == desc.answered)
+        #expect(desc.stored.hasSuffix("- Test first\n</project-rules>"))
+        #expect(desc.stored.contains("- Keep PRs small"))
+    }
 }
