@@ -536,7 +536,8 @@ public func validate(
         guard let newText = proposal.after else {
             return refuse("An editText proposal needs new text in \"after\".")
         }
-        if newText.utf16.count > maxCardTextLength {
+        // The rules block CherryAgent appended doesn't count, as in `toDoProblems`.
+        if withoutProjectRulesBlock(newText).utf16.count > maxCardTextLength {
             return refuse("Card text takes at most 16,384 characters.")
         }
         if target.list == .toDo || target.list == .ready,

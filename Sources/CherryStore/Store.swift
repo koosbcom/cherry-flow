@@ -343,10 +343,10 @@ public final class Store {
         // business's titles keep the old one.
         let shown = names[stored] ?? names.sorted { $0.key < $1.key }.first { sameName($0.key, stored) }?.value ?? stored
         let book = ProjectRulesBook.load(url: projectRules)
-        // An exact key wins; then one that differs only in case.
+        // The shown name first, then the stored one; for each, an exact key wins over one that differs only in case.
         let keys = book.rules.keys.sorted()
-        guard let project = [shown, stored].first(where: { book[$0] != nil })
-                ?? keys.first(where: { sameName($0, shown) }) ?? keys.first(where: { sameName($0, stored) }),
+        func key(_ name: String) -> String? { book[name] != nil ? name : keys.first { sameName($0, name) } }
+        guard let project = key(shown) ?? key(stored),
               let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
         return desc + projectRulesHeading + block
     }
