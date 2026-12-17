@@ -232,4 +232,21 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         }
         #expect(problem?.contains("[ProjectRules] project-rules.json could not be read") == true)
     }
+
+    @Test("a rules file that is a symlink to nothing is reported and left in place") func danglingSymlink() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        let folder = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("gone/project-rules.json").path
+        try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: target)
+
+        var screen = opened("Storefront", url)
+        screen.text = "Keep PRs small"
+        screen.save(now: noon)
+        #expect(screen.problem != nil)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: url.path) == target)
+
+        #expect(throws: (any Error).self) { try moveProjectRules(url: url, from: "Storefront", to: "Shopfront") }
+        #expect(throws: (any Error).self) { try dropProjectRules(url: url, project: "Storefront") }
+    }
 }
