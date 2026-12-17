@@ -162,4 +162,48 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(screen.canSave, "the edit is still unsaved")
         #expect(ProjectRulesBook.load(url: url)["Storefront"] == old)
     }
+
+    @Test("an unreadable file is kept as it is and every operation reports it") func unreadable() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let broken = Data("{\"Garden\": {\"text\": \"Ask before".utf8)
+        try broken.write(to: url)
+
+        var screen = ProjectRulesScreen(project: "Storefront", url: url)
+        screen.load()
+        #expect(screen.problem != nil)
+        screen.text = "Keep PRs small"
+        screen.save(now: noon)
+        #expect(screen.problem != nil)
+        #expect(try Data(contentsOf: url) == broken)
+
+        #expect(throws: (any Error).self) { try moveProjectRules(url: url, from: "Garden", to: "Shed") }
+        #expect(throws: (any Error).self) { try dropProjectRules(url: url, project: "Garden") }
+        #expect(try Data(contentsOf: url) == broken)
+    }
+
+    @Test("clearing the text to blanks deletes the rules and leaves nothing to save") func blankText() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try ProjectRulesBook(rules: ["Storefront": ProjectRules(text: "Keep PRs small")]).save(url: url)
+        var screen = opened("Storefront", url)
+        screen.text = "  \n \n"
+        #expect(screen.canSave)
+        screen.save(now: noon)
+        #expect(screen.problem == nil)
+        #expect(ProjectRulesBook.load(url: url)["Storefront"] == nil)
+        #expect(screen.text == "")
+        #expect(screen.canSave == false)
+    }
+
+    @Test("saves of different projects at the same time all stay in the file") func concurrentSaves() {
+        let url = rulesFile(); defer { cleanUp(url) }
+        DispatchQueue.concurrentPerform(iterations: 32) { i in
+            var screen = opened("Project \(i)", url)
+            screen.text = "Rule \(i)"
+            screen.save(now: noon)
+        }
+        let book = ProjectRulesBook.load(url: url)
+        #expect(book.rules.count == 32)
+        #expect((0..<32).allSatisfy { book["Project \($0)"]?.text == "Rule \($0)" })
+    }
 }
