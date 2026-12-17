@@ -1,0 +1,1 @@
+Technical authority only: implementation approach, code structure, test strategy, dependency choices inside the card's Scope. Escalate anything about product behavior, what users or customers of {{business}} see, business rules, data handling, plus spending above the cap, production, secrets, credentials, IAM, external messages, and locked tests.

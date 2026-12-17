@@ -1,0 +1,1 @@
+Required CI is red on your PR {{pr_url}} at head {{head}}. Read the failing checks (`gh pr checks {{pr_url}}` and the run logs), fix the cause on the same branch, push, and end with RESULT: PR <url>. If the failure is flaky or outside this repo, end with RESULT: BLOCKED ci-flaky: <evidence>.

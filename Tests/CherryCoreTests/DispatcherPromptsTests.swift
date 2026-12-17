@@ -19,7 +19,7 @@ import Testing
         "n": "1", "questions": "Q1: which colour?", "script": "/tmp/graph.sh", "worktree": "/tmp/repo-dsp-CF-1",
         "reason": "timeout", "text": "no reply", "approved_pins": "none", "feature": "Buttons", "stage": "local",
         "repo_rules": "None.", "ledger": "F1 open", "prev_head": "def5678", "replies": "F1: FIXED",
-        "scope": "Earlier findings only.", "sergio": "Ship it.",
+        "scope": "Earlier findings only.", "owner_answer": "Ship it.",
     ]
 
     func tempDir() throws -> URL {
@@ -90,6 +90,13 @@ import Testing
         var vars = Self.sample
         vars["card_desc"] = "Depends on: D1 {{D1}}"
         #expect(try DispatcherPrompts.prompt(role: "builder", vars: vars, overridesDir: dir) == "Card: Depends on: D1 {{D1}}")
+    }
+
+    @Test("an override copied from Node fills its {{sergio}} from owner_answer") func nodeAlias() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try "Answer: {{sergio}}".write(to: dir.appendingPathComponent("verifierRecheck.md"), atomically: true, encoding: .utf8)
+        #expect(try DispatcherPrompts.prompt(role: "verifierRecheck", vars: Self.sample, overridesDir: dir) == "Answer: Ship it.")
     }
 
     @Test("the override folder is prompts in Cherry Flow's data folder") func overridesFolder() {
