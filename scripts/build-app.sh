@@ -14,6 +14,8 @@ done
 # A relative --dest is the caller's folder, so resolve it before moving to the repo root.
 case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
 cd "$(dirname "$0")/.."
+# One version for the app and the agent (CF-365): the stamp reads VERSION once, writes appVersion and prints the value for the plist.
+VERSION="$(scripts/stamp-version.sh)"
 LOG=.build/last-build.log
 mkdir -p .build
 echo "Building. The first time takes a few minutes."
@@ -34,7 +36,7 @@ cp "$BIN/cherry-flow" "$APP/Contents/MacOS/cherry-flow"
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -47,8 +49,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>CherryFlow</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$VERSION</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

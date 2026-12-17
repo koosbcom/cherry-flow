@@ -1,0 +1,8 @@
+# CF-366: text from Sources/CherryStore/MCP.swift that stays English, because agents and MCP clients read it.
+# One `<string> # <reason>` per line.
+cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex) # CLI usage text printed by cherry-flow, read by agents
+Unsupported protocol version # JSON-RPC error message sent to MCP clients, read by agents
+Unknown tool: \() # JSON-RPC error message sent to MCP clients, read by agents
+Invalid params for tools/call: 'arguments' must be an object # JSON-RPC error message sent to MCP clients, read by agents
+tools/call needs a name # JSON-RPC error message sent to MCP clients, read by agents
+Method not found: \() # JSON-RPC error message sent to MCP clients, read by agents

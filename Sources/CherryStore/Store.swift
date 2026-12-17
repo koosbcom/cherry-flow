@@ -153,6 +153,12 @@ public final class Store {
         return file
     }
 
+    /// Moves the WAL into the database and empties it (CF-363). Throws when a reader kept it from finishing.
+    public func checkpoint() throws {
+        let row = try db.query("PRAGMA wal_checkpoint(TRUNCATE)").first
+        if let busy = row?.first?.int, busy != 0 { throw StoreError.sqlite("wal checkpoint busy") }
+    }
+
     /// The newest ones (50 unless asked), newest first, as Trello's comment actions.
     public func comments(_ idOrAlias: String, limit: Int = 50) throws -> Data {
         let c = try need(idOrAlias)
