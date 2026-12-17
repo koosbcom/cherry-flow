@@ -132,6 +132,64 @@ import Testing
         #expect(t.isOpen(at: at(5.4)))
     }
 
+    @Test("closing at once forgets the pointer in the card: the next quick pass never opens it") func closeForgetsCard() {
+        for close in [HoverCardEvent.escape, .clickOutside, .actionChosen] {
+            var t = HoverCardTimer()
+            t.handle(.enterRow, at: at(0))
+            t.handle(.enterCard, at: at(0.5))
+            t.handle(close, at: at(1))
+            // The card vanished under the pointer, so no .leaveCard arrives.
+            t.handle(.enterRow, at: at(2))
+            t.handle(.leaveRow, at: at(2.2))
+            #expect(!t.isOpen(at: at(2.4)), "\(close)")
+            #expect(t.nextDeadline == nil, "\(close)")
+            // A full hover after that still closes 0.3 s after leaving the row.
+            t.handle(.enterRow, at: at(3))
+            t.handle(.leaveRow, at: at(4))
+            #expect(t.nextDeadline == at(4.3), "\(close)")
+            #expect(!t.isOpen(at: at(4.3)), "\(close)")
+        }
+    }
+
+    @Test("entering the card after it closed changes nothing") func lateEnterCard() {
+        var t = HoverCardTimer()
+        t.handle(.enterRow, at: at(0))
+        t.handle(.leaveRow, at: at(1))
+        t.handle(.enterCard, at: at(2))
+        #expect(!t.isOpen(at: at(2)))
+        #expect(t.nextDeadline == nil)
+        t.handle(.enterRow, at: at(3))
+        t.handle(.leaveRow, at: at(3.2))
+        #expect(!t.isOpen(at: at(3.4)))
+        // Entering the card before it opened is ignored too.
+        t.handle(.enterRow, at: at(5))
+        t.handle(.enterCard, at: at(5.1))
+        t.handle(.leaveRow, at: at(5.2))
+        #expect(!t.isOpen(at: at(5.4)))
+    }
+
+    @Test("a new row entry while the open is pending restarts the delay") func reentryRestartsDelay() {
+        var t = HoverCardTimer()
+        t.handle(.enterRow, at: at(0))
+        // The leave in between was missed.
+        t.handle(.enterRow, at: at(0.3))
+        let deadline = at(0.3).addingTimeInterval(HoverCardTimer.openDelay)
+        #expect(t.nextDeadline == deadline)
+        #expect(!t.isOpen(at: at(0.4)))
+        #expect(!t.isOpen(at: at(0.69)))
+        #expect(t.isOpen(at: deadline))
+    }
+
+    @Test("a repeated leave keeps the first close deadline") func repeatedLeave() {
+        var t = HoverCardTimer()
+        t.handle(.enterRow, at: at(0))
+        t.handle(.leaveRow, at: at(1))
+        t.handle(.leaveRow, at: at(1.2))
+        t.handle(.leaveCard, at: at(1.25))
+        #expect(t.nextDeadline == at(1.3))
+        #expect(!t.isOpen(at: at(1.3)))
+    }
+
     @Test("ProjectHoverCard.swift sentences go through coreText") func machineRead() throws {
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectHoverCard.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")

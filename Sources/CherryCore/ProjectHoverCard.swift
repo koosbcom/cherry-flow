@@ -94,22 +94,23 @@ public struct HoverCardTimer: Equatable, Sendable {
         case .enterRow:
             inRow = true
             closeAt = nil
-            if openAt == nil { openAt = now.addingTimeInterval(Self.openDelay) }
+            // A pending open restarts from this entry: an earlier exit may have been missed.
+            if !opened { openAt = now.addingTimeInterval(Self.openDelay) }
         case .leaveRow:
             inRow = false
             leftOne(at: now)
         case .enterCard:
+            // Only an open card can be entered; a late enter after it closed changes nothing.
+            guard opened else { return }
             inCard = true
             closeAt = nil
         case .leaveCard:
             inCard = false
             leftOne(at: now)
         case .escape, .clickOutside, .actionChosen:
-            // Closed until the pointer enters the row again.
-            let row = inRow, card = inCard
+            // Closed until the pointer enters the row again. The card is gone, so the pointer is in neither area: its
+            // leave may never arrive.
             reset()
-            inRow = row
-            inCard = card
         }
     }
 
@@ -117,7 +118,8 @@ public struct HoverCardTimer: Equatable, Sendable {
     private mutating func leftOne(at now: Date) {
         guard !inRow, !inCard else { return }
         if opened {
-            closeAt = now.addingTimeInterval(Self.closeDelay)
+            // A repeated leave keeps the first deadline.
+            if closeAt == nil { closeAt = now.addingTimeInterval(Self.closeDelay) }
         } else {
             openAt = nil
         }
