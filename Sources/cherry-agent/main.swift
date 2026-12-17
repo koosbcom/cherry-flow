@@ -97,6 +97,41 @@ case "rewrite-state":
         say("wrote \(file).cherry")
         for key in unknown { say("no card for \(key), kept as it was") }
     } catch { fail("\(error)") }
+case "import-state":
+    // CF-369: the Node state.json into the agent's SQLite. Only the database's owner writes it: the running agent, through
+    // its socket, or this command once it holds agent.lock. Lock held and no answer: 75 (EX_TEMPFAIL), nothing touched.
+    let values = [option("--db"), option("--socket")].compactMap { $0 }
+    guard let file = args.first(where: { !$0.hasPrefix("--") && !values.contains($0) }) else { fail("usage: cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]") }
+    guard let data = FileManager.default.contents(atPath: file) else { fail("Could not read \(file)") }
+    let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
+    func report(_ imported: Int, _ unknown: [String]) {
+        say("imported \(imported), unknown \(unknown.count)")
+        for key in unknown { say("no card for \(key), not imported") }
+    }
+    if AgentServer.answers(socket) {
+        guard let reply = agentHTTP(socket: socket, method: "POST", target: "/agent/dispatcher/import-state", headers: ["Content-Type": "application/json"], body: data, timeout: 120) else {
+            fail("The agent on \(socket) did not reply; run import-state again.")
+        }
+        let body = (try? JSONSerialization.jsonObject(with: reply.data)) as? [String: Any] ?? [:]
+        guard reply.status == 200 else { fail(body["error"] as? String ?? "The agent refused the import (HTTP \(reply.status)).") }
+        report(body["imported"] as? Int ?? 0, body["unknownCards"] as? [String] ?? [])
+    } else {
+        let dataFolder = (dbPath as NSString).deletingLastPathComponent
+        let lock: AgentLock
+        do {
+            switch try AgentLock.take(folder: dataFolder) {
+            case .held(let held): lock = held
+            case .busy(let pid):
+                FileHandle.standardError.write(Data("agent.lock is held (pid \(pid.map(String.init) ?? "unknown")) and no agent answers on \(socket); nothing imported. Try again in a moment.\n".utf8))
+                exit(75)
+            }
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        do {
+            let done = try open().importDispatcherState(data)
+            report(done.imported, done.unknown)
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        withExtendedLifetime(lock) {}
+    }
 case "rewrite-ids":
     // The app's own files: deliverables, notified, conversations, answers, following. Each is rewritten in place, with a .trello copy kept.
     let files = args.filter { !$0.hasPrefix("--") && $0 != option("--db") }
@@ -167,6 +202,7 @@ default:
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
+    cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
     cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]

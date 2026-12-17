@@ -220,6 +220,11 @@ public final class Router: @unchecked Sendable {
             let card = try store.resolve(a.card)?.cf ?? a.card
             return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
         }
+        // CF-369: the Node dispatcher's state.json, copied in by the process that owns the database. Socket only.
+        if route("POST", "agent/dispatcher/import-state") != nil {
+            let done = try store.importDispatcherState(r.body)
+            return try ok(["imported": done.imported, "unknown": done.unknown.count, "unknownCards": done.unknown])
+        }
         // iPad tokens: the token is in the answer to POST only, never in a list.
         if route("POST", "agent/devices") != nil {
             struct Add: Decodable { var name: String }

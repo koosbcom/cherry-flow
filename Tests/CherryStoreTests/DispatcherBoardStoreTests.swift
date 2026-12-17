@@ -79,7 +79,8 @@ private let idA = "65000001aaaaaaaaaaaaaaaa", idB = "65000002bbbbbbbbbbbbbbbb", 
 private let export = """
 {"id":"b0000000000000000000beef","name":"Board",
  "lists":[{"id":"l-todo","name":"To Do","closed":false,"pos":1},{"id":"l-ready","name":"Ready","closed":false,"pos":2},
-          {"id":"l-build","name":"Building","closed":false,"pos":3},{"id":"l-done","name":"Done","closed":false,"pos":4}],
+          {"id":"l-build","name":"Building","closed":false,"pos":3},{"id":"l-verify","name":"Verifying","closed":false,"pos":4},
+          {"id":"l-done","name":"Done","closed":false,"pos":5}],
  "labels":[],
  "cards":[
   {"id":"\(idA)","shortLink":"Abcd1234","name":"[Storefront] Checkout page","desc":"Repo: acme/storefront","idList":"l-build","pos":1,"idLabels":[],"closed":false},
@@ -183,7 +184,8 @@ private func nodeRecords() throws -> [String: Any] { try #require(try object(sta
         #expect(try state.load() == nil)
         try state.save(Data(#"{"cards":{"CF-1":{"phase":"building","nudges":1},"CF-3":{"phase":"verifying"}},"lastTick":5}"#.utf8))
         try state.save(Data(#"{"cards":{"CF-1":{"phase":"verifying","nudges":1}},"lastTick":6}"#.utf8))
-        let root = try #require(try JSONSerialization.jsonObject(with: try #require(try state.load())) as? [String: Any])
+        let saved = try #require(try state.load())
+        let root = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
         let cards = try #require(root["cards"] as? [String: Any])
         #expect(Set(cards.keys) == ["CF-1"])
         #expect((cards["CF-1"] as? [String: Any])?["phase"] as? String == "verifying")
@@ -245,6 +247,7 @@ private func nodeRecords() throws -> [String: Any] { try #require(try object(sta
         withExtendedLifetime(lock) {}
         #expect(held == 75, "printed: \(said)")
         #expect(mtime(db) == before)
-        #expect(!said.contains("imported"))
+        #expect(!said.contains("imported 3"))
+        #expect(said.contains("agent.lock is held"), "printed: \(said)")
     }
 }
