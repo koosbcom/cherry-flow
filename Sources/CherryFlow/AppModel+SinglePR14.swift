@@ -152,7 +152,7 @@ extension AppModel {
             }
             let sender = SinglePRRolloutSender(
                 reader: boardReader(),
-                dispatcher: { try? readDispatcherState(from) },
+                dispatcher: { try? readDispatcherState() },
                 web: { await Web.load($0) },
                 pause: { try? await Task.sleep(for: .seconds($0)) }
             )
@@ -218,7 +218,7 @@ extension AppModel {
             }
             let sender = SinglePRRolloutSender(
                 reader: boardReader(),
-                dispatcher: { try? readDispatcherState(from) },
+                dispatcher: { try? readDispatcherState() },
                 web: { await Web.load($0) },
                 pause: { try? await Task.sleep(for: .seconds($0)) }
             )

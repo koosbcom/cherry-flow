@@ -233,9 +233,9 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         // The click needs the board on screen read from the current folder and store; the folder is pinned with the store.
         #expect(glue.contains("sample || (snapshotStore == store && snapshotFolder == folder && boardReadBegun != nil)"))
         #expect(glue.contains("guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder,"))
-        #expect(glue.contains("let id = card.id, folder = folder\n"))
-        // The stop reads that pinned folder's state; the write goes to that pinned store.
-        #expect(glue.contains("Result { try readDispatcherState(folder) }") && glue.contains("since: since, comment: text), store: pinned)"))
+        #expect(glue.contains("let id = card.id\n"))
+        // CF-386: the stop reads the dispatcher's state in the data folder (one per Mac); the write goes to that pinned store.
+        #expect(glue.contains("Result { try readDispatcherState() }") && glue.contains("since: since, comment: text), store: pinned)"))
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
         #expect(model.contains("readBegun = begun; readFolder = from") && model.contains("if files.problem == nil { filesFolder = folder }"))
     }

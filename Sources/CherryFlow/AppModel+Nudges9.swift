@@ -74,7 +74,7 @@ extension AppModel {
     /// Settings ▸ Advanced ▸ Check: graphify, git, gh — version or problem, into `toolCheck`. All at once, each on a
     /// GCD thread (the calls block) with a 10-second limit.
     func checkTools() async {
-        let checks = ToolChecks(upkeep: appSettings.upkeep, config: try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")))
+        let checks = ToolChecks(upkeep: appSettings.upkeep)
         let found = await withTaskGroup(of: (String, String).self) { group -> [String: String] in
             for name in ToolChecks.names {
                 group.addTask { await withCheckedContinuation { done in DispatchQueue.global().async { done.resume(returning: (name, checks.line(name))) } } }
@@ -111,13 +111,12 @@ extension AppModel {
 private struct ToolChecks: Sendable {
     static let names = ["graphify", "git", "gh"]
     var upkeep: UpkeepSettings
-    var config: Data?
     let home = NSHomeDirectory()
     let dirs: [String]
     let environment: [String: String]
 
-    init(upkeep: UpkeepSettings, config: Data?) {
-        self.upkeep = upkeep; self.config = config
+    init(upkeep: UpkeepSettings) {
+        self.upkeep = upkeep
         let env = ProcessInfo.processInfo.environment
         dirs = toolSearchDirs(home: home, path: [env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
         environment = env.merging(["PATH": dirs.joined(separator: ":")]) { $1 }
@@ -135,7 +134,7 @@ private struct ToolChecks: Sendable {
     private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
 
     private func graphify() -> String {
-        let pin = graphifyPinned(config: config)
+        let pin = graphifyPin // CF-386: the pin cards expect, not a Node config.json
         guard let path = findTool("graphify", configured: upkeep.graphifyPath, dirs: dirs, home: home) else {
             return String(localized: "Not installed. Install it with: \("uv tool install \"graphifyy[terraform]==\(pin)\"")", table: "Alerts", bundle: .cherry)
         }

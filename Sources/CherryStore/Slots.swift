@@ -6,7 +6,7 @@ import Glibc
 import Darwin
 #endif
 
-// CF-375: the heavy-command limiter that OpenBot's slot-run.sh used to be. CherryAgent keeps the table; `cherry-flow slot run`
+// CF-375: the heavy-command limiter that the old slot-run.sh script used to be. CherryAgent keeps the table; `cherry-flow slot run`
 // asks for a slot, runs the command and gives it back. The agent serves one request at a time, so a take never blocks:
 // a refused caller waits in line and asks again. First come, first served, as slot-run.sh did.
 

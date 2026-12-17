@@ -29,7 +29,7 @@ let args = Array(CommandLine.arguments.dropFirst(2))
     return args[i + 1]
 }
 // --data: another support folder (tests); dispatcher.json, the database and the socket default to it.
-let support = option("--data").map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent("Library/Application Support/Cherry Flow")
+let support = option("--data").map { URL(fileURLWithPath: $0) } ?? cherryDataFolder(home: home)
 func fail(_ message: String) -> Never { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
 let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlite").path
 @MainActor func open() -> Store {
@@ -38,7 +38,7 @@ let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlit
 }
 
 /// CF-383: T3 on this Mac for the dispatcher, from T3's server-runtime.json and the token the app saved in the login keychain
-/// (service cherry-flow, account t3-token). The token is read once it is first needed and kept; the runtime file each time, since
+/// (CherryKeychain: service Cherry Flow, account t3-token). The token is read once it is first needed and kept; the runtime file each time, since
 /// T3's port can change.
 final class AgentT3: @unchecked Sendable {
     let home: URL
@@ -56,7 +56,7 @@ final class AgentT3: @unchecked Sendable {
         }
         let token: String = try lock.withLock {
             if let saved { return saved }
-            let r = ProcessRunner().run(["/usr/bin/security", "find-generic-password", "-s", "cherry-flow", "-a", "t3-token", "-w"], in: home)
+            let r = ProcessRunner().run(["/usr/bin/security", "find-generic-password", "-s", CherryKeychain.service, "-a", CherryKeychain.t3Account, "-w"], in: home)
             let value = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
             guard r.status == 0, !value.isEmpty else { throw Missing(description: "no T3 token; connect T3 in Settings") }
             saved = value
@@ -66,12 +66,21 @@ final class AgentT3: @unchecked Sendable {
     }
 }
 
+/// CF-386: --dispatcher names a Node dispatcher folder whose state.json the routes read while Node still runs. No default.
+@MainActor func dispatcherOption() -> String? { option("--dispatcher") }
+
 switch command {
 case "--version", "version":
     say(appVersion)
+case "paths":
+    // CF-386: the folders `serve` would use with the same options. Reads and makes nothing.
+    say("data \(support.path)")
+    say("database \(dbPath)")
+    say("socket \(option("--socket") ?? support.appendingPathComponent("agent.sock").path)")
+    say("dispatcher \(dispatcherOption() ?? "none")")
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
-    let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
+    let folder = dispatcherOption()
     // Off unless passed. The LaunchAgent passes --remote-port 47821 and `tailscale serve` points at http://127.0.0.1:47821.
     if args.contains("--remote-port") && option("--remote-port") == nil { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
     let remotePort: Int? = option("--remote-port").map { text in
@@ -91,12 +100,15 @@ case "serve":
     let backups = URL(fileURLWithPath: dataFolder).appendingPathComponent("Backups")
     // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
     let housekeeping = Housekeeping(store: store, backups: backups, keep: { backupsKept(settings: support.appendingPathComponent("settings.json")) }, start: Date(), log: say)
+    // The dispatcher's state: the Node folder's state.json when --dispatcher names one, else the agent's own database.
+    let ownState = SQLiteStateStore(store: store)
     let router = Router(store: store, dispatcher: {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
+        let saved = folder.map { try? Data(contentsOf: URL(fileURLWithPath: $0).appendingPathComponent("state.json")) } ?? (try? ownState.load())
+        guard let data = saved ?? (folder == nil ? Data(#"{"cards":{}}"#.utf8) : nil),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
-        (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
+        folder.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0).appendingPathComponent("config.json")) }.flatMap(dispatcherBusinesses)
     }, devices: Devices(folder: support), support: support,
        slots: Slots(config: support.appendingPathComponent("dispatcher.json"), log: say))
     let server: AgentServer
@@ -114,7 +126,7 @@ case "serve":
     let agentT3 = AgentT3(home: home)
     let dispatcherLoop = DispatcherLoop(
         configURL: support.appendingPathComponent("dispatcher.json"), dataFolder: support,
-        board: DispatcherBoardStore(store: store), state: SQLiteStateStore(store: store),
+        board: DispatcherBoardStore(store: store), state: MirroredState(ownState, mirror: support.appendingPathComponent("state.json")),
         t3: { try agentT3.client() }, runner: ProcessRunner(environment: tools.childEnvironment()), tools: DispatcherTools(tools),
         prompts: DispatcherPromptBook(overridesDir: support.appendingPathComponent("prompts")),
         secrets: { DispatcherEngine.secrets(environment: ProcessInfo.processInfo.environment, extra: agentT3.token.map { [$0] } ?? []) },
@@ -322,6 +334,7 @@ case "migrate-config":
 default:
     say("""
     cherry-agent --version
+    cherry-agent paths [--data FOLDER] [--db PATH] [--socket PATH] [--dispatcher FOLDER]
     cherry-agent install [--from AGENT_BINARY] [--label LABEL] [--migrate-label OLD_LABEL]
     cherry-agent uninstall [--label LABEL]
     cherry-agent serve [--data FOLDER] [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]

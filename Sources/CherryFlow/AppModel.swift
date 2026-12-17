@@ -198,7 +198,7 @@ final class AppModel {
     @ObservationIgnored private var colors = TopicColors()
     private var colorIndex: [String: Int] = [:]
     @ObservationIgnored private var noticeTask: Task<Void, Never>?
-    static let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cherry Flow")
+    nonisolated static let support = cherryDataFolder(home: FileManager.default.homeDirectoryForCurrentUser) // CF-386: no setting needed
     private let colorsFile = AppModel.support.appendingPathComponent("topic-colors.json")
     private let helperFile = AppModel.support.appendingPathComponent("conversations.json")
     private let watcherFile = AppModel.support.appendingPathComponent("notified.json")
@@ -209,8 +209,8 @@ final class AppModel {
 
     init(sample: Bool) {
         self.sample = sample
-        let standard = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("OpenBot/scripts/dispatcher").path
-        folder = UserDefaults.standard.string(forKey: "dispatcherFolder") ?? standard
+        // CF-386: a dispatcher folder chosen in an older version is kept for Node's events in shadow; otherwise the data folder.
+        folder = UserDefaults.standard.string(forKey: "dispatcherFolder") ?? AppModel.support.path
         if let data = try? Data(contentsOf: colorsFile), let saved = try? JSONDecoder().decode(TopicColors.self, from: data) { colors = saved }
         if !sample, let data = try? Data(contentsOf: calibrationFile), let saved = try? JSONDecoder().decode(Calibration.self, from: data) { calibration = saved }
     }
@@ -288,7 +288,9 @@ final class AppModel {
 
     private func readFiles() {
         let base = URL(fileURLWithPath: folder)
-        let state = base.appendingPathComponent("state.json"), events = base.appendingPathComponent("events.jsonl")
+        // CF-386: state and events from the data folder; Node's events only in shadow, from a folder set by hand.
+        let read = dispatcherReadFiles(data: AppModel.support, legacy: base, mode: dispatcherConfig?.mode)
+        let state = read.state, events = read.events
         let config = base.appendingPathComponent("config.json")
         let stamp = [state, events, config].map { url in
             let a = try? FileManager.default.attributesOfItem(atPath: url.path)
@@ -296,11 +298,9 @@ final class AppModel {
         }.joined(separator: "|")
         if stamp == filesStamp, files.problem == nil { files.lastGood = now; return }
         files = refreshed(files, at: now) {
-            var data = try readDispatcherState(folder)
-            guard let e = try? Data(contentsOf: events) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-            data.events = loadEvents(e)
-            faults = loadFaults(e, since: now.addingTimeInterval(-3600))
-            return data
+            guard let snap = try? readDispatcherSnapshot(read) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
+            faults = loadFaults(snap.events, since: now.addingTimeInterval(-3600))
+            return snap.data
         }
         if files.problem == nil { filesFolder = folder }
         let configNow = stamp.split(separator: "|").last.map(String.init)
@@ -391,7 +391,7 @@ final class AppModel {
 
     private func readT3() async {
         nextT3 = now.addingTimeInterval(30)
-        if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+        if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
         guard let token = t3Token else { t3.problem = String(localized: "Connect T3 in Settings to see stuck tasks", table: "AppMessages", bundle: .cherry); return }
         guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
         let r = await Web.load(t3ShellRequest(base: base, token: token))
@@ -423,7 +423,7 @@ final class AppModel {
     func connectT3() async {
         do {
             let token = try await T3.issueToken()
-            try await Keychain.save(service: "cherry-flow", account: "t3-token", secret: token)
+            try await Keychain.save(service: CherryKeychain.service, account: CherryKeychain.t3Account, secret: token)
             t3Token = token
             now = Date()
             await readT3()
@@ -633,7 +633,7 @@ final class AppModel {
         var misses = 0, fixes = 0
         var begun = Date()
         while helperThreads.thread(decision) == thread {
-            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
             var problem = t3Token == nil ? String(localized: "Connect T3 in Settings to see the answer", table: "AppMessages", bundle: .cherry) : String(localized: "T3 is not running", table: "AppMessages", bundle: .cherry)
             if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
@@ -922,7 +922,7 @@ final class AppModel {
         let begun = Date()
         var lastRead = Date()
         while Date().timeIntervalSince(begun) < 1800 {
-            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
             if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
                 if r.status == 200, let talk = await Task.detached(operation: { decodeTalk(data) }).value {
@@ -971,7 +971,7 @@ final class AppModel {
             nextDisk = at.addingTimeInterval(60)
             freeBytes = (try? base.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
         }
-        let saved = try? FileManager.default.attributesOfItem(atPath: base.appendingPathComponent("state.json").path)[.modificationDate] as? Date
+        let saved = try? FileManager.default.attributesOfItem(atPath: AppModel.support.appendingPathComponent("state.json").path)[.modificationDate] as? Date
         let found = watcher.look(Sighting(
             now: at, awakeSince: awakeSince, dispatcher: files.problem == nil ? files.value : nil, stateSaved: saved, faults: faults, freeBytes: freeBytes,
             board: trello.value == nil ? nil : snapshot, t3Settled: t3.value != nil || t3.problem != nil, answered: Set(sent.keys).union(outbox.items.map(\.id))))
@@ -1143,7 +1143,7 @@ final class AppModel {
 
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {
         guard self.folder == folder else { return .notSent(String(localized: "The dispatcher folder was changed.", table: "AppMessages", bundle: .cherry)) }
-        return await AnswerPoster(reader: boardReader(), dispatcher: { try? readDispatcherState(folder) }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
+        return await AnswerPoster(reader: boardReader(), dispatcher: { try? readDispatcherState() }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
     }
 
     /// Tells the user, and puts a typed text back in its box.
@@ -1311,7 +1311,7 @@ final class AppModel {
         let begun = Date()
         while taskDraft.thread == thread, Date().timeIntervalSince(begun) < 900 {
             try? await Task.sleep(for: .seconds(4))
-            if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+            if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
             guard let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { continue }
             let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
             guard let talk = await Task.detached(operation: { decodeTalk(data) }).value, !talk.working, Date().timeIntervalSince(begun) > 20,
@@ -2444,7 +2444,7 @@ final class AppModel {
     }
 
     func readTalk(_ thread: String) async -> HelperTalk? {
-        if t3Token == nil { t3Token = try? await Keychain.read(service: "cherry-flow", account: "t3-token") }
+        if t3Token == nil { t3Token = try? await Keychain.read(service: CherryKeychain.service, account: CherryKeychain.t3Account) }
         guard let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return nil }
         let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
         guard r.status == 200 else { return nil }

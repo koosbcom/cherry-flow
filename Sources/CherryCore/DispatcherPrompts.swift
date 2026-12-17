@@ -24,7 +24,7 @@ public enum DispatcherPrompts {
 
     /// `<home>/Library/Application Support/Cherry Flow/prompts`, where an owner's own prompts override the defaults.
     public static func overridesDir(home: URL) -> URL {
-        home.appendingPathComponent("Library/Application Support/Cherry Flow/prompts")
+        cherryDataFolder(home: home).appendingPathComponent("prompts")
     }
 
     /// The embedded default, before any placeholder is filled.
