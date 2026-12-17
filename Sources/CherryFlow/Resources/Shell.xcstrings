@@ -1431,6 +1431,16 @@
         }
       }
     },
+    "Mute chat sounds": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silenciar sons do chat"
+          }
+        }
+      }
+    },
     "Name": {
       "localizations": {
         "pt-BR": {
@@ -2291,6 +2301,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "A fazer"
+          }
+        }
+      }
+    },
+    "Turn chat sounds on": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ativar sons do chat"
           }
         }
       }

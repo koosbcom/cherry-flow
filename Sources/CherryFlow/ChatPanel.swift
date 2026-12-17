@@ -67,6 +67,21 @@ struct ChatPanel: View {
         return parts.joined(separator: " \u{00B7} ")
     }
 
+    /// CF-356: what the sound button does next.
+    private var soundsLabel: String {
+        model.chatSoundsMuted
+            ? String(localized: "Turn chat sounds on", table: "Shell", bundle: .cherry)
+            : String(localized: "Mute chat sounds", table: "Shell", bundle: .cherry)
+    }
+
+    /// CF-356: a new message slides up a little while it fades in; with Reduce Motion it only fades.
+    private var entry: AnyTransition {
+        switch chatEntryMotion(reduceMotion: still) {
+        case .slide: .asymmetric(insertion: .offset(y: 14).combined(with: .opacity), removal: .opacity)
+        case .fade: .opacity
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -133,6 +148,18 @@ struct ChatPanel: View {
             .help(String(localized: "Clear this conversation and start over", table: "Shell", bundle: .cherry))
 
             Button {
+                model.chatSoundsMuted.toggle()
+            } label: {
+                Image(systemName: model.chatSoundsMuted ? "speaker.slash" : "speaker.wave.2")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.soft)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(IconButton(size: 28))
+            .accessibilityLabel(soundsLabel)
+            .help(soundsLabel)
+
+            Button {
                 model.chatOpen = false
             } label: {
                 Image(systemName: "xmark")
@@ -155,18 +182,20 @@ struct ChatPanel: View {
                         emptyState
                     }
                     ForEach(model.chat.turns) { turn in
-                        ChatTurnView(turn: turn)
+                        ChatTurnView(turn: turn, entry: entry)
                             .id(turn.id)
+                            .transition(entry)
                     }
                     if model.chat.working {
                         HStack(spacing: 10) {
-                            Working()
+                            ThinkingDots()
                             Text(String(localized: "Thinking\u{2026}", table: "Shell", bundle: .cherry))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Color.soft)
                         }
                         .padding(.horizontal, 4)
                         .id("chat-working")
+                        .transition(entry)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel(String(localized: "The agent is thinking", table: "Shell", bundle: .cherry))
                     }
@@ -174,6 +203,9 @@ struct ChatPanel: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // CF-356: questions, answers and the thinking row come in with the app's spring (a fade with Reduce Motion).
+                .animation(Motion.a(.cherrySpring, still), value: model.chat.turnMarks)
+                .animation(Motion.a(.cherrySpring, still), value: model.chat.working)
             }
             .scrollBounceBehavior(.basedOnSize)
             .onChange(of: model.chat.turns.count) { _, _ in scrollToBottom(proxy) }
@@ -355,8 +387,34 @@ struct ChatPanel: View {
 
 // MARK: Turns
 
+/// CF-356: three dots that rise and brighten in turn while the agent answers. With Reduce Motion they only fade;
+/// in an inactive window they hold still.
+private struct ThinkingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.appearsActive) private var active
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { i in
+                    let wave = (sin(t * 2 * .pi / 1.2 - Double(i) * 0.8) + 1) / 2
+                    Circle()
+                        .fill(Color.cherryLight)
+                        .frame(width: 6, height: 6)
+                        .opacity(0.3 + 0.7 * wave)
+                        .offset(y: still ? 0 : -3 * wave)
+                }
+            }
+        }
+        .frame(width: 26, height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct ChatTurnView: View {
     let turn: ChatTurn
+    let entry: AnyTransition
 
     private var answerBlocks: [ExplainBlock] {
         var result: [ExplainBlock] = []
@@ -417,9 +475,11 @@ private struct ChatTurnView: View {
                 MessageRow(speaker: .helper, spoken: spokenAnswer) {
                     ExplainBlocksView(blocks: answerBlocks)
                 }
+                .transition(entry)
             }
             ForEach(turn.proposals) { item in
                 ChatProposalBox(item: item)
+                    .transition(entry)
             }
         }
     }
