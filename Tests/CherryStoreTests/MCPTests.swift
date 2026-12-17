@@ -135,4 +135,41 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
         server.close()
         #expect(agentRequest(socket: path, method: "GET", target: "/health", body: nil) == nil)
     }
+    @Test("T41 discover and stateless calls") func discoverAndStateless() throws {
+        let server = MCPServer(call: { _, _, _ in nil })
+        let found = try rpc(server, #"{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{}}"#)
+        let result = found?["result"] as? [String: Any]
+        let versions = result?["supportedVersions"] as? [String] ?? []
+        #expect(versions.contains("2026-07-28") && versions.contains("2025-11-25"))
+        #expect((result?["serverInfo"] as? [String: Any])?["name"] as? String == "cherry-flow" && (result?["capabilities"] as? [String: Any])?["tools"] != nil)
+        let meta = #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}"#
+        let list = try rpc(server, #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{\#(meta)}}"#)
+        let listed = list?["result"] as? [String: Any]
+        #expect(listed?["resultType"] as? String == "complete")
+        let names = (listed?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        #expect(names == ["cherry_flow_board", "cherry_flow_card", "cherry_flow_create_task", "cherry_flow_answer", "cherry_flow_done_since"])
+        let called = try rpc(server, #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cherry_flow_board","arguments":{},\#(meta)}}"#)
+        #expect((called?["result"] as? [String: Any])?["resultType"] as? String == "complete")
+        #expect(text(called).1 && text(called).0.contains("CherryAgent is not running"))
+    }
+
+    @Test("T42 unknown version is refused") func unknownVersion() throws {
+        let server = MCPServer(call: { _, _, _ in nil })
+        let reply = try rpc(server, #"{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1999-01-01"}}}"#)
+        let error = reply?["error"] as? [String: Any]
+        #expect(reply?["id"] as? Int == 7 && reply?["result"] == nil)
+        #expect(error?["code"] as? Int == -32022)
+        let supported = (error?["data"] as? [String: Any])?["supported"] as? [String] ?? []
+        #expect(supported.contains("2026-07-28") && supported.contains("2025-11-25"))
+    }
+
+    @Test("CF-366 the help names any MCP client and is listed as machine-read") func usageText() throws {
+        let line = "cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex)"
+        let usage = runCommand([], call: { _, _, _ in nil }, readFile: { _ in nil })
+        #expect(usage.code == 2 && usage.output.contains(line) && !usage.output.lowercased().contains("openbot"))
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CherryCoreTests/Fixtures/machine-read/MCP.txt")
+        let listed = try String(contentsOf: fixture, encoding: .utf8)
+        #expect(listed.contains(line + " # CLI usage text printed by cherry-flow, read by agents"))
+    }
 }
