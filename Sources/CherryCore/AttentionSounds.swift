@@ -104,8 +104,13 @@ public struct AttentionSoundBook: Equatable, Sendable {
             let key = "\(alert.id)|\(alert.title)"
             guard heardSet.insert(key).inserted else { continue }
             heard.append(key)
-            if heard.count > Self.limit { heardSet.remove(heard.removeFirst()) }
             if prefs.plays(cue) { cues.append(cue) }
+        }
+        // Trim only after the whole batch, so an event repeated within one call is still known.
+        if heard.count > Self.limit {
+            let dropped = heard.count - Self.limit
+            heard.prefix(dropped).forEach { heardSet.remove($0) }
+            heard.removeFirst(dropped)
         }
         if let phases {
             let nowDone = Set(phases.compactMap { $0.value == .done ? $0.key : nil })

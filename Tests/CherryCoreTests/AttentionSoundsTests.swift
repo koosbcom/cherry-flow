@@ -71,6 +71,17 @@ import Testing
         #expect(book.cues(alerts: [many[0]], phases: nil, prefs: prefs) == [.decision])
     }
 
+    @Test("S2 the same event at both ends of a batch longer than the limit plays once") func repeatedAcrossLongBatch() {
+        var book = AttentionSoundBook()
+        let prefs = SoundPreferences()
+        let a = alert("decision-A", .decision)
+        let between = (0..<500).map { alert("decision-\($0)", .decision) }
+        #expect(book.cues(alerts: [a] + between + [a], phases: nil, prefs: prefs).count == 501)
+        // Between calls the book keeps the newest 500: the first one is gone, the last one is still known.
+        #expect(book.cues(alerts: [between[499]], phases: nil, prefs: prefs).isEmpty)
+        #expect(book.cues(alerts: [a], phases: nil, prefs: prefs) == [.decision])
+    }
+
     // MARK: Done
 
     @Test("S3 the first reading of phases only records") func firstReading() {
