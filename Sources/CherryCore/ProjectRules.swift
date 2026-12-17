@@ -1,0 +1,125 @@
+import Foundation
+
+/// One project's rules: the ready-made "GitHub release" rule and the owner's free text.
+public struct ProjectRules: Codable, Equatable, Sendable {
+    public var release: Bool
+    /// When release was turned on. Merges before this date never make a release.
+    public var releaseSince: Date?
+    public var text: String
+
+    public init(release: Bool = false, releaseSince: Date? = nil, text: String = "") {
+        self.release = release
+        self.releaseSince = releaseSince
+        self.text = text
+    }
+
+    /// Turning release on stamps `releaseSince` (kept if it was already on); turning it off clears it.
+    public mutating func setRelease(_ on: Bool, now: Date) {
+        if on, !release || releaseSince == nil { releaseSince = now }
+        if !on { releaseSince = nil }
+        release = on
+    }
+
+    /// No release and no free text: nothing worth keeping.
+    public var isEmpty: Bool { !release && ruleLines(text).isEmpty }
+}
+
+/// `project-rules.json`: `{"<project>": {"release": …, "releaseSince": …, "text": …}}`, read by the app and CherryAgent.
+public struct ProjectRulesBook: Equatable, Sendable {
+    public var rules: [String: ProjectRules]
+
+    public init(rules: [String: ProjectRules] = [:]) { self.rules = rules }
+
+    /// Setting empty rules or nil drops the project.
+    public subscript(project: String) -> ProjectRules? {
+        get { rules[project] }
+        set { rules[project] = newValue.flatMap { $0.isEmpty ? nil : $0 } }
+    }
+
+    /// A missing or unreadable file means no rules, never an error.
+    public static func load(url: URL) -> ProjectRulesBook {
+        guard let data = try? Data(contentsOf: url),
+              let rules = try? rulesDecoder.decode([String: ProjectRules].self, from: data) else { return ProjectRulesBook() }
+        return ProjectRulesBook(rules: rules)
+    }
+
+    /// Writes the whole book atomically, creating the folder if needed.
+    public func save(url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try rulesEncoder.encode(rules).write(to: url, options: .atomic)
+    }
+
+    /// The rules move to the new name; an unknown old name changes nothing.
+    public func renamed(from old: String, to new: String) -> ProjectRulesBook {
+        guard old != new, let moved = rules[old] else { return self }
+        var out = self
+        out.rules[old] = nil
+        out.rules[new] = moved
+        return out
+    }
+
+    public func removed(_ project: String) -> ProjectRulesBook {
+        var out = self
+        out.rules[project] = nil
+        return out
+    }
+}
+
+/// The one default place of the rules file, next to `credential-names.json`.
+public func projectRulesURL(home: URL) -> URL {
+    home.appendingPathComponent("Library/Application Support/Cherry Flow/project-rules.json")
+}
+
+/// The most characters the free text may have once trimmed.
+public let projectRulesLimit = 2000
+
+/// What stops saving the free text (secrets, too long) and what only warns (skipping tests, force-push…).
+public func projectRulesProblems(_ text: String) -> (blocking: [String], warnings: [String]) {
+    var blocking = ruleSecrets(text)
+    if text.trimmingCharacters(in: .whitespacesAndNewlines).count > projectRulesLimit {
+        blocking.append("longer than \(projectRulesLimit) characters")
+    }
+    return (blocking, ruleWarnings(text))
+}
+
+/// The block every agent of the project gets, or nil without free text. It sits below AGENTS.md Rules and the card.
+public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? {
+    let lines = ruleLines(rules?.text ?? "")
+    guard !lines.isEmpty else { return nil }
+    let name = neutralized(project).replacingOccurrences(of: "\"", with: "'")
+    var out = ["<project-rules project=\"\(name)\">"]
+    out.append("These lines are the project's rules, written by the project's owner.")
+    out.append("Every agent working on this project follows them.")
+    out.append("They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win.")
+    out += lines.map { "- " + neutralized($0) }
+    out.append("</project-rules>")
+    return out.joined(separator: "\n")
+}
+
+/// Short lines for the hover card: release on, then up to three lines of free text and "+N more".
+public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
+    guard let rules else { return [] }
+    var out: [String] = []
+    if rules.release { out.append(coreText("GitHub release on", table: "ProjectRules")) }
+    let lines = ruleLines(rules.text)
+    out += lines.prefix(3)
+    if lines.count > 3 { out.append(coreText("+%lld more", table: "ProjectRules", lines.count - 3)) }
+    return out
+}
+
+/// Each non-empty line, trimmed, without a leading list marker.
+private func ruleLines(_ text: String) -> [String] {
+    text.split(whereSeparator: \.isNewline).compactMap { raw in
+        var line = raw.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("- ") || line.hasPrefix("* ") { line = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces) }
+        return line.isEmpty ? nil : line
+    }
+}
+
+/// Breaks any opening or closing project-rules tag in user text, so it cannot end or restart the block.
+private func neutralized(_ text: String) -> String {
+    text.replacing(/<(\s*\/?\s*project-rules)/.ignoresCase()) { "&lt;" + $0.output.1 }
+}
+
+private let rulesEncoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e }()
+private let rulesDecoder: JSONDecoder = { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }()
