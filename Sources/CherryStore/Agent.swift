@@ -141,7 +141,8 @@ public final class Router: @unchecked Sendable {
             for (want, got) in zip(parts, p) { if want == "*" { taken.append(got) } else if want != got { return nil } }
             return taken
         }
-        if route("GET", "health") != nil { return try ok(["ok": true]) }
+        // The version lets the app warn when it and the agent differ (CF-365).
+        if route("GET", "health") != nil { return try ok(["ok": true, "version": appVersion]) }
         // The app sees renamed businesses under their new names; the dispatcher and agents see the titles they take cards by.
         let app = r.headers["x-cherry-client"] == cherryFlowStoreMarker
         if route("GET", "agent/credentials/waiting") != nil {
