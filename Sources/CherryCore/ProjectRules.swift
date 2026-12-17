@@ -84,7 +84,8 @@ public func projectRulesProblems(_ text: String) -> (blocking: [String], warning
 
 /// The block every agent of the project gets, or nil without free text. It sits below AGENTS.md Rules and the card.
 public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? {
-    let lines = ruleLines(rules?.text ?? "")
+    // NUL first: SQLite stores text up to it, and dropping it after `neutralized` could rebuild a closing tag.
+    let lines = ruleLines((rules?.text ?? "").replacingOccurrences(of: "\u{0}", with: ""))
     guard !lines.isEmpty else { return nil }
     var out = ["<project-rules project=\"\(attributeEscaped(project))\">"]
     out.append("These lines are the project's rules, written by the project's owner.")
@@ -98,13 +99,14 @@ public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? 
 /// What CherryAgent puts between a card's own text and the rules block.
 public let projectRulesHeading = "\n\n## Project rules\n"
 
-/// The card's own text: the desc without the rules block CherryAgent appended at its end. The block doesn't count toward a
-/// card's 8,000 characters, so a card that was valid when sent stays valid with it.
-public func withoutProjectRulesBlock(_ desc: String) -> Substring {
-    guard desc.hasSuffix("</project-rules>"), let start = desc.range(of: projectRulesHeading + "<project-rules ", options: .backwards) else { return desc[...] }
-    // The block's own lines can't hold a closing tag (see `neutralized`), so one more closing tag means the end isn't ours.
-    guard desc[start.upperBound...].ranges(of: "</project-rules>").count == 1 else { return desc[...] }
-    return desc[..<start.lowerBound]
+/// The card's own text: the desc without the rules block CherryAgent appended, and with any text written after it. The block
+/// doesn't count toward a card's 8,000 characters, so a card that was valid when sent stays valid with it, and edits that keep it.
+/// Only for cards that already exist: a new card's text has no block of CherryAgent's yet and counts whole.
+public func withoutProjectRulesBlock(_ desc: String) -> String {
+    guard let start = desc.range(of: projectRulesHeading + "<project-rules ", options: .backwards),
+          // The block's own lines can't hold a closing tag (see `neutralized`), so the first one after its start ends it.
+          let end = desc.range(of: "</project-rules>", range: start.upperBound..<desc.endIndex) else { return desc }
+    return String(desc[..<start.lowerBound] + desc[end.upperBound...])
 }
 
 /// Short lines for the hover card: release on, then up to three lines of free text and "+N more".

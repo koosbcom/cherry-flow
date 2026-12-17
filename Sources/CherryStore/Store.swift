@@ -341,12 +341,14 @@ public final class Store {
         guard !stored.isEmpty else { return desc }
         // Names match as the chat and the titles do (`sameName`). The app keeps rules under the name it shows; a renamed
         // business's titles keep the old one.
-        let shown = names.first { sameName($0.key, stored) }?.value ?? stored
+        let shown = names[stored] ?? names.sorted { $0.key < $1.key }.first { sameName($0.key, stored) }?.value ?? stored
         let book = ProjectRulesBook.load(url: projectRules)
-        guard let project = book.rules.keys.sorted().first(where: { sameName($0, shown) }) ?? book.rules.keys.sorted().first(where: { sameName($0, stored) }),
+        // An exact key wins; then one that differs only in case.
+        let keys = book.rules.keys.sorted()
+        guard let project = [shown, stored].first(where: { book[$0] != nil })
+                ?? keys.first(where: { sameName($0, shown) }) ?? keys.first(where: { sameName($0, stored) }),
               let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
-        // SQLite takes text up to its first NUL, so one in a rule would cut the block short in the database.
-        return desc + projectRulesHeading + block.replacingOccurrences(of: "\u{0}", with: "")
+        return desc + projectRulesHeading + block
     }
 
     /// Adds it once. A missing label is created.
@@ -462,8 +464,9 @@ public final class Store {
     }
 
     /// Why a card can't go to To Do, or nil when the dispatcher can work from it.
+    /// Only for new cards (createTask, createFeature): their text counts whole.
     private func toDoProblem(title: String, desc: String) throws -> String? {
-        try toDoProblems(title: title, desc: desc) { try resolve($0) != nil }
+        try toDoProblems(title: title, desc: desc, new: true) { try resolve($0) != nil }
     }
 
     private func listID(_ kind: ListKind) throws -> String {
