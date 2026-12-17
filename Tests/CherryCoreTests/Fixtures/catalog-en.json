@@ -24,8 +24,8 @@
   "%@ (shown, not used)": {
    "-": "%@ (shown, not used)"
   },
-  "%@ The dispatcher takes them once its step 9 and 10 kits are applied.": {
-   "-": "%@ The dispatcher takes them once its step 9 and 10 kits are applied."
+  "%@ The dispatcher is live.": {
+   "-": "%@ The dispatcher is live."
   },
   "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers.": {
    "-": "%@ already exists on GitHub and Cherry Flow could not tell whether it is empty, so nothing will be pushed to it. Retry when GitHub answers."
