@@ -66,7 +66,7 @@ extension AppModel {
         chatAttachmentProblem = nil
 
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
-        let reader = try? await trelloAccess().reader
+        let reader = try? await boardAccess().reader
         let material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
 
@@ -246,7 +246,7 @@ extension AppModel {
 
     /// The card as the board has it now, read from `board`.
     private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
-        guard let reader = try? await trelloAccess().reader else { return .unreadable }
+        guard let reader = try? await boardAccess().reader else { return .unreadable }
         let r = await Web.load(reader.board(), store: board)
         guard r.status == 200, let read = try? decodeLists(r.data) else { return .unreadable }
         for list in read {

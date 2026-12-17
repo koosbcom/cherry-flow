@@ -79,8 +79,9 @@ import Testing
         }
         #expect(outside == [])
         #expect(try sourceLines(Self.gateFile).contains { $0.contains("agentHTTP(") })
-        // Web.agent is the app's one way to the socket; the iPad settings call it too.
-        #expect(try sourceLines("Sources/CherryFlow/Services.swift").contains { $0.contains("AgentWriteGate(socket:") })
+        // Web.agent is the app's one way to the socket, through AppWeb (CF-382), which sends through the gate; the iPad settings call it too.
+        #expect(try sourceLines("Sources/CherryFlow/Services.swift").contains { $0.contains("AppWeb(socket:") })
+        #expect(try sourceLines("Sources/CherryCore/CherryApp.swift").contains { $0.contains("AgentWriteGate(socket:") })
         #expect(try sourceLines("Sources/CherryFlow/AppModel+IPad11.swift").contains { $0.contains("Web.agent(socket:") })
     }
 

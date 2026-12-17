@@ -40,36 +40,31 @@ enum Keychain {
 
 enum Web {
     private static let session = URLSession(configuration: .ephemeral)
-    /// Set from the dispatcher's config.json. On Cherry Flow, Trello's requests go to CherryAgent's socket instead.
-    nonisolated(unsafe) static var store = CardStore.trello
+    /// Set from the dispatcher's config.json. CF-382: always CherryAgent's socket; card requests never go to Trello.
+    nonisolated(unsafe) static var store = CherryApp.store(config: nil)
 
     /// CF-376: told when AgentWriteGate refused a write, so the app shows why. Set once at launch.
     nonisolated(unsafe) static var onRefused: (@MainActor (AgentVersionState) -> Void)?
 
     /// One request to CherryAgent through AgentWriteGate. A refused write comes back as `agentWriteRefusedStatus` with `{"error": …}`.
     static func agent(socket: String, _ route: AgentRequest) async -> (status: Int?, data: Data) {
-        let reply = await Task.detached { AgentWriteGate(socket: socket).send(route) }.value
-        switch reply {
-        case .answered(let status, let data): return (status, data)
-        case .silent: return (nil, Data())
-        case .refused(let state, let text):
-            if let tell = onRefused { await MainActor.run { tell(state) } }
-            return (agentWriteRefusedStatus, (try? JSONSerialization.data(withJSONObject: ["error": text])) ?? Data())
-        }
+        await web(socket: socket).send(route)
     }
 
     /// Status is nil when nothing answered. `store` is read when the call is made, so a caller can pin the board it checked against.
     static func load(_ request: URLRequest, store: CardStore = Web.store) async -> (status: Int?, data: Data) {
-        if let route = agentRoute(request) {
-            if case .cherry(let socket) = store {
-                return await agent(socket: socket, route)
-            }
-            if request.url?.host != "api.trello.com" { return (nil, Data()) } // moving, creating and free comments never leave this Mac
+        await web(socket: socket(store)).load(request)
+    }
+
+    private static func socket(_ store: CardStore) -> String {
+        if case .cherry(let socket) = store { return socket }
+        return CherryApp.defaultSocket()
+    }
+
+    private static func web(socket: String) -> AppWeb {
+        AppWeb(socket: socket, session: session) { state in
+            if let tell = onRefused { await MainActor.run { tell(state) } }
         }
-        var request = request
-        request.timeoutInterval = 20
-        guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }
-        return ((response as? HTTPURLResponse)?.statusCode, data)
     }
 }
 

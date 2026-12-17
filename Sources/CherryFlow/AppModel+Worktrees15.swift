@@ -39,7 +39,7 @@ extension AppModel {
         Task {
             // Right before each removal the card is read again on the same board and store; a failed read, an archived card,
             // one no longer in Done or one on another board (compared by the id the board read gave, not config.json's) defers it.
-            guard let reader = try? await trelloAccess().reader, folder == from, store == fromStore else { worktrees15.busy = false; return }
+            guard let reader = try? await boardAccess().reader, folder == from, store == fromStore else { worktrees15.busy = false; return }
             let confirm: @Sendable (String) async -> Bool = { card in
                 let read = await Web.load(reader.card(card), store: fromStore)
                 return cardStillDone(status: read.status, data: read.data, board: board)

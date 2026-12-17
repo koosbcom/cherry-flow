@@ -50,8 +50,11 @@ private func tempHome() -> URL {
             #expect(r.url?.host == "cherry-agent")
             #expect(r.value(forHTTPHeaderField: "Authorization") == nil)
         }
-        let answer = TrelloWriter.agent.comment(card: "CF-1", text: "retry")
+        let answer = TrelloWriter.agent.answer(card: "CF-1", text: "retry", ask: nil)
         #expect(answer.url?.host == "cherry-agent" && answer.url?.path == "/agent/answer" && answer.httpMethod == "POST")
+        // A free comment (an override, a stage approval) answers no question, so it takes the agent's comment route.
+        let free = TrelloWriter.agent.comment(card: "CF-1", text: "override: smaller")
+        #expect(free.url?.host == "cherry-agent" && free.url?.path == "/1/cards/CF-1/actions/comments")
 
         // The app's loader sends card requests to the agent and nothing to the network; even a stray Trello request stays on this Mac.
         RefuseEveryHost.hosts = []

@@ -946,6 +946,9 @@
   "Agent": {
    "-": "Agent"
   },
+  "Agent not running": {
+   "-": "Agent not running"
+  },
   "Agent version": {
    "-": "Agent version"
   },
@@ -957,6 +960,9 @@
   },
   "Checking": {
    "-": "Checking"
+  },
+  "Cherry Flow's background agent is not running, so there is no board to show. Install or start it in Settings ▸ Agent.": {
+   "-": "Cherry Flow's background agent is not running, so there is no board to show. Install or start it in Settings ▸ Agent."
   },
   "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent.": {
    "-": "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent."
@@ -1263,6 +1269,9 @@
   "Answering them frees %lld more tasks.": {
    "plural.one": "Answering them frees %lld more task.",
    "plural.other": "Answering them frees %lld more tasks."
+  },
+  "Answers are posted on the cards as you": {
+   "-": "Answers are posted on the cards as you"
   },
   "From %lld finished tasks": {
    "plural.one": "From %lld finished task",

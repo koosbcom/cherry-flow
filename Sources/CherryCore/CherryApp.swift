@@ -3,18 +3,99 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The app on Cherry Flow's own store (step 3e). It still builds Trello's requests; in Cherry Flow mode they go to CherryAgent's socket.
+// The app on Cherry Flow's own store (step 3e). CF-382: the app reads and answers only through CherryAgent's socket; it no
+// longer reads Trello or its key and token. The Trello-shaped paths stay, because the agent serves them (R13).
 
 /// In every request to CherryAgent, so `cutover.sh check` can tell that a built app has this code.
 public let cherryFlowStoreMarker = "cherry-flow-store-v1"
 
+/// `.trello` is no longer chosen (CF-382); the case goes with the rest of the Trello code in D26.
 public enum CardStore: Equatable, Sendable { case trello, cherry(socket: String) }
 
-/// From the dispatcher's `config.json`. Anything unclear means Trello, where the dispatcher would be too.
-public func cardStore(config: Data) -> CardStore {
-    struct C: Decodable { struct S: Decodable { var kind: String?; var socket: String? }; var store: S? }
-    guard let s = (try? JSONDecoder().decode(C.self, from: config))?.store, s.kind == "cherry", let socket = s.socket, !socket.isEmpty else { return .trello }
-    return .cherry(socket: socket)
+/// From the dispatcher's `config.json`: always CherryAgent, on the socket the config names or the installer's default.
+public func cardStore(config: Data) -> CardStore { CherryApp.store(config: config) }
+
+public enum CherryApp {
+    /// Where `cherry-agent install` puts the agent's socket.
+    public static func defaultSocket(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
+        home.appendingPathComponent("Library/Application Support/Cherry Flow/agent.sock").path
+    }
+
+    /// The agent's socket. A config without a Cherry Flow store, or no config at all, means the default socket.
+    public static func store(config: Data?, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> CardStore {
+        struct C: Decodable { struct S: Decodable { var kind: String?; var socket: String? }; var store: S? }
+        if let s = config.flatMap({ try? JSONDecoder().decode(C.self, from: $0) })?.store, s.kind == "cherry", let socket = s.socket, !socket.isEmpty {
+            return .cherry(socket: socket)
+        }
+        return .cherry(socket: defaultSocket(home: home))
+    }
+
+    /// The app's reads, addressed to the agent. The board id is only a name there; a fresh install has no config.json.
+    public static func reader(config: Data?) -> TrelloReader {
+        struct C: Decodable { var boardId: String? }
+        let id = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.boardId ?? ""
+        return .agent(boardID: id.isEmpty ? "cherry" : id)
+    }
+
+    public enum BoardState: Equatable, Sendable {
+        case read
+        /// Nothing answered on the socket: the agent is not installed or not running.
+        case agentNotRunning
+        case failed(Int)
+    }
+
+    /// What a board read's status means. Nil is no answer on the socket.
+    public static func boardState(status: Int?) -> BoardState {
+        guard let status else { return .agentNotRunning }
+        return status == 200 ? .read : .failed(status)
+    }
+}
+
+/// Shown instead of the board while nothing answers on the agent's socket.
+public var agentNotRunningText: String {
+    coreText("Cherry Flow's background agent is not running, so there is no board to show. Install or start it in Settings ▸ Agent.", table: "Agent")
+}
+
+/// How the app loads a request: card requests go to CherryAgent's socket through `AgentWriteGate`, everything else (T3, GitHub)
+/// to the network. A request built for Trello is sent to the agent too, without its key, so nothing reaches api.trello.com.
+public struct AppWeb: @unchecked Sendable {
+    public typealias Reply = (status: Int?, data: Data)
+    let agent: @Sendable (AgentRequest) async -> Reply
+    let session: URLSession
+
+    public init(session: URLSession = .shared, agent: @escaping @Sendable (AgentRequest) async -> Reply) {
+        self.session = session; self.agent = agent
+    }
+
+    /// On the agent's socket. A write the gate refused comes back as `agentWriteRefusedStatus` with `{"error": <why>}`, after
+    /// `refused` was told, so the app can show the versions warning.
+    public init(socket: String, app: String = appVersion, session: URLSession = .shared, refused: @escaping @Sendable (AgentVersionState) async -> Void = { _ in }) {
+        self.init(session: session) { route in
+            let reply = await Task.detached { AgentWriteGate(socket: socket, app: app).send(route) }.value
+            return await AppWeb.reply(reply, refused: refused)
+        }
+    }
+
+    public static func reply(_ reply: AgentGateReply, refused: @Sendable (AgentVersionState) async -> Void) async -> Reply {
+        switch reply {
+        case .answered(let status, let data): return (status, data)
+        case .silent: return (nil, Data())
+        case .refused(let state, let text):
+            await refused(state)
+            return (agentWriteRefusedStatus, (try? JSONSerialization.data(withJSONObject: ["error": text])) ?? Data())
+        }
+    }
+
+    /// One request already shaped for the agent.
+    public func send(_ route: AgentRequest) async -> Reply { await agent(route) }
+
+    public func load(_ request: URLRequest) async -> Reply {
+        if let route = agentRoute(request) { return await agent(route) }
+        var request = request
+        request.timeoutInterval = 20
+        guard let (data, response) = try? await session.data(for: request) else { return (nil, Data()) }
+        return ((response as? HTTPURLResponse)?.statusCode, data)
+    }
 }
 
 public struct AgentRequest: Equatable, Sendable {
