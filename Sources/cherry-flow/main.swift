@@ -53,6 +53,13 @@ if args.first == "automerge" {
     exit(result.code)
 }
 
+if args.first == "release" {
+    // CF-411: one release per merge, published with `gh`; it never reaches CherryAgent.
+    let result = runReleaseCommand(args, runner: ProcessRunner(), readFile: { try? String(contentsOfFile: $0, encoding: .utf8) })
+    FileHandle(fileDescriptor: result.code == 0 ? 1 : 2).write(Data((result.output + "\n").utf8))
+    exit(result.code)
+}
+
 if args.first == "run" {
     // --socket is wrong use (2). The card and the names index come from the user's own CherryAgent and support folder,
     // found through the account's home in the user database. A caller's CHERRY_FLOW_SOCKET (tests) is followed only with no
