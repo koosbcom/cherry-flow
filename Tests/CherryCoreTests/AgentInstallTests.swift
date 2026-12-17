@@ -246,6 +246,33 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         #expect(r.launchctl.isEmpty)
     }
 
+    @Test("T31 a gone answer that arrives after the 10 s limit still aborts")
+    func goneAfterDeadline() {
+        // F3 round 2: alive until 9.5 s; the probe started at 9.5 s takes 0.75 s and says gone at 10.25 s. Too late: abort.
+        var clock = 0.0
+        let r = FakeRunner { args in
+            guard args.first == "/bin/kill" else { return nil }
+            if clock >= 9.5 { clock += 0.75; return gone }
+            return ok
+        }
+        let result = runInstall([.waitGone(pid: 4242, seconds: 10), .bootstrap(domain: "gui/501", plist: "/nowhere.plist")],
+                                runner: r, sleep: { clock += $0 }, now: { clock })
+        #expect(result == .failed("old agent still running (pid 4242); nothing changed"))
+        #expect(r.launchctl.isEmpty)
+    }
+
+    @Test("T31 the last sleep never runs past the limit")
+    func sleepCappedAtDeadline() {
+        // F3 round 2: probes take 0.3 s; the sleep before the last probe is cut to what is left, so the abort lands at 10 s, not after.
+        var clock = 0.0
+        var sleeps: [Double] = []
+        let r = FakeRunner { args in if args.first == "/bin/kill" { clock += 0.3; return ok }; return nil }
+        let result = runInstall([.waitGone(pid: 4242, seconds: 10)], runner: r, sleep: { sleeps.append($0); clock += $0 }, now: { clock })
+        #expect(result == .failed("old agent still running (pid 4242); nothing changed"))
+        #expect(sleeps.allSatisfy { $0 > 0 && $0 <= 0.5 })
+        #expect(clock <= 10.3 + 1e-9)
+    }
+
     @Test("T31 a probe error is not a gone pid")
     func probeError() {
         // F3: only "No such process" means the pid is gone.
@@ -284,6 +311,46 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         // A bootout that fails because nothing was loaded is fine.
         let absent = FakeRunner { $0.starts(with: ["/bin/launchctl", "bootout"]) ? CommandResult(status: 3, out: "", err: "Boot-out failed: 3: No such process") : nil }
         #expect(runInstall([.bootout("gui/501/org.example.old")], runner: absent, sleep: { _ in }, now: { 0 }) == .done)
+    }
+
+    @Test("T30 writing the plist goes through the runner, and its failure stops the run")
+    func plistWriteThroughRunner() throws {
+        // F5 round 2: the plist text is written by a command the runner sees; a failure there means no bootstrap.
+        let (h, app) = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        let plistPath = launchAgentPlist(label: agentLabel, home: h)
+        let r = FakeRunner { args in
+            args.first == "/bin/sh" && args.contains(where: { $0.hasPrefix(plistPath + ".") }) ? CommandResult(status: 1, out: "", err: "disk full") : nil
+        }
+        let result = runInstall(installPlan(uid: 501, home: h, appAgent: app.path, running: nil), runner: r, sleep: { _ in }, now: { 0 })
+        guard case .failed(let why) = result else { Issue.record("expected a failure"); return }
+        #expect(why.hasSuffix("disk full"))
+        #expect(r.launchctl.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: plistPath))
+        // The write command carries the exact plist text.
+        let write = try #require(r.commands.first { $0.first == "/bin/sh" })
+        #expect(write.contains(agentPlist(label: agentLabel, program: installedAgentPath(home: h), logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path)))
+    }
+
+    @Test("T30 a relative or missing agent binary is refused before any job is stopped")
+    func agentSourceChecked() throws {
+        // F7: the path is made absolute against the caller's folder before anything runs.
+        let (h, app) = try tempHome()
+        defer { try? FileManager.default.removeItem(at: h.deletingLastPathComponent()) }
+        let folder = app.deletingLastPathComponent().path
+        #expect(resolvedAgentBinary("./cherry-agent", cwd: folder) == app.resolvingSymlinksInPath().path)
+        #expect(resolvedAgentBinary("cherry-agent", cwd: folder) == app.resolvingSymlinksInPath().path)
+        #expect(resolvedAgentBinary(app.path, cwd: "/") == app.resolvingSymlinksInPath().path)
+        #expect(resolvedAgentBinary("./missing", cwd: folder) == nil)
+        #expect(resolvedAgentBinary(folder, cwd: "/") == nil)
+
+        // runInstall itself refuses a copy from a relative or missing path, before the bootout.
+        for from in ["./cherry-agent", h.appendingPathComponent("missing").path] {
+            let r = FakeRunner()
+            let steps = installPlan(uid: 501, home: h, appAgent: from, running: InstalledAgent(pid: 700, version: "0.0.9"))
+            #expect(runInstall(steps, runner: r, sleep: { _ in }, now: { 0 }) == .failed("no agent binary at \(from); nothing changed"))
+            #expect(r.commands.isEmpty)
+        }
     }
 
     @Test("T31 an option without a value is refused")
