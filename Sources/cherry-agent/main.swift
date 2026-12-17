@@ -37,6 +37,8 @@ let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlit
 }
 
 switch command {
+case "--version", "version":
+    say(appVersion)
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
     let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
@@ -46,13 +48,19 @@ case "serve":
         guard let n = Int(text), (0...65_535).contains(n) else { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
         return n
     }
-    let store = open()
-    let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
-    // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
-    func backUp() {
-        let keep = backupsKept(settings: support.appendingPathComponent("settings.json"))
-        do { if let file = try store.backup(into: backups, now: Date(), keep: keep) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") }
+    // CF-363: one agent per data folder and per socket. A second one leaves the database and the socket file untouched.
+    // 75 is EX_TEMPFAIL, so launchd's KeepAlive reads it as "try later", not as a crash.
+    func refuse(_ pid: Int32?) -> Never {
+        FileHandle.standardError.write(Data("another cherry-agent is running (pid \(pid.map(String.init) ?? "unknown"))\n".utf8))
+        exit(75)
     }
+    let dataFolder = (dbPath as NSString).deletingLastPathComponent
+    do { if case .busy(let pid) = try AgentLock.take(folder: dataFolder) { refuse(pid) } } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    if FileManager.default.fileExists(atPath: socket), AgentServer.answers(socket) { refuse(AgentServer.listenerPID(socket)) }
+    let store = open()
+    let backups = URL(fileURLWithPath: dataFolder).appendingPathComponent("Backups")
+    // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
+    let housekeeping = Housekeeping(store: store, backups: backups, keep: { backupsKept(settings: support.appendingPathComponent("settings.json")) }, start: Date(), log: say)
     let router = Router(store: store, dispatcher: {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
@@ -64,11 +72,15 @@ case "serve":
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")
     if let port = server.remotePort { say("CherryAgent remote on 127.0.0.1:\(port)") }
-    backUp()
-    var lastBackup = Date()
+    housekeeping.backUp(now: Date())
+    // gh by full path with the agent's own PATH; only whether it is logged in reaches the log. Off the serve loop, so a slow gh never holds up requests.
+    let tools = ToolPaths()
+    if tools.gh == nil { say("gh not found") } else {
+        Thread.detachNewThread { say(ghAuthLine(tools, runner: ProcessRunner(environment: tools.childEnvironment()), in: home)) }
+    }
     while true {
         server.serveOne(waitingAtMost: 60_000)
-        if Date().timeIntervalSince(lastBackup) > 3_600 { backUp(); lastBackup = Date() }
+        housekeeping.tick(now: Date())
     }
 case "import":
     guard let board = option("--board"), let actions = option("--actions") else { fail("usage: cherry-agent import --board FILE --actions FILE [--db PATH]") }
@@ -85,6 +97,41 @@ case "rewrite-state":
         say("wrote \(file).cherry")
         for key in unknown { say("no card for \(key), kept as it was") }
     } catch { fail("\(error)") }
+case "import-state":
+    // CF-369: the Node state.json into the agent's SQLite. Only the database's owner writes it: the running agent, through
+    // its socket, or this command once it holds agent.lock. Lock held and no answer: 75 (EX_TEMPFAIL), nothing touched.
+    let values = [option("--db"), option("--socket")].compactMap { $0 }
+    guard let file = args.first(where: { !$0.hasPrefix("--") && !values.contains($0) }) else { fail("usage: cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]") }
+    guard let data = FileManager.default.contents(atPath: file) else { fail("Could not read \(file)") }
+    let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
+    func report(_ imported: Int, _ unknown: [String]) {
+        say("imported \(imported), unknown \(unknown.count)")
+        for key in unknown { say("no card for \(key), not imported") }
+    }
+    if AgentServer.answers(socket) {
+        guard let reply = agentHTTP(socket: socket, method: "POST", target: "/agent/dispatcher/import-state", headers: ["Content-Type": "application/json"], body: data, timeout: 120) else {
+            fail("The agent on \(socket) did not reply; run import-state again.")
+        }
+        let body = (try? JSONSerialization.jsonObject(with: reply.data)) as? [String: Any] ?? [:]
+        guard reply.status == 200 else { fail(body["error"] as? String ?? "The agent refused the import (HTTP \(reply.status)).") }
+        report(body["imported"] as? Int ?? 0, body["unknownCards"] as? [String] ?? [])
+    } else {
+        let dataFolder = (dbPath as NSString).deletingLastPathComponent
+        let lock: AgentLock
+        do {
+            switch try AgentLock.take(folder: dataFolder) {
+            case .held(let held): lock = held
+            case .busy(let pid):
+                FileHandle.standardError.write(Data("agent.lock is held (pid \(pid.map(String.init) ?? "unknown")) and no agent answers on \(socket); nothing imported. Try again in a moment.\n".utf8))
+                exit(75)
+            }
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        do {
+            let done = try open().importDispatcherState(data)
+            report(done.imported, done.unknown)
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        withExtendedLifetime(lock) {}
+    }
 case "rewrite-ids":
     // The app's own files: deliverables, notified, conversations, answers, following. Each is rewritten in place, with a .trello copy kept.
     let files = args.filter { !$0.hasPrefix("--") && $0 != option("--db") }
@@ -200,9 +247,11 @@ case "migrate-config":
     } catch { fail("\(error)") }
 default:
     say("""
+    cherry-agent --version
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
+    cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
     cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]

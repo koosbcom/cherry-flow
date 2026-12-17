@@ -141,7 +141,8 @@ public final class Router: @unchecked Sendable {
             for (want, got) in zip(parts, p) { if want == "*" { taken.append(got) } else if want != got { return nil } }
             return taken
         }
-        if route("GET", "health") != nil { return try ok(["ok": true]) }
+        // The version lets the app warn when it and the agent differ (CF-365).
+        if route("GET", "health") != nil { return try ok(["ok": true, "version": appVersion]) }
         // The app sees renamed businesses under their new names; the dispatcher and agents see the titles they take cards by.
         let app = r.headers["x-cherry-client"] == cherryFlowStoreMarker
         if route("GET", "agent/credentials/waiting") != nil {
@@ -218,6 +219,11 @@ public final class Router: @unchecked Sendable {
             guard let data = dispatcher() else { throw StoreError.notAllowed("The dispatcher's state.json could not be read, so nobody can tell whether it would read an answer. Try again in a minute.") }
             let card = try store.resolve(a.card)?.cf ?? a.card
             return try ok(["card": card, "reply": try store.answer(a.card, agent: try named(a.agent), dispatcher: data)])
+        }
+        // CF-369: the Node dispatcher's state.json, copied in by the process that owns the database. Socket only.
+        if route("POST", "agent/dispatcher/import-state") != nil {
+            let done = try store.importDispatcherState(r.body)
+            return try ok(["imported": done.imported, "unknown": done.unknown.count, "unknownCards": done.unknown])
         }
         // iPad tokens: the token is in the answer to POST only, never in a list.
         if route("POST", "agent/devices") != nil {
@@ -447,11 +453,88 @@ public final class AgentServer: @unchecked Sendable {
         return addr
     }
 
-    static func answers(_ path: String) -> Bool {
+    public static func answers(_ path: String) -> Bool {
         let s = socket(AF_UNIX, streamType, 0)
         guard s >= 0 else { return false }
         defer { _ = sysClose(s) }
         var addr = address(path)
         return withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } } == 0
+    }
+}
+
+extension AgentServer {
+    /// The pid of the process listening on the socket, when the system says. Nil on Linux, or when nothing answers.
+    public static func listenerPID(_ path: String) -> Int32? {
+        #if canImport(Darwin)
+        let s = socket(AF_UNIX, streamType, 0)
+        guard s >= 0 else { return nil }
+        defer { _ = sysClose(s) }
+        var addr = address(path)
+        let connected = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        guard connected == 0 else { return nil }
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(s, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0, pid > 0 else { return nil }
+        return pid
+        #else
+        return nil
+        #endif
+    }
+}
+
+/// CF-363: `agent.lock` in the data folder, held with flock for the life of the process, so only one agent serves a database.
+public final class AgentLock: @unchecked Sendable {
+    public enum Outcome { case held(AgentLock), busy(pid: Int32?) }
+    private let fd: Int32
+    private init(fd: Int32) { self.fd = fd }
+
+    /// Takes the lock without waiting. Busy carries the pid the holder wrote, when it can be read.
+    /// The file is never closed on purpose: the kernel frees the lock when the process exits, however it exits.
+    public static func take(folder: String) throws -> Outcome {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let path = (folder as NSString).appendingPathComponent("agent.lock")
+        let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw StoreError.notAllowed("Could not open \(path).") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            let held = errno == EWOULDBLOCK
+            let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            _ = sysClose(fd)
+            guard held else { throw StoreError.notAllowed("Could not lock \(path).") }
+            return .busy(pid: Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let pid = Array("\(getpid())\n".utf8)
+        _ = ftruncate(fd, 0)
+        _ = pid.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
+        return .held(AgentLock(fd: fd))
+    }
+}
+
+/// CF-363: what the serve loop does on the side: a backup a day (checked hourly) and a WAL truncate at least once an hour.
+public final class Housekeeping {
+    private let store: Store
+    private let backups: URL
+    private let keep: () -> Int
+    private let log: (String) -> Void
+    private var lastBackup: Date
+    private var lastCheckpoint: Date
+
+    /// `keep` is read at each backup (Settings ▸ Advanced). `start` is when the hour counts from.
+    public init(store: Store, backups: URL, keep: @escaping () -> Int, start: Date, log: @escaping (String) -> Void) {
+        self.store = store; self.backups = backups; self.keep = keep; self.log = log
+        lastBackup = start; lastCheckpoint = start
+    }
+
+    public func backUp(now: Date) {
+        lastBackup = now
+        do { if let file = try store.backup(into: backups, now: now, keep: keep()) { log("backup \(file.lastPathComponent)") } } catch { log("backup failed: \(error)") }
+    }
+
+    /// Called after each wait of the serve loop, which waits at most a minute.
+    public func tick(now: Date) {
+        if now.timeIntervalSince(lastBackup) > 3_600 { backUp(now: now) }
+        if now.timeIntervalSince(lastCheckpoint) >= 3_600 {
+            lastCheckpoint = now
+            do { try store.checkpoint(); log("wal checkpoint") } catch { log("wal checkpoint failed: \(error)") }
+        }
     }
 }
