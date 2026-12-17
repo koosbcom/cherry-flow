@@ -61,6 +61,11 @@ if COMMIT="$(git rev-parse HEAD 2>/dev/null)"; then
   plutil -insert CherryFlowCommit -string "$COMMIT" "$APP/Contents/Info.plist"
   plutil -insert CherryFlowRepo -string "$PWD" "$APP/Contents/Info.plist"
 fi
+# CF-371: the GitHub repo (owner/name) whose releases the app checks. Only owner/name: the remote URL may carry a login.
+GH_REPO="$(git remote get-url origin 2>/dev/null | sed -nE 's#^(https://([^@/]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\3#p' | sed -E 's#\.git$##' || true)"
+if [ -n "$GH_REPO" ]; then
+  plutil -insert CherryFlowGitHubRepo -string "$GH_REPO" "$APP/Contents/Info.plist"
+fi
 # The CLI gets the same ad hoc signature as the app, signed first so the app's seal covers it.
 codesign --force --sign - "$APP/Contents/MacOS/cherry-flow"
 codesign --force --sign - "$APP"
