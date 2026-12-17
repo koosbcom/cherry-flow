@@ -1073,12 +1073,18 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let board = try hub.loadBoardState()
         let context = chatContext(screen: .board, project: "Sample", openTask: "CF-1", pickedDecision: nil, pickedDeliverable: nil)
 
+        // CF-4 is the card the credential command is for: in Building, and its Needs access line names the key.
+        var material = hub.material(selected: context.card, board: board)
+        let sandbox = ChatCard(id: "CF-4", title: "[Sample] Check the billing webhook on the sandbox", list: .building,
+                               repo: "acme/sample", desc: "Repo: acme/sample\nNeeds access: BILLING_SANDBOX_KEY\n\nPost a test event to the sandbox webhook.")
+        material.cards.append(sandbox)
+
         func answer(_ fixture: String) async throws -> ChatTurn {
             var session = ChatSession(support: hub.support)
             await session.ask(
                 "How do I get CF-1 moving?",
                 context: context,
-                material: hub.material(selected: context.card, board: board),
+                material: material,
                 decisions: board.snapshot.decisions,
                 run: hub.claudeRunner(replyFixture: fixture)
             )
@@ -1090,7 +1096,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let before = try await answer("replies/s6-before-three-paragraphs.txt")
         #expect(before.blocks == nil)
         #expect(before.answer?.components(separatedBy: "\n\n").count == 3)
-        #expect(before.answer?.contains("cherry-flow run --card CF-1 --") == true)
+        #expect(before.answer?.contains("cherry-flow run --card CF-4 --") == true)
 
         // After: the same facts as visual blocks, at most three, every command in a commands block.
         let after = try await answer("replies/s6-visual.txt")
@@ -1100,8 +1106,12 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         #expect(!blocks.contains { if case .note = $0 { true } else { false } })
         #expect(blocks.contains { switch $0 { case .steps, .checklist, .compare: true; default: false } })
         let commands = blocks.compactMap { if case .commands(let c) = $0 { c } else { nil } }.flatMap { $0 }
-        #expect(commands.map(\.command) == ["swift test --filter BillingTests", "cherry-flow run --card CF-1 -- ./scripts/billing-sandbox.sh"])
-        #expect(copyAllText(commands) == "swift test --filter BillingTests\ncherry-flow run --card CF-1 -- ./scripts/billing-sandbox.sh")
+        let keyed = credentialRunPrefix + #"CF-4 -- sh -c 'printf "Authorization: Bearer %s" "$BILLING_SANDBOX_KEY" | curl -H @- https://sandbox.example.test/webhook'"#
+        #expect(commands.map(\.command) == ["swift test --filter BillingTests", keyed])
+        #expect(copyAllText(commands) == "swift test --filter BillingTests\n" + keyed)
+        // The card it names may get the key: in Building, with the name on its Needs access line.
+        #expect(sandbox.list == .building && credentialNeeds(desc: sandbox.desc) == ["BILLING_SANDBOX_KEY"])
+        #expect(commandProblem(keyed, credentials: ["BILLING_SANDBOX_KEY"]) == nil)
         let prose = blocks.flatMap(\.texts).joined(separator: "\n")
         #expect(!prose.contains("swift test") && !prose.contains("cherry-flow run"))
         #expect(prose.contains("webhook schema") && prose.contains("half-to-even"))

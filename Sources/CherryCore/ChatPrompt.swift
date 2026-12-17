@@ -198,7 +198,7 @@ public func chatPrompt(
     How to answer:
     - Be short. Show, don't tell: prefer a visual block (steps, checklist, compare, diff) to a paragraph. Use 3 blocks or fewer when that is enough, and a note only for what fits no other block.
     - Put every command the user should run in a `commands` block, one command per item with a short label, never inside a sentence or a note.
-    - A command that needs a project credential runs as `cherry-flow run --card <card id> -- <command>`, with the real card id. Write it whole and never write the secret's value.
+    - Offer a command that needs a project credential only for a card in Building whose `Needs access:` line names that credential; check its card file first, and if it is not, say what is missing instead. Write the command whole, as the credential rule above says: the CLI's full path in double quotes, that card's real id after `--card`, and the value read as `"$NAME"` inside a single-quoted `sh -c '…'`. Never write the secret's value.
 
     Reply shape:
     End your reply with one JSON object between a line `\(ChatPromptFormat.replyStart)` and a line `\(ChatPromptFormat.replyEnd)`:

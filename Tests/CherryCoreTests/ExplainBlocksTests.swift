@@ -77,31 +77,52 @@ import Testing
         #expect(copyAllText(c).split(separator: "\n").map(String.init) == c.map(\.command))
     }
 
-    @Test("CF-396 a command never gets cut, so a long or multi-line one is refused") func commandShape() {
-        let long = "echo " + String(repeating: "a", count: ExplainLimits.command)
-        let r = parse(#"[{"type":"commands","commands":[{"label":"Long","command":"\#(long)"},{"label":"Two","command":"cd app\nswift test"},{"label":"Ok","command":"swift build"}]}]"#)
-        #expect(r.blocks == [.commands([CopyCommand("Ok", "swift build")])])
-        #expect(r.problems.count == 2)
-        let wide = "swift test --filter " + String(repeating: "Suite", count: 60)
-        #expect(parse(#"[{"type":"commands","commands":[{"label":"Wide","command":"\#(wide)"}]}]"#).blocks == [.commands([CopyCommand("Wide", wide)])])
+    @Test("CF-396 a command is shown and copied exactly as written; only a multi-line one is refused") func commandShape() {
+        let long = "swift test --filter " + String(repeating: "Suite", count: 300)
+        let r = parse(#"[{"type":"commands","commands":[{"label":"Long","command":"\#(long)"},{"label":"Two","command":"cd app\nswift test"},{"label":"Space","command":"touch my\\ "}]}]"#)
+        #expect(r.blocks == [.commands([CopyCommand("Long", long), CopyCommand("Space", #"touch my\ "#)])])
+        #expect(r.problems.count == 1 && r.problems[0].contains("one line"))
+        #expect(parse(#"[{"type":"commands","commands":[{"label":"Blank","command":"   "}]}]"#).blocks.isEmpty)
     }
 
-    @Test("CF-396 a command with a credential shows whole through cherry-flow run, never with the secret's value") func credentialCommand() {
-        let wrapped = "cherry-flow run --card CF-12 -- npm run deploy --env production"
-        let r = parse(#"[{"type":"commands","commands":[{"label":"Deploy with the API key","command":"\#(wrapped)"}]}]"#)
+    private let wrapper = #""$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card CF-12 -- "#
+
+    @Test("CF-396 a command with a credential shows whole through the installed CLI path, never with the secret's value") func credentialCommand() {
+        let wrapped = wrapper + #"sh -c 'printf "Authorization: Bearer %s" "$DEPLOY_KEY" | curl -H @- https://api.example.test/deploy'"#
+        let json = try! JSONSerialization.data(withJSONObject: [["type": "commands", "commands": [["label": "Deploy with the key", "command": wrapped]]]])
+        let r = explainBlocks(from: try? JSONSerialization.jsonObject(with: json), credentials: ["DEPLOY_KEY"])
         #expect(r.problems.isEmpty)
-        #expect(r.blocks == [.commands([CopyCommand("Deploy with the API key", wrapped)])])
-        #expect(commandProblem("cherry-flow run --card CF-12 -- sh -c 'curl -H \"Authorization: Bearer $API_TOKEN\" https://api.example.test'") == nil)
-        #expect(commandProblem("GH_TOKEN_FILE=~/.config/token gh auth status") == nil)
-        #expect(commandProblem("swift test --filter TokenTests") == nil)
-        // A literal value is refused and dropped, so it never reaches the screen or the clipboard.
-        for leak in ["API_TOKEN=sk-live-123 npm run deploy", "curl --password hunter2 https://x.test", "STRIPE_SECRET_KEY='abc' node pay.js", "deploy --api-key=abc123"] {
-            let p = commandProblem(leak)
-            #expect(p?.contains("cherry-flow run --card <card id> --") == true, "\(leak)")
-            let b = parse(#"[{"type":"commands","commands":[{"label":"Leak","command":"\#(leak.replacingOccurrences(of: "\"", with: "\\\""))"}]}]"#)
-            #expect(b.blocks.isEmpty, "\(leak)")
-            #expect(b.problems.count == 1, "\(leak)")
+        #expect(r.blocks == [.commands([CopyCommand("Deploy with the key", wrapped)])])
+        #expect(wrapped.hasPrefix(credentialRunPrefix) && credentialRunRule.contains(credentialRunPrefix.trimmingCharacters(in: .whitespaces)))
+        #expect(explainCatalog.contains(credentialRunPrefix))
+        // Pointers at a secret and counts are not secrets.
+        for fine in ["GH_TOKEN_FILE=~/.config/token gh auth status", "swift test --filter TokenTests", "llm --max-tokens 128 'hi'", "MAX_TOKENS=256 ./run.sh",
+                     #"curl -H "Authorization: Bearer $TOKEN" https://x.test"#] {
+            #expect(commandProblem(fine) == nil, "\(fine)")
         }
+    }
+
+    @Test("CF-396 a secret written inline is refused and dropped") func inlineSecrets() {
+        for leak in ["API_TOKEN=sk-live-123 npm run deploy", "curl --password hunter2 https://x.test", "STRIPE_SECRET_KEY='abc' node pay.js", "deploy --api-key=abc123",
+                     #"curl -H "Authorization: Bearer sk-live-123" https://api.example.test"#, "curl -u ana:hunter2 https://x.test", "git clone https://ana:hunter2@git.example.test/r.git"] {
+            let p = commandProblem(leak)
+            #expect(p?.contains(credentialRunPrefix) == true, "\(leak)")
+            let json = try! JSONSerialization.data(withJSONObject: [["type": "commands", "commands": [["label": "Leak", "command": leak]]]])
+            let b = explainBlocks(from: try? JSONSerialization.jsonObject(with: json))
+            #expect(b.blocks.isEmpty && b.problems.count == 1, "\(leak)")
+        }
+    }
+
+    @Test("CF-396 a declared credential is read only inside the wrapper, where the wrapped command expands it") func declaredCredential() {
+        let names: Set<String> = ["DEPLOY_KEY"]
+        // No wrapper, or the bare name that a default PATH can't find.
+        #expect(commandProblem(#"curl -H "Authorization: Bearer $DEPLOY_KEY" https://x.test"#, credentials: names)?.contains("without the wrapper") == true)
+        #expect(commandProblem(#"cherry-flow run --card CF-12 -- sh -c 'echo "$DEPLOY_KEY"'"#, credentials: names)?.contains("without the wrapper") == true)
+        // Wrapped, but the user's shell would expand it before the wrapper runs.
+        #expect(commandProblem(wrapper + #"curl -H "Authorization: Bearer ${DEPLOY_KEY}" https://x.test"#, credentials: names)?.contains("expand DEPLOY_KEY") == true)
+        #expect(commandProblem(wrapper + #"sh -c 'curl -K - <<< "$DEPLOY_KEY_FILE"'"#, credentials: names) == nil) // another name
+        #expect(commandProblem(wrapper + #"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, credentials: names) == nil)
+        #expect(commandProblem(#"echo "$DEPLOY_KEY""#) == nil) // not declared: nothing to check
     }
 
     @Test("R106 one label matcher for brief, screen and answers; a trailing period doesn't count") func choices() {

@@ -130,8 +130,11 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         #expect(prompt.contains("Be short."))
         #expect(prompt.contains("prefer a visual block (steps, checklist, compare, diff) to a paragraph"))
         #expect(prompt.contains("Use 3 blocks or fewer"))
-        #expect(prompt.contains("`cherry-flow run --card <card id> -- <command>`"))
-        #expect(prompt.contains("never write the secret's value"))
+        #expect(prompt.contains("only for a card in Building whose `Needs access:` line names that credential"))
+        #expect(prompt.contains("the CLI's full path in double quotes"))
+        #expect(prompt.contains(credentialRunRule))
+        #expect(prompt.contains(credentialRunPrefix))
+        #expect(prompt.contains("Never write the secret's value."))
         #expect(prompt.contains(#"{"blocks": [...], "proposals": [...]}"#))
         #expect(prompt.contains(#""type":"commands""#))
         #expect(prompt.contains("At most \(ExplainLimits.blocks) blocks")) // the 6-block limit is unchanged

@@ -525,7 +525,7 @@ private struct FactBlock: View {
 }
 
 /// Commands in a monospaced box, each whole on one line (scroll sideways for a long one), with its own Copy button.
-/// Copy all puts every command on the clipboard, one per line.
+/// Copy all, shown on every block, puts every command on the clipboard, one per line.
 private struct CommandsBlock: View {
     let commands: [CopyCommand]
     @Environment(\.colorSchemeContrast) private var contrast
@@ -536,10 +536,8 @@ private struct CommandsBlock: View {
             ForEach(Array(commands.enumerated()), id: \.offset) { _, c in
                 CommandRow(command: c)
             }
-            if commands.count > 1 {
-                CopyButton(text: copyAllText(commands), title: String(localized: "Copy all", table: "Deliverables", bundle: .cherry),
-                           spoken: String(localized: "Copy all the commands", table: "Deliverables", bundle: .cherry))
-            }
+            CopyButton(text: copyAllText(commands), title: String(localized: "Copy all", table: "Deliverables", bundle: .cherry),
+                       spoken: String(localized: "Copy all the commands", table: "Deliverables", bundle: .cherry))
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
