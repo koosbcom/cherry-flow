@@ -128,10 +128,12 @@ import Testing
     @Test("CF-396 F7 a declared credential is expanded by a shell the wrapper starts, never passed to a program as text") func childShellExpands() {
         let names: Set<String> = ["DEPLOY_KEY"]
         // The wrapper runs curl with no shell: curl would get the six letters $DEPLOY_KEY.
-        #expect(commandProblem(wrapper + #"curl -H 'Authorization: Bearer $DEPLOY_KEY' https://x.test"#, credentials: names)?.contains("plain text") == true)
+        // (Refused by the header check too, since the `$` sits in single quotes.)
+        #expect(commandProblem(wrapper + #"curl -H 'Authorization: Bearer $DEPLOY_KEY' https://x.test"#, credentials: names) != nil)
+        #expect(commandProblem(wrapper + #"curl --data-urlencode key=$DEPLOY_KEY https://x.test"#, credentials: names)?.contains("expand") == true)
         // Inside sh -c but single-quoted again in the script: the child shell does not expand it either.
         #expect(commandProblem(wrapper + #"sh -c 'echo '\''$DEPLOY_KEY'\'''"#, credentials: names)?.contains("plain text") == true)
-        for ok in [#"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, #"/bin/bash -c 'curl -u "ci:$DEPLOY_KEY" https://x.test'"#, #"zsh -c './deploy "${DEPLOY_KEY}"'"#] {
+        for ok in [#"sh -c 'printf "%s" "$DEPLOY_KEY" | ./use-key'"#, #"/bin/bash -c './deploy --key "$DEPLOY_KEY"'"#, #"zsh -c './deploy "${DEPLOY_KEY}"'"#] {
             #expect(commandProblem(wrapper + ok, credentials: names) == nil, "\(ok)")
         }
         #expect(firstShellWord(#"'a b'"c d"\ e f"#) == "a bc d e")
@@ -143,6 +145,25 @@ import Testing
         #expect(commandProblem(#"curl -H "Authorization: Bearer %s" https://x.test"#) != nil) // no printf fills it
         let s6 = credentialRunPrefix + #"CF-4 -- sh -c 'printf "Authorization: Bearer %s" "$BILLING_SANDBOX_KEY" | curl -H @- https://sandbox.example.test/webhook'"#
         #expect(commandProblem(s6, credentials: ["BILLING_SANDBOX_KEY"]) == nil)
+    }
+
+    @Test("CF-396 F6 round 4: %s passes only as printf's own format argument, not when printf appears elsewhere") func percentOnlyInPrintfFormat() {
+        #expect(commandProblem(#"curl -H "Authorization: Bearer %s" https://x.test/printf"#) != nil)
+        #expect(commandProblem(#"printf done; curl -H "Authorization: Bearer %s" https://x.test"#) != nil)
+        #expect(commandProblem(#"sh -c 'printf "Authorization: Bearer %s" "$K" | curl -H @- https://x.test'"#) == nil)
+    }
+
+    @Test("CF-396 F7 round 4: $$ is the shell's PID, never the credential's expansion") func doubleDollar() {
+        #expect(commandProblem(wrapper + #"sh -c './deploy "$$DEPLOY_KEY"'"#, credentials: ["DEPLOY_KEY"])?.contains("plain text") == true)
+        #expect(!expandsOutsideSingleQuotes(#"echo "$$DEPLOY_KEY""#, name: "DEPLOY_KEY"))
+        #expect(commandProblem(#"curl -H "Authorization: Bearer $$TOKEN" https://x.test"#) != nil)
+    }
+
+    @Test("CF-396 F9 round 4: a $ inside single quotes is plain text, in a header, after --user or in a URL") func singleQuotedDollar() {
+        for leak in [#"curl -H 'Authorization: Bearer $TOKEN' https://x.test"#, #"curl -u 'ci:$PASS' https://x.test"#, #"git clone 'https://ci:$PASS@git.example.test/r.git'"#] {
+            #expect(commandProblem(leak) != nil, "\(leak)")
+        }
+        #expect(commandProblem(#"curl -H "Authorization: Bearer $TOKEN" https://x.test"#) == nil)
     }
 
     @Test("CF-396 F9 strict: a Bearer value with a lone, trailing or escaped $ is a literal") func dollarNotExpanded() {

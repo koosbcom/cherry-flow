@@ -94,7 +94,7 @@ public func commandProblem(_ command: String, credentials: Set<String> = []) -> 
     // Strict: in the script every mention of a declared name must be a real expansion. A `\$`, a single quote, or a
     // bare mention without `$` is refused rather than worked out.
     func onlyExpanded(_ script: String, _ name: String) -> Bool {
-        if script.contains("\\$") || script.contains("'") { return false }
+        if script.contains("\\$") || script.contains("'") || script.contains("$$") { return false }
         let mentions = (try? Regex("(?:^|[^A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
         let expansions = (try? Regex(#"\$\{?"# + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
         return mentions == expansions && expandsOutsideSingleQuotes(script, name: name)
@@ -124,7 +124,7 @@ func firstShellWord(_ line: String) -> String {
     return out
 }
 
-/// Whether `$name` or `${name}` appears in `line` where a shell would expand it: outside single quotes.
+/// Whether `$name` or `${name}` appears in `line` where a shell would expand it: outside single quotes, not after `$$`.
 func expandsOutsideSingleQuotes(_ line: String, name: String) -> Bool {
     let chars = Array(line)
     var single = false, double = false, i = 0
@@ -134,6 +134,7 @@ func expandsOutsideSingleQuotes(_ line: String, name: String) -> Bool {
         else if c == "\\" { i += 1 }
         else if c == "'" && !double { single = true }
         else if c == "\"" { double.toggle() }
+        else if c == "$", i + 1 < chars.count, chars[i + 1] == "$" { i += 1 } // `$$` is the PID, then plain text
         else if c == "$" {
             var j = i + 1
             if j < chars.count, chars[j] == "{" { j += 1 }
@@ -157,14 +158,22 @@ func inlineSecret(_ command: String) -> String? {
     }
     // Strict: a value is a reference only when the shell expands a name in it (`$NAME` or `${NAME}`, not single-quoted,
     // not escaped). A lone or trailing `$`, `\$`, `$(…)` or anything else it can't classify counts as the secret itself.
-    // A bare printf format (`%s`) is a reference only in an Authorization header of a command that runs printf.
-    func literal(_ raw: Substring, printfFormat: Bool = false) -> Bool {
+    // A bare printf format (`%s`) is a reference only as part of printf's format argument (the header check below).
+    func literal(_ raw: Substring) -> Bool {
         let value = String(raw)
-        if printfFormat, value.firstMatch(of: /^%[-+ #0-9.]*[sbqd]$/) != nil { return false }
         if value.hasPrefix("'") { return true }
-        return value.firstMatch(of: /(?:^|[^\\])\$\{?[A-Za-z_]/) == nil // a `$` not after a backslash
+        return value.firstMatch(of: /(?:^|[^\\$])\$\{?[A-Za-z_]/) == nil // a `$` not after a backslash or another `$`
     }
-    let runsPrintf = command.contains("printf")
+    // Whether the shell reading `command` is inside single quotes at `index`, where nothing expands.
+    func singleQuoted(at index: String.Index) -> Bool {
+        var single = false, double = false, escaped = false
+        for c in command[..<index] {
+            if escaped { escaped = false; continue }
+            if single { if c == "'" { single = false }; continue }
+            if c == "\\" { escaped = true } else if c == "'" && !double { single = true } else if c == "\"" { double.toggle() }
+        }
+        return single
+    }
     let value = #"("[^"]*"|'[^']*'|[^\s"'-][^\s]*)"#
     for m in command.matches(of: try! Regex(#"([A-Za-z_][A-Za-z0-9_]*)="# + value)) {
         if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of \(name)" }
@@ -172,13 +181,16 @@ func inlineSecret(_ command: String) -> String? {
     for m in command.matches(of: try! Regex(#"(?i)(?:^|\s)--?([a-z][a-z_-]*)(?:=|\s+)"# + value)) {
         if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of --\(name)" }
     }
-    for m in command.matches(of: /(?i)authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) where literal(m.output.1, printfFormat: runsPrintf) {
-        return "an Authorization value"
+    // A `%s` passes only when the header is printf's own format argument, and a `$` in single quotes stays plain text.
+    for m in command.matches(of: /(?i)(printf\s+["']?)?authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) {
+        let v = m.output.2
+        if m.output.1 != nil, String(v).firstMatch(of: /^%[-+ #0-9.]*[sbqd]$/) != nil { continue }
+        if singleQuoted(at: v.startIndex) || literal(v) { return "an Authorization value" }
     }
-    for m in command.matches(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:([^\s"']+)/) where literal(m.output.1) {
+    for m in command.matches(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:([^\s"']+)/) where singleQuoted(at: m.output.1.startIndex) || literal(m.output.1) {
         return "a password after --user"
     }
-    for m in command.matches(of: /:\/\/[^\/\s:@]+:([^@\s\/]+)@/) where literal(m.output.1) {
+    for m in command.matches(of: /:\/\/[^\/\s:@]+:([^@\s\/]+)@/) where singleQuoted(at: m.output.1.startIndex) || literal(m.output.1) {
         return "a password in a URL"
     }
     return nil
