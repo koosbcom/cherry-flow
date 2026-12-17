@@ -265,7 +265,7 @@ public func projectOverviewNote(_ sheet: ProjectSheet, detected: [DetectedRepo],
         if let checks = d?.requiredChecks, !checks.isEmpty { parts.append("required checks: \(checks.joined(separator: ", "))") }
         if r.needsRequiredCheck { parts.append("no required check yet (an onboarding card asks for one)") }
         parts.append(r.requireCi ? "Require CI is on" : "Require CI is off")
-        parts.append("Level C: only Sergio merges, no auto-merge into the base; in single PR mode, task PRs into the feature branch merge by themselves once every check is green, and the single PR still waits for his approve")
+        parts.append(levelCRule)
         return "- " + parts.joined(separator: " · ") + "\n"
     }.joined())
     body += "\n## Stages and environments\n\n" + stageList(sheet.stages).map { k in
@@ -377,30 +377,15 @@ public func ruleWarnings(_ text: String) -> [String] {
     return out
 }
 
-/// True when the line asks for auto-merge outside the one allowed case (CF-391): with single PR mode on, task PRs whose
-/// target is the feature branch, or "not the base", once every check is green. Every part must be there, and nothing on the
-/// line may loosen it: no other target (the base, main, release…), no red or pending checks, no mode off.
+/// The Level C sentence Add project writes in the overview note (CF-391): the only text allowed to mention auto-merge.
+let levelCRule = "Level C: only Sergio merges, no auto-merge into the base; in single PR mode, task PRs into the feature branch merge by themselves once every check is green, and the single PR still waits for his approve"
+
+/// True when the line mentions auto-merge and is not, once trimmed and without a leading `- `, exactly `levelCRule`.
 func refusedAutoMerge(_ line: String) -> Bool {
     guard line.firstMatch(of: /\bauto[- ]?merg(?:e|es|ed|ing)\b/.ignoresCase()) != nil else { return false }
-    // The mode on: named, and never as off or absent.
-    guard line.firstMatch(of: /\bsingle[- ]PR\b/.ignoresCase()) != nil,
-          line.firstMatch(of: /\bsingle[- ]PR\b(?:\s+mode)?\s*(?::|is|=)?\s*(?:off|disabled|false)\b|\b(?:without|outside|no)\s+(?:the\s+)?single[- ]PR\b/.ignoresCase()) == nil else { return true }
-    guard line.firstMatch(of: /\btask (?:PR|pull request)s?\b/.ignoresCase()) != nil else { return true }
-    // Green checks, said outright, and nothing that lets a red, pending or missing check through.
-    // Every check: "every check", "all checks", plural "checks" or "CI". Never a single or partial check.
-    guard line.firstMatch(of: /\b(?:every check|(?:all (?:the |of the )?)?checks|CI)\b[^.\n]{0,20}\b(?:green|pass(?:es|ed)?|succeed(?:s|ed)?)\b/.ignoresCase()) != nil else { return true }
-    if line.firstMatch(of: /\b(?:at least|any|some|one|a single|most|either|half)\s+(?:of\s+(?:the\s+)?)?(?:check|checks|CI)\b/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /\b(?:red|fail(?:s|ed|ing)?|pending|skipp(?:ed|ing)|regardless|even (?:if|when|with)|or not|without (?:checks?|CI|review))\b/.ignoresCase()) != nil { return true }
-    // The target: the feature branch, or a base named only as what it is not. Take those out; no other target may remain.
-    let notBase = /(?:\b(?:whose\s+)?target\s+is\s+)?\b(?:never|not|other than|different from|apart from)\s+(?:into\s+|to\s+|onto\s+|for\s+)?(?:the\s+)?(?:repo'?s\s+)?(?:configured\s+)?(?:base|main|master|default)(?:\s+branch)?\b,?/.ignoresCase()
-    let feature = /\b(?:into|onto|to|targets?|targeting)?\s*(?:the\s+)?(?:feature\s+branch|`?feature\/[^\s,`]+`?)/.ignoresCase()
-    guard line.firstMatch(of: notBase) != nil || line.firstMatch(of: feature) != nil else { return true }
-    let rest = line.replacing(notBase, with: "").replacing(feature, with: "")
-    if rest.firstMatch(of: /\b(?:base|main|master|default branch|production|prod|release|develop|staging)\b/.ignoresCase()) != nil { return true }
-    // A second target, with the feature branch or instead of it: any target word left over, or "or"/"and" beside the target.
-    if rest.firstMatch(of: /\b(?:into|onto|targets?|targeting|aimed at)\b|\bmerg\w*\b[^.\n]{0,30}?\bto\s+(?!be\b)\w/.ignoresCase()) != nil { return true }
-    if line.firstMatch(of: /\b(?:or|and|plus)\s+(?:into\s+|to\s+)?(?:the\s+)?(?:feature\s+branch|`?feature\/)|(?:feature\s+branch|feature\/[^\s,`]+`?)\s+(?:or|and|plus)\s+(?!once|when|after|if)\w/.ignoresCase()) != nil { return true }
-    return false
+    var text = line.trimmingCharacters(in: .whitespaces)
+    if text.hasPrefix("- ") { text = String(text.dropFirst(2)).trimmingCharacters(in: .whitespaces) }
+    return text != levelCRule
 }
 
 /// What in the text looks like a secret: GitHub tokens, AWS access keys, API keys, private keys. Locking is blocked while any is there.

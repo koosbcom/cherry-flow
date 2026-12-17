@@ -143,15 +143,15 @@ public func taskAutomerge(repo: String, number: Int, expectedHead: String, singl
     case .merge: break
     }
 
-    // A merge queue on the target sets the method whatever `--merge` says, so only a MERGE queue (or none) goes on.
+    // A merge queue on the target decides how and when it merges, whatever `--merge` says, so any queue holds the merge.
     switch mergeQueueMethod(repo: repo, branch: view.baseRefName, runner: runner) {
     case .unreadable(let why): return held("the merge queue could not be read: \(why)")
-    case .method(let method) where method != "MERGE": return held("the merge queue of \(view.baseRefName) merges with \(method), not MERGE")
-    case .method, .none: break
+    case .method: return held("\(view.baseRefName) uses a merge queue")
+    case .none: break
     }
 
     // Written before the merge, so a run after an unconfirmed merge can tell this attempt from a merge done elsewhere.
-    ledger.mark(repo: repo, number: number, head: expectedHead)
+    guard ledger.mark(repo: repo, number: number, head: expectedHead) else { return held("the attempt could not be recorded") }
     let merge = runner.run(["gh", "pr", "merge", String(number), "--repo", repo, "--merge", "--match-head-commit", expectedHead], in: here)
     guard merge.status == 0 else {
         ledger.clear(repo: repo, number: number, head: expectedHead)
@@ -209,7 +209,7 @@ private func mergeQueueMethod(repo: String, branch: String, runner: any CommandR
     }
     guard let page = try? JSONDecoder().decode(Page.self, from: Data(r.out.utf8)) else { return .unreadable("unreadable answer") }
     guard let queue = page.data.repository.mergeQueue else { return .none }
-    // A queue whose method cannot be read is treated as not MERGE.
+    // Any queue holds the merge; the method is kept only to name it.
     return .method(queue.configuration?.mergeMethod ?? "an unknown method")
 }
 
@@ -238,7 +238,8 @@ public func runAutomergeCommand(_ args: [String], runner: any CommandRunner, led
 /// The merges `taskAutomerge` sent, per PR and head, kept until one is confirmed or refused. Only a PR found here may have
 /// its `Automerged:` line recovered by a later run.
 public protocol AutomergeLedger: Sendable {
-    func mark(repo: String, number: Int, head: String)
+    /// False when the attempt could not be recorded; then nothing is merged.
+    func mark(repo: String, number: Int, head: String) -> Bool
     func has(repo: String, number: Int, head: String) -> Bool
     func clear(repo: String, number: Int, head: String)
 }
@@ -252,7 +253,7 @@ public final class MemoryAutomergeLedger: AutomergeLedger, @unchecked Sendable {
     private var keys: Set<String> = []
     private let lock = NSLock()
     public init() {}
-    public func mark(repo: String, number: Int, head: String) { lock.withLock { _ = keys.insert(ledgerKey(repo, number, head)) } }
+    public func mark(repo: String, number: Int, head: String) -> Bool { lock.withLock { _ = keys.insert(ledgerKey(repo, number, head)) }; return true }
     public func has(repo: String, number: Int, head: String) -> Bool { lock.withLock { keys.contains(ledgerKey(repo, number, head)) } }
     public func clear(repo: String, number: Int, head: String) { lock.withLock { _ = keys.remove(ledgerKey(repo, number, head)) } }
 }
@@ -262,9 +263,12 @@ public struct FileAutomergeLedger: AutomergeLedger {
     public var folder: URL
     public init(folder: URL) { self.folder = folder }
     private func file(_ repo: String, _ number: Int, _ head: String) -> URL { folder.appendingPathComponent(ledgerKey(repo, number, head)) }
-    public func mark(repo: String, number: Int, head: String) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? Data().write(to: file(repo, number, head))
+    public func mark(repo: String, number: Int, head: String) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: file(repo, number, head))
+            return true
+        } catch { return false }
     }
     public func has(repo: String, number: Int, head: String) -> Bool { FileManager.default.fileExists(atPath: file(repo, number, head).path) }
     public func clear(repo: String, number: Int, head: String) { try? FileManager.default.removeItem(at: file(repo, number, head)) }
