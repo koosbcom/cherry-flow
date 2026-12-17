@@ -19,6 +19,9 @@ public func cardStore(config: Data) -> CardStore {
 
 public struct AgentRequest: Equatable, Sendable {
     public var method: String, target: String, headers: [String: String], body: Data
+    public init(method: String, target: String, headers: [String: String], body: Data) {
+        self.method = method; self.target = target; self.headers = headers; self.body = body
+    }
 }
 
 /// Host of requests that exist only in Cherry Flow mode: moving, creating, free comments.

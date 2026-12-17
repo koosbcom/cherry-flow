@@ -951,6 +951,89 @@
    "-": "will be created"
   }
  },
+ "Agent": {
+  "Agent": {
+   "-": "Agent"
+  },
+  "Agent version": {
+   "-": "Agent version"
+  },
+  "App version": {
+   "-": "App version"
+  },
+  "Background agent": {
+   "-": "Background agent"
+  },
+  "Checking": {
+   "-": "Checking"
+  },
+  "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent.": {
+   "-": "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent."
+  },
+  "Different version: writes are blocked": {
+   "-": "Different version: writes are blocked"
+  },
+  "Done.": {
+   "-": "Done."
+  },
+  "Install": {
+   "-": "Install"
+  },
+  "Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups.": {
+   "-": "Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups."
+  },
+  "Installed": {
+   "-": "Installed"
+  },
+  "No": {
+   "-": "No"
+  },
+  "Not answering": {
+   "-": "Not answering"
+  },
+  "Not running": {
+   "-": "Not running"
+  },
+  "Open Settings ▸ Agent": {
+   "-": "Open Settings ▸ Agent"
+  },
+  "Same version as the app": {
+   "-": "Same version as the app"
+  },
+  "State": {
+   "-": "State"
+  },
+  "The app cannot read or change cards until it is installed again.": {
+   "-": "The app cannot read or change cards until it is installed again."
+  },
+  "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh.": {
+   "-": "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh."
+  },
+  "Uninstall": {
+   "-": "Uninstall"
+  },
+  "Uninstall the background agent?": {
+   "-": "Uninstall the background agent?"
+  },
+  "Uninstall…": {
+   "-": "Uninstall…"
+  },
+  "Update": {
+   "-": "Update"
+  },
+  "Yes": {
+   "-": "Yes"
+  },
+  "cherry-agent stopped with status %lld.": {
+   "-": "cherry-agent stopped with status %lld."
+  },
+  "probe": {
+   "-": "English"
+  },
+  "unknown": {
+   "-": "unknown"
+  }
+ },
  "Alerts": {
   "%lld more tasks wait on it.": {
    "plural.one": "%lld more task waits on it.",

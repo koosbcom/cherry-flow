@@ -1,0 +1,2 @@
+# CF-376: text in the Agent tab's code that is not shown to people.
+Library/Application Support/Cherry Flow/agent.sock # the agent's default socket path, a file path

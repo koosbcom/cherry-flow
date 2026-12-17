@@ -4,12 +4,12 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Step 9: the Settings window. Toolbar tabs as the HIG asks (General, Models, Projects, Dispatcher, iPad, Advanced), each its own size,
+// Step 9: the Settings window. Toolbar tabs as the HIG asks (General, Models, Projects, Dispatcher, iPad, Agent, Advanced), each its own size,
 // reopening on the last tab. Plain grouped forms, no custom glass. Every change goes through `setAppSettings` or `setStep9`,
 // which refuse what is wrong and say why in `settingsProblems`.
 
 enum SettingsTab: String {
-    case general, models, projects, dispatcher, ipad, advanced
+    case general, models, projects, dispatcher, ipad, agent, advanced
 }
 
 /// The keys the window keeps in UserDefaults: the last tab and the project picked in Projects.
@@ -28,6 +28,7 @@ struct SettingsView: View {
             Tab(String(localized: "Projects", table: "Settings", bundle: .cherry), systemImage: "folder", value: SettingsTab.projects) { ProjectsTab() }
             Tab(String(localized: "Dispatcher", table: "Settings", bundle: .cherry), systemImage: "arrow.triangle.branch", value: SettingsTab.dispatcher) { DispatcherTab() }
             Tab(String(localized: "iPad", table: "Settings", bundle: .cherry), systemImage: "ipad", value: SettingsTab.ipad) { IPadTab() }
+            Tab(String(localized: "Agent", table: "Agent", bundle: .cherry), systemImage: "server.rack", value: SettingsTab.agent) { AgentTab() }
             Tab(String(localized: "Advanced", table: "Settings", bundle: .cherry), systemImage: "wrench.and.screwdriver", value: SettingsTab.advanced) { AdvancedTab() }
         }
     }
@@ -1338,3 +1339,84 @@ private struct BuildSection: View {
         } header: { Text("This build", tableName: "Settings", bundle: .cherry) }
     }
 }
+
+// MARK: - Agent tab (CF-376)
+
+/// Whether the background agent is installed, its version against the app's, and the installer inside the app.
+private struct AgentTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmUninstall = false
+
+    var body: some View {
+        let a = model.agent17
+        Form {
+            if let warning = model.agentMismatch17 {
+                Section {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Section(String(localized: "Background agent", table: "Agent", bundle: .cherry)) {
+                LabeledContent(String(localized: "Installed", table: "Agent", bundle: .cherry)) {
+                    Text(a.installed ? String(localized: "Yes", table: "Agent", bundle: .cherry) : String(localized: "No", table: "Agent", bundle: .cherry))
+                }
+                LabeledContent(String(localized: "Agent version", table: "Agent", bundle: .cherry)) {
+                    (a.agentVersion.map { Text(verbatim: $0) } ?? Text("Not running", tableName: "Agent", bundle: .cherry))
+                        .foregroundStyle(a.state == .match ? Color.secondary : Color.amber).monospacedDigit()
+                }
+                LabeledContent(String(localized: "App version", table: "Agent", bundle: .cherry)) { Text(verbatim: appVersion).foregroundStyle(.secondary).monospacedDigit() }
+                LabeledContent(String(localized: "State", table: "Agent", bundle: .cherry)) { Text(stateText(a.state)).foregroundStyle(a.state == .match ? Color.secondary : Color.amber) }
+            }
+            Section {
+                HStack {
+                    Button(a.installed ? String(localized: "Update", table: "Agent", bundle: .cherry) : String(localized: "Install", table: "Agent", bundle: .cherry)) {
+                        Task { await model.runAgentInstaller("install") }
+                    }
+                    .disabled(a.busy || model.sample)
+                    Button(String(localized: "Uninstall…", table: "Agent", bundle: .cherry), role: .destructive) { confirmUninstall = true }
+                        .disabled(a.busy || model.sample || !a.installed)
+                    if a.busy { Working() }
+                }
+                if !a.output.isEmpty {
+                    Text(verbatim: a.output).font(.caption.monospaced()).foregroundStyle(a.failed ? Color.amber : Color.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                Caption(Text("Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups.", tableName: "Agent", bundle: .cherry))
+            }
+        }
+        .settingsForm(width: 560, height: 420)
+        .task { await model.checkAgentVersion() }
+        .confirmationDialog(String(localized: "Uninstall the background agent?", table: "Agent", bundle: .cherry), isPresented: $confirmUninstall) {
+            Button(String(localized: "Uninstall", table: "Agent", bundle: .cherry), role: .destructive) { Task { await model.runAgentInstaller("uninstall") } }
+            Button(String(localized: "Cancel", table: "Common", bundle: .cherry), role: .cancel) {}
+        } message: {
+            Text("The app cannot read or change cards until it is installed again.", tableName: "Agent", bundle: .cherry)
+        }
+    }
+
+    private func stateText(_ state: AgentVersionState?) -> String {
+        switch state {
+        case .match?: String(localized: "Same version as the app", table: "Agent", bundle: .cherry)
+        case .mismatch?: String(localized: "Different version: writes are blocked", table: "Agent", bundle: .cherry)
+        case .missing?: String(localized: "Not answering", table: "Agent", bundle: .cherry)
+        case nil: String(localized: "Checking", table: "Agent", bundle: .cherry)
+        }
+    }
+}
+
+/// While the app and the agent differ: the warning, and a button that opens Settings ▸ Agent. Shown in the sidebar.
+struct AgentMismatchBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsKeys.tab) private var tab: SettingsTab = .general
+
+    var body: some View {
+        if let warning = model.agentMismatch17 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(warning).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                Button(String(localized: "Open Settings ▸ Agent", table: "Agent", bundle: .cherry)) { tab = .agent; openSettings() }
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
+// MARK: - End of the Agent tab

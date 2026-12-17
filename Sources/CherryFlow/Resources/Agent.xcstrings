@@ -1,0 +1,465 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Agent": {
+      "comment": "Settings tab name.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente"
+          }
+        }
+      }
+    },
+    "Agent version": {
+      "comment": "Row label.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent version"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versão do agente"
+          }
+        }
+      }
+    },
+    "App version": {
+      "comment": "Row label.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App version"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versão do app"
+          }
+        }
+      }
+    },
+    "Background agent": {
+      "comment": "Section of the Agent tab.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background agent"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente de fundo"
+          }
+        }
+      }
+    },
+    "Checking": {
+      "comment": "State row before the first check.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando"
+          }
+        }
+      }
+    },
+    "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent.": {
+      "comment": "Shown while writes are refused; first the agent's version, then the app's.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow's background agent is version %@; this app is %@. Run the installer from Settings ▸ Agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente de fundo do Cherry Flow está na versão %@; este app está na %@. Rode o instalador em Ajustes ▸ Agente."
+          }
+        }
+      }
+    },
+    "Different version: writes are blocked": {
+      "comment": "State row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Different version: writes are blocked"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Versão diferente: escritas bloqueadas"
+          }
+        }
+      }
+    },
+    "Done.": {
+      "comment": "Install printed nothing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto."
+          }
+        }
+      }
+    },
+    "Install": {
+      "comment": "Runs cherry-agent install.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalar"
+          }
+        }
+      }
+    },
+    "Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups.": {
+      "comment": "Caption under the buttons.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install copies the agent out of this app and starts it at login. Uninstall stops it and keeps the cards database and its backups."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalar copia o agente de dentro deste app e o inicia no login. Desinstalar o para e mantém o banco de cards e os backups."
+          }
+        }
+      }
+    },
+    "Installed": {
+      "comment": "Row label.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalado"
+          }
+        }
+      }
+    },
+    "No": {
+      "comment": "Installed: no.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não"
+          }
+        }
+      }
+    },
+    "Not answering": {
+      "comment": "State row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not answering"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não responde"
+          }
+        }
+      }
+    },
+    "Not running": {
+      "comment": "No answer from the agent.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not running"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não está rodando"
+          }
+        }
+      }
+    },
+    "Open Settings ▸ Agent": {
+      "comment": "Button of the sidebar warning.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Settings ▸ Agent"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir Ajustes ▸ Agente"
+          }
+        }
+      }
+    },
+    "Same version as the app": {
+      "comment": "State row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Same version as the app"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mesma versão do app"
+          }
+        }
+      }
+    },
+    "State": {
+      "comment": "Row label.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "State"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estado"
+          }
+        }
+      }
+    },
+    "The app cannot read or change cards until it is installed again.": {
+      "comment": "Confirmation message.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app cannot read or change cards until it is installed again."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O app não consegue ler nem mudar cards até ele ser instalado de novo."
+          }
+        }
+      }
+    },
+    "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh.": {
+      "comment": "Install could not start.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The cherry-agent program is missing from the app. Rebuild it with scripts/build-app.sh."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O programa cherry-agent não está no app. Gere o app de novo com scripts/build-app.sh."
+          }
+        }
+      }
+    },
+    "Uninstall": {
+      "comment": "Confirms the uninstall.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstall"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desinstalar"
+          }
+        }
+      }
+    },
+    "Uninstall the background agent?": {
+      "comment": "Confirmation title.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstall the background agent?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desinstalar o agente de fundo?"
+          }
+        }
+      }
+    },
+    "Uninstall…": {
+      "comment": "Asks before running cherry-agent uninstall.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstall…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desinstalar…"
+          }
+        }
+      }
+    },
+    "Update": {
+      "comment": "Runs cherry-agent install over an installed agent.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizar"
+          }
+        }
+      }
+    },
+    "Yes": {
+      "comment": "Installed: yes.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yes"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sim"
+          }
+        }
+      }
+    },
+    "cherry-agent stopped with status %lld.": {
+      "comment": "Install failed and printed nothing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cherry-agent stopped with status %lld."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cherry-agent parou com o status %lld."
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Proves which language the app reads.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "unknown": {
+      "comment": "An agent that does not report its version.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "unknown"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "desconhecida"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

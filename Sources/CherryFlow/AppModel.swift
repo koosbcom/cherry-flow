@@ -114,6 +114,7 @@ final class AppModel {
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
     @ObservationIgnored var worktrees15 = WorktreeCleanupState() // CF-288: Done cards whose worktree was already tried
     var singlePRErrors: [String: [String: String]] = [:] // CF-277: deliverable → repo → gh's failure, until that repo syncs
+    var agent17 = AgentPanel17() // CF-376: Settings ▸ Agent and the version check, see AppModel+Agent17.swift
     var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
@@ -240,6 +241,7 @@ final class AppModel {
         if let data = try? Data(contentsOf: helperFile), let saved = try? JSONDecoder().decode(HelperThreads.self, from: data) { helperThreads = saved }
         clearChatAtLaunch()
         installCLILinkAtLaunch()
+        Web.onRefused = { [weak self] state in self?.agent17.state = state }
         startVaults()
         startWatching()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -270,6 +272,7 @@ final class AppModel {
         cleanWorktrees() // CF-288: a merged Done card's builder worktree goes
         settingsTick()
         checkBuild(now: now)
+        await checkAgentVersion()
         watch()
         lastTick = Date()
     }

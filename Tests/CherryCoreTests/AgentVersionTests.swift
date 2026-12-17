@@ -62,9 +62,9 @@ import Testing
         }
         #expect(outside == [])
         #expect(try sourceLines(Self.gateFile).contains { $0.contains("agentHTTP(") })
-        // Both app callers that used the socket now go through the gate.
-        #expect(try sourceLines("Sources/CherryFlow/Services.swift").contains { $0.contains("AgentWriteGate(") })
-        #expect(try sourceLines("Sources/CherryFlow/AppModel+IPad11.swift").contains { $0.contains("AgentWriteGate(") })
+        // Web.agent is the app's one way to the socket; the iPad settings call it too.
+        #expect(try sourceLines("Sources/CherryFlow/Services.swift").contains { $0.contains("AgentWriteGate(socket:") })
+        #expect(try sourceLines("Sources/CherryFlow/AppModel+IPad11.swift").contains { $0.contains("Web.agent(socket:") })
     }
 
     @Test("S5 Agent.xcstrings is complete and the tab has no bare text") func localized() throws {

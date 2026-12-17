@@ -172,6 +172,7 @@ private struct Sidebar: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
+                AgentMismatchBanner() // CF-376
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 Text("Answers are posted on Trello as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
