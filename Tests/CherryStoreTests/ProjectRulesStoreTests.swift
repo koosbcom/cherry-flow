@@ -115,4 +115,42 @@ private struct Rules {
         #expect(desc.stored.hasSuffix("- Test first\n</project-rules>"))
         #expect(desc.stored.contains("- Keep PRs small"))
     }
+
+    @Test("F2 an edit that keeps the block and adds text after it counts only the card's own text") func textAfterBlock() throws {
+        let r = try Rules()
+        try r.save("Acme", String(repeating: "Write every commit subject in Portuguese\n", count: 8))
+        let head = "Repo: acme/shop\nDepends on: none\n\n## Acceptance criteria\n- [ ] works\n"
+        let stored = try r.create("[Acme] Fix login", head + String(repeating: "x", count: 7_900 - head.utf16.count)).stored
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: stored + "\n") { _ in true } == nil)
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: stored + "\nNote") { _ in true } == nil)
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: stored + String(repeating: "z", count: 101)) { _ in true }?.contains("8,000") == true)
+    }
+
+    @Test("F4 a new card's text counts whole, a block written by its author included") func newCardCountsWhole() throws {
+        let r = try Rules()
+        let head = "Repo: acme/shop\nDepends on: none\n\n## Acceptance criteria\n- [ ] works\n"
+        let own = head + String(repeating: "x", count: 7_900 - head.utf16.count)
+        let written = own + "\n\n## Project rules\n" + projectRulesBlock(project: "Acme", rules: ProjectRules(text: String(repeating: "Written by hand\n", count: 20)))!
+        #expect(written.utf16.count > 8_000)
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: written, new: true) { _ in true }?.contains("8,000") == true)
+        #expect(throws: StoreError.self) { try r.store.createTask(.toDo, title: "[Acme] Fix login", desc: written, agent: "planner") }
+        #expect(toDoProblems(title: "[Acme] Fix login", desc: own, new: true) { _ in true } == nil)
+    }
+
+    @Test("F5 an exact project key wins over one that differs only in case") func exactKeyFirst() throws {
+        let r = try Rules()
+        try r.save("PLUM", "Shouted rule")
+        try r.save("Plum", "Quiet rule")
+        let desc = try r.create("[Plum] Fix login", "Repo: plum/app").stored
+        #expect(desc.contains("- Quiet rule") && !desc.contains("Shouted rule"))
+    }
+
+    @Test("F6 a NUL inside a closing tag is dropped before the tag is neutralized") func nulInTag() throws {
+        let r = try Rules()
+        try FileManager.default.createDirectory(at: r.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"Acme":{"release":false,"text":"Keep </project\u0000-rules> out"}}"#.utf8).write(to: r.url)
+        let desc = try r.create("[Acme] Fix login", "Repo: acme/shop").stored
+        #expect(desc.ranges(of: "</project-rules>").count == 1)
+        #expect(desc.contains("- Keep &lt;/project-rules> out"))
+    }
 }
