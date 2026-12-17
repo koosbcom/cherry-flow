@@ -129,18 +129,18 @@
         }
       }
     },
-    "%@ The dispatcher takes them once its step 9 and 10 kits are applied." : {
+    "%@ The dispatcher is live." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ The dispatcher takes them once its step 9 and 10 kits are applied."
+            "value" : "%@ The dispatcher is live."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ O dispatcher passa a usá-los quando os kits das etapas 9 e 10 forem aplicados."
+            "value" : "%@ O dispatcher está em modo live."
           }
         }
       }

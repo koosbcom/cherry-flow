@@ -33,7 +33,7 @@ public struct AddedRepo: Codable, Equatable, Sendable {
     }
 }
 
-/// `added` in dispatcher-overrides.json.
+/// The businesses and repos of projects still building, as Add project… writes them into dispatcher.json (CF-377).
 public struct AddedSection: Codable, Equatable, Sendable {
     /// Business → WIP.
     public var businesses: [String: Int] = [:]

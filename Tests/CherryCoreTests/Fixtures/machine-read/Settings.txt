@@ -2,3 +2,7 @@
 # CF-229: sentences in the CherryCore files this table covers that stay English.
 Cherry Flow new task # the T3 thread title of the new-task helper
 Cherry Flow add project \() interviewer # the T3 thread title of the Add project interviewer
+# CF-377: dispatcher.json's mode, shown in Settings › Dispatcher as the file says it.
+off # dispatcher.json mode value, read by the dispatcher
+shadow # dispatcher.json mode value, read by the dispatcher
+live # dispatcher.json mode value, read by the dispatcher

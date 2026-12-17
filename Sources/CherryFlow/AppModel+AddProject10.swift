@@ -14,7 +14,8 @@ import CherryCore
 
 extension AppModel {
     private var projectDraftsFile: URL { AppModel.support.appendingPathComponent("project-drafts.json") }
-    private var configData: Data? { try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")) }
+    /// dispatcher.json's bytes: its repos have the fields the checks below read (business, t3Project, localPath).
+    private var configData: Data? { try? Data(contentsOf: dispatcherConfigFile) }
 
     // MARK: Busy
 
@@ -74,7 +75,7 @@ extension AppModel {
         return ProcessRunner(environment: env)
     }
 
-    /// Repos (and their business) config.json serves, for the sheet's clash checks.
+    /// Repos (and their business) dispatcher.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
         struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
         guard let data = configData, let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
@@ -322,16 +323,16 @@ extension AppModel {
 
     // MARK: Lock and checklist
 
-    /// What would make the dispatcher kit drop this sheet's business or repos: WIP 1…5, a T3 project or folder config.json's repos
-    /// use, a business config.json or another added project has (names normalised, with or without a final s), a repo config.json has
-    /// in any case. Repos config.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
+    /// What would make the dispatcher kit drop this sheet's business or repos: WIP 1…5, a T3 project or folder dispatcher.json's repos
+    /// use, a business dispatcher.json or another added project has (names normalised, with or without a final s), a repo dispatcher.json has
+    /// in any case. Repos dispatcher.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
     func addedProblems(sheet: ProjectSheet, configData: Data?) -> [String] {
         let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
         var added = mergedAdded(addedProject(from: sheet, settings: appSettings, configPicks: configPicks()), into: step9(sheet.name).added)
         added.repos = added.repos.filter { !own.contains($0.key.lowercased()) }
         for (k, r) in added.repos where r.t3Project.isEmpty { added.repos[k]?.t3Project = "to be made in T3" }
         return CherryCore.addedProblems(added, project: sheet.name, projects: step9ByProject,
-                                        configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
+                                        configBusinesses: dispatcherConfig?.businessNames ?? [],
                                         configRepos: Set(configRepoBusinesses().keys), configTaken: configTaken(configData))
     }
 
@@ -340,7 +341,7 @@ extension AppModel {
         guard projectBusy == nil else { return [String(localized: "Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done.", table: "AddProject", bundle: .cherry)] }
         guard projectDraft?.locked != true else { return [String(localized: "This sheet is already locked.", table: "AddProject", bundle: .cherry)] }
         let data = configData
-        var businesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
+        var businesses = dispatcherConfig?.businessNames ?? []
         var repos = configRepoBusinesses()
         for (name, s) in step9ByProject where name != sheet.name {
             guard let a = s.added, a.building else { continue }
@@ -437,7 +438,7 @@ extension AppModel {
         saveProjectDraft()
     }
 
-    /// Settings ▸ Projects: the project's added business and repos leave the overrides file; cards, vault and repos stay.
+    /// Settings ▸ Projects: the project's added repos leave dispatcher.json; cards, vault and repos stay.
     /// Never refused: stopping must not wait on an unrelated Settings problem.
     func stopBuilding(_ project: String) {
         guard !sample else { return }
@@ -446,7 +447,11 @@ extension AppModel {
         step9.added?.building = false
         s.step9 = step9
         setProjectSettings(project, s)
-        writeOverrides()
+        if let repos = step9.added?.repos.keys, var config = dispatcherConfig {
+            for r in repos { config.repos[r] = nil }
+            do { try writeDispatcherConfig(config, to: dispatcherConfigFile) } catch { settingsProblems = ["\(error)"] }
+        }
+        writeDispatcherSettings()
         readServedRepos()
     }
 
@@ -534,17 +539,21 @@ extension AppModel {
             if !kitProblems.isEmpty { throw Problem(description: kitProblems.joined(separator: " ")) }
             let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
             var added = addedProject(from: sheet, settings: appSettings, configPicks: picks)
-            added.repos = added.repos.filter { !own.contains($0.key.lowercased()) } // config.json serves those already
+            added.repos = added.repos.filter { !own.contains($0.key.lowercased()) } // dispatcher.json has those already
             var s = step9(name)
             s.added = mergedAdded(added, into: s.added) // Add project… again keeps the repos added before
             added = s.added ?? added
-            let refused = setStep9(name, s) // also rewrites the overrides file
+            let refused = setStep9(name, s)
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
+            // The repos go into dispatcher.json (made on a fresh install, which the first repo turns live), then Settings' fields on top.
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let config = try registerAddedRepos(added, support: AppModel.support) { defaultOwnerName(fullUserName: NSFullUserName(), runner: runner, home: home) }
+            writeDispatcherSettings()
             readServedRepos()
             let list = added.repos.keys.sorted().joined(separator: ", ")
             let gets = list.isEmpty ? String(localized: "The dispatcher gets the \(added.business) business (WIP \(added.wip)).", table: "AddProject", bundle: .cherry)
                 : String(localized: "The dispatcher gets the \(added.business) business (WIP \(added.wip)) and \(list).", table: "AddProject", bundle: .cherry)
-            return overridesApplied ? gets : String(localized: "\(gets) The dispatcher takes them once its step 9 and 10 kits are applied.", table: "AddProject", bundle: .cherry)
+            return config.mode == .live ? String(localized: "\(gets) The dispatcher is live.", table: "AddProject", bundle: .cherry) : gets
 
         case .onboardingCards:
             // Repos whose GitHub steps are done or not needed: their cards can point at GitHub.

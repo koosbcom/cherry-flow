@@ -34,7 +34,7 @@ public struct ProviderRoles: Equatable, Sendable {
 }
 
 /// When a reset nobody knows was first seen on a thread, so the wait for it ends.
-public struct LimitMemory: Equatable, Sendable {
+public struct LimitMemory: Codable, Equatable, Sendable {
     public var thread: String
     public var until: Date
 }

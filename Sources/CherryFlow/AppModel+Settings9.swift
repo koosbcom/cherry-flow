@@ -1,10 +1,12 @@
 import Foundation
 import CherryCore
 
-// Step 9: Settings storage and the dispatcher overrides file. Owned by the prologue; parts call these.
+// Step 9: Settings storage, and what the dispatcher must know written into dispatcher.json (CF-377). Owned by the prologue; parts call these.
 extension AppModel {
     var settingsFile: URL { AppModel.support.appendingPathComponent("settings.json") }
-    var overridesFile: URL { AppModel.support.appendingPathComponent("dispatcher-overrides.json") }
+    var dispatcherConfigFile: URL { AppModel.support.appendingPathComponent("dispatcher.json") }
+    /// dispatcher.json as it is now; nil when there is none yet or it does not pass the checks.
+    var dispatcherConfig: DispatcherConfig? { try? readDispatcherConfig(at: dispatcherConfigFile) }
 
     func loadAppSettings() {
         if let data = try? Data(contentsOf: settingsFile) {
@@ -14,7 +16,7 @@ extension AppModel {
         if let data = try? Data(contentsOf: AppModel.support.appendingPathComponent("nudges.json")), let saved = try? JSONDecoder().decode(NudgeBook.self, from: data) { nudgeBook = saved }
     }
 
-    /// Saves settings.json and rewrites the overrides file. Problems (from `modelSettingsProblems`) refuse the change.
+    /// Saves settings.json and writes the dispatcher's fields into dispatcher.json. Problems (from `modelSettingsProblems`) refuse the change.
     @discardableResult func setAppSettings(_ new: AppSettings) -> [String] {
         let problems = modelSettingsProblems(new, projects: step9ByProject, known: modelIDs, businessOf: projectBusiness(), configPicks: configPicks())
         settingsProblems = problems
@@ -24,7 +26,7 @@ extension AppModel {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
         try? enc.encode(new).write(to: settingsFile, options: .atomic)
-        writeOverrides()
+        writeDispatcherSettings()
         return []
     }
 
@@ -38,34 +40,22 @@ extension AppModel {
         guard problems.isEmpty else { return problems }
         var s = projectSettings(project); s.step9 = new
         setProjectSettings(project, s)
-        writeOverrides()
+        writeDispatcherSettings()
         return []
     }
 
-    /// Project → the dispatcher business that takes its cards: the one kept at a rename, else from config.json's `wip`.
+    /// Project → the dispatcher business that takes its cards: the one kept at a rename, else from dispatcher.json's businesses.
     func projectBusiness() -> (String) -> String? {
-        let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
+        let config = dispatcherConfig?.businessNames ?? []
         let kept = step9ByProject.compactMapValues(\.business).filter { config.contains($0.value.lowercased()) }
         // Step 10: a project still building the business Add project… added.
         let added = step9ByProject.compactMapValues { $0.added?.building == true ? addedBusinessName($0.added?.business ?? "") : nil }
         return { kept[$0].map { $0.lowercased() } ?? dispatcherBusiness(project: $0, businesses: config) ?? added[$0] }
     }
 
-    /// config.json's own builder, verifier and decider per repo: the layer under every Settings pick, so a clash with
+    /// dispatcher.json's own builder, verifier and decider per repo: the layer under every Settings pick, so a clash with
     /// them is refused here rather than dropped by the dispatcher. A repo without a decider has no "decider" key.
-    func configPicks() -> [String: [String: ModelPick]] {
-        struct P: Decodable { var provider: String; var model: String; var effort: String? }
-        struct R: Decodable { var builder: P?; var verifier: P?; var decider: P? }
-        struct C: Decodable { var repos: [String: R]? }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
-              let c = try? JSONDecoder().decode(C.self, from: data) else { return [:] }
-        func pick(_ p: P?) -> ModelPick? { p.map { ModelPick(provider: $0.provider, model: $0.model, effort: $0.effort.flatMap(Effort.init(rawValue:))) } }
-        return (c.repos ?? [:]).mapValues { r in
-            var roles: [String: ModelPick] = [:]
-            roles["builder"] = pick(r.builder); roles["verifier"] = pick(r.verifier); roles["decider"] = pick(r.decider)
-            return roles
-        }
-    }
+    func configPicks() -> [String: [String: ModelPick]] { dispatcherConfig?.repoPicks ?? [:] }
 
     /// A settings file that no longer decodes is kept beside itself, never overwritten. Returns what Settings shows.
     func keptAside(_ file: URL) -> String {
@@ -93,35 +83,26 @@ extension AppModel {
             var a = appSettings; a.vaultSync.paused.insert(to)
             _ = setAppSettings(a)
         }
-        writeOverrides()
+        writeDispatcherSettings()
     }
 
-    /// dispatcher-overrides.json, written atomically. Only Cherry Flow writes it; the dispatcher reads it (step 9 kit).
-    func writeOverrides() {
+    /// Settings' dispatcher fields written into dispatcher.json (checked, then a temporary file and a rename). `mode` and every
+    /// field Settings has no control for stay as they are. No file yet: nothing to write, Add project… makes it.
+    func writeDispatcherSettings() {
         guard !sample else { return }
+        let config: DispatcherConfig?
+        do { config = try readDispatcherConfig(at: dispatcherConfigFile) }
+        catch { settingsProblems = ["\(error)"]; return }
+        guard let config else { return }
         // Every known project's folder, so the dispatcher's prompts name the right vault after a move.
         let folders = Dictionary(uniqueKeysWithValues: knownProjects.map { ($0, vaultFolder($0).path) })
-        let businessOf = projectBusiness(), served = configPicks()
-        var settings = appSettings
-        if !served.isEmpty { settings.repos = settings.repos.filter { served[$0.key] != nil } } // repos config.json no longer serves stay in settings.json only
-        let configData = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-        let o = dispatcherOverrides(settings: settings, projects: step9ByProject, vaultFolders: folders, configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
-                                    configRepos: Set(served.keys), configTaken: configTaken(configData)) { businessOf($0) }
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? enc.encode(o) else { return }
-        // Every change of this file restarts the dispatcher: write only when the bytes differ.
-        if (try? Data(contentsOf: overridesFile)) == data { return }
-        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
-        try? data.write(to: overridesFile, options: .atomic)
-    }
-
-    /// True when the dispatcher's config.json names the overrides file (the step 9 kit is applied). Until then Settings
-    /// shows dispatcher settings as saved but not in effect.
-    var overridesApplied: Bool {
-        struct C: Decodable { var overrides: String? }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
-              let c = try? JSONDecoder().decode(C.self, from: data) else { return false }
-        return c.overrides != nil
+        let businessOf = projectBusiness()
+        let o = dispatcherOverrides(settings: appSettings, projects: step9ByProject, vaultFolders: folders, configBusinesses: config.businessNames,
+                                    configRepos: Set(config.repos.keys), configTaken: config.taken) { businessOf($0) }
+        let next = applyingSettings(o, to: config)
+        // Every change of this file reloads the dispatcher: write only when something differs.
+        guard next != config else { return }
+        do { try writeDispatcherConfig(next, to: dispatcherConfigFile) } catch { settingsProblems = ["\(error)"] }
     }
 
     func saveNudgeBook() {
