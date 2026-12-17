@@ -58,6 +58,8 @@ public struct Change: Equatable, Sendable {
 /// The cards, in SQLite. One process owns it (CherryAgent). Reads answer with the JSON the dispatcher already reads from Trello.
 public final class Store {
     let db: DB
+    /// CF-369: the dispatcher's adapters run on any task; this keeps their transactions from overlapping on the one connection.
+    let serial = NSRecursiveLock()
     private let now: () -> Date
     /// CF-304: the names index (`credentialIndexURL(home:)`), names only. Nil: no gate, as before.
     private let credentials: CredentialIndex?
@@ -80,6 +82,8 @@ public final class Store {
         CREATE INDEX IF NOT EXISTS comments_card ON comments(card, at);
         CREATE TABLE IF NOT EXISTS project_names(stored TEXT PRIMARY KEY, shown TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, card TEXT NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, detail TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS dispatcher_state(card TEXT PRIMARY KEY, record TEXT NOT NULL, updated REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS dispatcher_meta(key TEXT PRIMARY KEY, value TEXT);
         """)
     }
 
@@ -342,7 +346,7 @@ public final class Store {
     }
 
     private func top(of list: String) throws -> Double { (try db.query("SELECT MIN(pos) FROM cards WHERE list = ?", [.text(list)]).first?[0].real).map { $0 - 1 } ?? 1 }
-    private func stamp() -> Double { (now().timeIntervalSince1970 * 1000).rounded() / 1000 }
+    func stamp() -> Double { (now().timeIntervalSince1970 * 1000).rounded() / 1000 }
     private func log(_ card: String, _ kind: String, _ by: Author, _ detail: String) throws {
         try db.run("INSERT INTO changes(at, card, kind, author, detail) VALUES (?, ?, ?, ?, ?)", [.real(stamp()), .text(card), .text(kind), .text(by.raw), .text(detail)])
     }
@@ -446,7 +450,7 @@ public final class Store {
         try toDoProblems(title: title, desc: desc) { try resolve($0) != nil }
     }
 
-    private func listID(_ kind: ListKind) throws -> String {
+    func listID(_ kind: ListKind) throws -> String {
         guard let id = try db.query("SELECT id, name FROM lists WHERE closed = 0 ORDER BY pos").first(where: { ListKind(listName: $0[1].text ?? "") == kind })?[0].text else {
             throw StoreError.noList(kind.rawValue)
         }

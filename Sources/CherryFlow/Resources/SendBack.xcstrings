@@ -237,17 +237,6 @@
           }
         }
       }
-    },
-    "t3ctl or node was not found, so the builder could not be told." : {
-      "comment" : "Send-back failed: the tools that reach the builder's T3 thread are missing.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O t3ctl ou o node não foram encontrados, então o builder não foi avisado."
-          }
-        }
-      }
     }
   },
   "version" : "1.0"

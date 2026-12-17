@@ -27,9 +27,9 @@ public func modelChain(_ role: ModelRole, settings: AppSettings, project: Projec
     return chain
 }
 
-/// The t3ctl arguments that choose the model for a role: `--provider p --model id [--effort e]`.
-public func modelArguments(_ pick: ModelPick, effort: Bool = true) -> [String] {
-    ["--provider", pick.provider, "--model", resolveModelID(pick)] + (effort ? (pick.effort.map { ["--effort", $0.rawValue] } ?? []) : [])
+/// The model T3 runs a role on: the provider, the full model id and, unless `effort` is false, the pick's effort.
+public func t3Pick(_ pick: ModelPick, effort: Bool = true) -> T3Pick {
+    T3Pick(provider: pick.provider, model: resolveModelID(pick), effort: effort ? pick.effort?.rawValue : nil)
 }
 
 extension FeatureRole {
@@ -44,16 +44,22 @@ extension FeatureRole {
     }
 }
 
-/// Arguments for the helper that drafts a new task. Without a pick, Sonnet as before. Nil if the dispatcher has no T3 project for this repo.
-public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
-    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow new task"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-sonnet-5-5"]) + ["--prompt-file", promptFile] }
+/// The helper that drafts a new task. Without a pick, Sonnet as before. Nil if the dispatcher has no T3 project for this repo.
+public func taskStart(_ setup: HelperSetup, repo: String, prompt: String, pick: ModelPick? = nil) -> T3Start? {
+    setup.repos[repo].map { T3Start(project: $0.project, title: "Cherry Flow new task", prompt: prompt,
+                                    pick: pick.map { t3Pick($0) } ?? T3Pick(provider: "claudeAgent", model: "claude-sonnet-5-5")) }
+}
+
+/// The interviewer of Add project…, in the T3 project `project` of the repo that hosts it. Without a pick, Opus as before.
+public func projectInterviewerStart(project: String, name: String, prompt: String, pick: ModelPick? = nil) -> T3Start {
+    T3Start(project: project, title: "Cherry Flow add project \(name) interviewer", prompt: prompt,
+            pick: pick.map { t3Pick($0) } ?? T3Pick(provider: "claudeAgent", model: "claude-opus-5-5"))
 }
 
 // MARK: - Problems
 
 /// Problems with a settings change, in plain words. Any problem refuses the save.
-/// `known` is `t3ctl models` by provider; nil when it could not be read. Only models set in Settings (not the defaults) on a
+/// `known` is T3's models by provider; nil when it could not be read. Only models set in Settings (not the defaults) on a
 /// provider the list names are checked: a provider missing from it may just be signed out in T3.
 /// `businessOf` (the dispatcher business of a project, when known) finds projects that feed one business and disagree.
 /// `configPicks` is config.json's own picks: repo → role ("builder", "verifier", "decider") → pick, a role missing when config.json
@@ -328,59 +334,4 @@ public struct QuotaRouter: Equatable, Sendable {
 /// limits. In line with the dispatcher's RAN_OUT (providers.mjs), plus rate limits, 429 and a low credit balance.
 public func isQuotaProblem(_ message: String) -> Bool {
     message.contains(/(?i)usage limit|hit your limit|quota|resource.?exhausted|out of credits|credit balance|\brate.?limit|\b429\b/)
-}
-
-// MARK: - t3ctl models
-
-/// `t3ctl models` by provider, read defensively since its format is not documented: a JSON array of {provider, model|id|slug},
-/// an object holding such an array (`models`, `items`, `data`), an object of provider → [id or {model|id|slug}], `providers`
-/// with nested `models`, JSON lines, or text lines with `provider` and `model` (or `id`) tokens (`provider=x`, `provider: x`,
-/// `provider x`). Nil when nothing could be read.
-public func parseModelList(_ output: String) -> [String: [String]]? {
-    var found: [String: Set<String>] = [:]
-    func add(_ provider: String?, _ model: String?) {
-        guard let p = provider?.trimmingCharacters(in: .whitespaces), let m = model?.trimmingCharacters(in: .whitespaces), !p.isEmpty, !m.isEmpty else { return }
-        found[p, default: []].insert(m)
-    }
-    func id(_ d: [String: Any]) -> String? { ["model", "id", "slug"].lazy.compactMap { d[$0] as? String }.first }
-    func entry(_ o: Any, provider: String?) {
-        if let s = o as? String { add(provider, s) }
-        else if let d = o as? [String: Any] { add((d["provider"] as? String) ?? provider, id(d)) }
-    }
-    func object(_ d: [String: Any]) {
-        if let providers = d["providers"] as? [[String: Any]] {
-            for p in providers {
-                let name = ["provider", "id", "name"].lazy.compactMap { p[$0] as? String }.first
-                for m in p["models"] as? [Any] ?? [] { entry(m, provider: name) }
-            }
-        }
-        for key in ["models", "items", "data"] { for e in d[key] as? [Any] ?? [] { entry(e, provider: nil) } }
-        if d["provider"] != nil { entry(d, provider: nil) }
-        guard found.isEmpty else { return }
-        for (k, v) in d where !["models", "items", "data", "providers"].contains(k) { for e in v as? [Any] ?? [] { entry(e, provider: k) } }
-    }
-    let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) {
-        if let a = json as? [Any] { for e in a { entry(e, provider: nil) } } else if let d = json as? [String: Any] { object(d) }
-    } else {
-        for line in text.split(whereSeparator: \.isNewline) {
-            if line.first == "{", let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] { object(d); continue }
-            let tokens = line.split { $0 == " " || $0 == "\t" || $0 == "," }.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
-            func value(_ keys: [String]) -> String? {
-                for (i, t) in tokens.enumerated() {
-                    for k in keys {
-                        for sep in ["=", ":"] where t.lowercased().hasPrefix(k + sep) {
-                            let v = String(t.dropFirst(k.count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-                            if !v.isEmpty { return v }
-                            if i + 1 < tokens.count { return tokens[i + 1] }
-                        }
-                        if t.lowercased() == k, i + 1 < tokens.count { return tokens[i + 1] }
-                    }
-                }
-                return nil
-            }
-            add(value(["provider"]), value(["model", "id"]))
-        }
-    }
-    return found.isEmpty ? nil : found.mapValues { $0.sorted() }
 }

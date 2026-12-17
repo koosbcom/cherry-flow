@@ -15,7 +15,7 @@ extension AppModel {
     func projectVaultStatus(_ project: String) -> VaultProjectStatus? { vaultStatus.first { $0.project == project } }
 
     /// True when a `toolCheck` value is one of part 4's success lines (`toolReport`): a bare "x.y.z" version, or "works"
-    /// when the tool ran but printed no version (t3ctl). Anything else is a problem sentence.
+    /// when the tool ran but printed no version. Anything else is a problem sentence.
     func toolLooksFine(_ value: String) -> Bool {
         if value == "works" { return true }
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)

@@ -2,17 +2,20 @@ import Foundation
 
 // A separate agent that explains a decision to the user. It runs in its own T3 thread, and nothing it says reaches Trello or the builder.
 
-/// What the dispatcher's `config.json` says about starting threads.
+/// What the dispatcher's `config.json` says about starting threads: the T3 project of each repo.
 public struct HelperSetup: Equatable, Sendable {
-    public struct Repo: Equatable, Sendable { public var project: String; public var folder: String? }
-    public var t3ctl: String
+    public struct Repo: Equatable, Sendable {
+        public var project: String; public var folder: String?
+        public init(project: String, folder: String?) { self.project = project; self.folder = folder }
+    }
     public var repos: [String: Repo]
+    public init(repos: [String: Repo]) { self.repos = repos }
 }
 
 public func loadHelperSetup(_ config: Data) -> HelperSetup? {
-    struct File: Decodable { struct R: Decodable { var t3Project, localPath: String? }; var t3ctl: String; var repos: [String: R] }
+    struct File: Decodable { struct R: Decodable { var t3Project, localPath: String? }; var repos: [String: R] }
     guard let f = try? JSONDecoder().decode(File.self, from: config) else { return nil }
-    return HelperSetup(t3ctl: f.t3ctl, repos: f.repos.compactMapValues { r in r.t3Project.map { HelperSetup.Repo(project: $0, folder: r.localPath) } })
+    return HelperSetup(repos: f.repos.compactMapValues { r in r.t3Project.map { HelperSetup.Repo(project: $0, folder: r.localPath) } })
 }
 
 /// Step 10: config.json's repos plus those Add project… added (`addedRepos`, building only), so helpers start for them too.
@@ -83,24 +86,20 @@ let helperVerbatim = ["block `type` values", "`state`, `tone` and `kind` values"
 /// How a helper's answer is shaped, so the app can draw it.
 let replyShape = "Reply with one JSON object {\"blocks\": [...]} between a line `\(replyStart)` and a line `\(replyEnd)`."
 
-/// Arguments for `node`. `pick` is the model Settings chose for the role (step 9); nil keeps Sonnet. Nil if the dispatcher has no T3
-/// project for this repo.
-public func helperStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
-    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) question"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-sonnet-5-5"]) + ["--prompt-file", promptFile] }
+/// The thread that answers a question. `pick` is the model Settings chose for the role (step 9); nil keeps Sonnet. Nil if the
+/// dispatcher has no T3 project for this repo.
+public func helperStart(_ setup: HelperSetup, repo: String, link: String, prompt: String, pick: ModelPick? = nil) -> T3Start? {
+    setup.repos[repo].map { T3Start(project: $0.project, title: "Cherry Flow \(link) question", prompt: prompt,
+                                    pick: pick.map { t3Pick($0) } ?? T3Pick(provider: "claudeAgent", model: "claude-sonnet-5-5")) }
 }
-/// Arguments for the thread that starts with a brief: a small model at low effort, since a brief retells the card and should take
+/// The thread that starts with a brief: a small model at low effort, since a brief retells the card and should take
 /// seconds, not minutes (Sergio, 2026-12-10). `effort: nil` leaves the setting out, for a T3 that refuses it. Follow-up questions go
 /// to the same thread. Nil if the dispatcher has no T3 project for this repo.
 /// `pick` is the model Settings chose for the role (step 9), with its own effort; `effort: nil` still leaves the effort out.
-public func briefStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String, effort: String? = "low", pick: ModelPick? = nil) -> [String]? {
-    let model = pick.map { modelArguments($0, effort: effort != nil) }
-        ?? ["--provider", "claudeAgent", "--model", "claude-haiku-5-5"] + (effort.map { ["--effort", $0] } ?? [])
-    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) brief"] + model + ["--prompt-file", promptFile] }
+public func briefStart(_ setup: HelperSetup, repo: String, link: String, prompt: String, effort: String? = "low", pick: ModelPick? = nil) -> T3Start? {
+    let model = pick.map { t3Pick($0, effort: effort != nil) } ?? T3Pick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: effort)
+    return setup.repos[repo].map { T3Start(project: $0.project, title: "Cherry Flow \(link) brief", prompt: prompt, pick: model) }
 }
-
-public func helperSend(_ setup: HelperSetup, thread: String, promptFile: String) -> [String] { [setup.t3ctl, "send", "--thread", thread, "--prompt-file", promptFile] }
-public func startedThread(_ output: String) -> String? { output.firstMatch(of: /(?m)^thread\s+(\S+)/).map { String($0.1) } }
 
 public struct HelperTalk: Equatable, Sendable {
     public struct Turn: Equatable, Sendable {

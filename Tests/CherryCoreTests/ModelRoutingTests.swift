@@ -19,9 +19,9 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         #expect(resolveModelID(pick("claudeAgent", "mystery-1")) == "mystery-1")
         #expect(resolveModelID(pick("codex", "opus")) == "opus")
         #expect(resolveModelID(sol) == "gpt-6.2-sol")
-        #expect(modelArguments(pick("claudeAgent", "haiku", .low)) == ["--provider", "claudeAgent", "--model", "claude-haiku-5-5", "--effort", "low"])
-        #expect(modelArguments(pick("claudeAgent", "haiku", .low), effort: false) == ["--provider", "claudeAgent", "--model", "claude-haiku-5-5"])
-        #expect(modelArguments(sol) == ["--provider", "codex", "--model", "gpt-6.2-sol"])
+        #expect(t3Pick(pick("claudeAgent", "haiku", .low)) == T3Pick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low"))
+        #expect(t3Pick(pick("claudeAgent", "haiku", .low), effort: false) == T3Pick(provider: "claudeAgent", model: "claude-haiku-5-5"))
+        #expect(t3Pick(sol) == T3Pick(provider: "codex", model: "gpt-6.2-sol"))
     }
 
     // MARK: Precedence
@@ -226,34 +226,33 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         for m in ["Error: Claude AI usage limit reached|1796745600", "You've hit your usage limit", "insufficient_quota: You exceeded your current quota", "429 Too Many Requests", "RESOURCE_EXHAUSTED", "Rate limit exceeded, try later", "Credit balance is too low"] {
             #expect(isQuotaProblem(m), "\(m)")
         }
-        for m in ["t3ctl failed", "project not found", "ENOENT: no such file", "The node command was not found"] { #expect(!isQuotaProblem(m), "\(m)") }
+        for m in ["T3 failed", "project not found", "ENOENT: no such file", "The node command was not found"] { #expect(!isQuotaProblem(m), "\(m)") }
     }
 
     // MARK: Starting threads
 
-    @Test("M13 starts keep today's arguments without a pick and take the pick's model and effort with one") func starts() throws {
-        let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "garden-proj", folder: nil)])
-        func value(_ a: [String], _ flag: String) -> String? { a.firstIndex(of: flag).map { a[$0 + 1] } }
+    @Test("M13 starts keep today's values without a pick and take the pick's model and effort with one") func starts() throws {
+        let setup = HelperSetup(repos: ["acme/garden": .init(project: "garden-proj", folder: nil)])
+        func start(_ title: String, _ provider: String, _ model: String, _ effort: String? = nil) -> T3Start {
+            T3Start(project: "garden-proj", title: title, prompt: "p", pick: T3Pick(provider: provider, model: model, effort: effort))
+        }
         // Without a pick: exactly as before.
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: nil))
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow CF-1 question", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow CF-1 brief", "--provider", "claudeAgent", "--model", "claude-haiku-5-5", "--effort", "low", "--prompt-file", "/p"])
-        #expect(featureStart(setup, role: .refuter, repo: "acme/garden", title: "T", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow feature T refuter", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
-        #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow new task", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p") == helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", pick: nil))
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p") == start("Cherry Flow CF-1 question", "claudeAgent", "claude-sonnet-5-5"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p") == start("Cherry Flow CF-1 brief", "claudeAgent", "claude-haiku-5-5", "low"))
+        #expect(featureStart(setup, role: .refuter, repo: "acme/garden", title: "T", prompt: "p") == start("Cherry Flow feature T refuter", "claudeAgent", "claude-sonnet-5-5"))
+        #expect(taskStart(setup, repo: "acme/garden", prompt: "p") == start("Cherry Flow new task", "claudeAgent", "claude-sonnet-5-5"))
+        #expect(projectInterviewerStart(project: "garden-proj", name: "Garden", prompt: "p") == start("Cherry Flow add project Garden interviewer", "claudeAgent", "claude-opus-5-5"))
         // With a pick.
-        let h = try #require(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: pick("codex", "gpt-6.2-sol", .high)))
-        #expect(value(h, "--provider") == "codex" && value(h, "--model") == "gpt-6.2-sol" && value(h, "--effort") == "high" && h.last == "/p" && value(h, "--title") == "Cherry Flow CF-1 question")
-        let b = try #require(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: pick("claudeAgent", "sonnet", .medium)))
-        #expect(value(b, "--model") == "claude-sonnet-5-5" && value(b, "--effort") == "medium")
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", pick: pick("codex", "gpt-6.2-sol", .high)) == start("Cherry Flow CF-1 question", "codex", "gpt-6.2-sol", "high"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", pick: pick("claudeAgent", "sonnet", .medium))?.pick == T3Pick(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "medium"))
         // The retry without effort drops the pick's effort too.
-        let plain = try #require(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: pick("claudeAgent", "sonnet", .medium)))
-        #expect(!plain.contains("--effort") && value(plain, "--model") == "claude-sonnet-5-5")
-        let f = try #require(featureStart(setup, role: .interviewer, repo: "acme/garden", title: "T", promptFile: "/p", pick: pick("claudeAgent", "fable")))
-        #expect(value(f, "--model") == "claude-fable-5-2" && !f.contains("--effort"))
-        let t = try #require(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: neon))
-        #expect(value(t, "--provider") == "antigravity" && value(t, "--model") == "gemini-4-neon")
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", effort: nil, pick: pick("claudeAgent", "sonnet", .medium))?.pick == T3Pick(provider: "claudeAgent", model: "claude-sonnet-5-5"))
+        #expect(featureStart(setup, role: .interviewer, repo: "acme/garden", title: "T", prompt: "p", pick: pick("claudeAgent", "fable"))?.pick == T3Pick(provider: "claudeAgent", model: "claude-fable-5-2"))
+        #expect(taskStart(setup, repo: "acme/garden", prompt: "p", pick: neon)?.pick == T3Pick(provider: "antigravity", model: "gemini-4-neon"))
+        #expect(projectInterviewerStart(project: "garden-proj", name: "Garden", prompt: "p", pick: pick("codex", "gpt-6.2-sol", .high)).pick == T3Pick(provider: "codex", model: "gpt-6.2-sol", effort: "high"))
         // Unknown repo: nil, with or without a pick.
-        #expect(helperStart(setup, repo: "x/y", link: "A", promptFile: "/p", pick: opus) == nil && taskStart(setup, repo: "x/y", promptFile: "/p") == nil)
+        #expect(helperStart(setup, repo: "x/y", link: "A", prompt: "p", pick: opus) == nil && taskStart(setup, repo: "x/y", prompt: "p") == nil)
         #expect(FeatureRole.allCases.map(\.modelRole) == [.interviewer, .researcher, .planner, .refuter])
     }
 
@@ -267,18 +266,6 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
         d.size = .large
         #expect(interviewerTurn(draft: d).contains("about 10 for a large feature"))
         #expect(interviewerTurn(draft: d, budget: 3).contains("about 3 for a large feature"))
-    }
-
-    // MARK: t3ctl models
-
-    @Test("M15 the model list is read from JSON or from lines, and nil when it cannot be read") func modelList() {
-        let array = #"[{"provider":"claudeAgent","model":"claude-opus-5-5"},{"provider":"claudeAgent","id":"claude-haiku-5-5"},{"provider":"codex","slug":"gpt-6.2-sol"}]"#
-        #expect(parseModelList(array) == ["claudeAgent": ["claude-haiku-5-5", "claude-opus-5-5"], "codex": ["gpt-6.2-sol"]])
-        #expect(parseModelList(#"{"models":[{"provider":"codex","model":"gpt-6.2-sol"}]}"#) == ["codex": ["gpt-6.2-sol"]])
-        #expect(parseModelList(#"{"claudeAgent":["claude-opus-5-5"],"codex":[{"id":"gpt-6.2-sol"}]}"#) == ["claudeAgent": ["claude-opus-5-5"], "codex": ["gpt-6.2-sol"]])
-        let lines = "note: 3 models\nprovider=claudeAgent  model=claude-opus-5-5  name=Opus\nprovider: codex model: gpt-6.2-sol\nprovider antigravity model gemini-4-neon\n"
-        #expect(parseModelList(lines) == ["claudeAgent": ["claude-opus-5-5"], "codex": ["gpt-6.2-sol"], "antigravity": ["gemini-4-neon"]])
-        for bad in ["", "error: unknown command models", "[]", "{}", "{\"x\":1}", "usage: t3ctl <command>"] { #expect(parseModelList(bad) == nil, "\(bad)") }
     }
 }
 
@@ -401,16 +388,16 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
     }
 
     @Test("M24 Settings' defaults start every helper exactly as before step 9") func defaultsUnchanged() {
-        let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "gp", folder: nil)])
+        let setup = HelperSetup(repos: ["acme/garden": .init(project: "gp", folder: nil)])
         var q = QuotaRouter(); let s = AppSettings()
         func p(_ role: ModelRole) -> ModelPick? { q.route(role, chain: modelChain(role, settings: s, project: ProjectStep9(), repo: "acme/garden"), band: s.quota, now: noon) }
         for role in FeatureRole.allCases {
-            #expect(featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p", pick: p(role.modelRole)) == featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p"))
+            #expect(featureStart(setup, role: role, repo: "acme/garden", title: "T", prompt: "p", pick: p(role.modelRole)) == featureStart(setup, role: role, repo: "acme/garden", title: "T", prompt: "p"))
         }
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.question)) == helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil))
-        #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: p(.newTask)) == taskStart(setup, repo: "acme/garden", promptFile: "/p"))
+        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", pick: p(.question)) == helperStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p"))
+        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", effort: nil, pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", prompt: "p", effort: nil))
+        #expect(taskStart(setup, repo: "acme/garden", prompt: "p", pick: p(.newTask)) == taskStart(setup, repo: "acme/garden", prompt: "p"))
     }
 }
 

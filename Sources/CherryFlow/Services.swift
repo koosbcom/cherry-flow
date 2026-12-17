@@ -22,54 +22,6 @@ func run(_ path: String, _ arguments: [String], input: String? = nil) async thro
     }.value
 }
 
-/// The `node` that runs the dispatcher, with its path. An app opened from Finder finds neither by itself.
-struct Node {
-    var tool: String
-    var path: String
-
-    static func find(dispatcher folder: String) -> Node? {
-        let files = FileManager.default, agents = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents")
-        struct Agent: Decodable { var ProgramArguments: [String]?; var EnvironmentVariables: [String: String]? }
-        for url in (try? files.contentsOfDirectory(at: agents, includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "plist" {
-            guard let data = try? Data(contentsOf: url), let agent = try? PropertyListDecoder().decode(Agent.self, from: data), let arguments = agent.ProgramArguments,
-                  arguments.contains(folder + "/dispatcher.mjs"), let tool = arguments.first, files.isExecutableFile(atPath: tool) else { continue }
-            return Node(tool: tool, path: agent.EnvironmentVariables?["PATH"] ?? "/usr/bin:/bin")
-        }
-        let usual = ["/opt/homebrew/bin", "/usr/local/bin"].first { files.isExecutableFile(atPath: $0 + "/node") }
-        return usual.map { Node(tool: $0 + "/node", path: "\($0):/usr/bin:/bin") }
-    }
-
-    /// What it printed. On failure it throws the first line of what went wrong.
-    func run(_ arguments: [String]) async throws -> String {
-        let tool = tool, path = path
-        return try await Task.detached {
-            let process = Process(), out = Pipe(), errors = Pipe()
-            process.executableURL = URL(fileURLWithPath: tool)
-            process.arguments = arguments
-            process.environment = ProcessInfo.processInfo.environment.merging(["PATH": path]) { $1 }
-            process.standardOutput = out
-            process.standardError = errors
-            process.standardInput = FileHandle.nullDevice
-            try process.run()
-            let data = out.fileHandleForReading.readDataToEndOfFile(), wrong = errors.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                let line = String(decoding: wrong, as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init) ?? String(localized: "t3ctl failed", table: "AppMessages", bundle: .cherry)
-                throw Problem(description: String(line.prefix(200)))
-            }
-            return String(decoding: data, as: UTF8.self)
-        }.value
-    }
-
-    /// The prompt goes through a file that only this user can read, and that is deleted right after.
-    func run(prompt: String, _ arguments: (String) -> [String]) async throws -> String {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-flow-\(UUID().uuidString).md")
-        guard FileManager.default.createFile(atPath: file.path, contents: Data(prompt.utf8), attributes: [.posixPermissions: 0o600]) else { throw Problem(description: String(localized: "The question could not be written to a file", table: "AppMessages", bundle: .cherry)) }
-        defer { try? FileManager.default.removeItem(at: file) }
-        return try await run(arguments(file.path))
-    }
-}
-
 /// The same `security` tool the dispatcher uses, so a rebuilt app does not ask for permission each time.
 enum Keychain {
     private static let tool = "/usr/bin/security"

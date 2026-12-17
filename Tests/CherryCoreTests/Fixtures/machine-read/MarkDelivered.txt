@@ -3,4 +3,4 @@
 
 \() Sergio marked this card delivered from Decisions on \(). The work is already done; nothing more is built on this card. # card comment after Mark as delivered
 Dispatcher | Got Sergio's answer # the dispatcher's own comment when it passes an answer on, matched to refuse a delivery
-Cherry Flow: card marked delivered # the stop reason t3ctl records on the builder thread
+Cherry Flow: card marked delivered # the stop reason T3 records on the builder thread

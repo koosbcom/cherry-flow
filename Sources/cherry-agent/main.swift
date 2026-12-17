@@ -21,7 +21,6 @@ unblockStopSignals()
 /// Unbuffered, so each line reaches the launchd log at once.
 func say(_ text: String) { FileHandle.standardOutput.write(Data((text + "\n").utf8)) }
 let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
-let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
 let command = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "help"
 let args = Array(CommandLine.arguments.dropFirst(2))
 
@@ -29,6 +28,8 @@ let args = Array(CommandLine.arguments.dropFirst(2))
     guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
     return args[i + 1]
 }
+// --data: another support folder (tests); dispatcher.json, the database and the socket default to it.
+let support = option("--data").map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent("Library/Application Support/Cherry Flow")
 func fail(_ message: String) -> Never { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
 let dbPath = option("--db") ?? support.appendingPathComponent("cherry-flow.sqlite").path
 @MainActor func open() -> Store {
@@ -67,7 +68,8 @@ case "serve":
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
-    }, devices: Devices(folder: support), support: support)
+    }, devices: Devices(folder: support), support: support,
+       slots: Slots(config: support.appendingPathComponent("dispatcher.json"), log: say))
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")
@@ -129,6 +131,41 @@ case "rewrite-state":
         say("wrote \(file).cherry")
         for key in unknown { say("no card for \(key), kept as it was") }
     } catch { fail("\(error)") }
+case "import-state":
+    // CF-369: the Node state.json into the agent's SQLite. Only the database's owner writes it: the running agent, through
+    // its socket, or this command once it holds agent.lock. Lock held and no answer: 75 (EX_TEMPFAIL), nothing touched.
+    let values = [option("--db"), option("--socket")].compactMap { $0 }
+    guard let file = args.first(where: { !$0.hasPrefix("--") && !values.contains($0) }) else { fail("usage: cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]") }
+    guard let data = FileManager.default.contents(atPath: file) else { fail("Could not read \(file)") }
+    let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
+    func report(_ imported: Int, _ unknown: [String]) {
+        say("imported \(imported), unknown \(unknown.count)")
+        for key in unknown { say("no card for \(key), not imported") }
+    }
+    if AgentServer.answers(socket) {
+        guard let reply = agentHTTP(socket: socket, method: "POST", target: "/agent/dispatcher/import-state", headers: ["Content-Type": "application/json"], body: data, timeout: 120) else {
+            fail("The agent on \(socket) did not reply; run import-state again.")
+        }
+        let body = (try? JSONSerialization.jsonObject(with: reply.data)) as? [String: Any] ?? [:]
+        guard reply.status == 200 else { fail(body["error"] as? String ?? "The agent refused the import (HTTP \(reply.status)).") }
+        report(body["imported"] as? Int ?? 0, body["unknownCards"] as? [String] ?? [])
+    } else {
+        let dataFolder = (dbPath as NSString).deletingLastPathComponent
+        let lock: AgentLock
+        do {
+            switch try AgentLock.take(folder: dataFolder) {
+            case .held(let held): lock = held
+            case .busy(let pid):
+                FileHandle.standardError.write(Data("agent.lock is held (pid \(pid.map(String.init) ?? "unknown")) and no agent answers on \(socket); nothing imported. Try again in a moment.\n".utf8))
+                exit(75)
+            }
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        do {
+            let done = try open().importDispatcherState(data)
+            report(done.imported, done.unknown)
+        } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+        withExtendedLifetime(lock) {}
+    }
 case "rewrite-ids":
     // The app's own files: deliverables, notified, conversations, answers, following. Each is rewritten in place, with a .trello copy kept.
     let files = args.filter { !$0.hasPrefix("--") && $0 != option("--db") }
@@ -170,6 +207,78 @@ case "changes":
     guard let since = option("--since").flatMap(isoDate) else { fail("usage: cherry-agent changes --since 2026-12-10T21:00:00Z [--db PATH]") }
     do { for c in try open().changes(since: since) { say("\(c.at)\t\(c.card)\t\(c.kind)\t\(c.author)\t\(c.detail.replacingOccurrences(of: "\n", with: " ⏎ "))") } }
     catch { fail("\(error)") }
+case "shadow-compare":
+    // Node's events.jsonl against the Swift shadow's; exit 1 when a divergence has no explanation (CF-364).
+    let usage = "usage: cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]"
+    // An option given with no value is an error, never a silent default.
+    for name in ["--node", "--swift", "--known", "--since"] where args.contains(name) {
+        guard let value = option(name), !value.hasPrefix("--") else { fail("\(name) needs a value.\n\(usage)") }
+    }
+    guard let nodePath = option("--node"), let swiftPath = option("--swift") else { fail(usage) }
+    guard let node = FileManager.default.contents(atPath: nodePath) else { fail("Could not read \(nodePath)") }
+    guard let shadow = FileManager.default.contents(atPath: swiftPath) else { fail("Could not read \(swiftPath)") }
+    var known = ""
+    if let path = option("--known") {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { fail("Could not read \(path)") }
+        known = text
+    }
+    var since: Date?
+    if let text = option("--since") {
+        guard let date = shadowDate(text) else { fail("--since takes an ISO 8601 date, such as 2026-12-17T00:00:00Z or 2026-12-17T00:00:00-03:00.") }
+        since = date
+    }
+    let report = compareShadow(node: node, swift: shadow, known: known, since: since, now: Date())
+    FileHandle.standardOutput.write(Data(renderShadowReport(report).utf8))
+    exit(report.exitStatus)
+case "migrate-config":
+    // dispatcher.json from the Node dispatcher's config.json and overrides file (CF-368). Reads them, writes only the output.
+    let usage = "usage: cherry-agent migrate-config CONFIG_JSON [OVERRIDES_JSON] [--out PATH] [--core CORE_MJS] [--mode off|shadow|live]"
+    for name in ["--out", "--core", "--mode"] where args.contains(name) {
+        guard let value = option(name), !value.hasPrefix("--") else { fail("\(name) needs a value.\n\(usage)") }
+    }
+    var files: [String] = [], i = 0
+    while i < args.count {
+        if ["--out", "--core", "--mode"].contains(args[i]) { i += 2; continue }
+        if !args[i].hasPrefix("--") { files.append(args[i]) }
+        i += 1
+    }
+    guard let configPath = files.first, files.count <= 2 else { fail(usage) }
+    guard let config = FileManager.default.contents(atPath: configPath) else { fail("Could not read \(configPath)") }
+    let configDir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+    // Without a second file, the overrides file config.json names, when it is there.
+    var overridesPath = files.count == 2 ? files[1] : nil
+    if overridesPath == nil, let named = (try? JSONValue.parse(config))?["overrides"]?.string {
+        let path = named.hasPrefix("~/") ? home.appendingPathComponent(String(named.dropFirst(2))).path : named
+        if FileManager.default.fileExists(atPath: path) { overridesPath = path; say("overrides: \(path), as config.json names it") }
+    }
+    var overrides: Data?
+    if let path = overridesPath {
+        guard let data = FileManager.default.contents(atPath: path) else { fail("Could not read \(path)") }
+        overrides = data
+    }
+    // core.mjs's fixed title regexes, from --core or from lib/core.mjs beside config.json.
+    let corePath = option("--core") ?? configDir.appendingPathComponent("lib/core.mjs").path
+    var patterns: [String: String] = [:]
+    if let core = try? String(contentsOfFile: corePath, encoding: .utf8) { patterns = nodeTitlePatterns(core: core) }
+    else if option("--core") != nil { fail("Could not read \(corePath)") }
+    guard let mode = DispatcherMode(rawValue: option("--mode") ?? "off") else { fail("--mode takes off, shadow or live.\n\(usage)") }
+    let out = URL(fileURLWithPath: option("--out") ?? DispatcherConfig.defaultURL(home: home).path)
+    do {
+        let migrated = try migrateConfig(config: config, overrides: overrides, titlePatterns: patterns, mode: mode)
+        for note in migrated.notes { say(note) }
+        let data = try migrated.config.fileData()
+        // Never write a file the dispatcher would reject on reload.
+        if case .failure(let e) = DispatcherConfig.load(data) { fail("config rejected: \(e.reason)") }
+        try FileManager.default.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: out.path) {
+            let backup = out.path + ".bak"
+            try? FileManager.default.removeItem(atPath: backup)
+            try FileManager.default.copyItem(atPath: out.path, toPath: backup)
+            say("kept the old file as \(backup)")
+        }
+        try data.write(to: out, options: .atomic)
+        say("wrote \(out.path): \(migrated.config.businesses.count) businesses, \(migrated.config.repos.count) repos, mode \(mode.rawValue)")
+    } catch { fail("\(error)") }
 default:
     say("""
     cherry-agent --version
@@ -178,8 +287,11 @@ default:
     cherry-agent serve [--db PATH] [--socket PATH] [--dispatcher FOLDER] [--remote-port N]
     cherry-agent import --board FILE --actions FILE [--db PATH]
     cherry-agent rewrite-state STATE_JSON [--db PATH]
+    cherry-agent import-state STATE_JSON [--db PATH] [--socket PATH]
     cherry-agent rewrite-ids FILE... [--to-trello] [--db PATH]
     cherry-agent changes --since ISO_DATE [--db PATH]
+    cherry-agent shadow-compare --node EVENTS_JSONL --swift SHADOW_EVENTS_JSONL [--known FILE] [--since ISO_DATE]
+    cherry-agent migrate-config CONFIG_JSON [OVERRIDES_JSON] [--out PATH] [--core CORE_MJS] [--mode off|shadow|live]
     cherry-agent device add NAME | device list | device remove NAME
     """)
 }

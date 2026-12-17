@@ -576,7 +576,7 @@ private struct ModelsTab: View {
                         Task { await model.readModelIDs(); refreshing = false }
                     }
                     .disabled(refreshing)
-                    .accessibilityLabel(String(localized: "Refresh the list of models from t3ctl", table: "Settings", bundle: .cherry))
+                    .accessibilityLabel(String(localized: "Refresh the list of models from T3", table: "Settings", bundle: .cherry))
                 }
             }
             Section(String(localized: "Dispatcher", table: "Settings", bundle: .cherry)) {
@@ -1277,7 +1277,6 @@ private struct PathsSection: View {
     var body: some View {
         let u = model.appSettings.upkeep
         Section(String(localized: "Paths", table: "Settings", bundle: .cherry)) {
-            path("t3ctl", u.t3ctlPath, unset: String(localized: "From config.json", table: "Settings", bundle: .cherry), \.upkeep.t3ctlPath)
             path("graphify", u.graphifyPath, unset: String(localized: "Found on PATH", table: "Settings", bundle: .cherry), \.upkeep.graphifyPath)
             HStack {
                 Button(checking ? String(localized: "Checking", table: "Settings", bundle: .cherry) : String(localized: "Check", table: "Settings", bundle: .cherry)) { checking = true; Task { await model.checkTools(); checking = false } }

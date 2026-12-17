@@ -1,0 +1,50 @@
+{
+  "dryRun": false,
+  "boardId": "board-invented-1",
+  "pollSeconds": 60,
+  "t3ctl": "~/bin/t3ctl",
+  "keychain": { "service": "invented-service" },
+  "store": { "kind": "cherry", "socket": "~/invented/agent.sock" },
+  "pi34Verifier": true,
+  "overrides": "~/invented/dispatcher-overrides.json",
+  "lists": { "todo": "To Do", "backlog": "Backlog", "ready": "Ready", "building": "Building", "verifying": "Verifying", "needsSergio": "Needs Robin", "done": "Done", "discarded": "Discarded" },
+  "wip": { "orchard": 2, "harbor": 1 },
+  "vaults": { "orchard": "~/Vaults/Orchard" },
+  "maxSendBacks": 2, "maxBlocked": 3, "maxCiFixes": 3, "maxReverifies": 3, "maxErrors": 3, "maxPhaseMinutes": 120,
+  "ciWaitMinutes": 60, "maxDecisions": 3, "maxDiffLines": 400,
+  "protectedPaths": ["(^|/)migrations/"], "testPaths": ["(^|/)tests?/"],
+  "groomPerTick": 2, "waitCheckMinutes": 30, "staleWaitBusinessDays": 3,
+  "graphify": { "script": "~/bin/graph-card.sh", "version": "1.2.3" },
+  "fallback": {
+    "waitMinutes": 15,
+    "builder": [{ "provider": "claudeAgent", "model": "model-a" }],
+    "verifier": [{ "provider": "codex", "model": "model-b", "effort": "high" }],
+    "decider": [{ "provider": "claudeAgent", "model": "model-a" }]
+  },
+  "repos": {
+    "example-org/alpha-api": {
+      "t3Project": "p-alpha", "baseBranch": "main", "level": "C", "autoMerge": false, "localPath": "~/dev/alpha-api",
+      "builder": { "provider": "antigravity", "model": "model-c" },
+      "verifier": { "provider": "codex", "model": "model-b", "effort": "high" },
+      "decider": { "provider": "antigravity", "model": "model-c", "authority": "technical" }
+    },
+    "example-org/beta-web": {
+      "t3Project": "p-beta", "baseBranch": "main", "level": "C", "autoMerge": false, "localPath": "~/dev/beta-web",
+      "builder": { "provider": "codex", "model": "model-b", "effort": "high" },
+      "verifier": { "provider": "claudeAgent", "model": "model-a" }
+    },
+    "example-org/gamma-docs": {
+      "t3Project": "p-gamma", "baseBranch": "main", "level": "A", "autoMerge": true, "localPath": "~/dev/orchard-gamma",
+      "builder": { "provider": "claudeAgent", "model": "model-a" },
+      "verifier": { "provider": "codex", "model": "model-b", "effort": "high" },
+      "maxReverifies": 1
+    },
+    "example-org/delta-site": {
+      "t3Project": "p-delta", "baseBranch": "develop", "level": "C", "autoMerge": false, "mergeOnGreen": true, "mergeGate": "build",
+      "localPath": "~/dev/delta-site", "requireCi": false,
+      "builder": { "provider": "codex", "model": "model-b" },
+      "verifier": { "provider": "antigravity", "model": "model-c" },
+      "repoRules": "Keep the public pages static."
+    }
+  }
+}

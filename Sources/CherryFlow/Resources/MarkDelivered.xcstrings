@@ -216,17 +216,6 @@
         }
       }
     },
-    "t3ctl or node was not found.": {
-      "comment": "Reason inside 'The builder could not be stopped': tools missing.",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "o t3ctl ou o node não foi encontrado."
-          }
-        }
-      }
-    },
     "the dispatcher's state could not be read.": {
       "comment": "Reason inside 'The builder could not be stopped': state.json unreadable.",
       "localizations": {

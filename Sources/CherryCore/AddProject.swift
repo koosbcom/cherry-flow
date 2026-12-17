@@ -337,7 +337,7 @@ public enum SetupStepKind: Codable, Equatable, Hashable, Sendable {
     case vault                       // vault folder (existing kept) and its private repo offer (step 8 flow)
     case createRemote(repo: String)  // gh repo create --private (asks)
     case push(repo: String)          // add origin, push the base branch (asks; check-private first when present)
-    case t3Project(folder: String)   // `t3 project add <folder>`, then the id from `t3ctl projects`
+    case t3Project(folder: String)   // `t3 project add <folder>`, then the id from T3's project list
     case dispatcher                  // ProjectStep9.added → overrides file
     case onboardingCards             // AGENTS.md / CLAUDE.md per repo, required check where missing
     case starterNote                 // vault "Project Overview.md"

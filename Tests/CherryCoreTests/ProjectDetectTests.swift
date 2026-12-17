@@ -200,22 +200,6 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
     }
 
-    // MARK: parseT3Projects
-
-    @Test("t3ctl projects lines: id, title with single spaces, root")
-    func t3Projects() {
-        let out = """
-        p-1  Storefront  /Users/me/dev/storefront
-        deals  Deal Desk Tools  /Users/me/dev/My Deals
-
-        broken line
-        """
-        let p = parseT3Projects(out)
-        #expect(p.map(\.id) == ["p-1", "deals"])
-        #expect(p.map(\.title) == ["Storefront", "Deal Desk Tools"])
-        #expect(p.map(\.root) == ["/Users/me/dev/storefront", "/Users/me/dev/My Deals"])
-    }
-
     // MARK: existingProject
 
     @Test("what exists: config.json business and repos in the picked folders, T3 projects rooted at a picked folder")

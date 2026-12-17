@@ -28,17 +28,11 @@ extension AppModel {
         }
     }
 
-    /// Reads `t3ctl models` into `modelIDs` (nil when it cannot be read: then Settings does not check model names).
+    /// Reads the models T3 has run into `modelIDs` (nil when they cannot be read, or T3 lists none: then Settings does not
+    /// check model names).
     func readModelIDs() async {
         guard !sample else { return }
-        let folder = folder, own = appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 }
-        let found = await Task.detached { () -> (node: Node, t3ctl: String)? in
-            let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-            guard let t3ctl = own ?? config.flatMap(loadHelperSetup)?.t3ctl, let node = Node.find(dispatcher: folder) else { return nil }
-            return (node, t3ctl)
-        }.value
-        guard let found else { modelIDs = nil; return }
-        let out = try? await found.node.run([found.t3ctl, "models"])
-        modelIDs = out.flatMap(parseModelList)
+        let found = try? await t3Threads().availableModels()
+        modelIDs = found.flatMap { $0.isEmpty ? nil : $0 }
     }
 }

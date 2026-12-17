@@ -1,0 +1,1 @@
+{"get": "/api/orchestration/shell", "status": 200, "body": {"projects": [{"id": "proj-shop", "title": "Storefront", "workspaceRoot": "/tmp/storefront", "defaultModelSelection": null, "createdAt": "2026-12-01T09:00:00.000Z"}], "threadList": []}}

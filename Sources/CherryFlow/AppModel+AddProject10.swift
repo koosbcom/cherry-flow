@@ -70,12 +70,9 @@ extension AppModel {
     private var setupRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
-        let node = Node.find(dispatcher: folder)?.path
-        env["PATH"] = ([node, "/opt/homebrew/bin", "/usr/local/bin", home, env["PATH"] ?? "/usr/bin:/bin"] as [String?]).compactMap { $0 }.joined(separator: ":")
+        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", home, env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         return ProcessRunner(environment: env)
     }
-
-    private var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper?.t3ctl }
 
     /// Repos (and their business) config.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
@@ -289,7 +286,7 @@ extension AppModel {
 
     private func interviewTurn(first: String?, next: String?) async throws -> ProjectInterviewTurn {
         guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AddProject", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AddProject", bundle: .cherry)) }
+        let t3 = try await t3Threads()
         // An existing T3 project runs the interviewer (read-only, given the new folders' paths): the new one may not exist yet.
         guard let repo = taskRepos.first(where: { helper.repos[$0] != nil }), let host = helper.repos[repo] else {
             throw Problem(description: String(localized: "The dispatcher has no T3 project to run the interviewer in", table: "AddProject", bundle: .cherry))
@@ -299,13 +296,11 @@ extension AppModel {
         var thread = projectDraft?.thread, turn = 1
         if let next, let t = thread {
             turn = ((await readTalk(t))?.turns.count ?? 0) + 1
-            _ = try await node.run(prompt: next) { helperSend(helper, thread: t, promptFile: $0) }
+            try await t3.send(t, next)
         } else {
-            let said = try await withAppPick(.interviewer, repo: repo, project: name) { pick in
-                try await node.run(prompt: first ?? "") { [helper.t3ctl, "new", "--project", host.project, "--title", "Cherry Flow add project \(name) interviewer"]
-                    + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-opus-5-5"]) + ["--prompt-file", $0] }
+            let t = try await withAppPick(.interviewer, repo: repo, project: name) { pick in
+                try await t3.start(projectInterviewerStart(project: host.project, name: name, prompt: first ?? "", pick: pick))
             }
-            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AddProject", bundle: .cherry)) }
             changeProjectDraft { $0.thread = t }
             thread = t
         }
@@ -314,7 +309,7 @@ extension AppModel {
         if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
         let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
         let fixTurn = ((await readTalk(thread))?.turns.count ?? turn) + 1
-        _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
+        try await t3.send(thread, projectTurnFix(problem))
         let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
             let why = projectTurnProblem(again, repos: repos) ?? problem
@@ -509,11 +504,11 @@ extension AppModel {
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
         case .t3Project(let folder):
-            guard let t3ctl = t3ctlPath else { throw Problem(description: String(localized: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.", table: "AddProject", bundle: .cherry)) }
+            let threads = try await t3Threads()
             let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
             let added = d.t3Added.contains(folder)
             let found: (id: String, done: String)
-            do { found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner, alreadyAdded: added) }.value }
+            do { found = try await Task.detached { try await addT3Project(folder: folder, t3: t3, threads: threads, runner: runner, alreadyAdded: added) }.value }
             catch let f as SetupFailure {
                 if f.afterAdd { changeProjectDraft { $0.t3Added.insert(folder) } } // a Retry only looks it up
                 throw f
@@ -588,10 +583,8 @@ extension AppModel {
     fileprivate func existingHere(name: String, folders: [String]) async -> ExistingProject {
         let vault = vaultFolder(name)
         var t3: [(id: String, title: String, root: String)] = []
-        if let t3ctl = t3ctlPath {
-            let runner = setupRunner
-            let out = await Task.detached { runner.run(["node", t3ctl, "projects"], in: FileManager.default.temporaryDirectory) }.value
-            t3 = parseT3Projects(out.out)
+        if let threads = try? await t3Threads(), let list = try? await threads.projects() {
+            t3 = list.map { (id: $0.id, title: $0.title, root: $0.path) }
         }
         var e = existingProject(name: name, cards: snapshot.tasks.filter { $0.project.caseInsensitiveCompare(name) == .orderedSame }.count,
                                 vaultFolder: FileManager.default.fileExists(atPath: vault.path) ? vault.path : nil,

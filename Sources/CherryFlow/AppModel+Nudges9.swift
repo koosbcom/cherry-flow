@@ -71,11 +71,10 @@ extension AppModel {
         if !due.isEmpty || !stopped.isEmpty || kept != before { saveNudgeBook() }
     }
 
-    /// Settings ▸ Advanced ▸ Check: t3ctl, graphify, git, gh, node — version or problem, into `toolCheck`. All at once, each on a
+    /// Settings ▸ Advanced ▸ Check: graphify, git, gh — version or problem, into `toolCheck`. All at once, each on a
     /// GCD thread (the calls block) with a 10-second limit.
     func checkTools() async {
-        let checks = ToolChecks(upkeep: appSettings.upkeep, config: try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
-                                node: Node.find(dispatcher: folder))
+        let checks = ToolChecks(upkeep: appSettings.upkeep, config: try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")))
         let found = await withTaskGroup(of: (String, String).self) { group -> [String: String] in
             for name in ToolChecks.names {
                 group.addTask { await withCheckedContinuation { done in DispatchQueue.global().async { done.resume(returning: (name, checks.line(name))) } } }
@@ -110,46 +109,30 @@ extension AppModel {
 
 /// What Settings ▸ Advanced ▸ Check runs. Each `line` blocks while its tool runs.
 private struct ToolChecks: Sendable {
-    static let names = ["t3ctl", "graphify", "git", "gh", "node"]
+    static let names = ["graphify", "git", "gh"]
     var upkeep: UpkeepSettings
     var config: Data?
-    var node: Node?
     let home = NSHomeDirectory()
     let dirs: [String]
     let environment: [String: String]
 
-    init(upkeep: UpkeepSettings, config: Data?, node: Node?) {
-        self.upkeep = upkeep; self.config = config; self.node = node
+    init(upkeep: UpkeepSettings, config: Data?) {
+        self.upkeep = upkeep; self.config = config
         let env = ProcessInfo.processInfo.environment
-        dirs = toolSearchDirs(home: home, path: [node?.path, env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
+        dirs = toolSearchDirs(home: home, path: [env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
         environment = env.merging(["PATH": dirs.joined(separator: ":")]) { $1 }
     }
 
     func line(_ name: String) -> String {
         switch name {
-        case "t3ctl": t3ctl()
         case "graphify": graphify()
         case "gh": gh()
-        case "node": plain("node", at: node?.tool)
         default: plain(name)
         }
     }
 
     private func run(_ path: String, _ args: [String]) -> CommandResult? { runTool(path, args, timeout: 10, environment: environment) }
     private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
-
-    private func t3ctl() -> String {
-        struct C: Decodable { var t3ctl: String? }
-        let fromConfig = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.t3ctl
-        let set = upkeep.t3ctlPath.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else { return String(localized: "Not set: the dispatcher's config.json names no t3ctl", table: "Alerts", bundle: .cherry) }
-        guard FileManager.default.fileExists(atPath: path) else { return String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
-        guard let node else { return String(localized: "node was not found, and t3ctl runs on node", table: "Alerts", bundle: .cherry) }
-        var r = run(node.tool, [path, "--help"])
-        // Some versions print their usage and exit 1 on --help: it still ran.
-        if let got = r, got.status != 0, (got.out + got.err).lowercased().contains("usage") { r?.status = 0 }
-        return toolReport("t3ctl", r)
-    }
 
     private func graphify() -> String {
         let pin = graphifyPinned(config: config)

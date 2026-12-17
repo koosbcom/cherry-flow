@@ -1,7 +1,7 @@
 import Foundation
 
 // Explaining a decision (2026-12-10). The helper answers with a few blocks from a fixed catalog, which the app draws with its own
-// views, instead of prose. t3ctl can't force a JSON shape, so every reply is checked here: one fix is asked for, then the reply is
+// views, instead of prose. T3 can't force a JSON shape, so every reply is checked here: one fix is asked for, then the reply is
 // shown as plain text. Numbers on screen come from the app's own data (DecisionFacts), never from a block.
 // Research behind this: specs/step-6-decisions-ui.md.
 

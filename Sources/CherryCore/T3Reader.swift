@@ -27,6 +27,12 @@ public func t3BaseURL(runtimeJSON: Data) throws -> URL {
     return url
 }
 
+/// The T3 version `server-runtime.json` reports (`serverVersion`), or nil when it has none.
+public func t3ServerVersion(runtimeJSON: Data) -> String? {
+    struct Runtime: Decodable { var serverVersion: String? }
+    return (try? JSONDecoder().decode(Runtime.self, from: runtimeJSON))?.serverVersion
+}
+
 public func t3ShellRequest(base: URL, token: String) -> URLRequest {
     var r = URLRequest(url: base.appendingPathComponent("api/orchestration/shell"))
     r.httpMethod = "GET"
@@ -57,6 +63,15 @@ public func t3Problem(status: Int?) -> String? {
     }
 }
 
+/// The error for an HTTP status from T3, or nil when the call worked.
+public func t3HTTPStatusError(_ status: Int) -> T3Error? {
+    switch status {
+    case 401, 403: .tokenRejected
+    case 200..<300: nil
+    default: .http(status)
+    }
+}
+
 public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequest {
     var plain = CharacterSet.alphanumerics
     plain.insert(charactersIn: "-_.~")
@@ -65,7 +80,7 @@ public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequ
     return r
 }
 
-/// One thread: who said what, and how its runs ended. Finds messages the way `t3ctl` does.
+/// One thread: who said what, and how its runs ended. Finds messages the way T3's command-line tool does.
 struct T3Snapshot {
     var messages: [(user: Bool, text: String)]
     var runs: [String]

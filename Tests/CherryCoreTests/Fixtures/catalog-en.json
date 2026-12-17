@@ -605,17 +605,14 @@
   "Stop adding this project?": {
    "-": "Stop adding this project?"
   },
-  "T3 added %@, but t3ctl does not list it yet. Retry in a moment.": {
-   "-": "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
+  "T3 added %@, but does not list it yet. Retry in a moment.": {
+   "-": "T3 added %@, but does not list it yet. Retry in a moment."
   },
   "T3 already has this folder as project %@.": {
    "-": "T3 already has this folder as project %@."
   },
   "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry": {
    "-": "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
-  },
-  "T3 did not name the new thread": {
-   "-": "T3 did not name the new thread"
   },
   "T3 has no project for %@ yet: finish its T3 step first.": {
    "-": "T3 has no project for %@ yet: finish its T3 step first."
@@ -665,9 +662,6 @@
   "The dispatcher's settings could not be read": {
    "-": "The dispatcher's settings could not be read"
   },
-  "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.": {
-   "-": "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
-  },
   "The folders have not been read yet.": {
    "-": "The folders have not been read yet."
   },
@@ -691,9 +685,6 @@
   },
   "The interviewer stopped: %@": {
    "-": "The interviewer stopped: %@"
-  },
-  "The node command was not found": {
-   "-": "The node command was not found"
   },
   "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@": {
    "-": "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@"

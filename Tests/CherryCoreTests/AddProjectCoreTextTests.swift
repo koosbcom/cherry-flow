@@ -173,21 +173,23 @@ import Testing
         #expect(shown[1].contains("PT:no branch"))
     }
 
-    @Test("CF-223 what adding the T3 project says goes through coreText") func t3() {
-        let list = ["node", "/t3ctl", "projects"]
+    @Test("CF-223 what adding the T3 project says goes through coreText") func t3() async {
         let here = FileManager.default.temporaryDirectory.path
-        func add(_ rules: [([String], CommandResult)], t3: String? = "/t3", already: Bool = false) -> String {
-            Self.said { try addT3Project(folder: here, t3: t3, t3ctl: "/t3ctl", runner: Runner(rules), alreadyAdded: already).done }
+        func add(_ projects: [T3Project]?, _ rules: [([String], CommandResult)] = [], t3: String? = "/t3", already: Bool = false) async -> String {
+            let threads = FakeT3()
+            if let projects { threads.projectList = projects } else { threads.projectsDown = "down" }
+            do { return try await addT3Project(folder: here, t3: t3, threads: threads, runner: Runner(rules), alreadyAdded: already).done } catch { return "\(error)" }
         }
-        let shown: [String] = withCoreText(Self.pt) {
+        let app = [T3Project(id: "t3-1", title: "App", path: here)]
+        let shown: [String] = await withCoreText(Self.pt) {
             [
-                add([(list, Self.fail("down"))]),
-                add([(list, Self.ok("t3-1  App  \(here)"))]),
-                add([(list, Self.ok("t3-1  App  \(here)"))], already: true),
-                add([(list, Self.ok(""))], already: true),
-                add([(list, Self.ok(""))], t3: nil),
-                add([(list, Self.ok("")), (["/t3"], Self.fail("no"))]),
-                add([(list, Self.ok(""))]),
+                await add(nil),
+                await add(app),
+                await add(app, already: true),
+                await add([], already: true),
+                await add([], t3: nil),
+                await add([], [(["/t3"], Self.fail("no"))]),
+                await add([]),
             ]
         }
         #expect(shown.count == 7)
