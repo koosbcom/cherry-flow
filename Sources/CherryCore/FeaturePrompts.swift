@@ -3,7 +3,7 @@ import Foundation
 // New feature (step 4): what each helper thread is told, and how its reply is read.
 // Four helpers, each in its own T3 thread: the interviewer settles the deliverable with Sergio, the researcher looks up
 // current practice, the planner writes the cards and the refuter checks them. None of them changes anything.
-// Each ends its reply with one JSON object between the reply markers; Swift checks it, since t3ctl has no schema option.
+// Each ends its reply with one JSON object between the reply markers; Swift checks it, since T3 has no schema option.
 
 public let replyStart = "=== REPLY ==="
 public let replyEnd = "=== END ==="
@@ -748,11 +748,11 @@ public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], ans
 
 // MARK: - Starting a thread
 
-/// Arguments for `node` to start a helper thread. Interview and planning need judgment, so they run on Opus;
+/// The helper thread a feature role starts. Interview and planning need judgment, so they run on Opus;
 /// research and the check run on Sonnet (decision 20). `pick` is the model Settings chose for the role (step 9); nil keeps those.
 /// Nil if the dispatcher has no T3 project for this repo.
-public func featureStart(_ setup: HelperSetup, role: FeatureRole, repo: String, title: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
+public func featureStart(_ setup: HelperSetup, role: FeatureRole, repo: String, title: String, prompt: String, pick: ModelPick? = nil) -> T3Start? {
     let model = role == .interviewer || role == .planner ? "claude-opus-5-5" : "claude-sonnet-5-5"
-    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow feature \(title) \(role.rawValue)"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", model]) + ["--prompt-file", promptFile] }
+    return setup.repos[repo].map { T3Start(project: $0.project, title: "Cherry Flow feature \(title) \(role.rawValue)", prompt: prompt,
+                                           pick: pick.map { t3Pick($0) } ?? T3Pick(provider: "claudeAgent", model: model)) }
 }

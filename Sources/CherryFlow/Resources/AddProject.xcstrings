@@ -3368,18 +3368,18 @@
         }
       }
     },
-    "T3 added %@, but t3ctl does not list it yet. Retry in a moment." : {
+    "T3 added %@, but does not list it yet. Retry in a moment." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
+            "value" : "T3 added %@, but does not list it yet. Retry in a moment."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O T3 adicionou %@, mas o t3ctl ainda não o lista. Tente de novo em instantes."
+            "value" : "O T3 adicionou %@, mas ainda não o lista. Tente de novo em instantes."
           }
         }
       }
@@ -3412,22 +3412,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O T3 não conseguiu adicionar %@: %@. Adicione a pasta no T3 (Add project na barra lateral) e tente de novo"
-          }
-        }
-      }
-    },
-    "T3 did not name the new thread" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 did not name the new thread"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 não informou o nome da nova conversa"
           }
         }
       }
@@ -3689,22 +3673,6 @@
         }
       }
     },
-    "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O t3ctl do dispatcher não foi encontrado. Defina-o em Configurações ▸ Avançado e tente de novo."
-          }
-        }
-      }
-    },
     "The folders have not been read yet." : {
       "localizations" : {
         "en" : {
@@ -3829,22 +3797,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O entrevistador parou: %@"
-          }
-        }
-      }
-    },
-    "The node command was not found" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The node command was not found"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O comando node não foi encontrado"
           }
         }
       }

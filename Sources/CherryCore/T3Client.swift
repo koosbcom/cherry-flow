@@ -3,11 +3,11 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// T3Client drives T3 Code over its own HTTP and WebSocket API, so neither the dispatcher nor the helpers need node or t3ctl.
-// The wire formats follow t3ctl v1.4.30: GET /api/orchestration/shell and /threads/<id>, and one WebSocket request per command
+// T3Client drives T3 Code over its own HTTP and WebSocket API, so neither the dispatcher nor the helpers need node or T3's Node command-line tool.
+// The wire formats follow that tool's v1.4.30: GET /api/orchestration/shell and /threads/<id>, and one WebSocket request per command
 // on /ws?orchestrationProtocol=2 (`orchestration.launchThread`, `orchestration.dispatchCommand`).
 
-public enum T3Error: Error, Equatable, Sendable, LocalizedError {
+public enum T3Error: Error, Equatable, Sendable, LocalizedError, CustomStringConvertible {
     /// T3 answered 401 or 403: the token Cherry Flow holds no longer works.
     case tokenRejected
     /// Nothing answered, or the connection broke.
@@ -29,6 +29,8 @@ public enum T3Error: Error, Equatable, Sendable, LocalizedError {
     }
 
     public var errorDescription: String? { message }
+    /// The app shows errors as `"\(error)"`, so a T3 error reads as its sentence.
+    public var description: String { message }
 }
 
 public struct T3HTTPReply: Sendable {
@@ -79,7 +81,7 @@ enum T3Frames {
         throw T3Error.unexpected("T3 closed the request without an answer")
     }
 
-    /// The first `message` inside a failure, the way t3ctl shows it; else the failure itself.
+    /// The first `message` inside a failure, the way T3's own command-line tool shows it; else the failure itself.
     static func reason(_ cause: Any) -> String {
         func find(_ v: Any) -> String? {
             if let d = v as? [String: Any] {
@@ -177,7 +179,7 @@ public struct T3Client: T3Threads {
     /// T3 versions this client was checked against: `CFBundleShortVersionString` of the T3 Code app on the Mac it was built on.
     /// `selfTest` accepts any version with the same major.minor as one of these.
     public static let testedVersions: Set<String> = ["0.1.7"]
-    /// Effort option names per provider when no thread shows one yet (same table as t3ctl).
+    /// Effort option names per provider when no thread shows one yet (same table as T3's command-line tool).
     static let effortKeys = ["codex": "reasoningEffort", "cursor": "reasoning_effort", "opencode": "variant", "muse": "reasoningEffort", "grok": "reasoningEffort"]
     /// Request kinds that are not a question or an approval for a person.
     static let skipKinds: Set<String> = ["dynamic_tool_call", "auth_refresh"]
@@ -332,9 +334,28 @@ public struct T3Client: T3Threads {
             : lastError != nil ? "error"
             : asks ? "asked-you" : "idle"
         if state == "error", let e = lastError, t.str("lastErrorClass") == "usage_limit" || JSRegex(DispatcherProviders.ranOutPattern, "i").test(e) { return .limit }
-        let queued = p.arr("runs").filter { $0.str("status") == "queued" }.count
+        let queued = Self.queued(p).count
         let at = (reply?.str("completedAt") ?? reply?.str("updatedAt")).flatMap(isoDate)
         return T3Status(state: state, queued: queued, lastReplyAt: at, lastError: lastError)
+    }
+
+    private static func queued(_ p: JSON) -> [JSON] { p.arr("runs").filter { $0.str("status") == "queued" } }
+
+    /// The state `status` reads, before it is folded into a `T3Status`, and whether queued runs are held.
+    public func status(thread: String) async throws -> T3ThreadStatus {
+        let t = try await self.thread(thread)
+        let p = try await projection(thread)
+        let open = p.arr("runtimeRequests").contains { r in
+            (r["resolvedAt"] == nil || r["resolvedAt"] is NSNull)
+                && (r.str("status") ?? "").range(of: "resolved|answered|cancel|expired|dismiss", options: [.regularExpression, .caseInsensitive]) == nil
+        }
+        let lastError = t.obj("lastError").map { $0.str("message") ?? "error" } ?? t.str("lastError")
+        let state = t.str("activeRunId") != nil ? "running"
+            : open || t.obj("pendingRuntimeRequest") != nil ? "waiting"
+            : t["hasActionableProposedPlan"] as? Bool == true ? "plan-ready"
+            : lastError != nil ? "error" : "idle"
+        let queued = Self.queued(p)
+        return T3ThreadStatus(state: state, queued: queued.count, queueHeld: !queued.isEmpty && queued.allSatisfy { $0["queueHeld"] as? Bool == true })
     }
 
     /// The last message, when the assistant wrote it; "" when the last one is the user's.
@@ -356,7 +377,7 @@ public struct T3Client: T3Threads {
         }
     }
 
-    /// Requests still waiting for a person, oldest first, as t3ctl's `pending` lists them.
+    /// Requests still waiting for a person, oldest first, as T3's command-line tool lists them.
     private static func open(_ p: JSON) -> [Request] {
         p.arr("runtimeRequests").compactMap { r in
             guard r.str("status") == "pending", let id = r.str("id") else { return nil }
@@ -404,9 +425,11 @@ public struct T3Client: T3Threads {
     }
 
     /// Interrupts the running run and holds the queue; T3 also stops the run's sub-tasks. Nothing running: nothing sent.
-    public func stop(_ thread: String) async throws {
+    public func stop(_ thread: String) async throws { try await stop(thread, reason: "Cherry Flow stop") }
+
+    public func stop(_ thread: String, reason: String) async throws {
         guard let run = try await self.thread(thread).str("activeRunId") else { return }
-        try await dispatch("run.interrupt", thread, ["runId": run, "reason": "Cherry Flow stop", "holdQueue": true])
+        try await dispatch("run.interrupt", thread, ["runId": run, "reason": reason, "holdQueue": true])
     }
 
     /// Best effort and never throws: interrupt the run, cancel the queue, mark the thread settled.
@@ -446,7 +469,7 @@ public struct T3Client: T3Threads {
         return T3Pick(provider: provider, model: model, effort: Self.effort(of: sel))
     }
 
-    /// Every model T3 has run, by provider, as t3ctl's `models` lists them.
+    /// Every model T3 has run, by provider, as T3's command-line tool lists them.
     public func availableModels() async throws -> [String: [String]] {
         var out: [String: Set<String>] = [:]
         for sel in try await shell().arr("threads").compactMap({ $0.obj("modelSelection") }) {

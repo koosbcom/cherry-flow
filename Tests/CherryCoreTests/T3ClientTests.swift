@@ -173,6 +173,20 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
         await #expect(throws: Never.self) { try await client(try ReplayT3("rejected")).settle(tid("idle")) }
     }
 
+    @Test("T12 stop carries the caller's reason; status(thread:) tells whether queued runs are held (CF-373)") func stopReasonAndDetail() async throws {
+        let t3 = try ReplayT3("threads")
+        try await client(t3).stop(tid("running"), reason: "Cherry Flow: card marked delivered")
+        let cmd = try #require(t3.commands.first)
+        #expect(t3.commands.count == 1)
+        #expect(cmd["type"] as? String == "run.interrupt" && cmd["reason"] as? String == "Cherry Flow: card marked delivered" && cmd["holdQueue"] as? Bool == true)
+        let c = client(try ReplayT3("threads"))
+        #expect(try await c.status(thread: tid("running")) == T3ThreadStatus(state: "running"))
+        #expect(try await c.status(thread: tid("queued")) == T3ThreadStatus(state: "idle", queued: 1, queueHeld: false))
+        #expect(try await c.status(thread: tid("idle")) == T3ThreadStatus(state: "idle"))
+        #expect(try await c.status(thread: tid("waiting")).state == "waiting")
+        #expect(try await c.status(thread: tid("error")).state == "error")
+    }
+
     @Test("T6 limits, model switch and last assistant reply") func limitsSwitchRead() async throws {
         let t3 = try ReplayT3("threads")
         let c = client(t3)

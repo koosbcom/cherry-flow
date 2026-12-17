@@ -132,16 +132,25 @@ func sentBackHere(_ s: SentBack, board: String, builder: String?) -> Bool {
     return thread == builder
 }
 
-/// `t3ctl status --thread <id> --json` after `t3ctl stop`: the builder is stopped when no run is going and nothing queued
-/// can start by itself (stop holds the queue). Anything unreadable is not stopped.
-public func builderStopped(statusJSON: String) -> Bool {
-    struct S: Decodable { var state: String; var queued: Int?; var queueHeld: Bool? }
-    guard let s = try? JSONDecoder().decode(S.self, from: Data(statusJSON.utf8)) else { return false }
-    return !["running", "waiting"].contains(s.state) && ((s.queued ?? 0) == 0 || s.queueHeld == true)
+/// The thread's status after the stop: the builder is stopped when no run is going and nothing queued can start by itself
+/// (stop holds the queue).
+public func builderStopped(_ s: T3ThreadStatus) -> Bool {
+    !["running", "waiting"].contains(s.state) && (s.queued == 0 || s.queueHeld)
 }
 
-public func builderStopArgs(t3ctl: String, thread: String) -> [String] { [t3ctl, "stop", "--thread", thread, "--reason", "Cherry Flow: card marked delivered"] }
-public func builderStatusArgs(t3ctl: String, thread: String) -> [String] { [t3ctl, "status", "--thread", thread, "--json"] }
+/// Why the builder is stopped, as T3 records it on the run.
+public let builderStopReason = "Cherry Flow: card marked delivered"
+
+/// Stops the builder, then reads it back until T3 shows it stopped, up to `tries` reads `pause` seconds apart.
+/// True once it shows stopped; a failed stop throws.
+public func stopBuilder(_ t3: any T3Threads, thread: String, tries: Int = 5, pause: Double = 1) async throws -> Bool {
+    try await t3.stop(thread, reason: builderStopReason)
+    for n in 0..<tries {
+        if let s = try? await t3.status(thread: thread), builderStopped(s) { return true }
+        if n < tries - 1 { try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
+    }
+    return false
+}
 
 /// What a board read says about a delivery whose answer never came: true when the card is in Done, false when it is
 /// elsewhere, nil while no read begun after the try has come in (the write may still have committed).

@@ -80,7 +80,7 @@ public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequ
     return r
 }
 
-/// One thread: who said what, and how its runs ended. Finds messages the way `t3ctl` does.
+/// One thread: who said what, and how its runs ended. Finds messages the way T3's command-line tool does.
 struct T3Snapshot {
     var messages: [(user: Bool, text: String)]
     var runs: [String]

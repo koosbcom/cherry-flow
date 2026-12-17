@@ -248,16 +248,6 @@ public func ownerPlanLimited(owner: String, runner: any CommandRunner) -> Bool? 
 
 // MARK: - What exists
 
-/// `t3ctl projects`: one project a line, `<id>  <title>  <workspaceRoot>` with two spaces between (a title may hold single spaces).
-/// Lines without the three parts are skipped.
-public func parseT3Projects(_ output: String) -> [(id: String, title: String, root: String)] {
-    output.split(whereSeparator: \.isNewline).compactMap { line in
-        let parts = line.components(separatedBy: "  ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard parts.count >= 3 else { return nil }
-        return (id: parts[0], title: parts[1], root: parts[2...].joined(separator: "  "))
-    }
-}
-
 /// A path with `~` expanded and no trailing slash, as `detectFolder` names its folder.
 private func plainPath(_ p: String, home: URL) -> String {
     let t = p.trimmingCharacters(in: .whitespaces)

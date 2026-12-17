@@ -2025,12 +2025,12 @@
         }
       }
     },
-    "Refresh the list of models from t3ctl": {
+    "Refresh the list of models from T3": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Atualizar a lista de modelos pelo t3ctl"
+            "value": "Atualizar a lista de modelos pelo T3"
           }
         }
       }

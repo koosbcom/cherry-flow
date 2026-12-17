@@ -165,36 +165,39 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         catch { #expect("\(error)".contains("rejected")) }
     }
 
-    @Test func addsTheT3ProjectAndFindsItsID() throws {
-        let list = "p-old  Storefront  /w/storefront\np-new  garden app  /w/garden-app\n"
-        var added = false
+    @Test func addsTheT3ProjectAndFindsItsID() async throws {
+        let old = T3Project(id: "p-old", title: "Storefront", path: "/w/storefront")
+        let t3 = FakeT3()
+        t3.projectList = [old]
         final class R: CommandRunner, @unchecked Sendable {
-            var list: String; var added: () -> Bool; var mark: () -> Void; var commands: [[String]] = []
-            init(list: String, added: @escaping () -> Bool, mark: @escaping () -> Void) { self.list = list; self.added = added; self.mark = mark }
+            let mark: () -> Void; var commands: [[String]] = []
+            init(mark: @escaping () -> Void) { self.mark = mark }
             func run(_ args: [String], in dir: URL) -> CommandResult {
                 commands.append(args)
                 if args.count > 2, args[1] == "project", args[2] == "add" { mark(); return ok() }
-                if args.last == "projects" { return ok(added() ? list : "p-old  Storefront  /w/storefront\n") }
                 return fail("unknown")
             }
         }
-        let r = R(list: list, added: { added }, mark: { added = true })
-        let found = try addT3Project(folder: "/w/garden-app/", t3: "/opt/homebrew/bin/t3", t3ctl: "/d/t3ctl.mjs", runner: r)
+        let r = R { t3.projectList = [old, T3Project(id: "p-new", title: "garden app", path: "/w/garden-app")] }
+        let found = try await addT3Project(folder: "/w/garden-app/", t3: "/opt/homebrew/bin/t3", threads: t3, runner: r)
         #expect(found.id == "p-new")
-        #expect(r.commands.contains(["/opt/homebrew/bin/t3", "project", "add", "/w/garden-app/"]))
-        #expect(r.commands.contains(["node", "/d/t3ctl.mjs", "projects"]))
+        #expect(r.commands == [["/opt/homebrew/bin/t3", "project", "add", "/w/garden-app/"]])
+        #expect(t3.calls == ["projects", "projects"])
     }
 
-    @Test func anExistingT3ProjectIsNotAddedTwice() throws {
-        let r = FakeRunner([(["node"], ok("p-1  Garden  /w/garden-app\n"))])
-        let found = try addT3Project(folder: "/w/garden-app", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r)
+    @Test func anExistingT3ProjectIsNotAddedTwice() async throws {
+        let r = FakeRunner([])
+        let t3 = FakeT3()
+        t3.projectList = [T3Project(id: "p-1", title: "Garden", path: "/w/garden-app")]
+        let found = try await addT3Project(folder: "/w/garden-app", t3: "/usr/local/bin/t3", threads: t3, runner: r)
         #expect(found.id == "p-1")
-        #expect(!r.commands.contains { $0.contains("add") })
+        #expect(r.commands.isEmpty)
     }
 
-    @Test func withoutT3ItSaysWhatToDo() {
-        let r = FakeRunner([(["node"], ok("p-old  Storefront  /w/storefront\n"))])
-        do { _ = try addT3Project(folder: "/w/garden-app", t3: nil, t3ctl: "t3ctl.mjs", runner: r); Issue.record("no error") }
+    @Test func withoutT3ItSaysWhatToDo() async {
+        let t3 = FakeT3()
+        t3.projectList = [T3Project(id: "p-old", title: "Storefront", path: "/w/storefront")]
+        do { _ = try await addT3Project(folder: "/w/garden-app", t3: nil, threads: t3, runner: FakeRunner([])); Issue.record("no error") }
         catch { #expect("\(error)" == "Add the folder in T3 (Add project in its sidebar), then Retry") }
     }
 
@@ -303,7 +306,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
     }
 
     @Test func helperSetupServesAddedRepos() throws {
-        let config = json(#"{"t3ctl": "/d/t3ctl.mjs", "repos": {"acme/shop": {"t3Project": "p-shop", "localPath": "/w/shop"}}}"#)
+        let config = json(#"{"repos": {"acme/shop": {"t3Project": "p-shop", "localPath": "/w/shop"}}}"#)
         let projects = ["Garden": added("garden", ["acme/garden-app", "acme/shop"]), "Old": added("old", ["acme/old"], building: false)]
         let setup = try #require(loadHelperSetup(config, added: addedRepos(projects)))
         #expect(setup.repos["acme/garden-app"] == HelperSetup.Repo(project: "t3-acme/garden-app", folder: "/w/acme/garden-app"))
@@ -369,31 +372,31 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         #expect(!r.ran(["git", "push"]) && !r.ran(["bash"]))
     }
 
-    @Test func aDownT3ctlFailsAndNeverAddsTwice() {
-        final class R: CommandRunner, @unchecked Sendable {
-            var adds = 0
-            func run(_ a: [String], in d: URL) -> CommandResult {
-                if a.first == "node" { return CommandResult(status: 1, out: "", err: "connect ECONNREFUSED") }
-                adds += 1; return ok()
-            }
-        }
-        let r = R()
-        #expect(throws: SetupFailure.self) { try addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r) }
-        #expect(r.adds == 0)
+    @Test func aDownT3FailsAndNeverAddsTwice() async {
+        let r = FakeRunner([])
+        let t3 = FakeT3()
+        t3.projectsDown = "connect ECONNREFUSED"
+        await #expect(throws: SetupFailure.self) { try await addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", threads: t3, runner: r) }
+        #expect(r.commands.isEmpty)
         // Once `add` ran, a Retry only looks up.
-        #expect(throws: SetupFailure.self) { try addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r, alreadyAdded: true) }
-        #expect(r.adds == 0)
+        await #expect(throws: SetupFailure.self) { try await addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", threads: t3, runner: r, alreadyAdded: true) }
+        t3.projectsDown = nil
+        await #expect(throws: SetupFailure.self) { try await addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", threads: t3, runner: r, alreadyAdded: true) }
+        #expect(r.commands.isEmpty)
     }
 
-    @Test func t3RootsAreComparedAsRealPaths() throws {
+    @Test func t3RootsAreComparedAsRealPaths() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("t3real-\(UUID().uuidString)")
         let real = base.appendingPathComponent("real"), link = base.appendingPathComponent("link")
         try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-        let r = FakeRunner([(["node"], ok("p-1  Garden  \(real.path)\n"))])
-        #expect(try addT3Project(folder: link.path, t3: nil, t3ctl: "x", runner: r).id == "p-1")
-        let spaces = FakeRunner([(["node"], ok("p-2  Garden  /Users/s/My  Code/garden\n"))])
-        #expect(try addT3Project(folder: "/Users/s/My  Code/garden", t3: nil, t3ctl: "x", runner: spaces).id == "p-2")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let t3 = FakeT3()
+        t3.projectList = [T3Project(id: "p-1", title: "Garden", path: real.path)]
+        #expect(try await addT3Project(folder: link.path, t3: nil, threads: t3, runner: FakeRunner([])).id == "p-1")
+        let spaces = FakeT3()
+        spaces.projectList = [T3Project(id: "p-2", title: "Garden", path: "/Users/s/My  Code/garden")]
+        #expect(try await addT3Project(folder: "/Users/s/My  Code/garden", t3: nil, threads: spaces, runner: FakeRunner([])).id == "p-2")
     }
 
     @Test func childrenShareTheParentFoldersT3Project() {

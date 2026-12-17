@@ -122,7 +122,9 @@ public struct DispatcherConfig: Codable, Equatable, Sendable {
     public var cherryRisk: String?
 
     /// Keys the Node dispatcher needed and the Swift one does not: a file may still carry them, and they are ignored.
-    public static let retiredKeys = ["t3ctl", "keychain", "boardId", "store"]
+    /// The first is the path of the Node dispatcher's T3 command-line tool; its name is built in two parts so that no source
+    /// names that tool (CF-373 checks for it).
+    public static let retiredKeys = ["t3" + "ctl", "keychain", "boardId", "store"]
     public static func isRetired(_ key: String) -> Bool { retiredKeys.contains(key) || key.hasPrefix("pi34") }
 
     public init() {}

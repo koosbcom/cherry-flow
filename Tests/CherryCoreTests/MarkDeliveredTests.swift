@@ -147,18 +147,27 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         let w3 = World()
         _ = await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w3, comments: nil, logStop: true))
         #expect(await w3.log == ["read"])
-        // What counts as stopped, from `t3ctl status --json` after `t3ctl stop` (which holds the queue).
-        #expect(builderStopped(statusJSON: #"{"state":"idle","queued":0,"queueHeld":false}"#))
-        #expect(builderStopped(statusJSON: #"{"state":"asked-you","queued":1,"queueHeld":true}"#))
-        #expect(!builderStopped(statusJSON: #"{"state":"running","queued":0}"#))
-        #expect(!builderStopped(statusJSON: #"{"state":"waiting","queued":0}"#))
-        #expect(!builderStopped(statusJSON: #"{"state":"idle","queued":1,"queueHeld":false}"#))
-        #expect(!builderStopped(statusJSON: "t3ctl: no such thread"))
-        #expect(builderStopArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "stop", "--thread", "thread-build-7", "--reason", "Cherry Flow: card marked delivered"])
-        #expect(builderStatusArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "status", "--thread", "thread-build-7", "--json"])
+        // What counts as stopped, from T3's status after the stop (which holds the queue).
+        #expect(builderStopped(T3ThreadStatus(state: "idle", queued: 0, queueHeld: false)))
+        #expect(builderStopped(T3ThreadStatus(state: "asked-you", queued: 1, queueHeld: true)))
+        #expect(!builderStopped(T3ThreadStatus(state: "running")))
+        #expect(!builderStopped(T3ThreadStatus(state: "waiting")))
+        #expect(!builderStopped(T3ThreadStatus(state: "idle", queued: 1, queueHeld: false)))
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
-        #expect(glue.contains("guard case .success(let state) = read else { return failed(") && glue.contains("node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder))"))
-        #expect(glue.contains("builderStopped(statusJSON: out) { return nil }") && !glue.contains("deliveryWaitForBuilder"))
+        #expect(glue.contains("guard case .success(let state) = read else { return failed(") && glue.contains("try await stopBuilder(try await self.t3Threads(), thread: builder)"))
+        #expect(!glue.contains("deliveryWaitForBuilder"))
+    }
+
+    @Test("F8 the stop goes to T3 with today's reason, then the status is read until it shows stopped") func stopBuilderThroughT3() async throws {
+        let t3 = FakeT3()
+        t3.threadStatuses["thread-build-7"] = T3ThreadStatus(state: "idle", queued: 1, queueHeld: true)
+        #expect(try await stopBuilder(t3, thread: "thread-build-7", pause: 0))
+        #expect(t3.calls == ["stop thread-build-7 | Cherry Flow: card marked delivered", "status thread-build-7 | detail"])
+        // Never shown stopped: five reads, then false, and the card stays where it is.
+        let busy = FakeT3()
+        busy.threadStatuses["thread-build-7"] = T3ThreadStatus(state: "running")
+        #expect(try await !stopBuilder(busy, thread: "thread-build-7", pause: 0))
+        #expect(busy.calls.filter { $0.hasPrefix("status") }.count == 5)
     }
 
     @Test("F9 a send-back made on another board with the same card id does not block this board's delivery") func sendBackOtherBoard() throws {
@@ -224,7 +233,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         // The click needs the board on screen read from the current folder and store; the folder is pinned with the store.
         #expect(glue.contains("sample || (snapshotStore == store && snapshotFolder == folder && boardReadBegun != nil)"))
         #expect(glue.contains("guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder,"))
-        #expect(glue.contains("let id = card.id, folder = folder, helper = helper, node = Node.find(dispatcher: folder)"))
+        #expect(glue.contains("let id = card.id, folder = folder\n"))
         // The stop reads that pinned folder's state; the write goes to that pinned store.
         #expect(glue.contains("Result { try readDispatcherState(folder) }") && glue.contains("since: since, comment: text), store: pinned)"))
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")

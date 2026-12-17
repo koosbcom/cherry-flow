@@ -356,19 +356,15 @@ extension AppModel {
     private func startHaiku(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
         guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
         guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "None of its cards names a repo the dispatcher knows", table: "AppMessages", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
+        let t3 = try await t3Threads()
         let project = cards.first.map { parseTitle($0.title).project }
-        let said: String
-        do { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } } }
-        catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
-        guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-        return thread
+        do { return try await withAppPick(.brief, repo: repo, project: project) { pick in try await t3.start(try required(briefStart(helper, repo: repo, link: title, prompt: prompt, pick: pick), repo: repo)) } }
+        catch where !isQuotaProblem("\(error)") { return try await withAppPick(.brief, repo: repo, project: project) { pick in try await t3.start(try required(briefStart(helper, repo: repo, link: title, prompt: prompt, effort: nil, pick: pick), repo: repo)) } }
     }
 
     /// The one fix request, in the same thread.
     private func sendToHelper(_ text: String, thread: String) async throws {
-        guard let helper, let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
-        _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }
+        try await t3Threads().send(thread, text)
     }
 
     /// The answer of a turn after the first `turns`, once the helper is done. Gives up after ten minutes in all.

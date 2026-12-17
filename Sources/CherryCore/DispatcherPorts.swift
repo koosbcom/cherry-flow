@@ -78,6 +78,15 @@ public struct T3Project: Equatable, Sendable {
     public init(id: String, title: String, path: String) { self.id = id; self.title = title; self.path = path }
 }
 
+/// A thread's state as T3 shows it, for a caller that must know whether queued work is held (mark delivered, CF-373).
+/// `state` is `running`, `waiting`, `plan-ready`, `error`, `asked-you` or `idle`. `queueHeld`: every queued run is held.
+public struct T3ThreadStatus: Equatable, Sendable {
+    public var state: String
+    public var queued: Int
+    public var queueHeld: Bool
+    public init(state: String, queued: Int = 0, queueHeld: Bool = false) { self.state = state; self.queued = queued; self.queueHeld = queueHeld }
+}
+
 /// Whether T3 answers, and with a version the dispatcher can use.
 public enum T3Health: Equatable, Sendable {
     case ok(String)
@@ -95,6 +104,10 @@ public protocol T3Threads: Sendable {
     func pending(_ thread: String) async throws -> [T3Pending]
     func answer(_ thread: String, request: String, text: String) async throws
     func stop(_ thread: String) async throws
+    /// Interrupts the running run with `reason` and holds the queue. Nothing running: nothing sent.
+    func stop(_ thread: String, reason: String) async throws
+    /// The thread's own state, queued runs and whether they are held.
+    func status(thread: String) async throws -> T3ThreadStatus
     /// Ends a thread's work for good: nothing queued, nothing running.
     func settle(_ thread: String) async throws
     func limits() async throws -> [T3Limit]
@@ -102,6 +115,8 @@ public protocol T3Threads: Sendable {
     /// The provider and model a thread runs on now.
     func models(_ thread: String) async throws -> T3Pick
     func projects() async throws -> [T3Project]
+    /// Every model T3 has run, by provider.
+    func availableModels() async throws -> [String: [String]]
     func selfTest() async -> T3Health
 }
 

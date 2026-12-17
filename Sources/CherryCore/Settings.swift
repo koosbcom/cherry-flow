@@ -70,8 +70,6 @@ public struct VaultSyncSettings: Codable, Equatable, Sendable {
 }
 
 public struct UpkeepSettings: Codable, Equatable, Sendable {
-    /// Nil: the dispatcher's config.json `t3ctl`.
-    public var t3ctlPath: String?
     /// Nil: found on PATH (Homebrew, ~/.local/bin).
     public var graphifyPath: String?
     public var backupsKept = 14
@@ -186,7 +184,7 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
 
 public struct ResolvedPick: Codable, Equatable, Hashable, Sendable {
     public var provider: String
-    /// A full model id, as t3ctl takes it.
+    /// A full model id, as T3 takes it.
     public var model: String
     public var effort: String?
     public init(provider: String, model: String, effort: String? = nil) { self.provider = provider; self.model = model; self.effort = effort }
