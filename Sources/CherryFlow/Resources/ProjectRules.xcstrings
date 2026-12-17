@@ -23,6 +23,17 @@
         }
       }
     },
+    "No rules yet" : {
+      "comment" : "Hover card line: the project has no rules saved.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma regra ainda"
+          }
+        }
+      }
+    },
     "probe" : {
       "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations" : {
