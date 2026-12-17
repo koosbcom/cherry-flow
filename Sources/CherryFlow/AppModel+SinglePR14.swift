@@ -147,7 +147,7 @@ extension AppModel {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
             do {
-                let t = try await trelloAccess()
+                let t = try await boardAccess()
                 guard self.folder == from else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     return
@@ -219,7 +219,7 @@ extension AppModel {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
             do {
-                let t = try await trelloAccess()
+                let t = try await boardAccess()
                 guard self.folder == from else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     onSent(false)
@@ -300,7 +300,7 @@ extension AppModel {
     /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. Throws
     /// when Trello cannot be reached or any card's comments cannot be read; the app's cached comments are never used.
     private func latestComments(_ cards: Set<String>) async throws -> [String: [TrelloComment]] {
-        guard let reader = try? await trelloAccess().reader else { throw SinglePRCommentsError(card: nil) }
+        guard let reader = try? await boardAccess().reader else { throw SinglePRCommentsError(card: nil) }
         var out: [String: [TrelloComment]] = [:]
         for card in cards.sorted() {
             let r = await Web.load(reader.comments(card: card))

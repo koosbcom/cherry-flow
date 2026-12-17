@@ -18,6 +18,23 @@
         }
       }
     },
+    "Agent not running": {
+      "comment": "Title shown instead of the board while nothing answers on the agent socket.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent not running"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente fora do ar"
+          }
+        }
+      }
+    },
     "Agent version": {
       "comment": "Row label.",
       "localizations": {
@@ -82,6 +99,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Verificando"
+          }
+        }
+      }
+    },
+    "Cherry Flow's background agent is not running, so there is no board to show. Install or start it in Settings ▸ Agent.": {
+      "comment": "Shown instead of the board while nothing answers on the agent socket.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow's background agent is not running, so there is no board to show. Install or start it in Settings ▸ Agent."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente em segundo plano do Cherry Flow não está rodando, então não há quadro para mostrar. Instale ou inicie o agente em Ajustes ▸ Agente."
           }
         }
       }

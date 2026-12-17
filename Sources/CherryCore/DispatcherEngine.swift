@@ -36,8 +36,12 @@ public struct DispatcherResume: Codable, Equatable, Sendable {
     public var ci: Bool?
     /// The decider's one last round after the send-back cap: its answer leaves the builder one more send-back.
     public var extraRound: Bool?
-    public init(to: DispatcherPhase, thread: String? = nil, requestId: String? = nil, baseWatch: String? = nil, ci: Bool? = nil, extraRound: Bool? = nil) {
+    /// CF-380: the ask is about a review ledger (converge): "drop F<n>" in the answer drops findings.
+    public var review: Bool?
+    public init(to: DispatcherPhase, thread: String? = nil, requestId: String? = nil, baseWatch: String? = nil, ci: Bool? = nil, extraRound: Bool? = nil,
+                review: Bool? = nil) {
         self.to = to; self.thread = thread; self.requestId = requestId; self.baseWatch = baseWatch; self.ci = ci; self.extraRound = extraRound
+        self.review = review
     }
 }
 
@@ -130,6 +134,35 @@ public struct DispatcherCardRecord: Codable, Equatable, Sendable {
     public var switchFails: Int?
     /// An unknown reset first seen on a thread, so the wait for it ends.
     public var limit: LimitMemory?
+    // CF-380, review loops that converge (DispatcherEngine+Review.swift). Optional, so older states still load.
+    /// Findings with stable ids (F1, F2, ...).
+    public var ledger: Array<DispatcherFinding>?
+    /// Reviews read so far: the round number of the last one.
+    public var reviews: Int?
+    /// fail, pass or override: what came before the builder's next PR report.
+    public var lastVerdict: String?
+    /// The next review is a confirm review: nothing open, no new finding may block.
+    public var confirm: Bool?
+    /// The running review is a confirm review.
+    public var confirmRun: Bool?
+    public var drifts: Int?
+    /// Decider rulings on the ledger, capped apart from `decisions`.
+    public var rulings: Int?
+    /// The builder's F<n> lines, for the next review.
+    public var replies: String?
+    /// The owner's latest answer on the ledger, binding on the next review.
+    public var ownerAnswer: String?
+    public var pushNudged: Bool?
+    public var followups: Array<String>?
+    // CF-380, stage and promote cards (DispatcherEngine+Stages.swift).
+    /// The commits the owner approved on this stage.
+    public var approvedPins: Array<String>?
+    /// The commits a prod stage was given to deploy.
+    public var givenPins: Array<String>?
+    public var pinsAsk: DispatcherPinsAsk?
+    public var shipAnyway: DispatcherShipAnyway?
+    /// The card that merges the base into the feature branch, made when the promote PR conflicts.
+    public var mergeCard: String?
     /// CF-381: the last cherry-risk rating of the card's PR.
     public var risk: DispatcherRiskMemo?
 
@@ -178,6 +211,8 @@ public struct DispatcherState: Codable, Equatable, Sendable {
     public var accessDigest: DispatcherAccessDigest?
     /// Provider -> until when it is out of usage.
     public var depleted: [String: Date] = [:]
+    /// CF-380: the T3 version the self-test refused, once the owner was told; nil while T3 is supported.
+    public var t3Unsupported: String?
     public init() {}
 
     static func decoder() -> JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .millisecondsSince1970; return d }
@@ -262,6 +297,8 @@ struct CardRepo {
     var rules: DispatcherRepoRules
     var mergeGate: String?
     var maxReverifies: Int?
+    var maxRulings: Int
+    var converge: Bool
     var repoRules: String?
     var verifierRules: String?
     var graphify: Bool
@@ -284,6 +321,8 @@ struct CardRepo {
                                     mergeOnGreen: rc["mergeOnGreen"] == .bool(true))
         mergeGate = rc["mergeGate"]?.string
         if case .number(let n)? = rc["maxReverifies"] { maxReverifies = Int(n) }
+        if case .number(let n)? = rc["maxRulings"] { maxRulings = Int(n) } else { maxRulings = 4 }
+        converge = rc["converge"]?.truthy ?? false
         repoRules = rc["repoRules"]?.string; verifierRules = rc["verifierRules"]?.string
         graphify = rc["graphify"]?.truthy ?? false
         if let f = rc["fallbacks"], f.truthy {
@@ -324,6 +363,12 @@ public struct DispatcherEngine: Sendable {
     public let prompts: DispatcherPromptBook
     public let clock: any Clock
     public let log: @Sendable (DispatcherEvent) -> Void
+    /// CF-380: values that never reach an event or a card comment (tokens, Keychain item names); each becomes `••••`.
+    public let secrets: Array<String>
+    /// CF-380: tells the owner something outside the board, once per cause (an untested T3 version).
+    public let notify: @Sendable (String) -> Void
+    /// CF-380: set by the tick while T3's self-test refuses its version: no new thread starts.
+    var startsStopped: String?
     public internal(set) var state: DispatcherState
     /// cherry-risk (CF-381); nil without the binary: merges then follow dispatcher.json's auto-merge rules. See `attachRisk`.
     public var risk: (any RiskScorer)?
@@ -332,7 +377,8 @@ public struct DispatcherEngine: Sendable {
 
     /// Refuses a config that must not run, a repo whose builder and verifier would share a provider among them.
     public init(board: any DispatcherBoard, t3: any T3Threads, gh: any GitHubPRs, access: any AccessCheck, config: DispatcherConfig,
-                state: any StateStore, prompts: DispatcherPromptBook, clock: any Clock, log: @escaping @Sendable (DispatcherEvent) -> Void) throws {
+                state: any StateStore, prompts: DispatcherPromptBook, clock: any Clock, log: @escaping @Sendable (DispatcherEvent) -> Void,
+                secrets: Array<String> = [], notify: @escaping @Sendable (String) -> Void = { _ in }) throws {
         if let why = config.problem() { throw DispatcherEngineError.config(why) }
         for repo in config.repos.keys.sorted() {
             for business in Array<String?>([nil]) + config.businesses.keys.sorted().map(Optional.some) {
@@ -344,10 +390,20 @@ public struct DispatcherEngine: Sendable {
         }
         self.board = board; self.t3 = t3; self.gh = gh; self.access = access; self.config = config; self.store = state
         self.prompts = prompts; self.clock = clock; self.log = log
+        self.secrets = secrets.filter { !$0.isEmpty }; self.notify = notify
         shape = config.nodeShape
         do {
             if let data = try state.load() { self.state = try DispatcherState.decoder().decode(DispatcherState.self, from: data) } else { self.state = DispatcherState() }
         } catch { throw DispatcherEngineError.state(Self.message(error)) }
+    }
+
+    /// CF-380: what the engine must never write out: the values of the environment's tokens (GH_TOKEN, GITHUB_TOKEN and any
+    /// *_TOKEN, *_SECRET, *_PASSWORD or *_API_KEY), plus `extra` (the T3 token, Keychain item names). Values under 4 characters
+    /// are left out, so a stray "1" never masks every digit.
+    public static func secrets(environment: [String: String], extra: Array<String> = []) -> Array<String> {
+        let named = JSRegex(#"(^|_)(TOKEN|SECRET|PASSWORD|API_KEY)$"#, "i")
+        let fromEnv = environment.filter { named.test($0.key) }.map(\.value)
+        return Array(Set((fromEnv + extra).filter { $0.count >= 4 })).sorted()
     }
 
     // MARK: Basics
@@ -376,7 +432,17 @@ public struct DispatcherEngine: Sendable {
     func short(_ s: String?) -> String { String((s ?? "").prefix(7)) }
     func cardURL(_ id: String) -> String { "cherryflow://card/\(id)" }
 
-    func emit(_ e: DispatcherEvent) { log(e) }
+    func emit(_ e: DispatcherEvent) { log(secrets.isEmpty ? e : masked(e)) }
+
+    /// CF-380: the text with every secret replaced by `••••`.
+    func mask(_ text: String) -> String { secrets.isEmpty ? text : SecretMasker.mask(text, secrets: secrets) }
+    func masked(_ e: DispatcherEvent) -> DispatcherEvent {
+        var e = e
+        let m: (String?) -> String? = { $0.map(mask) }
+        e.card = m(e.card); e.from = m(e.from); e.to = m(e.to); e.act = m(e.act); e.note = m(e.note)
+        e.graphify = m(e.graphify); e.warn = m(e.warn); e.error = m(e.error)
+        return e
+    }
     func note(_ card: String, _ text: String) { emit(DispatcherEvent(t: now, card: card, note: text)) }
 
     mutating func save() {
@@ -391,6 +457,7 @@ public struct DispatcherEngine: Sendable {
     }
 
     func say(_ card: BoardCard, _ text: String) async throws {
+        let text = mask(text)
         _ = try await act("comment \(card.id): \(text.jsSlice(120))") { try await board.comment(card.id, "Dispatcher | \(text)") }
     }
 
@@ -430,8 +497,12 @@ public struct DispatcherEngine: Sendable {
     }
 
     /// What a started card uses: config as it is now, with what the card froze on top.
+    /// CF-380: a card keeps the repo entry it started with (`settings.added`), used once the repo is gone from dispatcher.json
+    /// (Add project… removed it); while the repo is there, the card follows it, as cards of config.json's repos did in Node.
     func repoSettings(of s: DispatcherCardRecord) -> CardRepo {
-        CardRepo(OverridesMerge.cardRc(shape, s.repo, s.settings), waitMinutes: config.fallback?.waitMinutes ?? 15)
+        var snap = s.settings
+        if config.repos[s.repo] != nil { snap["added"] = nil }
+        return CardRepo(OverridesMerge.cardRc(shape, s.repo, snap), waitMinutes: config.fallback?.waitMinutes ?? 15)
     }
 
     func providers() -> DispatcherProviders {
@@ -496,6 +567,7 @@ public struct DispatcherEngine: Sendable {
         do { cards = try await board.openCards() } catch {
             emit(DispatcherEvent(t: now, error: "tick: \(Self.message(error))")); return
         }
+        await selfTest()
 
         let order = state.cards.sorted { ($0.value.startedAt, $0.key) < ($1.value.startedAt, $1.key) }.map(\.key)
         for id in order {
@@ -535,7 +607,7 @@ public struct DispatcherEngine: Sendable {
         do { try await groom(&cards) } catch { emit(DispatcherEvent(t: now, error: "groom: \(Self.message(error))")) }
         save()
 
-        for i in cards.indices where cards[i].list == .ready && state.cards[cards[i].id] == nil
+        for i in cards.indices where startsStopped == nil && cards[i].list == .ready && state.cards[cards[i].id] == nil
             && claimable(DispatcherCore.repoOf(cards[i].desc), businessOf(cards[i].title)) {
             let b = businessOf(cards[i].title)
             let running = state.cards.values.filter { $0.business == b && DispatcherPhase.active.contains($0.phase) }.count
@@ -574,6 +646,7 @@ public struct DispatcherEngine: Sendable {
             return try await toBacklog(&card, &s, "Waiting on something outside the dispatcher's reach: \(text.jsSlice(600))\nMove the card back to Ready when that is done.")
         }
         s.wait = DispatcherWait(pr: cond.pr, needs: cond.needs, by: cond.by, since: now, checkedAt: now, text: text.jsSlice(600))
+        if ownMerge(s, s.wait!) { return try await askMerge(&card, &s) }
         enter(&s, .waiting); try await moveTo(&card, .ready)
         let until = cond.needs == "approved" ? "approved by \(cond.by ?? "") on its current head" : "merged"
         try await say(card, "Parked: waiting until \(cond.pr) is \(until). I check every \(waitCheckMinutes) min and resume the builder by myself.")
@@ -718,6 +791,7 @@ public struct DispatcherEngine: Sendable {
             let id = card.id
             _ = try await act("comment \(id): builder note") { try await board.comment(id, "Builder | \(note.jsSlice(3000))") }
         }
+        if try await stageReply(&card, &s, reply) { return }
         let r = DispatcherCore.parseResult(reply)
         if case .pr = r, graphifyOn(s), let worktree = s.worktree, let g = config.graphify {
             let ok = FileManager.default.fileExists(atPath: DispatcherCore.expandHome("\(worktree)/graphify-out/.cherry-graphify.json"))
@@ -735,10 +809,13 @@ public struct DispatcherEngine: Sendable {
             if DispatcherCore.prRepo(url) != s.repo.lowercased() {
                 return try await needOwner(&card, &s, "Builder reported \(url), which is not in \(s.repo). Not reviewing or merging it.")
             }
+            if conv(s), try await convergeReturn(&card, &s, reply) { return }
             enter(&s, .ci)
             try await moveTo(&card, .verifying)
             try await say(card, "PR ready: \(url). Waiting for required CI.")
         case .blocked(let reason, let text):
+            // A promote PR that conflicts with the base gets a card that merges the base into the feature branch.
+            if s.promote != nil, JSRegex("conflict", "i").test(text) { return try await mergeBase(&card, &s, text) }
             try await blocked(&card, &s, reason, text)
         case .question(let text):
             try await decide(&card, &s, "Builder asks: \(text)", DispatcherResume(to: .building))
@@ -776,10 +853,14 @@ public struct DispatcherEngine: Sendable {
             let vars = ["card_url": cardURL(card.id), "card_title": card.title, "card_desc": card.desc, "pr_url": url, "head": s.head ?? "", "repo": s.repo,
                         "base": s.base ?? rc.baseBranch ?? "main", "local_path": lp, "card_id": s.shortLink, "decisions": decisions,
                         "repo_rules": rc.verifierRules ?? "none", "step8": vaultLine(s.business) + graphifyVerify("\(lp)-verify-\(s.shortLink)", graphifyOn(s))]
-            let start = T3Start(project: rc.t3Project ?? "", title: "DSP \(s.shortLink) verify", prompt: try prompt("verifier", vars, business: s.business),
+            if startsStopped != nil { return }
+            let (text, confirm) = try verifierPrompt(s, rc, vars)
+            let start = T3Start(project: rc.t3Project ?? "", title: "DSP \(s.shortLink) verify", prompt: text,
                                 pick: reviewer, worktree: rc.worktree ?? rc.baseBranch)
             guard let tid = try await act("start verifier \(s.shortLink)", { try await t3.start(start) }) else { return }
-            s.verifier = tid; s.verifiedHead = s.head; enter(&s, .verifying)
+            s.verifier = tid; s.verifiedHead = s.head
+            if rc.converge { s.confirmRun = confirm; s.confirm = false }
+            enter(&s, .verifying)
             return try await say(card, "\(c == .pass ? "Required CI green" : "No required CI check") on \(short(s.head)). Verifier started: T3 thread \(tid) (\(reviewer.model.isEmpty ? "default model" : reviewer.model)).")
         }
         if c == .fail {
@@ -805,6 +886,7 @@ public struct DispatcherEngine: Sendable {
 
     /// The owner's reply to an ask. Stage, merge, pins and review-ledger answers come with their own parts.
     func asking(_ card: inout BoardCard, _ s: inout DispatcherCardRecord) async throws {
+        if s.resume?.to == .merge, s.wait != nil, try await checkMerge(&card, &s) { return }
         let all = try await board.comments(card.id)
         // CF-336: a PR into another branch than the base is never reviewed or merged here, but once it shows merged the card is
         // done and its dependents are free. Cards asked without baseWatch are found by the ask text on the card.
@@ -826,6 +908,8 @@ public struct DispatcherEngine: Sendable {
             try await moveTo(&card, .ready)
             return try await say(card, "Retrying the start.")
         }
+        if try await stageAsk(&card, &s, answer, r) { return }
+        if r.review == true, conv(s) { return try await reviewAnswer(&card, &s, answer) }
         try await deliver(&card, &s, answer, r, who: owner)
         try await say(card, "Got \(owner)'s answer; resuming \(r.to).")
     }
@@ -833,9 +917,14 @@ public struct DispatcherEngine: Sendable {
     /// A parked card: checks its PR every `waitCheckMinutes` and resumes the builder once the wait is met.
     func waiting(_ card: inout BoardCard, _ s: inout DispatcherCardRecord) async throws {
         guard var w = s.wait else { return }
+        if ownMerge(s, w) { return try await askMerge(&card, &s) } // a wait parked before the merge ask existed
         if minutes(since: w.checkedAt) < Double(waitCheckMinutes) { return }
         w.checkedAt = now; s.wait = w
         if try await waitMet(w) {
+            if w.own && s.promote != nil {
+                s.pr = s.pr ?? w.pr; s.wait = nil
+                return try await finish(&card, &s, "\(w.pr) merged by \(owner).")
+            }
             let builder = s.builder ?? ""
             let what = w.needs == "mergeable" ? "The conflicts are resolved: \(w.pr) is mergeable now. Continue the card: report the PR and end with the RESULT line as usual."
                 : "The dependency is met: \(w.pr) is \(w.needs == "approved" ? "approved by \(w.by ?? "")" : "merged"). Continue the card from where you stopped."
@@ -856,33 +945,51 @@ public struct DispatcherEngine: Sendable {
 
     mutating func startCard(_ c: inout BoardCard) async throws {
         guard let repo = DispatcherCore.repoOf(c.desc) else { return }
-        // Stage and promote cards are started by the stage part.
-        if DispatcherCore.stageOf(c.desc) != nil || DispatcherCore.promoteOf(c.desc) != nil { return }
+        if startsStopped != nil { return }
         let id = c.id, business = businessOf(c.title)
-        let settings = OverridesMerge.freeze(shape, repo, business)
+        var settings = OverridesMerge.freeze(shape, repo, business)
+        // The repo entry as it is now, so the card keeps running if Add project… later removes its repo.
+        if settings["added"] == nil, let entry = shape["repos"]?[repo] { settings["added"] = entry }
         let rc = CardRepo(OverridesMerge.cardRc(shape, repo, settings), waitMinutes: config.fallback?.waitMinutes ?? 15)
         let providers = providers()
         guard let builder = rc.roles.flatMap({ providers.pick(.builder, $0) }) ?? (providers.on ? nil : rc.builder?.t3) else { return } // all out: stays in Ready
+        let stage = DispatcherCore.stageOf(c.desc), promote = DispatcherCore.promoteOf(c.desc)
         let feature = DispatcherCore.baseOf(c.desc), baseBranch = rc.baseBranch ?? "main", base = feature ?? baseBranch
         let lp = rc.localPath ?? "", worktree = worktreeOf(rc, id)
         let baseNote = feature.map { f in
             "\nThis card's pull request goes into the feature branch `\(f)`, not `\(baseBranch)`: build on it and open the PR with `--base \(f)`. If `origin/\(f)` does not exist yet, create it first from the base: `git -C \(lp) fetch origin && git -C \(lp) push origin origin/\(baseBranch):refs/heads/\(f)`.\n"
         } ?? ""
+        let promoteNote = promote.map { p in
+            "\nThis card promotes `\(p)` into `\(baseBranch)`: change no code. Open one PR from `\(p)` with `gh pr create --repo \(repo) --base \(baseBranch) --head \(p)`, with the feature's cards listed in its body, and report it. If the branch holds nothing that is not in `\(baseBranch)`, end with `RESULT: BLOCKED spec-gap: nothing to promote`. If the PR conflicts with `\(baseBranch)`, change nothing (no merge, no rebase) and end with `RESULT: BLOCKED dependency: <PR url> conflicts with \(baseBranch)`: the dispatcher has the conflicts resolved on the feature branch by another card.\n"
+        } ?? ""
         let graph = config.graphify != nil && rc.graphify
-        let existing = try DispatcherCore.existingPr(c.desc).map { try prompt("existingPr", ["pr_url": $0, "local_path": lp, "card_id": id], business: business) } ?? ""
-        let text = withRules(rc, try prompt("builder", [
-            "card_url": cardURL(id), "card_title": c.title, "card_desc": c.desc, "repo": repo, "base": base, "local_path": lp, "card_id": id,
-            "existing_pr": existing, "step8": baseNote + vaultLine(business) + graphifyBuild(worktree, graph),
-        ], business: business))
-        let start = T3Start(project: rc.t3Project ?? "", title: "DSP \(id) build", prompt: text, pick: builder, worktree: rc.worktree ?? rc.baseBranch)
+        // A prod stage deploys only the pins approved before it; nil when GitHub could not be read (the card stays in Ready).
+        var pins: Array<String> = []
+        if stage == "prod" { guard let p = await approvedPins(c.desc) else { return }; pins = p }
+        let text: String
+        if let stage {
+            text = withRules(rc, try prompt("stage", [
+                "card_url": cardURL(id), "card_title": c.title, "card_desc": c.desc, "stage": stage, "feature": DispatcherCore.topicOf(c.desc),
+                "local_path": lp, "card_id": id, "step8": vaultLine(business),
+                "approved_pins": stage == "prod" ? (pins.isEmpty ? "none found: end with RESULT: BLOCKED decision: no approved pins" : pins.joined(separator: "\n")) : "not needed for this stage",
+            ], business: business))
+        } else {
+            let existing = try DispatcherCore.existingPr(c.desc).map { try prompt("existingPr", ["pr_url": $0, "local_path": lp, "card_id": id], business: business) } ?? ""
+            text = withRules(rc, try prompt("builder", [
+                "card_url": cardURL(id), "card_title": c.title, "card_desc": c.desc, "repo": repo, "base": base, "local_path": lp, "card_id": id,
+                "existing_pr": existing, "step8": baseNote + promoteNote + vaultLine(business) + graphifyBuild(worktree, graph),
+            ], business: business))
+        }
+        let start = T3Start(project: rc.t3Project ?? "", title: "DSP \(id) \(stage == nil ? "build" : "stage")", prompt: text, pick: builder, worktree: rc.worktree ?? rc.baseBranch)
         if dry { emit(DispatcherEvent(t: now, act: "start builder \(id) on \(repo)", dry: true)); return }
 
         // Save the start before launching, so a crash or a timeout can never launch a second builder for the same card.
         var s = DispatcherCardRecord(shortLink: id, business: business, repo: repo, startedAt: now)
         s.settings = settings
         if providers.on { s.authors = [builder.provider] }
-        s.base = feature
-        if graph { s.worktree = worktree }
+        s.base = feature; s.stage = stage; s.promote = promote
+        if stage == "prod" { s.givenPins = pins }
+        if graph && stage == nil { s.worktree = worktree }
         enter(&s, .starting); state.cards[id] = s; save()
         let tid: String
         do { tid = try await act("start builder \(id) on \(repo)") { try await t3.start(start) } ?? "" }
@@ -1024,6 +1131,7 @@ public struct DispatcherEngine: Sendable {
     }
 
     func groomStart(_ c: inout BoardCard, _ g: inout DispatcherGroomRecord, _ qs: Array<DispatcherCore.OpenQuestion>, _ rc: CardRepo) async throws {
+        if startsStopped != nil { return }
         guard let who = rc.roles.flatMap({ providers().pick(.decider, $0) }) ?? rc.decider?.t3 else { return }
         let decisions = await decisionsOf(c)
         let list = qs.enumerated().map { i, q in "Q\(i + 1): \(q.question)\(q.defaultAnswer.map { " (card default: \($0))" } ?? "")" }.joined(separator: "\n")
