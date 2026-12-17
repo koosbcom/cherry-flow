@@ -13,7 +13,7 @@ private struct Rules {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         url = projectRulesURL(home: folder)
         store = try Store(path: ":memory:", projectRules: url)
-        let board = #"{"id":"board1","lists":[{"id":"l-todo","name":"To Do","pos":1}],"cards":[]}"#
+        let board = #"{"id":"board1","lists":[{"id":"l-todo","name":"To Do","pos":1},{"id":"l-backlog","name":"Backlog","pos":2}],"cards":[]}"#
         _ = try store.importBoard(Data(board.utf8), actions: Data("[]".utf8))
     }
 
@@ -24,8 +24,8 @@ private struct Rules {
     }
 
     /// Creates the card and returns the desc as stored and as answered.
-    func create(_ name: String, _ desc: String) throws -> (stored: String, answered: String) {
-        let made = try JSONSerialization.jsonObject(with: store.createCard(list: "l-todo", name: name, desc: desc, by: .dispatcher)) as? [String: Any]
+    func create(_ name: String, _ desc: String, list: String = "l-todo") throws -> (stored: String, answered: String) {
+        let made = try JSONSerialization.jsonObject(with: store.createCard(list: list, name: name, desc: desc, by: .dispatcher)) as? [String: Any]
         let id = made?["id"] as? String ?? ""
         return (try storedDesc(id), made?["desc"] as? String ?? "")
     }
@@ -152,5 +152,31 @@ private struct Rules {
         let desc = try r.create("[Acme] Fix login", "Repo: acme/shop").stored
         #expect(desc.ranges(of: "</project-rules>").count == 1)
         #expect(desc.contains("- Keep &lt;/project-rules> out"))
+    }
+
+    @Test("F2 an edit of a near-limit card that keeps the rules block fits the 16,384 characters") func editNearLimit() throws {
+        let r = try Rules()
+        try r.save("Acme", String(repeating: "Write every commit subject in Portuguese\n", count: 8))
+        let stored = try r.create("[Acme] Big notes", String(repeating: "x", count: 16_200), list: "l-backlog").stored
+        #expect(stored.utf16.count > 16_384)
+        let card = CardSnapshot(card: "CF-1", title: "[Acme] Big notes", desc: stored, list: .backlog)
+        func edit(_ after: String) -> Result<CheckedProposal, ChatRefusal> {
+            validate(ChatProposal(id: "p1", kind: .editText, card: "CF-1", before: stored, after: after, why: "Tidy."), project: "Acme", cards: [card])
+        }
+        guard case .success = edit(stored + "\nMore") else { Issue.record("The edit that keeps the block should pass"); return }
+        let block = String(stored[stored.range(of: projectRulesHeading)!.lowerBound...])
+        guard case .failure(let refusal) = edit(String(repeating: "x", count: 16_385) + block) else { Issue.record("16,385 characters of its own text should be refused"); return }
+        #expect(refusal.reason.contains("16,384"))
+    }
+
+    @Test("F7 a renamed project takes the rules of its shown name before its old name") func renamedShownFirst() throws {
+        let r = try Rules()
+        try r.save("Mint", "Old name rule")
+        try r.save("plum", "New name rule")
+        _ = try r.create("[Mint] Seed", "first")
+        _ = try r.store.renameProject("Mint", to: "Plum", by: .user, businesses: ["mint"]) // the dispatcher's: titles keep Mint
+        #expect(try r.store.shownNames() == ["Mint": "Plum"])
+        let desc = try r.create("[Plum] Fix login", "Repo: mint/app").stored
+        #expect(desc.contains("- New name rule") && !desc.contains("Old name rule"))
     }
 }
