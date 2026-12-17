@@ -1310,7 +1310,7 @@ final class AppModel {
             do {
                 guard let helper, helper.repos[repo] != nil else { throw Problem(description: String(localized: "The dispatcher has no T3 project for \(repo)", table: "AppMessages", bundle: .cherry)) }
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-                let said = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open))) {
+                let said = try await withAppPick(.newTask, repo: repo, project: project) { pick in try await node.run(prompt: taskDraftPrompt(project: project, repo: repo, request: request, cards: Array(open), projectRules: projectRulesText(project))) {
                     taskStart(helper, repo: repo, promptFile: $0, pick: pick) ?? []
                 } }
                 guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
@@ -1563,6 +1563,13 @@ final class AppModel {
     var shownFeature: FeatureDraft? { featureDraft(featureShown) }
     /// How often he takes the recommendation (decision 27).
     var recommendationShare: Double? { recommendationRate(featureDrafts.active + featureDrafts.archived) }
+
+    /// The project's rules block for an agent prompt (interview, planner, card draft, chat), read from
+    /// `project-rules.json` each time so the prompt gets the rules as they are now. Nil without free text.
+    func projectRulesText(_ project: String) -> String? {
+        let book = ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
+        return projectRulesBlock(project: project, rules: book[project])
+    }
 
     /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
     func featureRepos(_ project: String) -> [String] {
@@ -1928,7 +1935,7 @@ final class AppModel {
         applySinglePRDefault(&d)
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage)
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(project))
         interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
@@ -1951,7 +1958,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -1963,7 +1970,7 @@ final class AppModel {
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -1975,7 +1982,7 @@ final class AppModel {
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
     }
 
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
@@ -1985,7 +1992,7 @@ final class AppModel {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget), expecting: self.turnKinds, files: new)
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(d.project)), expecting: self.turnKinds, files: new)
             self.take(first, for: id)
         }
     }
@@ -2040,7 +2047,7 @@ final class AppModel {
         let notes = d.plan?.research ?? []
         featureWork[id] = String(localized: "Writing the cards", table: "AppMessages", bundle: .cherry)
         step(id, .cards, round: 0)
-        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files, language: d.outputLanguage)
+        let prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: notes, repos: featureRepos(d.project), existing: openCards(d.project), history: pastHistory(d.project), files: d.files, language: d.outputLanguage, projectRules: projectRulesText(d.project))
         guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true, files: d.files), for: id) else { return }
         if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
         try await check(id)
@@ -2056,11 +2063,11 @@ final class AppModel {
             var new = d.unsent(for: .planner) // files he attached since the planner last heard: they go with this request
             var prompt: String
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything, every file included
-                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project), files: d.files, language: d.outputLanguage)
+                prompt = plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: self.featureRepos(d.project), existing: self.openCards(d.project), history: self.pastHistory(d.project), files: d.files, language: d.outputLanguage, projectRules: self.projectRulesText(d.project))
                     + "\n\n" + plannerRevision(request: text, plan: d.plan)
                 new = d.files
             } else {
-                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new) // his edited text goes along, to be kept
+                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new, projectRules: self.projectRulesText(d.project)) // his edited text goes along, to be kept
             }
             let research = d.plan?.research ?? []
             guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, files: new), for: id) else { return }
@@ -2089,7 +2096,7 @@ final class AppModel {
             featureWork[id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)
             changeFeature(id) { $0.phase = .cards }
             let before = plan.checkChanges
-            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found), expecting: FeatureReplyKind.plan), for: id) else { return }
+            guard take(try await ask(.planner, for: id, prompt: plannerRevision(findings: found, projectRules: self.projectRulesText(d.project)), expecting: FeatureReplyKind.plan), for: id) else { return }
             changeFeature(id) { d in
                 if d.plan?.research.isEmpty == true { d.plan?.research = plan.research }
                 let said = d.plan?.checkChanges ?? []
@@ -2370,12 +2377,13 @@ final class AppModel {
                 }
                 // An iPad idea may come with no text: its title is then what the interviewer starts from.
                 let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
-                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage),
+                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(d.project)),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)
                 let budget = appSettings.upkeep.interviewBudget
-                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget)
+                let rules = projectRulesText(d.project)
+                let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget, projectRules: rules) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget, projectRules: rules)
                 interview(id, prompt: turn, expecting: turnKinds, files: new)
             }
         case .research: planFeature(id)
