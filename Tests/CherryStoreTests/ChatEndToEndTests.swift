@@ -59,7 +59,7 @@ private final class ChatHub: @unchecked Sendable {
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var socket: String { home.appendingPathComponent("agent.sock").path }
     var support: URL { home.appendingPathComponent("Library/Application Support/Cherry Flow") }
-    let reader = TrelloReader(boardID: "b-chat-e2e", key: "k", token: "t")
+    let reader = AgentReader(boardID: "b-chat-e2e")
 
     private let served = Process()
     private let pipe = Pipe()
@@ -192,11 +192,10 @@ private final class ChatHub: @unchecked Sendable {
         )
     }
 
-    /// Real `AnswerSender` wired to this hub's temporary socket and dispatcher folder.
-    func answerSender() -> AnswerSender {
-        AnswerSender(
+    /// Real `AnswerPoster` wired to this hub's temporary socket and dispatcher folder.
+    func answerSender() -> AnswerPoster {
+        AnswerPoster(
             reader: reader,
-            writer: TrelloWriter(key: "k", token: "t"),
             dispatcher: { [self] in try? loadDispatcherData() },
             web: { [self] request in
                 guard let route = agentRoute(request) else { return (nil, Data()) }
@@ -654,7 +653,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             #expect(tooEarly == nil)
             #expect(try hub.changes().count == changesBefore)
 
-            // Once due, the real AnswerSender posts the comment over the temporary socket and settles `.sent`.
+            // Once due, the real AnswerPoster posts the comment over the temporary socket and settles `.sent`.
             let rawPending = outbox.begin(card, now: queuedAt.addingTimeInterval(Outbox.delay))
             let pending = try #require(rawPending)
             let result = await hub.answerSender().send(pending)
@@ -665,10 +664,10 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
                 #expect(sent)
             case .notSent(let why):
                 _ = session.settle(card: card, event: .notSent(why))
-                Issue.record("Expected AnswerSender to send comment, got .notSent(\(why))")
+                Issue.record("Expected AnswerPoster to send comment, got .notSent(\(why))")
             case .unsure(let why):
                 _ = session.settle(card: card, event: .notSent(why))
-                Issue.record("Expected AnswerSender to send comment, got .unsure(\(why))")
+                Issue.record("Expected AnswerPoster to send comment, got .unsure(\(why))")
             }
             #expect(outbox.items.isEmpty)
             #expect(session.proposal(id: item.id)?.state == .applied)
@@ -744,7 +743,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
             #expect(takenBack?.id == card && takenBack?.text == answerText)
             #expect(outbox.items.isEmpty)
 
-            // Even once Outbox.delay elapses, undo leaves no sendable item for AnswerSender.
+            // Even once Outbox.delay elapses, undo leaves no sendable item for AnswerPoster.
             let dueAfterUndo = outbox.begin(card, now: queuedAt.addingTimeInterval(Outbox.delay))
             #expect(dueAfterUndo == nil)
             if let pending = dueAfterUndo {

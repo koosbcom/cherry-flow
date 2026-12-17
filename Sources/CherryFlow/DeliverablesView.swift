@@ -169,7 +169,7 @@ private struct DeliverableDetail: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text("Cards", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
             ForEach(sorted, id: \.key) { id, c in
-                Button { if model.task(id) != nil { model.openTask = id } else { model.open(URL(string: "https://trello.com/c/\(c.shortLink)")!) } } label: {
+                Button { model.open(cardLink(id)) } label: {
                     HStack(spacing: 10) {
                         Text(c.title).lineLimit(1).foregroundStyle(c.stage == .dropped ? Color.soft : Color.white)
                         if id == d.rollout { Text("Rollout", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 2).background(Color.white.opacity(0.16), in: .capsule) }

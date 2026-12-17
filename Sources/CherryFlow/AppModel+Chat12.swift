@@ -66,7 +66,7 @@ extension AppModel {
         chatAttachmentProblem = nil
 
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
-        let reader = try? await boardAccess().reader
+        let reader = boardReader()
         let material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
 
@@ -246,8 +246,7 @@ extension AppModel {
 
     /// The card as the board has it now, read from `board`.
     private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
-        guard let reader = try? await boardAccess().reader else { return .unreadable }
-        let r = await Web.load(reader.board(), store: board)
+        let r = await Web.load(boardReader().board(), store: board)
         guard r.status == 200, let read = try? decodeLists(r.data) else { return .unreadable }
         for list in read {
             guard let found = list.cards.first(where: { $0.id == task.id }), let kind = ListKind(listName: list.name) else { continue }
@@ -322,7 +321,7 @@ struct ChatInputs: Sendable {
 
 /// Off the main actor: picks the project's cards and their text, reads comments as `loadDetails` does, runs `git log`
 /// in the clones `chatMaterial` keeps, and builds the material.
-private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async -> ChatMaterial {
+private func assembleChatMaterial(_ i: ChatInputs, reader: AgentReader?) async -> ChatMaterial {
     let own = i.tasks.filter { $0.project == i.project }
     let cardsByID = Dictionary(i.lists.flatMap(\.cards).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let descs = Dictionary(own.map { ($0.id, cardsByID[$0.id]?.desc ?? "") }, uniquingKeysWith: { a, _ in a })

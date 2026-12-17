@@ -63,6 +63,13 @@ public struct BoardSnapshot: Sendable {
     public func decisions(project: String? = nil) -> [Decision] { decisions.filter { project == nil || $0.card?.project == project } }
 }
 
+/// CF-384: a card has no web page; its link opens the card panel in the app.
+public func cardLink(_ id: String) -> URL {
+    var c = URLComponents()
+    c.scheme = "cherryflow"; c.host = "card"; c.path = "/" + id
+    return c.url!
+}
+
 private let silenceLimit: TimeInterval = 30 * 60
 private let doneDays = 7.0
 
@@ -87,7 +94,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             let active = state.map { isActive($0.phase) } ?? false
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
-                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
+                id: card.id, shortLink: card.shortLink, url: cardLink(card.id), project: project, title: title, topic: feature(of: card, title: title, features), list: list,
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name))

@@ -18,13 +18,13 @@ import Testing
         #expect(cardStore(config: Data("not json".utf8)) == fallback)
     }
 
-    @Test("E2 a Trello request becomes the same request to CherryAgent, without the key, and writes say they are the user's") func route() throws {
-        let reader = TrelloReader(boardID: "b1", key: "SECRETKEY", token: "SECRETTOKEN"), writer = TrelloWriter(key: "SECRETKEY", token: "SECRETTOKEN")
+    @Test("E2 a request for CherryAgent keeps its path and query, and writes say they are the user's") func route() throws {
+        let reader = AgentReader(boardID: "b1")
         let board = try #require(agentRoute(reader.board()))
         #expect(board.method == "GET" && board.target.hasPrefix("/1/boards/b1/lists?") && board.target.contains("cards=open"))
         #expect(board.headers["X-Cherry-Author"] == nil && board.headers["X-Cherry-Client"] == cherryFlowStoreMarker)
         for r in [board] { #expect(!r.target.contains("SECRET") && !r.headers.values.contains { $0.contains("SECRET") }) }
-        let post = try #require(agentRoute(writer.comment(card: "CF-2", text: "go on & on")))
+        let post = try #require(agentRoute(CherryWriter().comment(card: "CF-2", text: "go on & on")))
         #expect(post.method == "POST" && post.target == "/1/cards/CF-2/actions/comments" && post.headers["X-Cherry-Author"] == "user")
         #expect(post.headers["Content-Type"]?.contains("x-www-form-urlencoded") == true && String(decoding: post.body, as: UTF8.self) == "text=go%20on%20%26%20on")
         #expect(!post.headers.values.contains { $0.contains("SECRET") })

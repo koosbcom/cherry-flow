@@ -47,7 +47,7 @@ public func worktreeNext(_ result: WorktreeCleanup) -> WorktreeNext {
     }
 }
 
-/// A fresh read of one card (`TrelloReader.card`): true only when it answered, the card is open, in Done, and on `board`, the
+/// A fresh read of one card (`AgentReader.card`): true only when it answered, the card is open, in Done, and on `board`, the
 /// board the dispatcher works on.
 public func cardStillDone(status: Int?, data: Data, board: String) -> Bool {
     struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var idBoard: String; var list: L }

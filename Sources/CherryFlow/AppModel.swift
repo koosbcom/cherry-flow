@@ -109,8 +109,9 @@ final class AppModel {
     private(set) var store = CherryApp.store(config: nil)
     /// CF-382: the last board read found nothing on the agent's socket. The screens show "agent not running" instead of a board.
     private(set) var agentNotRunning = false
-    var onCherry: Bool { if case .cherry = store { true } else { sample } }
-    var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
+    /// CF-384: the app has no Trello mode, so cards are always on Cherry Flow's own board.
+    var onCherry: Bool { true }
+    let storeName = "Cherry Flow"
     private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
@@ -129,7 +130,7 @@ final class AppModel {
     var folder: String {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
-            filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
+            filesStamp = ""; boardReaderCache = nil; sent = [:]; faults = []; verdicts = [:]
             newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
@@ -148,15 +149,15 @@ final class AppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private(set) var comments: [String: [TrelloComment]] = [:] // readable by step 12's chat
     @ObservationIgnored private var commentsSeen: [String: Date] = [:]
-    @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
+    @ObservationIgnored private var boardReaderCache: AgentReader?
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
     @ObservationIgnored private var nextTrello = Date.distantPast
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
-    @ObservationIgnored private var trelloBoard: String?
-    @ObservationIgnored private(set) var trelloBoardCanonical: String? // CF-288: the board's own id from the last board read
-    @ObservationIgnored private var trelloStore: CardStore?
+    @ObservationIgnored private var readBoard: String? // the board id the last board read asked for
+    @ObservationIgnored private(set) var boardCanonical: String? // CF-288: the board's own id from the last board read
+    @ObservationIgnored private var readStore: CardStore?
     /// CF-312: the store the board on screen was read from, and when that read began.
     @ObservationIgnored private(set) var snapshotStore: CardStore?
     @ObservationIgnored private(set) var boardReadBegun: Date?
@@ -303,10 +304,10 @@ final class AppModel {
         }
         if files.problem == nil { filesFolder = folder }
         let configNow = stamp.split(separator: "|").last.map(String.init)
-        if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
+        if configNow != configStamp { configStamp = configNow; boardReaderCache = nil } // the board may have changed
         let nextStore = CherryApp.store(config: try? Data(contentsOf: config))
         if nextStore != store {
-            store = nextStore; Web.store = nextStore; access = nil; lists = [:]; details = [:]
+            store = nextStore; Web.store = nextStore; boardReaderCache = nil; lists = [:]; details = [:]
             newChat() // its proposals name the other store's cards and lists
             commentsSeen = [:] // the cards have new ids, so read their questions again
             hurryTrello()
@@ -332,11 +333,11 @@ final class AppModel {
         helper = data.flatMap { loadHelperSetup($0, added: added) }
     }
 
-    /// CF-382: the board's reads and the answers' writer, both for CherryAgent. No Trello key or token is read.
-    func boardAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
-        if let access { return access }
+    /// CF-382: the board's reads, for CherryAgent. No key or token is read.
+    func boardReader() -> AgentReader {
+        if let boardReaderCache { return boardReaderCache }
         let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-        return (CherryApp.reader(config: config), .agent)
+        return CherryApp.reader(config: config)
     }
 
     private func readTrello() async {
@@ -344,9 +345,8 @@ final class AppModel {
         let from = folder, fromStore = store, begun = Date()
         trelloBegun = begun
         do {
-            let found = try await boardAccess(), reader = found.reader
-            guard folder == from, store == fromStore else { return } // changed while we waited: the next tick starts over
-            access = found
+            let reader = boardReader()
+            boardReaderCache = reader
             let board = await Web.load(reader.board(), store: fromStore)
             guard folder == from, store == fromStore else { return }
             status = board.status ?? 0
@@ -355,11 +355,11 @@ final class AppModel {
             if down { throw Problem(description: agentNotRunningText) }
             guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
             let lists = try decodeLists(board.data)
-            if case .cherry = fromStore { self.lists = listIDs(board.data) }
+            self.lists = listIDs(board.data)
             trello = Source(value: lists, lastGood: now)
-            trelloBoard = reader.boardID
-            trelloBoardCanonical = boardIdOfLists(board.data)
-            trelloStore = fromStore
+            readBoard = reader.boardID
+            boardCanonical = boardIdOfLists(board.data)
+            readStore = fromStore
             readBegun = begun; readFolder = from
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
@@ -374,7 +374,7 @@ final class AppModel {
     }
 
     /// Only for cards that wait for the user, and only when something changed on them.
-    private func readComments(of lists: [TrelloList], with reader: TrelloReader) async -> Int {
+    private func readComments(of lists: [TrelloList], with reader: AgentReader) async -> Int {
         let waiting = lists.filter { ListKind(listName: $0.name) == .needsYou }.flatMap(\.cards).filter { needsComments(card: $0, fetched: commentsSeen) }
         unread = Set(waiting.map(\.id))
         var worst = 200
@@ -456,7 +456,7 @@ final class AppModel {
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
         snapshot = next
-        snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
+        snapshotStore = readStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
@@ -734,7 +734,7 @@ final class AppModel {
     }
 
     /// The board, the dispatcher's files and the saved deliverables are all read, and belong together.
-    var canEditDeliverables: Bool { trello.value != nil && files.value != nil && (sample || (files.problem == nil && bookBoard != nil && trelloBoard == bookBoard && trelloStore == store)) }
+    var canEditDeliverables: Bool { trello.value != nil && files.value != nil && (sample || (files.problem == nil && bookBoard != nil && readBoard == bookBoard && readStore == store)) }
 
     /// The board as deliverables see it, or nil if it can't be trusted right now.
     private var trustedBoard: [FeatureCard]? {
@@ -849,8 +849,8 @@ final class AppModel {
         let cards = helperCards(d.project, d.feature)
         startJob(.finish, d, cards) {
             var said: [TrelloComment] = []
-            if let card = d.rollout, let reader = try? await self.boardAccess().reader {
-                let r = await Web.load(reader.comments(card: card))
+            if let card = d.rollout {
+                let r = await Web.load(self.boardReader().comments(card: card))
                 if r.status == 200 { said = (try? decodeComments(r.data)) ?? [] }
             }
             return finishPrompt(d, cards: cards, comments: said, language: d.outputLanguage)
@@ -1103,10 +1103,10 @@ final class AppModel {
     /// For extension files, which can't set `troubles` themselves.
     func report(_ trouble: AnswerTrouble) { troubles.append(trouble) }
 
-    /// The one place that writes to Trello.
+    /// The one place that posts an answer.
     @discardableResult
     private func post(_ item: PendingAnswer) async -> SendResult {
-        if sample { // it has no Trello access, so there is nothing to send with
+        if sample { // it has no agent behind it, so there is nothing to send with
             sent[item.id] = FollowedAnswer(card: item.id, window: AnswerWindow(askAt: now), title: item.title, at: now)
             outbox.finish(item.id)
             say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry))
@@ -1142,11 +1142,8 @@ final class AppModel {
     }
 
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {
-        do {
-            let t = try await boardAccess()
-            guard self.folder == folder else { return .notSent(String(localized: "The dispatcher folder was changed.", table: "AppMessages", bundle: .cherry)) }
-            return await AnswerSender(reader: t.reader, writer: t.writer, dispatcher: { try? readDispatcherState(folder) }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
-        } catch { return .notSent("\(error).") }
+        guard self.folder == folder else { return .notSent(String(localized: "The dispatcher folder was changed.", table: "AppMessages", bundle: .cherry)) }
+        return await AnswerPoster(reader: boardReader(), dispatcher: { try? readDispatcherState(folder) }, web: { await Web.load($0) }, pause: { try? await Task.sleep(for: .seconds($0)) }).send(item)
     }
 
     /// Tells the user, and puts a typed text back in its box.
@@ -1176,13 +1173,10 @@ final class AppModel {
     private func sendOverride(_ card: String, _ text: String, title: String) async {
         guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
         if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
-        do {
-            let t = try await boardAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text))
-            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
-            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
-            say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
-        } catch { overrideFailed(card, text, title, "\(error).") }
+        let r = await Web.load(CherryWriter().comment(card: card, text: text))
+        guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
+        comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+        say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
     }
 
     private func overrideFailed(_ card: String, _ text: String, _ title: String, _ why: String) {
@@ -1215,8 +1209,8 @@ final class AppModel {
     // MARK: Opening pages
 
     func open(_ url: URL) {
-        // Cherry Flow cards have no web page: their links, and Trello links to them, open the card panel.
-        if url.scheme == "cherryflow" || (onCherry && url.host == "trello.com" && url.path.hasPrefix("/c/")) {
+        // Cherry Flow cards have no web page: their links open the card panel.
+        if url.scheme == "cherryflow" {
             let key = url.lastPathComponent
             if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) { openTask = t.id; loadDetails(t.id) } else { say(String(localized: "That card is not on the board any more", table: "AppMessages", bundle: .cherry)) }
             return
@@ -1232,8 +1226,7 @@ final class AppModel {
         let desc = trelloCard(card)?.desc ?? ""
         if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); after?(true); return }
         Task {
-            guard let reader = try? await boardAccess().reader else { after?(false); return }
-            let r = await Web.load(reader.comments(card: card))
+            let r = await Web.load(boardReader().comments(card: card))
             let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
             details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
             if let found { comments[card] = found }
@@ -1666,14 +1659,14 @@ final class AppModel {
     private struct BoardOrigin: Equatable {
         let folder: String
         let store: CardStore
-        let trelloStore: CardStore?
-        let trello: String?
+        let readStore: CardStore?
+        let board: String?
         let book: String?
         let feature: String?
     }
 
     private var currentBoardOrigin: BoardOrigin {
-        BoardOrigin(folder: folder, store: store, trelloStore: trelloStore, trello: trelloBoard, book: bookBoard, feature: featureBoard)
+        BoardOrigin(folder: folder, store: store, readStore: readStore, board: readBoard, book: bookBoard, feature: featureBoard)
     }
 
     private func isOnBoard(_ origin: BoardOrigin) -> Bool {
@@ -2747,7 +2740,7 @@ extension AppModel {
         return all.filter { $0.text.contains("Pinned:") || $0.text.contains("Link:") }.max { $0.at < $1.at }?.text ?? ""
     }
 
-    /// Records a rollout answer confirmed by `AnswerSender` so it is followed, cached, and logged in the vault.
+    /// Records a rollout answer confirmed by `AnswerPoster` so it is followed, cached, and logged in the vault.
     func recordRolloutAnswer(card: String, title: String, text: String, window: AnswerWindow, from: String) {
         if folder == from {
             let entry = TrelloComment(at: Date(), text: text)
@@ -2768,14 +2761,11 @@ extension AppModel {
 
     func postComment(_ card: String, _ text: String) async -> Bool {
         if sample { return true }
-        do {
-            let t = try await boardAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text))
-            guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
-            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
-            hurryTrello()
-            return true
-        } catch { say(String(localized: "Not sent to \(card): \(String(describing: error)).", table: "AppMessages", bundle: .cherry)); return false }
+        let r = await Web.load(CherryWriter().comment(card: card, text: text))
+        guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
+        comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+        hurryTrello()
+        return true
     }
 
     /// "It's good" on a stage: the approval goes to its card with the pins the stage ran, then the deliverable records it.

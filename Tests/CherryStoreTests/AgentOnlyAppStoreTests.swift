@@ -64,8 +64,8 @@ private func userComments(_ s: Store) throws -> [String] {
     try decodeComments(s.comments("CF-1")).filter { !looksSigned($0.text) }.map(\.text)
 }
 
-private func sender(_ web: AppWeb, dispatcher: DispatcherData?) -> AnswerSender {
-    AnswerSender(reader: CherryApp.reader(config: nil), writer: .agent, dispatcher: { dispatcher }, web: { await web.load($0) }, pause: { _ in })
+private func sender(_ web: AppWeb, dispatcher: DispatcherData?) -> AnswerPoster {
+    AnswerPoster(reader: CherryApp.reader(config: nil), dispatcher: { dispatcher }, web: { await web.load($0) }, pause: { _ in })
 }
 
 @Suite(.serialized) struct AgentOnlyAppStoreTests {
@@ -84,7 +84,7 @@ private func sender(_ web: AppWeb, dispatcher: DispatcherData?) -> AnswerSender 
 
         // The same answer again is refused: by the app's own check, and by the agent when it is sent straight to the route.
         guard case .notSent = await sender(web, dispatcher: dispatcher).send(answer) else { Issue.record("a second answer was sent"); return }
-        let again = AgentWriteGate(socket: agent.socket).send(try #require(agentRoute(TrelloWriter.agent.answer(card: "CF-1", text: "retry", ask: ask))))
+        let again = AgentWriteGate(socket: agent.socket).send(try #require(agentRoute(CherryWriter().answer(card: "CF-1", text: "retry", ask: ask))))
         guard case .answered(let status, let data) = again else { Issue.record("the route was not reached: \(again)"); return }
         #expect(status == 403)
         #expect(String(decoding: data, as: UTF8.self).contains("already answered"))
@@ -96,7 +96,7 @@ private func sender(_ web: AppWeb, dispatcher: DispatcherData?) -> AnswerSender 
         defer { agent.stop() }
         let gate = AgentWriteGate(socket: agent.socket)
         func post(_ text: String, ask: TrelloComment?) throws -> Int? {
-            guard case .answered(let status, _) = gate.send(try #require(agentRoute(TrelloWriter.agent.answer(card: "CF-1", text: text, ask: ask)))) else { return nil }
+            guard case .answered(let status, _) = gate.send(try #require(agentRoute(CherryWriter().answer(card: "CF-1", text: text, ask: ask)))) else { return nil }
             return status
         }
         #expect(try post("  ", ask: ask) == 403) // answerProblem: empty
@@ -104,7 +104,7 @@ private func sender(_ web: AppWeb, dispatcher: DispatcherData?) -> AnswerSender 
         #expect(try post("retry", ask: TrelloComment(at: ask.at, text: ask.text, id: "an-older-question")) == 403)
         #expect(try userComments(agent.store).isEmpty)
         // Without X-Cherry-Author: user, text is not taken as Sergio's answer.
-        var route = try #require(agentRoute(TrelloWriter.agent.answer(card: "CF-1", text: "retry", ask: ask)))
+        var route = try #require(agentRoute(CherryWriter().answer(card: "CF-1", text: "retry", ask: ask)))
         route.headers["X-Cherry-Author"] = "dispatcher"
         guard case .answered(let status, _) = gate.send(route) else { Issue.record("not sent"); return }
         #expect(status == 403)

@@ -332,17 +332,15 @@ import Testing
             return try JSONEncoder().encode(actions)
         }
         let openCardJSON = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
-        let writer = TrelloWriter(key: "k", token: "t")
+        let reader = AgentReader(boardID: "b1")
         let activeDispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])
 
-        // F3: sendChanges with `Ajustar A | B` never posts to Trello.
+        // F3: sendChanges with `Ajustar A | B` never posts.
         let postedForBar = LockedBox(false)
         let barSender = SinglePRRolloutSender(
             reader: reader,
-            writer: writer,
             dispatcher: { activeDispatcher },
             web: { req in
                 if req.httpMethod == "POST" { postedForBar.set(true) }
@@ -363,7 +361,6 @@ import Testing
         let postedForStale = LockedBox(false)
         let staleSender = SinglePRRolloutSender(
             reader: reader,
-            writer: writer,
             dispatcher: { activeDispatcher },
             web: { req in
                 if req.httpMethod == "POST" { postedForStale.set(true); return (200, Data()) }
@@ -377,12 +374,11 @@ import Testing
         #expect(!postedForStale.get())
         #expect(pendingRollout(comments: fresh)?.choice.approveAnswer == "approve owner/repo@9999999")
 
-        // F2 + F3 happy path: matching SHA and active dispatcher window posts the exact shown approval via AnswerSender.
+        // F2 + F3 happy path: matching SHA and active dispatcher window posts the exact shown approval via AnswerPoster.
         let initialData = try encodeComments(initialComments)
         let postedBody = LockedBox<String?>(nil)
         let okSender = SinglePRRolloutSender(
             reader: reader,
-            writer: writer,
             dispatcher: { activeDispatcher },
             web: { req in
                 if req.httpMethod == "POST" {
@@ -398,8 +394,9 @@ import Testing
         let okResult = await okSender.sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
         guard case .sent(let window) = okResult else { Issue.record("Expected .sent, got \(okResult)"); return }
         #expect(window.askAt == askAt)
-        let decodedPost = postedBody.get()?.removingPercentEncoding ?? ""
-        #expect(decodedPost == "text=approve owner/repo@abc1234")
+        // CF-384: the answer goes to the agent's `agent/answer` as JSON.
+        let decodedPost = postedBody.get().flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: String] }
+        #expect(decodedPost?["card"] == "CF-50" && decodedPost?["text"] == "approve owner/repo@abc1234")
     }
 
     @Test("F4 prod ativo mesmo com dev pendente e restrito ao modo PR único") func prodStageSelectionAndSinglePRModeOnly() {
@@ -562,8 +559,7 @@ import Testing
         #expect(rolloutStillShown(swapped, expected: rendered, requireSameChoice: true) != nil)
         #expect(rolloutStillShown(shown, expected: rendered, requireSameChoice: true) == nil)
 
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
-        let writer = TrelloWriter(key: "k", token: "t")
+        let reader = AgentReader(boardID: "b1")
         let dispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])
@@ -575,7 +571,7 @@ import Testing
         func sender(reads: [Data], posted: LockedBox<Bool>) -> SinglePRRolloutSender {
             let count = LockedBox(0)
             return SinglePRRolloutSender(
-                reader: reader, writer: writer, dispatcher: { dispatcher },
+                reader: reader, dispatcher: { dispatcher },
                 web: { req in
                     if req.httpMethod == "POST" { posted.set(true); return (200, Data()) }
                     if req.url?.path.contains("/actions") == true {
@@ -593,7 +589,7 @@ import Testing
         guard case .changed = swapResult else { Issue.record("Expected .changed, got \(swapResult)"); return }
         #expect(!postedSwap.get())
 
-        // The note changed between the first check and the read AnswerSender posts after: nothing is posted.
+        // The note changed between the first check and the read AnswerPoster posts after: nothing is posted.
         let postedRace = LockedBox(false)
         let raceResult = await sender(reads: [first, shaChanged], posted: postedRace).sendApproval(card: "CF-50", title: "Prod", expected: rendered, now: askAt)
         guard case .notSent = raceResult else { Issue.record("Expected .notSent, got \(raceResult)"); return }

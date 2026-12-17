@@ -41,40 +41,41 @@ private func tempHome() -> URL {
         #expect(CherryApp.store(config: Data(#"{"boardId":"b1","keychain":{"service":"dispatcher"}}"#.utf8), home: home) == .cherry(socket: socket))
         #expect(CherryApp.store(config: Data("not json".utf8), home: home) == .cherry(socket: socket))
         #expect(CherryApp.store(config: Data(#"{"store":{"kind":"cherry","socket":"/tmp/other.sock"}}"#.utf8), home: home) == .cherry(socket: "/tmp/other.sock"))
-        #expect(cardStore(config: Data(#"{"boardId":"b1"}"#.utf8)) != .trello)
+        #expect(cardStore(config: Data(#"{"boardId":"b1"}"#.utf8)).socket == CherryApp.defaultSocket())
 
-        // Every read the app makes is built for the agent, without a Trello key or token.
+        // Every read the app makes is built for the agent, without a key or token.
         let reader = CherryApp.reader(config: nil)
         let reads = [reader.board(), reader.comments(card: "CF-1"), reader.card("CF-1")]
         for r in reads {
             #expect(r.url?.host == "cherry-agent")
             #expect(r.value(forHTTPHeaderField: "Authorization") == nil)
         }
-        let answer = TrelloWriter.agent.answer(card: "CF-1", text: "retry", ask: nil)
+        let answer = CherryWriter().answer(card: "CF-1", text: "retry", ask: nil)
         #expect(answer.url?.host == "cherry-agent" && answer.url?.path == "/agent/answer" && answer.httpMethod == "POST")
         // A free comment (an override, a stage approval) answers no question, so it takes the agent's comment route.
-        let free = TrelloWriter.agent.comment(card: "CF-1", text: "override: smaller")
+        let free = CherryWriter().comment(card: "CF-1", text: "override: smaller")
         #expect(free.url?.host == "cherry-agent" && free.url?.path == "/1/cards/CF-1/actions/comments")
 
-        // The app's loader sends card requests to the agent and nothing to the network; even a stray Trello request stays on this Mac.
+        // The app's loader sends card requests to the agent and nothing to the network.
         RefuseEveryHost.hosts = []
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RefuseEveryHost.self]
         let seen = Seen()
         let web = AppWeb(session: URLSession(configuration: config)) { r in seen.add(r); return (200, Data("[]".utf8)) }
-        for r in reads + [answer, TrelloReader(boardID: "b1", key: "k", token: "t").board()] { _ = await web.load(r) }
+        for r in reads + [answer, AgentReader(boardID: "b1").board()] { _ = await web.load(r) }
         #expect(seen.requests.count == 5)
         #expect(seen.requests.allSatisfy { !$0.target.contains("key=") && !$0.target.contains("token=") })
         #expect(RefuseEveryHost.seen().isEmpty)
         // The fake does refuse what reaches it: a T3 or GitHub request still goes to the network.
         let other = await web.load(URLRequest(url: URL(string: "https://example.invalid/x")!))
         #expect(other.status == nil && RefuseEveryHost.seen() == ["example.invalid"])
-        #expect(!RefuseEveryHost.seen().contains("api.trello.com"))
+        // CF-384: the agent route no longer takes Trello's host, so nothing is built for it.
+        #expect(agentRoute(URLRequest(url: URL(string: "https://api.trello.com/1/boards/b1/lists")!)) == nil)
     }
 
     @Test("decision answers carry the card, the text and the question") func answerRequestShape() throws {
         let ask = TrelloComment(at: Date(timeIntervalSince1970: 1_796_731_200), text: "Which one?", id: "c-ask")
-        let r = TrelloWriter.agent.answer(card: "CF-7", text: "the second", ask: ask)
+        let r = CherryWriter().answer(card: "CF-7", text: "the second", ask: ask)
         let route = try #require(agentRoute(r))
         #expect(route.method == "POST" && route.target == "/agent/answer")
         #expect(route.headers["X-Cherry-Author"] == "user" && route.headers["Content-Type"] == "application/json")
