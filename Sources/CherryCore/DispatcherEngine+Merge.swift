@@ -1,7 +1,7 @@
 import Foundation
 
 // CF-379: the merge half of the Node dispatcher's lib/engine.mjs, as it ran before the cherry-risk hook (that hook comes with its
-// own card behind a scorer protocol): after a PASS the PR merges only at the head the verifier read, and only where dispatcher.json
+// own card behind a scorer protocol, CF-381 in DispatcherRisk.swift): after a PASS the PR merges only at the head the verifier read, and only where dispatcher.json
 // allows it; everything else waits for the owner to merge it on GitHub.
 
 extension DispatcherEngine {
@@ -33,7 +33,14 @@ extension DispatcherEngine {
         let policy = config.autoMergePolicy
         let risk = DispatcherCore.scoreRisk(pr, rc.rules, riskRules, repo: s.repo, policy: policy)
         s.level = risk.level
-        if rc.rules.mergeOnGreen {
+        var riskSuffix = ""
+        if let scorer = riskScorer {
+            // CF-381: with cherry-risk, its rating and gate decide the merge instead of the level and mergeOnGreen rules.
+            switch try await riskGate(&card, &s, pr, scorer) {
+            case .merged, .waiting: return
+            case .ask(let suffix): riskSuffix = suffix
+            }
+        } else if rc.rules.mergeOnGreen {
             if try await mergeIfGreen(&card, &s, pr) { return }
         } else if risk.autoMerge, DispatcherCore.autoMergeAllowed(s.repo, rc.rules, policy: policy),
                   DispatcherCore.ciState(try await gh.checks(url, requiredOnly: true)) == .pass {
@@ -43,7 +50,7 @@ extension DispatcherEngine {
         try await moveTo(&card, .needsYou)
         let all = DispatcherCore.ciState(try await gh.checks(url, requiredOnly: false))
         let reasons = risk.reasons.isEmpty ? "" : " (\(risk.reasons.joined(separator: "; ")))"
-        try await say(card, "\(owner) ask: approve to ship. Verifier PASS on \(short(head)); all checks: \(all.rawValue). Level \(risk.level.rawValue)\(reasons).\nTo ship: merge \(url) yourself on GitHub. I close the card when it merges. If the head changes first, I re-verify.")
+        try await say(card, "\(owner) ask: approve to ship. Verifier PASS on \(short(head)); all checks: \(all.rawValue). Level \(risk.level.rawValue)\(reasons).\nTo ship: merge \(url) yourself on GitHub. I close the card when it merges. If the head changes first, I re-verify.\(riskSuffix)")
         s.askAt = now; s.head = head; enter(&s, .approval)
     }
 
@@ -66,6 +73,7 @@ extension DispatcherEngine {
         let pr = try await gh.pr(s.pr ?? "")
         if try await prClosed(&card, &s, pr) { return }
         if pr.headSha != s.head { return try await reverify(&card, &s, "Head changed to \(short(pr.headSha)) while waiting for approval") }
-        if repoSettings(of: s).rules.mergeOnGreen { _ = try await mergeIfGreen(&card, &s, pr) }
+        if let scorer = riskScorer { _ = try await riskGate(&card, &s, pr, scorer) }
+        else if repoSettings(of: s).rules.mergeOnGreen { _ = try await mergeIfGreen(&card, &s, pr) }
     }
 }
