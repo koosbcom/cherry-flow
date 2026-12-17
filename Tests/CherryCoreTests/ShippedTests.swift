@@ -202,51 +202,103 @@ Choose in Cherry Flow ▸ Deliverables: test it again from local, or ship it any
 
     // MARK: A stale build
 
-    @Test("the app is stale when main moved past the commit it was built from") func staleBuild() {
-        #expect(buildIsStale(built: "da3f459", head: "da3f45991d144df3ec39510674b9918c4080db52", builtIsAncestor: true) == false)
-        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == true)
-        #expect(buildIsStale(built: nil, head: "e769b0c", builtIsAncestor: true) == false)
-        #expect(buildIsStale(built: "da3f459", head: nil, builtIsAncestor: true) == false)
+    // CF-355: stale only when main has commits the build lacks (main is not an ancestor of the build) and they change the code.
+    private let mainSHA = "e769b0c108468311a212ca83bc0a60e5b8616287"
+    private let oldSHA = "da3f45991d144df3ec39510674b9918c4080db52"
+
+    @Test("CF-355 a build equal to main is not stale") func staleBuildEqual() {
+        #expect(buildIsStale(built: mainSHA, head: mainSHA, mainInBuild: true, sameTree: true) == false)
+        #expect(buildIsStale(built: "e769b0c", head: mainSHA, mainInBuild: nil, sameTree: nil) == false)
     }
 
-    @Test("CF-337 equal commits are not stale") func staleBuildEqual() {
-        #expect(buildIsStale(built: "e769b0c108468311a212ca83bc0a60e5b8616287", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == false)
-        #expect(buildIsStale(built: "e769b0c", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: nil) == false)
+    @Test("CF-355 a build behind main is stale") func staleBuildBehind() {
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: false, sameTree: false) == true)
     }
 
-    @Test("CF-337 a build behind main is stale") func staleBuildBehind() {
-        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: true) == true)
+    @Test("CF-355 a build from a branch main already merged, with the same code, is not stale") func staleBuildMergedBranch() {
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: false, sameTree: true) == false)
     }
 
-    @Test("CF-337 a build ahead of main or on another branch is not stale") func staleBuildAhead() {
-        #expect(buildIsStale(built: "e769b0c108468311a212ca83bc0a60e5b8616287", head: "da3f45991d144df3ec39510674b9918c4080db52", builtIsAncestor: false) == false)
+    @Test("CF-355 a build ahead of main is not stale") func staleBuildAhead() {
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: true, sameTree: false) == false)
     }
 
-    @Test("CF-337 an unknown answer is not stale") func staleBuildUnknown() {
-        #expect(buildIsStale(built: "da3f45991d144df3ec39510674b9918c4080db52", head: "e769b0c108468311a212ca83bc0a60e5b8616287", builtIsAncestor: nil) == false)
-        #expect(buildIsStale(built: "da3f459", head: "", builtIsAncestor: true) == false)
+    @Test("CF-355 a build off main that lacks main's commits is stale") func staleBuildOffMain() {
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: false, sameTree: false) == true)
     }
 
-    @Test("CF-337 reads main and asks git whether the build is behind it") func readsMainForBuild() {
+    @Test("CF-355 an unknown commit on either side is not stale") func staleBuildUnknown() {
+        #expect(buildIsStale(built: nil, head: mainSHA, mainInBuild: false, sameTree: false) == false)
+        #expect(buildIsStale(built: oldSHA, head: nil, mainInBuild: false, sameTree: false) == false)
+        #expect(buildIsStale(built: oldSHA, head: "", mainInBuild: false, sameTree: false) == false)
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: nil, sameTree: false) == false)
+        #expect(buildIsStale(built: oldSHA, head: mainSHA, mainInBuild: false, sameTree: nil) == false)
+    }
+
+    @Test("CF-355 reads origin/main, else main, and asks git whether main is in the build") func readsMainForBuild() {
         let repo = URL(fileURLWithPath: "/tmp/cherry-flow")
+        let oldSHA = self.oldSHA, mainSHA = self.mainSHA
         let behind = BuildRunner { args in
-            if args == ["git", "rev-parse", "main"] { return CommandResult(status: 0, out: "e769b0c108468311a212ca83bc0a60e5b8616287\n", err: "") }
-            if args == ["git", "merge-base", "--is-ancestor", "da3f459", "e769b0c108468311a212ca83bc0a60e5b8616287"] { return CommandResult(status: 0, out: "", err: "") }
+            if args == ["git", "rev-parse", "--verify", "--quiet", "origin/main^{commit}"] { return CommandResult(status: 0, out: mainSHA + "\n", err: "") }
+            if args == ["git", "merge-base", "--is-ancestor", mainSHA, oldSHA] { return CommandResult(status: 1, out: "", err: "") }
+            if args == ["git", "diff", "--quiet", oldSHA, mainSHA] { return CommandResult(status: 1, out: "", err: "") }
             return CommandResult(status: 128, out: "", err: "unexpected")
         }
-        let r = readMainForBuild(built: "da3f459", repo: repo, runner: behind)
-        #expect(r.head == "e769b0c108468311a212ca83bc0a60e5b8616287")
-        #expect(r.builtIsAncestor == true)
+        let r = readMainForBuild(built: oldSHA, repo: repo, runner: behind)
+        #expect(r.head == mainSHA && r.mainInBuild == false && r.sameTree == false)
 
-        let ahead = BuildRunner { args in args[1] == "rev-parse" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 1, out: "", err: "") }
-        #expect(readMainForBuild(built: "da3f459", repo: repo, runner: ahead).builtIsAncestor == false)
+        let localOnly = BuildRunner { args in
+            if args.contains("origin/main^{commit}") { return CommandResult(status: 1, out: "", err: "") }
+            if args == ["git", "rev-parse", "--verify", "--quiet", "main^{commit}"] { return CommandResult(status: 0, out: mainSHA + "\n", err: "") }
+            if args[1] == "merge-base" { return CommandResult(status: 0, out: "", err: "") }
+            return CommandResult(status: 128, out: "", err: "unexpected")
+        }
+        let l = readMainForBuild(built: oldSHA, repo: repo, runner: localOnly)
+        #expect(l.head == mainSHA && l.mainInBuild == true)
 
         let unknownCommit = BuildRunner { args in args[1] == "rev-parse" ? CommandResult(status: 0, out: "e769b0c\n", err: "") : CommandResult(status: 128, out: "", err: "bad object") }
-        #expect(readMainForBuild(built: "da3f459", repo: repo, runner: unknownCommit).builtIsAncestor == nil)
+        let u = readMainForBuild(built: oldSHA, repo: repo, runner: unknownCommit)
+        #expect(u.mainInBuild == nil)
 
         let noRepo = BuildRunner { _ in CommandResult(status: 128, out: "", err: "not a git repository") }
-        let none = readMainForBuild(built: "da3f459", repo: repo, runner: noRepo)
-        #expect(none.head == nil && none.builtIsAncestor == nil)
+        let none = readMainForBuild(built: oldSHA, repo: repo, runner: noRepo)
+        #expect(none.head == nil && none.mainInBuild == nil && none.sameTree == nil)
+    }
+
+    @Test("CF-355 real git: equal, behind, merged branch, ahead, off main, unknown") func staleBuildRealGit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf355-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let git = ProcessRunner()
+        func run(_ a: String...) -> String {
+            git.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + a, in: dir).out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func commit(_ file: String, _ text: String) -> String {
+            try? text.write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8)
+            _ = run("add", file); _ = run("commit", "-q", "-m", file + text)
+            return run("rev-parse", "HEAD")
+        }
+        func stale(_ built: String) -> Bool {
+            let r = readMainForBuild(built: built, repo: dir, runner: git)
+            return buildIsStale(built: built, head: r.head, mainInBuild: r.mainInBuild, sameTree: r.sameTree)
+        }
+        _ = run("init", "-q", "-b", "main")
+        let first = commit("a.txt", "1")
+        _ = run("checkout", "-q", "-b", "feature")
+        let feature = commit("b.txt", "1")
+        _ = run("checkout", "-q", "main")
+        _ = run("merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+        let merged = run("rev-parse", "HEAD")
+        #expect(stale(merged) == false)          // equal to main
+        #expect(stale(feature) == false)         // a branch main already contains, same code
+        #expect(stale(first) == true)            // behind main
+        _ = run("checkout", "-q", "-b", "ahead")
+        let ahead = commit("c.txt", "1")
+        #expect(stale(ahead) == false)           // ahead of main
+        _ = run("checkout", "-q", first)
+        let off = commit("d.txt", "1")
+        #expect(stale(off) == true)              // off main, missing main's commits
+        #expect(stale("0123456789abcdef0123456789abcdef01234567") == false) // unknown commit
     }
 
     @Test("CF-337 closing the banner hides it until main moves") func staleBannerDismissal() {
