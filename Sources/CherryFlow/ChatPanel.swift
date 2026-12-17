@@ -608,6 +608,11 @@ private struct ChatProposalBox: View {
     let item: ChatProposalItem
     @Environment(AppModel.self) private var model
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var still
+    /// CF-390: bumped once when Applied arrives, to pulse the check.
+    @State private var pulse = 0
+    /// The pulse waiting for the Applied label to come in; cancelled if Reduce Motion turns on first.
+    @State private var pendingPulse: Task<Void, Never>?
 
     private var displayed: CheckedProposal {
         if case .stale(_, let fresh) = item.state, let fresh {
@@ -638,6 +643,16 @@ private struct ChatProposalBox: View {
 
     private var isApplying: Bool {
         item.state == .applying || model.chatApplying.contains(item.id)
+    }
+
+    private var phase: ChatApplyPhase { chatApplyPhase(state: item.state, applying: isApplying) }
+
+    /// A fade with a slight scale; with Reduce Motion only the fade.
+    private var phaseTransition: AnyTransition {
+        switch chatApplyMotion(reduceMotion: still) {
+        case .fadeAndScale: .opacity.combined(with: .scale(scale: 0.9, anchor: .trailing))
+        case .fade: .opacity
+        }
     }
 
     private var kindLabel: String {
@@ -796,31 +811,67 @@ private struct ChatProposalBox: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
-            if isApplying {
-                HStack(spacing: 6) {
-                    Working()
-                    Text(String(localized: "Applying\u{2026}", table: "Shell", bundle: .cherry))
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Color.soft)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(String(localized: "Applying", table: "Shell", bundle: .cherry))
-            } else if item.state == .applied {
-                Label(String(localized: "Applied", table: "Shell", bundle: .cherry), systemImage: "checkmark.circle.fill")
+            // CF-390: Apply, Applying… and Applied swap in one fixed-height slot, so the footer keeps its height.
+            ZStack(alignment: .trailing) {
+                switch phase {
+                case .applying:
+                    HStack(spacing: 6) {
+                        Working()
+                        Text(String(localized: "Applying\u{2026}", table: "Shell", bundle: .cherry))
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.soft)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(String(localized: "Applying", table: "Shell", bundle: .cherry))
+                    .transition(phaseTransition)
+                case .applied:
+                    Label {
+                        Text(String(localized: "Applied", table: "Shell", bundle: .cherry))
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolEffect(.bounce, options: .nonRepeating, value: pulse)
+                    }
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(ChatInk.good)
-            } else {
-                Button {
-                    model.applyChat(item.id)
-                } label: {
-                    Text(String(localized: "Apply", table: "Shell", bundle: .cherry))
-                        .font(.system(size: 13, weight: .semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
+                    .transition(phaseTransition)
+                case .button:
+                    Button {
+                        model.applyChat(item.id)
+                    } label: {
+                        Text(String(localized: "Apply", table: "Shell", bundle: .cherry))
+                            .font(.system(size: 13, weight: .semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(SolidCherry())
+                    .disabled(item.state != .ready)
+                    .transition(phaseTransition)
                 }
-                .buttonStyle(SolidCherry())
-                .disabled(item.state != .ready)
             }
+            .frame(minHeight: 30)
+            .animation(Motion.a(.cherrySpring, still), value: phase)
+        }
+        .onChange(of: phase) { old, new in
+            pendingPulse?.cancel()
+            pendingPulse = nil
+            guard chatApplyPulses(from: old, to: new, reduceMotion: still) else { return }
+            // Bump after the Applied label is in, so its symbol effect sees the change.
+            pendingPulse = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                pulse += 1
+            }
+        }
+        // Reduce Motion turned on during the wait drops the pulse, so the check never moves (AC3).
+        .onChange(of: still) { _, now in
+            if now {
+                pendingPulse?.cancel()
+                pendingPulse = nil
+            }
+        }
+        .onDisappear {
+            pendingPulse?.cancel()
+            pendingPulse = nil
         }
         .padding(.top, 2)
     }
