@@ -134,25 +134,38 @@ public struct MCPServer {
         // A 2026-07-28 client names its version on each request and never calls initialize, so the reply keeps no state.
         let perRequest = (params["_meta"] as? [String: Any])?[MCPServer.versionKey] as? String
         if let perRequest, !MCPServer.supportedVersions.contains(perRequest) {
-            return reply(id: id, error: (-32022, "Unsupported protocol version: \(perRequest)"), data: ["supported": MCPServer.supportedVersions, "requested": perRequest])
+            return reply(id: id, error: (-32022, "Unsupported protocol version"), data: ["supported": MCPServer.supportedVersions, "requested": perRequest])
         }
-        func answer(_ result: [String: Any]) -> Data? {
+        // server/discover only exists in 2026-07-28, so it always answers in that shape.
+        let modern = perRequest == "2026-07-28" || method == "server/discover"
+        func answer(_ result: [String: Any], ttlMs: Int? = nil) -> Data? {
             var result = result
-            if perRequest == "2026-07-28" { result["resultType"] = "complete" }
+            if modern {
+                result["resultType"] = "complete"
+                result["_meta"] = ["io.modelcontextprotocol/serverInfo": MCPServer.serverInfo]
+                // Lists and discovery must carry cache hints; the tool list is the same for every client.
+                if let ttlMs { result["ttlMs"] = ttlMs; result["cacheScope"] = "public" }
+            }
             return reply(id: id, result: result)
         }
         switch method {
         case "server/discover":
             return answer(["supportedVersions": MCPServer.supportedVersions, "capabilities": MCPServer.capabilities,
-                           "serverInfo": MCPServer.serverInfo, "instructions": MCPServer.instructions])
+                           "instructions": MCPServer.instructions], ttlMs: 3_600_000)
         case "initialize":
             let asked = params["protocolVersion"] as? String ?? ""
             return reply(id: id, result: ["protocolVersion": MCPServer.versions.contains(asked) ? asked : MCPServer.versions[0], "capabilities": MCPServer.capabilities,
                                           "serverInfo": MCPServer.serverInfo, "instructions": MCPServer.instructions])
-        case "ping": return answer([:])
-        case "tools/list": return answer(["tools": Tools.list])
+        case "ping" where !modern: return answer([:]) // removed in 2026-07-28
+        case "tools/list": return answer(["tools": Tools.list], ttlMs: 300_000)
         case "tools/call":
             guard let name = params["name"] as? String else { return reply(id: id, error: (-32602, "tools/call needs a name")) }
+            if modern {
+                guard Tools.list.contains(where: { $0["name"] as? String == name }) else { return reply(id: id, error: (-32602, "Unknown tool: \(name)")) }
+                if let given = params["arguments"], !(given is [String: Any]) {
+                    return reply(id: id, error: (-32602, "Invalid params for tools/call: 'arguments' must be an object"))
+                }
+            }
             let outcome = Tools.run(name, params["arguments"] as? [String: Any] ?? [:], call)
             return answer(["content": [["type": "text", "text": outcome.text]], "isError": outcome.isError])
         default: return reply(id: id, error: (-32601, "Method not found: \(method)"))
