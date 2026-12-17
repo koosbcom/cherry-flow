@@ -76,9 +76,22 @@ final class AppModel {
     var chat: ChatSession = { var c = ChatSession(); c.owner = ChatOwner(); return c }() { // the owner lets New chat stop an old turn's writes
         didSet { playChatSounds(from: oldValue) } // CF-356: one sound per send and one per answer (AppModel+ChatSounds.swift)
     }
-    /// CF-356: the chat's sounds are off. Kept in UserDefaults so the choice survives a relaunch.
-    var chatSoundsMuted = UserDefaults.standard.bool(forKey: chatSoundsMutedKey) {
-        didSet { UserDefaults.standard.set(chatSoundsMuted, forKey: chatSoundsMutedKey) }
+    /// CF-399: every sound switch, saved in UserDefaults. Read and written only through `soundPrefs`, which tells SwiftUI.
+    @ObservationIgnored let soundStore = SoundPreferencesStore(defaults: .standard)
+    /// CF-399: the sound switches. The chat's button and the Settings switches both go through here, so they redraw together.
+    var soundPrefs: SoundPreferences {
+        get {
+            access(keyPath: \.soundPrefs)
+            return soundStore.prefs
+        }
+        set {
+            withMutation(keyPath: \.soundPrefs) { soundStore.prefs = newValue }
+        }
+    }
+    /// CF-356: the chat's sounds are off. The same switch as `soundPrefs.chatOn`, seen the other way round.
+    var chatSoundsMuted: Bool {
+        get { !soundPrefs.chatOn }
+        set { soundPrefs.chatOn = !newValue }
     }
     var chatOpen = false
     var chatDraft = ""
