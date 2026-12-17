@@ -319,7 +319,7 @@ struct FeatureFlowView: View {
         .animation(Motion.a(Motion.move, still), value: model.featureShown)
         .animation(Motion.a(Motion.snap, still), value: dropping)
         .animation(still ? nil : .cherrySpring, value: model.notice)
-        .onChange(of: model.featureShown) { _, _ in resetUI() }
+        .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
         .modifier(DeleteDraftDialog())
     }
 
@@ -333,17 +333,6 @@ struct FeatureFlowView: View {
             return
         }
         model.closeFeatureFlow()
-    }
-
-    /// A new flow starts clean. With the inspector open, the reset waits one main actor turn and runs with no animation, so the
-    /// inspector does not collapse in the same update as the flow change (CF-418).
-    private func resetUI() {
-        guard ui.editing != nil else { ui = FlowUI(); return }
-        let old = ui
-        Task { @MainActor in
-            guard ui === old else { return }
-            withTransaction(Transaction(animation: nil)) { ui = FlowUI() }
-        }
     }
 
     private func finishCreate() {
@@ -747,7 +736,7 @@ private struct ActionBar: View {
         .surfaceCapsule()
         Spacer(minLength: 8)
         if !blocking.isEmpty {
-            Button { ui.editing = blocking.first?.card } label: {
+            Button { if let card = blocking.first?.card { ui.editing = card } else if ui.editing != nil { ui.closeEditor() } } label: {
                 Text("Fix \(blocking.count) first", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
             }
                 .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
