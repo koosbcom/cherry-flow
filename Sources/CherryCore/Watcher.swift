@@ -51,7 +51,6 @@ public struct Alert: Equatable, Identifiable, Sendable {
     public var title: String
     public var body: String
     public var card: String?
-    public var sound: Bool { kind != .stuck }
     public init(id: String, kind: Kind, title: String, body: String, card: String? = nil) { self.id = id; self.kind = kind; self.title = title; self.body = body; self.card = card }
 }
 

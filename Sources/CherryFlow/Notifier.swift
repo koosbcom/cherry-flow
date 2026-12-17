@@ -29,7 +29,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = alert.title
         content.body = alert.body
-        content.sound = alert.sound ? .default : nil
+        content.sound = nil // CF-397: the app plays its own attention sound, once per event
         content.userInfo = ["kind": alert.kind.rawValue, "card": alert.card ?? ""]
         let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: nil)
         Task {
