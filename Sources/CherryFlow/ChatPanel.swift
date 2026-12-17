@@ -355,8 +355,11 @@ struct ChatPanel: View {
                     .overlay {
                         TextEditor(text: draftBinding, selection: $draftSelection)
                             .scrollContentBackground(.hidden)
+                            // No scroller, so the editor wraps at the same width as the sizing label; the wheel still scrolls.
+                            .scrollIndicators(.never)
                             .accessibilityLabel(composerPrompt)
-                            .onKeyPress(.return, phases: .down) { press in
+                            // Return and the keypad Enter (U+0003) behave alike.
+                            .onKeyPress(keys: [.return, KeyEquivalent("\u{3}")], phases: .down) { press in
                                 switch chatReturnKeyAction(
                                     shift: press.modifiers.contains(.shift),
                                     option: press.modifiers.contains(.option),
