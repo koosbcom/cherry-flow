@@ -23,6 +23,17 @@
         }
       }
     },
+    "The rules could not be saved: %@" : {
+      "comment" : "Rules… screen: writing the rules file failed. The system's reason.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar as regras: %@"
+          }
+        }
+      }
+    },
     "probe" : {
       "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations" : {
