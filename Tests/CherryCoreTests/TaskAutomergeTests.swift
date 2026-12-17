@@ -170,20 +170,35 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
         #expect(fake.commands.filter { $0.starts(with: ["gh", "pr", "merge"]) }.count == 1)
     }
 
-    @Test("CF-391 round 1 F3 a merge queue whose method is not MERGE holds the merge", arguments: ["SQUASH", "REBASE"])
-    func queueNotMerge(_ method: String) {
+    @Test("CF-391 round 3 F10 a target with a merge queue, of any method, is never merged", arguments: ["MERGE", "SQUASH", "REBASE"])
+    func queueNeverMerges(_ method: String) {
         let fake = gh(view())
         fake.rules.insert((["gh", "api", "graphql"], ok(#"{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"\#(method)"}}}}}"#)), at: 0)
-        #expect(run(fake).line == "Not automerged: acme/garden-app#7: the merge queue of feature/saved-cart merges with \(method), not MERGE")
+        #expect(run(fake).line == "Not automerged: acme/garden-app#7: feature/saved-cart uses a merge queue")
         #expect(!fake.merged)
-    }
-
-    @Test("CF-391 round 1 F3 the queue is asked for the PR's own target, and a MERGE queue lets it through") func queueMerge() {
-        let fake = gh(view())
-        fake.rules.insert((["gh", "api", "graphql"], ok(#"{"data":{"repository":{"mergeQueue":{"configuration":{"mergeMethod":"MERGE"}}}}}"#)), at: 0)
-        #expect(run(fake).merged)
         let q = fake.commands.first { $0.starts(with: ["gh", "api", "graphql"]) } ?? []
         #expect(q.contains("branch=feature/saved-cart") && q.contains("owner=acme") && q.contains("name=garden-app"))
+    }
+
+    @Test("CF-391 round 3 F11 an attempt that cannot be recorded is never merged") func markFails() {
+        final class Broken: AutomergeLedger, @unchecked Sendable {
+            func mark(repo: String, number: Int, head: String) -> Bool { false }
+            func has(repo: String, number: Int, head: String) -> Bool { false }
+            func clear(repo: String, number: Int, head: String) {}
+        }
+        let fake = gh(view())
+        let out = run(fake, ledger: Broken())
+        #expect(!out.merged && !fake.merged)
+        #expect(out.line == "Not automerged: acme/garden-app#7: the attempt could not be recorded")
+    }
+
+    @Test("CF-391 round 3 F11 the file ledger says when it cannot write") func fileMarkFails() throws {
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("cf391-blocker-\(UUID().uuidString)")
+        try Data().write(to: blocker)
+        defer { try? FileManager.default.removeItem(at: blocker) }
+        // The folder path is a file, so nothing can be written under it.
+        #expect(FileAutomergeLedger(folder: blocker).mark(repo: repo, number: 7, head: head) == false)
+        #expect(MemoryAutomergeLedger().mark(repo: repo, number: 7, head: head))
     }
 
     @Test("CF-391 round 1 F3 an unreadable merge queue holds the merge") func queueUnreadable() {
@@ -233,8 +248,8 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
 
     @Test("CF-391 round 2 F9 the attempt is bound to the PR and its head") func attemptBound() {
         let ledger = MemoryAutomergeLedger()
-        ledger.mark(repo: repo, number: 8, head: head)
-        ledger.mark(repo: repo, number: 7, head: otherHead)
+        _ = ledger.mark(repo: repo, number: 8, head: head)
+        _ = ledger.mark(repo: repo, number: 7, head: otherHead)
         #expect(!run(gh(view(state: "MERGED")), ledger: ledger).merged)
     }
 
@@ -242,7 +257,7 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf391-ledger-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = FileAutomergeLedger(folder: dir)
-        a.mark(repo: repo, number: 7, head: head)
+        #expect(a.mark(repo: repo, number: 7, head: head))
         #expect(FileAutomergeLedger(folder: dir).has(repo: repo, number: 7, head: head))
         #expect(!FileAutomergeLedger(folder: dir).has(repo: repo, number: 7, head: otherHead))
         a.clear(repo: repo, number: 7, head: head)
