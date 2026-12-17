@@ -27,6 +27,12 @@ public func t3BaseURL(runtimeJSON: Data) throws -> URL {
     return url
 }
 
+/// The T3 version `server-runtime.json` reports (`serverVersion`), or nil when it has none.
+public func t3ServerVersion(runtimeJSON: Data) -> String? {
+    struct Runtime: Decodable { var serverVersion: String? }
+    return (try? JSONDecoder().decode(Runtime.self, from: runtimeJSON))?.serverVersion
+}
+
 public func t3ShellRequest(base: URL, token: String) -> URLRequest {
     var r = URLRequest(url: base.appendingPathComponent("api/orchestration/shell"))
     r.httpMethod = "GET"
@@ -54,6 +60,15 @@ public func t3Problem(status: Int?) -> String? {
     case 401, 403: "Reconnect T3"
     case .some(200..<300): nil
     case .some(let code): "T3 answered with error \(code)"
+    }
+}
+
+/// The error for an HTTP status from T3, or nil when the call worked.
+public func t3HTTPStatusError(_ status: Int) -> T3Error? {
+    switch status {
+    case 401, 403: .tokenRejected
+    case 200..<300: nil
+    default: .http(status)
     }
 }
 

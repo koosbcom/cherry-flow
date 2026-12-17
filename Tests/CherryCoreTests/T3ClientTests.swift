@@ -5,7 +5,7 @@ import Testing
 /// Replays the exchanges in Fixtures/t3/<name>.jsonl and keeps every request frame the client sent.
 /// A line is either `{"get": path, "status": n, "body": {…}}` or `{"rpc": tag, "frames": [frame, …]}`.
 /// Repeated lines for one path or tag answer in order; the last one keeps answering.
-final class FakeT3: T3Transport, @unchecked Sendable {
+final class ReplayT3: T3Transport, @unchecked Sendable {
     private let lock = NSLock()
     private var gets: [String: [T3HTTPReply]] = [:]
     private var rpcs: [String: [[Data]]] = [:]
@@ -70,7 +70,7 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
 
 @Suite struct T3ClientTests {
     @Test("T1 start returns the full thread id") func startReturnsFullID() async throws {
-        let t3 = try FakeT3("start")
+        let t3 = try ReplayT3("start")
         let c = client(t3)
         let pick = T3Pick(provider: "claudeAgent", model: "claude-opus-5-5", effort: "high")
         let first = try await c.start(T3Start(project: "proj-shop", title: "CF-1 checkout", prompt: "Build the checkout page", pick: pick, worktree: "main"))
@@ -98,7 +98,7 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
 
     @Test("T2 send dispatches one message") func sendDispatchesOne() async throws {
         let text = "Fix the failing test.\n\nKeep the API — and the “quotes”."
-        let t3 = try FakeT3("threads")
+        let t3 = try ReplayT3("threads")
         try await client(t3).send(tid("idle"), text)
         #expect(t3.sent.count == 1)
         let cmd = try #require(t3.commands.first)
@@ -109,7 +109,7 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
         #expect((cmd["messageId"] as? String)?.isEmpty == false && (cmd["commandId"] as? String)?.isEmpty == false)
 
         // A running thread gets the message after its current run, never lost.
-        let busy = try FakeT3("threads")
+        let busy = try ReplayT3("threads")
         try await client(busy).send(tid("running"), "Next step")
         #expect(busy.sent.count == 1)
         #expect((busy.commands.first?["dispatchMode"] as? [String: String]) == ["type": "queue_after_active"])
@@ -123,12 +123,12 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
 
     @Test("T3 status maps every T3 state", arguments: ["running", "queued", "idle", "asked-you", "plan-ready", "waiting", "error", "error-with-limit"])
     func statusMaps(_ state: String) async throws {
-        let st = try await client(try FakeT3("threads")).status(tid(state))
+        let st = try await client(try ReplayT3("threads")).status(tid(state))
         #expect(st == Self.states[state])
     }
 
     @Test("T4 answers permission and user-input requests by kind") func answersByKind() async throws {
-        let t3 = try FakeT3("requests")
+        let t3 = try ReplayT3("requests")
         let c = client(t3)
         let thread = "thread:project:proj-shop:0000-asking"
         let open = try await c.pending(thread)
@@ -152,29 +152,29 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
     }
 
     @Test("T5 stop interrupts and settle never throws") func stopAndSettle() async throws {
-        let t3 = try FakeT3("threads")
+        let t3 = try ReplayT3("threads")
         try await client(t3).stop(tid("running"))
         let cmd = try #require(t3.commands.first)
         #expect(t3.commands.count == 1)
         #expect(cmd["type"] as? String == "run.interrupt" && cmd["runId"] as? String == "run-running" && cmd["holdQueue"] as? Bool == true)
 
         // Nothing running: nothing to interrupt.
-        let idle = try FakeT3("threads")
+        let idle = try ReplayT3("threads")
         try await client(idle).stop(tid("idle"))
         #expect(idle.commands.isEmpty)
 
         // Settle cancels what is queued, then settles the thread.
-        let q = try FakeT3("threads")
+        let q = try ReplayT3("threads")
         try await client(q).settle(tid("queued"))
         #expect(q.commands.map { $0["type"] as? String } == ["queued-run.cancel", "thread.settle"])
         #expect(q.commands.first?["runId"] as? String == "run-q2")
 
         await #expect(throws: Never.self) { try await client(DeadT3()).settle(tid("running")) }
-        await #expect(throws: Never.self) { try await client(try FakeT3("rejected")).settle(tid("idle")) }
+        await #expect(throws: Never.self) { try await client(try ReplayT3("rejected")).settle(tid("idle")) }
     }
 
     @Test("T6 limits, model switch and last assistant reply") func limitsSwitchRead() async throws {
-        let t3 = try FakeT3("threads")
+        let t3 = try ReplayT3("threads")
         let c = client(t3)
         #expect(try await c.limits() == [T3Limit(thread: tid("limited"), resetAt: isoDate("2026-12-08T15:00:00.000Z"))])
 
@@ -193,7 +193,7 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
     }
 
     @Test("T7 models and projects") func modelsAndProjects() async throws {
-        let c = client(try FakeT3("threads"))
+        let c = client(try ReplayT3("threads"))
         #expect(try await c.models(tid("codex")) == T3Pick(provider: "codex", model: "gpt-5.5", effort: "high"))
         #expect(try await c.models(tid("sonnet")) == T3Pick(provider: "claudeAgent", model: "claude-sonnet-5-5"))
         #expect(try await c.availableModels() == ["claudeAgent": ["claude-opus-5-5", "claude-sonnet-5-5"], "codex": ["gpt-5.5"]])
@@ -207,18 +207,18 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
     ])
     func selfTest(_ version: String, _ want: T3Health) async throws {
         #expect(T3Client.testedVersions == ["0.1.7"])
-        #expect(await client(try FakeT3("threads"), version: version).selfTest() == want)
+        #expect(await client(try ReplayT3("threads"), version: version).selfTest() == want)
     }
 
     @Test("T8 self-test refuses an unexpected shell or no version") func selfTestShell() async throws {
-        #expect(await client(try FakeT3("unexpected-shell")).selfTest() == .unsupported("0.1.7"))
-        #expect(await client(try FakeT3("threads"), version: nil).selfTest() == .unsupported(""))
+        #expect(await client(try ReplayT3("unexpected-shell")).selfTest() == .unsupported("0.1.7"))
+        #expect(await client(try ReplayT3("threads"), version: nil).selfTest() == .unsupported(""))
         guard case .unreachable = await client(DeadT3()).selfTest() else { Issue.record("a dead T3 is unreachable"); return }
     }
 
     @Test("T9 rejected token and runtime port") func rejectedTokenAndPort() async throws {
         let message = "T3 rejected Cherry Flow's token. Connect T3 again in Settings."
-        let c = client(try FakeT3("rejected"))
+        let c = client(try ReplayT3("rejected"))
         await #expect(throws: T3Error.tokenRejected) { try await c.projects() }
         await #expect(throws: T3Error.tokenRejected) { try await c.read(tid("idle")) }
         await #expect(throws: T3Error.tokenRejected) { try await c.send(tid("idle"), "hi") }
@@ -226,7 +226,7 @@ private func client(_ t: any T3Transport, version: String? = "0.1.7") -> T3Clien
         #expect((T3Error.tokenRejected as any Error).localizedDescription == message)
         #expect(await c.selfTest() == .unreachable(message))
         #expect(t3HTTPStatusError(401) == .tokenRejected && t3HTTPStatusError(403) == .tokenRejected && t3HTTPStatusError(200) == nil)
-        withCoreText({ key, table in table == "AppMessages" && key == message ? "TRADUZIDO" : nil }) {
+        withCoreText({ key, table in table == "AppMessages" && key == message ? "TRADUZIDO" : key }) {
             #expect(T3Error.tokenRejected.message == "TRADUZIDO")
         }
 
