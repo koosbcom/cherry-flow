@@ -46,13 +46,19 @@ case "serve":
         guard let n = Int(text), (0...65_535).contains(n) else { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
         return n
     }
-    let store = open()
-    let backups = URL(fileURLWithPath: (dbPath as NSString).deletingLastPathComponent).appendingPathComponent("Backups")
-    // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
-    func backUp() {
-        let keep = backupsKept(settings: support.appendingPathComponent("settings.json"))
-        do { if let file = try store.backup(into: backups, now: Date(), keep: keep) { say("backup \(file.lastPathComponent)") } } catch { say("backup failed: \(error)") }
+    // CF-363: one agent per data folder and per socket. A second one leaves the database and the socket file untouched.
+    // 75 is EX_TEMPFAIL, so launchd's KeepAlive reads it as "try later", not as a crash.
+    func refuse(_ pid: Int32?) -> Never {
+        FileHandle.standardError.write(Data("another cherry-agent is running (pid \(pid.map(String.init) ?? "unknown"))\n".utf8))
+        exit(75)
     }
+    let dataFolder = (dbPath as NSString).deletingLastPathComponent
+    do { if case .busy(let pid) = try AgentLock.take(folder: dataFolder) { refuse(pid) } } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    if FileManager.default.fileExists(atPath: socket), AgentServer.answers(socket) { refuse(AgentServer.listenerPID(socket)) }
+    let store = open()
+    let backups = URL(fileURLWithPath: dataFolder).appendingPathComponent("Backups")
+    // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
+    let housekeeping = Housekeeping(store: store, backups: backups, keep: { backupsKept(settings: support.appendingPathComponent("settings.json")) }, start: Date(), log: say)
     let router = Router(store: store, dispatcher: {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
@@ -64,11 +70,15 @@ case "serve":
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")
     if let port = server.remotePort { say("CherryAgent remote on 127.0.0.1:\(port)") }
-    backUp()
-    var lastBackup = Date()
+    housekeeping.backUp(now: Date())
+    // gh by full path with the agent's own PATH; only whether it is logged in reaches the log. Off the serve loop, so a slow gh never holds up requests.
+    let tools = ToolPaths()
+    if tools.gh == nil { say("gh not found") } else {
+        Thread.detachNewThread { say(ghAuthLine(tools, runner: ProcessRunner(environment: tools.childEnvironment()), in: home)) }
+    }
     while true {
         server.serveOne(waitingAtMost: 60_000)
-        if Date().timeIntervalSince(lastBackup) > 3_600 { backUp(); lastBackup = Date() }
+        housekeeping.tick(now: Date())
     }
 case "import":
     guard let board = option("--board"), let actions = option("--actions") else { fail("usage: cherry-agent import --board FILE --actions FILE [--db PATH]") }
