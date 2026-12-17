@@ -41,6 +41,10 @@ final class GateT3: T3Threads, @unchecked Sendable {
     func pending(_ thread: String) async throws -> [T3Pending] { try await fake.pending(thread) }
     func answer(_ thread: String, request: String, text: String) async throws { try await fake.answer(thread, request: request, text: text) }
     func stop(_ thread: String) async throws { try await fake.stop(thread) }
+    // CF-373 added these three to T3Threads after this fake was written (CF-374); forwarded like the rest.
+    func availableModels() async throws -> [String: [String]] { try await fake.availableModels() }
+    func stop(_ thread: String, reason: String) async throws { try await fake.stop(thread, reason: reason) }
+    func status(thread: String) async throws -> T3ThreadStatus { try await fake.status(thread: thread) }
     func settle(_ thread: String) async throws { try await fake.settle(thread) }
     func limits() async throws -> [T3Limit] { try await fake.limits() }
     func switchModel(_ thread: String, to pick: T3Pick) async throws { try await fake.switchModel(thread, to: pick) }
