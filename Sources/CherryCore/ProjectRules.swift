@@ -95,6 +95,18 @@ public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? 
     return out.joined(separator: "\n")
 }
 
+/// What CherryAgent puts between a card's own text and the rules block.
+public let projectRulesHeading = "\n\n## Project rules\n"
+
+/// The card's own text: the desc without the rules block CherryAgent appended at its end. The block doesn't count toward a
+/// card's 8,000 characters, so a card that was valid when sent stays valid with it.
+public func withoutProjectRulesBlock(_ desc: String) -> Substring {
+    guard desc.hasSuffix("</project-rules>"), let start = desc.range(of: projectRulesHeading + "<project-rules ", options: .backwards) else { return desc[...] }
+    // The block's own lines can't hold a closing tag (see `neutralized`), so one more closing tag means the end isn't ours.
+    guard desc[start.upperBound...].ranges(of: "</project-rules>").count == 1 else { return desc[...] }
+    return desc[..<start.lowerBound]
+}
+
 /// Short lines for the hover card: release on, then up to three lines of free text and "+N more".
 public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
     guard let rules else { return [] }

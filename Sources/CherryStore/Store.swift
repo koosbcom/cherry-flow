@@ -337,12 +337,16 @@ public final class Store {
     /// rules saved after the agent started reach the next card. No file, no free text or a desc that already has a block: as sent.
     private func withProjectRules(_ desc: String, name: String, names: [String: String]) -> String {
         guard let projectRules, !desc.contains("<project-rules") else { return desc }
-        let stored = parseTitle(name).project, shown = names[stored] ?? stored
+        let stored = parseTitle(name).project
+        guard !stored.isEmpty else { return desc }
+        // Names match as the chat and the titles do (`sameName`). The app keeps rules under the name it shows; a renamed
+        // business's titles keep the old one.
+        let shown = names.first { sameName($0.key, stored) }?.value ?? stored
         let book = ProjectRulesBook.load(url: projectRules)
-        // The app keeps rules under the name it shows; a renamed business's titles keep the old one.
-        let project = book[shown] != nil ? shown : stored
-        guard !project.isEmpty, let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
-        return desc + "\n\n## Project rules\n" + block
+        guard let project = book.rules.keys.sorted().first(where: { sameName($0, shown) }) ?? book.rules.keys.sorted().first(where: { sameName($0, stored) }),
+              let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
+        // SQLite takes text up to its first NUL, so one in a rule would cut the block short in the database.
+        return desc + projectRulesHeading + block.replacingOccurrences(of: "\u{0}", with: "")
     }
 
     /// Adds it once. A missing label is created.

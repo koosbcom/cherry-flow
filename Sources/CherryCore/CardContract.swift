@@ -33,6 +33,6 @@ public func toDoProblems(title: String, desc: String, cardExists: (String) throw
             }
         }
     } else { missing.append("a Depends on: line (or Depends on: none)") }
-    if desc.utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
+    if withoutProjectRulesBlock(desc).utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
     return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
 }
