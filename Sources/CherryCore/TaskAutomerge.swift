@@ -58,8 +58,9 @@ public enum TaskAutomergeDecision: Equatable, Sendable {
     case merge
 }
 
-/// A finished check that counts as green. A skipped check does not: it proves nothing.
-private let passing: Set<String> = ["SUCCESS", "NEUTRAL"]
+/// A finished check that counts as green. A skipped or neutral check does not: it proves nothing (`gh pr checks` calls both
+/// "skipping").
+private let passing: Set<String> = ["SUCCESS"]
 
 /// Why `check` is not green, or nil when it is.
 private func notGreen(_ check: TaskPRCheck) -> String? {
@@ -125,6 +126,11 @@ public func taskAutomerge(repo: String, number: Int, expectedHead: String, singl
     guard r.status == 0 else { return held("the PR could not be read: \(message(r))") }
     guard let view = try? JSONDecoder().decode(TaskPRView.self, from: Data(r.out.utf8)) else { return held("the PR could not be read: unreadable answer") }
 
+    // A run after a merge whose record was lost: same head, not the base, already merged. Record it, merge nothing.
+    if view.state == "MERGED", view.headRefOid == expectedHead, view.baseRefName != target, !view.baseRefName.isEmpty {
+        return confirmMerge(repo: repo, number: number, runner: runner, afterMerge: false) ?? held("the PR is MERGED, not OPEN")
+    }
+
     switch taskAutomergeDecision(singlePR: singlePR, base: target, expectedHead: expectedHead, view: view) {
     case .modeOff: return TaskAutomergeOutcome(merged: false, line: nil)
     case .targetsBase(let b): return held("it targets the base branch \(b), so it waits for approve \(repo)@<sha>")
@@ -132,16 +138,70 @@ public func taskAutomerge(repo: String, number: Int, expectedHead: String, singl
     case .merge: break
     }
 
+    // A merge queue on the target sets the method whatever `--merge` says, so only a MERGE queue (or none) goes on.
+    switch mergeQueueMethod(repo: repo, branch: view.baseRefName, runner: runner) {
+    case .unreadable(let why): return held("the merge queue could not be read: \(why)")
+    case .method(let method) where method != "MERGE": return held("the merge queue of \(view.baseRefName) merges with \(method), not MERGE")
+    case .method, .none: break
+    }
+
     let merge = runner.run(["gh", "pr", "merge", String(number), "--repo", repo, "--merge", "--match-head-commit", expectedHead], in: here)
     guard merge.status == 0 else { return held("gh pr merge failed: \(message(merge))") }
+    return confirmMerge(repo: repo, number: number, runner: runner, afterMerge: true) ?? held("the merge could not be confirmed")
+}
+
+/// How many times the PR is read after `gh pr merge` before the merge counts as not confirmed.
+private let confirmReads = 3
+
+/// `Automerged:` only once the PR reads MERGED with its merge commit. After a merge that cannot be confirmed: a
+/// `Merge not confirmed:` or `Not automerged:` line. Before a merge (`afterMerge` false), nil when it is not confirmed.
+private func confirmMerge(repo: String, number: Int, runner: any CommandRunner, afterMerge: Bool) -> TaskAutomergeOutcome? {
     struct After: Decodable { struct C: Decodable { var oid: String }; var state: String; var mergeCommit: C? }
-    let after = runner.run(["gh", "pr", "view", String(number), "--repo", repo, "--json", "state,mergeCommit"], in: here)
-    let sha = after.status == 0 ? (try? JSONDecoder().decode(After.self, from: Data(after.out.utf8)))?.mergeCommit?.oid : nil
-    return TaskAutomergeOutcome(merged: true, line: "Automerged: \(name)@\(sha.flatMap { $0.isEmpty ? nil : $0 } ?? "unknown (merge commit not read)")")
+    let name = "\(repo)#\(number)"
+    var problem = "unreadable answer"
+    for _ in 0..<confirmReads {
+        let r = runner.run(["gh", "pr", "view", String(number), "--repo", repo, "--json", "state,mergeCommit"], in: here)
+        guard r.status == 0 else {
+            problem = r.err.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).first.map(String.init) ?? "gh exited \(r.status)"
+            continue
+        }
+        guard let after = try? JSONDecoder().decode(After.self, from: Data(r.out.utf8)) else { problem = "unreadable answer"; continue }
+        if after.state == "MERGED", let sha = after.mergeCommit?.oid, sha.wholeMatch(of: /[0-9a-f]{40}|[0-9a-f]{64}/) != nil {
+            return TaskAutomergeOutcome(merged: true, line: "Automerged: \(name)@\(sha)")
+        }
+        guard afterMerge else { return nil }
+        if after.state != "MERGED" { return TaskAutomergeOutcome(merged: false, line: "Not automerged: \(name): gh pr merge returned, but the PR is \(after.state)") }
+        problem = "no merge commit yet"
+    }
+    guard afterMerge else { return nil }
+    return TaskAutomergeOutcome(merged: false, line: "Merge not confirmed: \(name): the merge commit could not be read (\(problem)); run cherry-flow automerge again to record it")
+}
+
+private enum QueueMethod { case none, method(String), unreadable(String) }
+
+/// The merge method of the merge queue on `branch`.
+private func mergeQueueMethod(repo: String, branch: String, runner: any CommandRunner) -> QueueMethod {
+    let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
+    guard parts.count == 2 else { return .unreadable("bad repo name") }
+    let query = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){mergeQueue(branch:$branch){configuration{mergeMethod}}}}"
+    let r = runner.run(["gh", "api", "graphql", "-f", "query=\(query)", "-f", "owner=\(parts[0])", "-f", "name=\(parts[1])", "-f", "branch=\(branch)"], in: here)
+    guard r.status == 0 else {
+        return .unreadable(r.err.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).first.map(String.init) ?? "gh exited \(r.status)")
+    }
+    struct Page: Decodable {
+        struct D: Decodable { var repository: R }
+        struct R: Decodable { var mergeQueue: Q? }
+        struct Q: Decodable { struct C: Decodable { var mergeMethod: String? }; var configuration: C? }
+        var data: D
+    }
+    guard let page = try? JSONDecoder().decode(Page.self, from: Data(r.out.utf8)) else { return .unreadable("unreadable answer") }
+    guard let queue = page.data.repository.mergeQueue else { return .none }
+    // A queue whose method cannot be read is treated as not MERGE.
+    return .method(queue.configuration?.mergeMethod ?? "an unknown method")
 }
 
 /// `cherry-flow automerge <owner/repo>#<n> --head <sha> --single-pr on|off [--base <branch>]`: the dispatcher's way in.
-/// Prints the card line. Exit 0 when merged, 1 when nothing merged, 2 on wrong use (nothing runs).
+/// `--head` is the full lowercase OID GitHub reports, never an abbreviation. Prints the card line. Exit 0 when merged, 1 when nothing merged, 2 on wrong use (nothing runs).
 public func runAutomergeCommand(_ args: [String], runner: any CommandRunner) -> (code: Int32, output: String) {
     let usage = "usage: cherry-flow automerge <owner/repo>#<n> --head <sha> --single-pr on|off [--base <branch>]"
     guard args.first == "automerge", args.count >= 2 else { return (2, usage) }
@@ -154,7 +214,7 @@ public func runAutomergeCommand(_ args: [String], runner: any CommandRunner) -> 
         i += 2
     }
     guard let m = args[1].wholeMatch(of: /([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([0-9]+)/), let number = Int(m.2),
-          let head = options["--head"], head.wholeMatch(of: /[0-9a-fA-F]{7,64}/) != nil,
+          let head = options["--head"], head.wholeMatch(of: /[0-9a-f]{40}|[0-9a-f]{64}/) != nil,
           let mode = options["--single-pr"], mode == "on" || mode == "off" else { return (2, usage) }
     let out = taskAutomerge(repo: String(m.1), number: number, expectedHead: head, singlePR: mode == "on", base: options["--base"], runner: runner)
     return (out.merged ? 0 : 1, out.line ?? "Single PR: off, so task PRs are not automerged.")
