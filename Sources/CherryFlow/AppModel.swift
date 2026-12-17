@@ -1343,7 +1343,7 @@ final class AppModel {
     func createTask(title: String, desc: String, in kind: ListKind) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard onCherry, [.toDo, .backlog].contains(kind), !title.isEmpty else { return false }
-        if withoutProjectRulesBlock(desc).utf16.count > 16_384 { say(String(localized: "A description takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return false }
+        if desc.utf16.count > 16_384 { say(String(localized: "A description takes at most \(16_384.formatted()) characters", table: "AppMessages", bundle: .cherry)); return false }
         if sample { say(String(localized: "Sample board: nothing was created", table: "AppMessages", bundle: .cherry)); return true }
         guard let list = lists[kind] else { say(String(localized: "\(kind.displayName) is not on the board", table: "AppMessages", bundle: .cherry)); return false }
         let r = await Web.load(CherryWriter().create(list: list, name: title, desc: desc))
