@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Cherry Flow %@ is available" : {
+      "localizations" : {
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "O Cherry Flow %@ está disponível" } }
+      }
+    },
+    "Close this notice" : {
+      "localizations" : {
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "Fechar este aviso" } }
+      }
+    },
+    "Hide until a newer release comes out" : {
+      "localizations" : {
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "Ocultar até sair uma versão mais nova" } }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "English" } },
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "Português (Brasil)" } }
+      }
+    },
+    "See the release" : {
+      "localizations" : {
+        "pt-BR" : { "stringUnit" : { "state" : "translated", "value" : "Ver a versão" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

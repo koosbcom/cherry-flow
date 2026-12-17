@@ -8,6 +8,7 @@ struct OverviewView: View {
         GeometryReader { space in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    if model.updateLineShows, let offer = model.updateOffer { UpdateLine(offer: offer) }
                     ForEach(model.readyDeliverables) { ReadyToTry(deliverable: $0) }
                     Hero().frame(maxHeight: .infinity)
                     HStack(alignment: .top, spacing: 14) {
@@ -25,6 +26,27 @@ struct OverviewView: View {
             }
             .scrollIndicators(.automatic)
         }
+    }
+}
+
+/// CF-371: a newer release is out. Opens its GitHub page; closing hides it until a newer tag comes out.
+private struct UpdateLine: View {
+    let offer: UpdateOffer
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.cherryLight).accessibilityHidden(true)
+            Text("Cherry Flow \(offer.tag) is available", tableName: "Update", bundle: .cherry).font(.system(size: 15, weight: .semibold))
+            Spacer(minLength: 8)
+            Button { model.open(offer.url) } label: { Text("See the release", tableName: "Update", bundle: .cherry) }.buttonStyle(.glass)
+            Button { model.dismissUpdateLine() } label: { Image(systemName: "xmark").fontWeight(.semibold) }
+                .buttonStyle(.glass)
+                .help(Text("Hide until a newer release comes out", tableName: "Update", bundle: .cherry))
+                .accessibilityLabel(Text("Close this notice", tableName: "Update", bundle: .cherry))
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .surfaceCapsule()
     }
 }
 
