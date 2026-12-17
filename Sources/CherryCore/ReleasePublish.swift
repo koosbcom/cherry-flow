@@ -80,15 +80,33 @@ func isReleaseSemver(_ tag: String) -> Bool {
 /// Publishes the release of `mergeSha` with the checked `decision`, and returns its line. In order: the tags (a semver
 /// tag already on the sha is reused, never created again), the latest release, the commits since it, `gh release
 /// create` on the merge sha, and the release url. Any `gh` error is one `Not released:` line with its first line.
-/// Runs for the same repo and sha, in this process or another of this user, take turns, so two never both create.
-public func publishRelease(repo: String, mergeSha: String, decision: ReleaseDecision, floor: ReleaseLevel?, runner: any CommandRunner) -> String {
-    releaseLineText(publish(repo: repo, mergeSha: mergeSha, runner: runner) { _ in .success((decision, floor)) })
+/// Runs for the same repo and sha, in this process or another of this user, take turns on a lock in `lockFolder`, so two
+/// never both create.
+public func publishRelease(repo: String, mergeSha: String, decision: ReleaseDecision, floor: ReleaseLevel?, runner: any CommandRunner,
+                           lockFolder: URL = releaseLockFolder()) -> String {
+    releaseLineText(publish(repo: repo, mergeSha: mergeSha, runner: runner, lockFolder: lockFolder) { _ in .success((decision, floor)) })
+}
+
+/// Where release locks live: one folder per user, found through the account's home in the user database, so neither
+/// `TMPDIR` nor `HOME` splits it.
+public func releaseLockFolder() -> URL {
+    let home = getpwuid(getuid()).flatMap { $0.pointee.pw_dir.map { String(cString: $0) } } ?? NSHomeDirectory()
+    #if os(macOS)
+    return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/Cherry Flow/release-locks")
+    #else
+    return URL(fileURLWithPath: home).appendingPathComponent(".cache/cherry-flow/release-locks")
+    #endif
+}
+
+/// The lock file of one repo and merge: GitHub names are not case-sensitive, so the key is lowercase.
+func releaseLockFile(in folder: URL, repo: String, mergeSha: String) -> URL {
+    folder.appendingPathComponent("\(repo.lowercased().replacingOccurrences(of: "/", with: "__"))@\(mergeSha.lowercased()).lock")
 }
 
 private struct PublishStop: Error { var line: ReleaseLine }
 
 /// The publishing steps; `decide` gets the commits of the release and gives the decision and floor, or why not.
-private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
+private func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFolder: URL,
                      decide: ([ReleaseCommit]) -> Result<(ReleaseDecision, ReleaseLevel?), PublishStop>) -> ReleaseLine {
     func stop(_ why: String) -> PublishStop { PublishStop(line: .notReleased(repo: repo, why: why)) }
     func gh(_ args: [String]) throws -> String {
@@ -100,7 +118,8 @@ private func publish(repo: String, mergeSha: String, runner: any CommandRunner,
     guard repo.wholeMatch(of: /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/) != nil else { return .notReleased(repo: repo, why: "not an owner/repo name") }
     guard mergeSha.wholeMatch(of: /[0-9a-f]{40}/) != nil else { return .notReleased(repo: repo, why: "\(mergeSha) is not a full merge sha") }
     // One run at a time per repo and sha: the check for an existing tag and the create happen as one step.
-    let lock = here.appendingPathComponent("cherry-flow-release-\(repo.replacingOccurrences(of: "/", with: "__"))-\(mergeSha).lock")
+    try? FileManager.default.createDirectory(at: lockFolder, withIntermediateDirectories: true)
+    let lock = releaseLockFile(in: lockFolder, repo: repo, mergeSha: mergeSha)
     let fd = open(lock.path, O_CREAT | O_RDWR, 0o600)
     guard fd >= 0 else { return .notReleased(repo: repo, why: "could not lock \(lock.path)") }
     defer { _ = close(fd) } // closing drops the lock
@@ -188,8 +207,9 @@ private func oneLine(_ text: String) -> String {
 /// agent's reply in the file. Before any `gh` call the file must hold a well-formed decision (`parseReleaseDecision`);
 /// the commits it cites are checked once the release's commits are read. Prints the line.
 /// Exit 0 when released (now or before), 1 when not released, 2 on wrong use (nothing runs).
-public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readFile: (String) -> String?) -> (code: Int32, output: String) {
-    let usage = "usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json>"
+public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readFile: (String) -> String?,
+                              lockFolder: URL = releaseLockFolder()) -> (code: Int32, output: String) {
+    let usage = releaseUsage
     guard args.first == "release" else { return (2, usage) }
     var options: [String: String] = [:]
     var i = 1
@@ -203,10 +223,8 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
           let sha = options["--sha"]?.lowercased(), sha.wholeMatch(of: /[0-9a-f]{40}/) != nil,
           let file = options["--decision-file"], let reply = readFile(file) else { return (2, usage) }
     // With no commits to match, a well-formed decision fails only on its first cited commit; anything else is wrong use.
-    if case .failure(let p) = parseReleaseDecision(reply, range: []), !isCitationProblem(p) {
-        return (2, usage + "\n" + "decision file: \(p.message)")
-    }
-    let line = publish(repo: repo, mergeSha: sha, runner: runner) { range in
+    if let problem = releaseDecisionShapeProblem(reply) { return (2, usage + "\n" + "decision file: \(problem)") }
+    let line = publish(repo: repo, mergeSha: sha, runner: runner, lockFolder: lockFolder) { range in
         switch parseReleaseDecision(reply, range: range) {
         case .success(let d): return .success((d, releaseFloor(range)))
         case .failure(let p): return .failure(PublishStop(line: .notReleased(repo: repo, why: "the decision file does not fit the commits: \(p.message)")))
@@ -214,6 +232,29 @@ public func runReleaseCommand(_ args: [String], runner: any CommandRunner, readF
     }
     if case .released = line { return (0, releaseLineText(line)) }
     return (1, releaseLineText(line))
+}
+
+/// The usage line of `cherry-flow release`.
+public let releaseUsage = "usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json>"
+
+/// Why the reply is not a well-formed decision, before the commits are known; nil when it is. `parseReleaseDecision`
+/// reads it against stand-in commits, one per cited short sha, so only membership in the real range is left for later;
+/// each cited sha must be 4 to 40 hex digits.
+func releaseDecisionShapeProblem(_ reply: String) -> String? {
+    var standIns: [ReleaseCommit] = []
+    for _ in 0...200 {
+        switch parseReleaseDecision(reply, range: standIns) {
+        case .success: return nil
+        case .failure(let p):
+            guard isCitationProblem(p) else { return p.message }
+            let cited = String(p.message.dropFirst("Commit ".count).prefix { $0 != " " })
+            guard cited.wholeMatch(of: /[0-9a-f]{4,40}/) != nil else { return "\(cited) is not a short commit sha" }
+            // Already stood in for: two citations share a prefix, which only the real range can settle.
+            if standIns.contains(where: { $0.sha.hasPrefix(cited) }) { return nil }
+            standIns.append(ReleaseCommit(sha: cited + String(repeating: "0", count: 40 - cited.count), subject: "", body: ""))
+        }
+    }
+    return "too many commits cited"
 }
 
 /// The refusal `parseReleaseDecision` gives for a cited commit not in the range, the only one that depends on the range.

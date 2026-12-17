@@ -70,6 +70,9 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
     var creates: [[String]] { lock.withLock { commands.filter { $0.starts(with: ["gh", "release", "create"]) } } }
 }
 
+/// Locks for the tests, never the user's own folder.
+private let testLocks = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-flow-release-locks-tests")
+
 private final class LinesBox: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
@@ -80,7 +83,7 @@ private final class LinesBox: @unchecked Sendable {
 @Suite struct ReleasePublishTests {
     @Test("S3 publishes on the merge sha and returns a Released line with the url") func publishes() throws {
         let fake = FakeRunner()
-        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
         #expect(line == "Released: \(repo)@v1.5.0 https://github.com/\(repo)/releases/tag/v1.5.0")
         let create = try #require(fake.creates.first)
         #expect(fake.creates.count == 1)
@@ -99,7 +102,7 @@ private final class LinesBox: @unchecked Sendable {
     @Test("a breaking floor raises the tag; no release yet reads the commits of the sha") func floorAndFirst() throws {
         let fake = FakeRunner()
         fake.tags = []; fake.latest = nil; fake.releases = []
-        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: .major, runner: fake)
+        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: .major, runner: fake, lockFolder: testLocks)
         #expect(line == "Released: \(repo)@v1.0.0 https://github.com/\(repo)/releases/tag/v1.0.0")
         #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/commits?sha=\(merge)&per_page=50"]))
     }
@@ -108,7 +111,7 @@ private final class LinesBox: @unchecked Sendable {
         let fake = FakeRunner()
         fake.tags = [("1.9.0", older), ("1.10.0", older), ("v2.0.0-rc.1", older), ("V3.0.0", older), ("nightly", merge)]
         fake.latest = "nightly"
-        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
         #expect(line == "Released: \(repo)@1.11.0 https://github.com/\(repo)/releases/tag/1.11.0")
         // A non-semver latest release is still the base of the commit range.
         #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/compare/nightly...\(merge)?per_page=100", "--paginate", "--slurp"]))
@@ -117,14 +120,14 @@ private final class LinesBox: @unchecked Sendable {
 
     @Test("S3 retry on a sha that already has a release reuses it") func retry() {
         let fake = FakeRunner()
-        let first = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
-        let again = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        let first = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
+        let again = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
         #expect(again == first)
         #expect(fake.creates.count == 1)
 
         let other = FakeRunner()
         other.tags = [("v2.0.0", merge)]; other.releases = ["v2.0.0"]
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: other)
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: other, lockFolder: testLocks)
             == "Released: \(repo)@v2.0.0 https://github.com/\(repo)/releases/tag/v2.0.0")
         #expect(other.creates.isEmpty)
     }
@@ -132,7 +135,7 @@ private final class LinesBox: @unchecked Sendable {
     @Test("tag on the sha without a release gives Not released") func tagWithoutRelease() {
         let fake = FakeRunner()
         fake.tags = [("v2.0.0", merge)]; fake.releases = []
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
             == "Not released: \(repo): tag v2.0.0 already on \(merge) without a release")
         #expect(fake.creates.isEmpty)
     }
@@ -140,7 +143,7 @@ private final class LinesBox: @unchecked Sendable {
     @Test("S4 tag creation refused turns into one Not released line") func refused() {
         let fake = FakeRunner()
         fake.create = fail("HTTP 422: Repository rule violations found\n\nCannot create ref due to creations being restricted.\n")
-        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        let line = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
         #expect(line == "Not released: \(repo): HTTP 422: Repository rule violations found")
         #expect(fake.creates.count == 1)
         #expect(!fake.commands.contains { $0.starts(with: ["gh", "release", "view"]) })
@@ -151,7 +154,7 @@ private final class LinesBox: @unchecked Sendable {
         final class Down: CommandRunner, @unchecked Sendable {
             func run(_ args: [String], in dir: URL) -> CommandResult { CommandResult(status: 1, out: "", err: "\nerror connecting to api.github.com\nmore") }
         }
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: Down())
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: Down(), lockFolder: testLocks)
             == "Not released: \(repo): error connecting to api.github.com")
     }
 
@@ -198,7 +201,7 @@ private final class LinesBox: @unchecked Sendable {
             ["release", "--repo", repo, "--repo", repo, "--sha", merge, "--decision-file", "/d.json"],
         ]
         for args in wrong {
-            let r = runReleaseCommand(args, runner: fake, readFile: file)
+            let r = runReleaseCommand(args, runner: fake, readFile: file, lockFolder: testLocks)
             #expect(r.code == 2, "\(args)")
             #expect(r.output.hasPrefix("usage: cherry-flow release"), "\(args)")
         }
@@ -207,18 +210,41 @@ private final class LinesBox: @unchecked Sendable {
         // F6: a release already on the sha does not let a malformed file through.
         let released = FakeRunner()
         released.tags = [("v2.0.0", merge)]; released.releases = ["v2.0.0"]
-        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/notjson.json"], runner: released, readFile: file)
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/notjson.json"], runner: released, readFile: file, lockFolder: testLocks)
         #expect(r.code == 2)
         #expect(released.commands.isEmpty)
+    }
+
+    @Test("F9 every cited commit must look like a short sha before gh runs") func citedShape() {
+        let released = FakeRunner()
+        released.tags = [("v2.0.0", merge)]; released.releases = ["v2.0.0"]
+        let args = ["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"]
+        for cited in [#"["banana"]"#, #"["b2c3d4e","banana"]"#, #"["abc"]"#, #"[" "]"#] {
+            let file: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":\#(cited)}"# }
+            let r = runReleaseCommand(args, runner: released, readFile: file, lockFolder: testLocks)
+            #expect(r.code == 2, "\(cited)")
+            #expect(r.output.hasPrefix(releaseUsage + "\ndecision file: "), "\(cited)")
+        }
+        #expect(released.commands.isEmpty)
+        // Well formed, even when two citations share a prefix: only the real range decides.
+        #expect(releaseDecisionShapeProblem(#"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e","B2C3"]}"#) == nil)
+        #expect(releaseDecisionShapeProblem(#"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e","a1b2c3d"]}"#) == nil)
+    }
+
+    @Test("F1 the lock is per user, with the repo name in lowercase") func lockKey() {
+        let folder = URL(fileURLWithPath: "/locks")
+        #expect(releaseLockFile(in: folder, repo: "Acme/Garden-App", mergeSha: merge.uppercased())
+            == releaseLockFile(in: folder, repo: "acme/garden-app", mergeSha: merge))
+        #expect(!releaseLockFolder().path.hasPrefix(FileManager.default.temporaryDirectory.path))
     }
 
     @Test("F7 an uppercase sha is the same merge") func uppercaseSha() {
         let fake = FakeRunner()
         fake.tags = [("v2.0.0", merge)]; fake.releases = ["v2.0.0"]
         let good: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"]}"# }
-        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge.uppercased(), "--decision-file", "/d.json"], runner: fake, readFile: good)
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge.uppercased(), "--decision-file", "/d.json"], runner: fake, readFile: good, lockFolder: testLocks)
         #expect(r == (0, "Released: \(repo)@v2.0.0 https://github.com/\(repo)/releases/tag/v2.0.0"))
-        #expect(publishRelease(repo: repo, mergeSha: merge.uppercased(), decision: decision, floor: nil, runner: fake) == r.output)
+        #expect(publishRelease(repo: repo, mergeSha: merge.uppercased(), decision: decision, floor: nil, runner: fake, lockFolder: testLocks) == r.output)
     }
 
     @Test("F1 two overlapping runs on one sha create one release") func overlapping() {
@@ -227,7 +253,7 @@ private final class LinesBox: @unchecked Sendable {
         let patch = ReleaseDecision(level: .patch, why: "Fixes the sidebar.", commits: [fix])
         let lines = LinesBox()
         DispatchQueue.concurrentPerform(iterations: 2) { i in
-            lines.add(publishRelease(repo: repo, mergeSha: merge, decision: i == 0 ? decision : patch, floor: nil, runner: fake))
+            lines.add(publishRelease(repo: repo, mergeSha: merge, decision: i == 0 ? decision : patch, floor: nil, runner: fake, lockFolder: testLocks))
         }
         #expect(fake.creates.count == 1)
         #expect(Set(lines.all).count == 1)
@@ -237,7 +263,7 @@ private final class LinesBox: @unchecked Sendable {
     @Test("F2 two semver tags on the sha: the one with a release is reused") func twoTagsOnSha() {
         let fake = FakeRunner()
         fake.tags = [("v2.0.0", merge), ("v2.0.1", merge)]; fake.releases = ["v2.0.1"]
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
             == "Released: \(repo)@v2.0.1 https://github.com/\(repo)/releases/tag/v2.0.1")
         #expect(fake.creates.isEmpty)
     }
@@ -245,7 +271,7 @@ private final class LinesBox: @unchecked Sendable {
     @Test("F3 a latest tag with reserved characters stays in the compare path") func encodedBase() {
         let fake = FakeRunner()
         fake.latest = "nightly#1"
-        _ = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake)
+        _ = publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks)
         #expect(fake.commands.contains(["gh", "api", "repos/\(repo)/compare/nightly%231...\(merge)?per_page=100", "--paginate", "--slurp"]))
         #expect(releaseCommitsCommand(repo: repo, base: "a?b%c d", head: merge)[2] == "repos/\(repo)/compare/a%3Fb%25c%20d...\(merge)?per_page=100")
     }
@@ -255,14 +281,14 @@ private final class LinesBox: @unchecked Sendable {
         let fake = FakeRunner()
         fake.comparePages = [compareJSON, #"{"commits":[{"sha":"\#(breaking.sha)","commit":{"message":"\#(breaking.subject)\n\n\#(breaking.body)"}}]}"#]
         let reply: (String) -> String? = { _ in #"{"level":"patch","why":"Fixes card ids.","commits":["c3d4e5f"]}"# }
-        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"], runner: fake, readFile: reply)
+        let r = runReleaseCommand(["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"], runner: fake, readFile: reply, lockFolder: testLocks)
         #expect(r == (0, "Released: \(repo)@v2.0.0 https://github.com/\(repo)/releases/tag/v2.0.0"))
     }
 
     @Test("F5 a failed view after the create is Not released with its first line") func viewFails() {
         let fake = FakeRunner()
         fake.view = CommandResult(status: 1, out: "network timeout\nretry later", err: "")
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake) == "Not released: \(repo): network timeout")
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: fake, lockFolder: testLocks) == "Not released: \(repo): network timeout")
         let latest = FakeRunner()
         latest.latest = nil
         final class OutOnly: CommandRunner, @unchecked Sendable {
@@ -273,28 +299,28 @@ private final class LinesBox: @unchecked Sendable {
                 return inner.run(args, in: dir)
             }
         }
-        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: OutOnly(latest)) == "Not released: \(repo): HTTP 502: Bad Gateway")
+        #expect(publishRelease(repo: repo, mergeSha: merge, decision: decision, floor: nil, runner: OutOnly(latest), lockFolder: testLocks) == "Not released: \(repo): HTTP 502: Bad Gateway")
     }
 
     @Test("cli publishes with the decision file, exits 0, and 1 when nothing is released") func cliRuns() {
         let fake = FakeRunner()
         let good: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":["b2c3d4e"]}"# }
         let args = ["release", "--repo", repo, "--sha", merge, "--decision-file", "/d.json"]
-        let r = runReleaseCommand(args, runner: fake, readFile: good)
+        let r = runReleaseCommand(args, runner: fake, readFile: good, lockFolder: testLocks)
         #expect(r.code == 0)
         #expect(r.output == "Released: \(repo)@v1.5.0 https://github.com/\(repo)/releases/tag/v1.5.0")
         // Run again: the release on the sha is reused, still 0.
-        #expect(runReleaseCommand(args, runner: fake, readFile: good) == (0, r.output))
+        #expect(runReleaseCommand(args, runner: fake, readFile: good, lockFolder: testLocks) == (0, r.output))
         #expect(fake.creates.count == 1)
 
         let refused = FakeRunner()
         refused.create = fail("HTTP 422: Repository rule violations found")
-        #expect(runReleaseCommand(args, runner: refused, readFile: good) == (1, "Not released: \(repo): HTTP 422: Repository rule violations found"))
+        #expect(runReleaseCommand(args, runner: refused, readFile: good, lockFolder: testLocks) == (1, "Not released: \(repo): HTTP 422: Repository rule violations found"))
 
         // A decision that cites a commit outside the range is not published.
         let bad = FakeRunner()
         let stray: (String) -> String? = { _ in #"{"level":"minor","why":"Adds alert sounds.","commits":["9999999"]}"# }
-        let out = runReleaseCommand(args, runner: bad, readFile: stray)
+        let out = runReleaseCommand(args, runner: bad, readFile: stray, lockFolder: testLocks)
         #expect(out.code == 1)
         #expect(out.output.hasPrefix("Not released: \(repo): the decision file does not fit the commits: "))
         #expect(bad.creates.isEmpty)

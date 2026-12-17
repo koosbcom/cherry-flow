@@ -14,7 +14,8 @@ var socket = env["CHERRY_FLOW_SOCKET"] ?? home + "/Library/Application Support/C
 // `run` reads the Keychain on CherryAgent's word, so it takes no --socket, and then `run --socket …` is wrong use (2);
 // it follows CHERRY_FLOW_SOCKET only without the Keychain.
 // `credentials` and `release` never reach CherryAgent, so their arguments are left as given (`release --socket …` is wrong use).
-if args.first != "run", args.first != "credentials", args.first != "release", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+var socketGiven = false
+if args.first != "run", args.first != "credentials", args.first != "release", let i = args.firstIndex(of: "--socket"), i + 1 < args.count { socket = args[i + 1]; args.removeSubrange(i...(i + 1)); socketGiven = true }
 let path = socket
 let call: AgentCall = { method, target, body in agentRequest(socket: path, method: method, target: target, body: body) }
 
@@ -55,7 +56,10 @@ if args.first == "automerge" {
 
 if args.first == "release" {
     // CF-411: one release per merge, published with `gh`; it never reaches CherryAgent.
-    let result = runReleaseCommand(args, runner: ProcessRunner(), readFile: { try? String(contentsOfFile: $0, encoding: .utf8) })
+    // `release` takes no --socket, before or after it: that is wrong use, and nothing runs.
+    let result: (code: Int32, output: String) = socketGiven
+        ? (2, releaseUsage)
+        : runReleaseCommand(args, runner: ProcessRunner(), readFile: { try? String(contentsOfFile: $0, encoding: .utf8) })
     FileHandle(fileDescriptor: result.code == 0 ? 1 : 2).write(Data((result.output + "\n").utf8))
     exit(result.code)
 }
