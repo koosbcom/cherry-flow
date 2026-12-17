@@ -202,6 +202,16 @@ public func installedAgent(label: String, uid: Int, home: URL, runner: CommandRu
     }
 }
 
+/// `path` made absolute against `cwd`, with symlinks resolved, when it is a runnable file (not a folder); nil otherwise.
+public func resolvedAgentBinary(_ path: String, cwd: String) -> String? {
+    let url = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : URL(fileURLWithPath: cwd).appendingPathComponent(path))
+        .standardizedFileURL.resolvingSymlinksInPath()
+    var folder: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &folder), !folder.boolValue,
+          FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+    return url.path
+}
+
 /// The first of `names` given with no value (last argument, empty, or followed by another option), as an error line.
 public func missingValue(_ args: [String], names: [String]) -> String? {
     for (i, a) in args.enumerated() where names.contains(a) {
@@ -221,7 +231,8 @@ public func runInstall(_ steps: [InstallStep], runner: CommandRunner, sleep: (Do
     let tick = 0.5
     func command(_ args: [String]) -> String? {
         let r = runner.run(args, in: here)
-        return r.status == 0 ? nil : "\((args[0] as NSString).lastPathComponent) \(args.dropFirst().joined(separator: " ")) failed (\(r.status)): \(reason(r))"
+        let shown = args[0] == "/bin/sh" ? "writing \(args.last ?? "")" : "\((args[0] as NSString).lastPathComponent) \(args.dropFirst().joined(separator: " "))"
+        return r.status == 0 ? nil : "\(shown) failed (\(r.status)): \(reason(r))"
     }
     func launchctl(_ args: [String], name: String) -> String? {
         let r = runner.run(["/bin/launchctl"] + args, in: here)
@@ -229,36 +240,47 @@ public func runInstall(_ steps: [InstallStep], runner: CommandRunner, sleep: (Do
     }
     /// A path next to `path`, unique to this run, so two installs never share a temporary file.
     func temporary(_ path: String) -> String { path + ".\(UUID().uuidString).tmp" }
+    // The binary to copy must be an absolute path to a runnable file, checked before any job is stopped.
+    for case .copy(let from, _) in steps where !from.hasPrefix("/") || resolvedAgentBinary(from, cwd: "/") == nil {
+        return .failed("no agent binary at \(from); nothing changed")
+    }
     for step in steps {
         switch step {
         case .bootout(let target):
             let out = runner.run(["/bin/launchctl", "bootout", target], in: here)
             // Go on only once launchctl confirms the job is gone. A failed bootout of a job that is still there stops at once.
-            let start = now()
+            let start = now(), limit = Double(agentExitWait)
             while true {
-                switch launchdJob(target, runner: runner, in: here) {
+                let job = launchdJob(target, runner: runner, in: here)
+                let elapsed = now() - start
+                // An answer that came back after the limit is too late to act on.
+                if elapsed > limit { return .failed("\(target) is still loaded after bootout; nothing changed") }
+                switch job {
                 case .absent: break
                 case .unreadable(let why): return .failed("\(why); nothing changed")
                 case .loaded:
                     if out.status != 0 { return .failed("launchctl bootout \(target) failed (\(out.status)): \(reason(out)); nothing changed") }
-                    if now() - start >= Double(agentExitWait) { return .failed("\(target) is still loaded after bootout; nothing changed") }
-                    sleep(tick)
+                    if elapsed >= limit { return .failed("\(target) is still loaded after bootout; nothing changed") }
+                    sleep(min(tick, limit - elapsed))
                     continue
                 }
                 break
             }
             log("bootout \(target)")
         case .waitGone(let pid, let seconds):
-            let start = now()
+            let start = now(), limit = Double(seconds)
             while true {
                 let r = runner.run(["/bin/kill", "-0", String(pid)], in: here)
+                let elapsed = now() - start
+                // A "gone" that arrives after the limit doesn't count: the pid was still there when time ran out.
+                if elapsed > limit { return .failed("old agent still running (pid \(pid)); nothing changed") }
                 if r.status != 0 {
                     // Only "No such process" means gone; "Operation not permitted" and the like mean it can't be told.
                     if (r.err + r.out).contains("No such process") { break }
                     return .failed("could not check pid \(pid) (\(r.status)): \(reason(r)); nothing changed")
                 }
-                if now() - start >= Double(seconds) { return .failed("old agent still running (pid \(pid)); nothing changed") }
-                sleep(tick)
+                if elapsed >= limit { return .failed("old agent still running (pid \(pid)); nothing changed") }
+                sleep(min(tick, limit - elapsed))
             }
         case .rename(let from, let to):
             guard fm.fileExists(atPath: from) else { continue }
@@ -272,15 +294,15 @@ public func runInstall(_ steps: [InstallStep], runner: CommandRunner, sleep: (Do
             // Copied beside the target under a unique name, then renamed over it: the installed binary is never missing.
             let fresh = temporary(to)
             if let why = command(["/bin/cp", from, fresh]) ?? command(["/bin/chmod", "755", fresh]) ?? command(["/bin/mv", "-f", fresh, to]) {
-                try? fm.removeItem(atPath: fresh)
+                _ = runner.run(["/bin/rm", "-f", fresh], in: here)
                 return .failed(why)
             }
             log("copied the agent to \(to)")
         case .writePlist(let path, let contents):
             let fresh = temporary(path)
-            do { try Data(contents.utf8).write(to: URL(fileURLWithPath: fresh)) } catch { return .failed("could not write \(fresh): \(error.localizedDescription)") }
-            if let why = command(["/bin/mv", "-f", fresh, path]) {
-                try? fm.removeItem(atPath: fresh)
+            // The text goes as an argument (a plist is a few hundred bytes), so the write is a command the runner sees.
+            if let why = command(["/bin/sh", "-c", "printf '%s' \"$1\" > \"$2\"", "sh", contents, fresh]) ?? command(["/bin/mv", "-f", fresh, path]) {
+                _ = runner.run(["/bin/rm", "-f", fresh], in: here)
                 return .failed(why)
             }
             log("wrote \(path)")

@@ -100,14 +100,15 @@ case "install", "uninstall":
         finish(runInstall(uninstallPlan(uid: uid, home: home, label: label), runner: runner, sleep: { Thread.sleep(forTimeInterval: $0) }, log: say),
                "uninstalled \(label); the database and backups are kept")
     }
+    // Made absolute here, against the caller's folder, before any job is looked at or stopped.
+    let given = option("--from") ?? Bundle.main.executablePath ?? CommandLine.arguments[0]
+    guard let from = resolvedAgentBinary(given, cwd: FileManager.default.currentDirectoryPath) else { fail("no agent to install at \(given)") }
     var migrating: MigratingAgent?
     if let old = option("--migrate-label") {
         if let problem = migrationProblem(label: label, migrate: old) { fail(problem) }
         do { migrating = MigratingAgent(label: old, pid: try installedAgent(label: old, uid: uid, home: home, runner: runner)?.pid) }
         catch let e as InstallFailure { fail(e.message) } catch { fail("\(error)") }
     }
-    let from = option("--from") ?? Bundle.main.executablePath ?? CommandLine.arguments[0]
-    guard FileManager.default.isExecutableFile(atPath: from) else { fail("no agent to install at \(from)") }
     let running: InstalledAgent?
     do { running = try installedAgent(label: label, uid: uid, home: home, runner: runner) } catch let e as InstallFailure { fail(e.message) } catch { fail("\(error)") }
     if let running { say("\(label) is loaded (version \(running.version ?? "unknown")); replacing it with \(appVersion)") }

@@ -81,6 +81,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
     let app = root.appendingPathComponent("Cherry Flow.app/Contents/MacOS/cherry-agent")
     try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("#!/bin/sh\necho 9.9.9\n".utf8).write(to: app)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: app.path)
     if let oldLabel {
         let agents = h.appendingPathComponent("Library/LaunchAgents")
         try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
@@ -206,7 +207,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         let verbs = r.commands.map { $0.first == "/bin/launchctl" ? $0[1] : ($0.first! as NSString).lastPathComponent }
         #expect(verbs.first == "bootout")
         // The whole order: stop the old one, see it gone, set its plist aside, copy, write, load.
-        #expect(verbs == ["bootout", "print"] + Array(repeating: "kill", count: 5) + ["mv", "mkdir", "cp", "chmod", "mv", "mkdir", "mkdir", "mv", "bootstrap", "kickstart"])
+        #expect(verbs == ["bootout", "print"] + Array(repeating: "kill", count: 5) + ["mv", "mkdir", "cp", "chmod", "mv", "mkdir", "mkdir", "sh", "mv", "bootstrap", "kickstart"])
         #expect(r.commands.first == ["/bin/launchctl", "bootout", "gui/501/org.example.old"])
         #expect(Array(verbs.drop { $0 != "bootstrap" }) == ["bootstrap", "kickstart"])
         #expect(verbs.lastIndex(of: "kill")! < verbs.firstIndex(of: "bootstrap")!)
