@@ -34,9 +34,6 @@ Explain this in plain words # question sent to the helper thread in T3
 What happens with each choice? # question sent to the helper thread in T3
 What would you do, and why? # question sent to the helper thread in T3
 
-# AnswerSender.swift
-OAuth oauth_consumer_key=\"\()\", oauth_token=\"\()\" # HTTP Authorization header sent to Trello
-
 # DecisionTalk.swift
 Builder is blocked # prefix of a dispatcher ask, matched by whoAsked
 

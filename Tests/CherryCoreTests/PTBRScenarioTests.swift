@@ -11,7 +11,7 @@ import Testing
 let userVisibleCoreFiles: [String: [String]] = [
     "Shell": ["BoardSnapshot"],
     "Deliverables": ["Deliverables"],
-    "Decisions": ["Decisions", "Answering", "AnswerSender", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk", "Helper"],
+    "Decisions": ["Decisions", "Answering", "AnswerPoster", "DecisionBrief", "FailedReview", "ReviewLoop", "DecisionTalk", "Helper"],
     "Settings": ["VaultRelocate", "VaultSync", "ModelRouting"],
     "Alerts": ["Watcher", "Nudges"],
     "AddProject": ["AddProject", "ProjectSetup", "CardParsing", "ProjectDetect", "ProjectPrompts"],

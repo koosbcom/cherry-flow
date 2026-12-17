@@ -57,7 +57,7 @@ private final class DraftHub: @unchecked Sendable {
     let home: URL
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var socket: String { home.appendingPathComponent("agent.sock").path }
-    let reader = TrelloReader(boardID: "b-draft-delete-e2e", key: "k", token: "t")
+    let reader = AgentReader(boardID: "b-draft-delete-e2e")
 
     private let served = Process()
     private let pipe = Pipe()

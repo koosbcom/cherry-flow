@@ -23,12 +23,12 @@ private struct Shelf {
 
 @Suite struct ReviewFixesTests {
     @Test("G1 a pause asked for while checking an unclear post stops the group") func busyAfterPost() async {
-        let reader = TrelloReader(boardID: "b", key: "K", token: "T"), writer = TrelloWriter(key: "K", token: "T")
+        let reader = AgentReader(boardID: "b")
         let state = DispatcherData(cards: ["id-1": CardState(shortLink: "A", phase: .asking, phaseAt: ago(30), askAt: ago(30))])
         let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: TrelloComment(at: ago(30), text: "Q"), sendAt: noon)
         let comments = json(#"[{"date":"2026-12-08T11:30:00.000Z","data":{"text":"Dispatcher | Sergio ask: Q"}}]"#)
         let calls = Counter()
-        let r = await AnswerSender(reader: reader, writer: writer, dispatcher: { state }, web: { request in
+        let r = await AnswerPoster(reader: reader, dispatcher: { state }, web: { request in
             let path = request.url?.path ?? ""
             if request.httpMethod == "POST" { return (nil, Data()) }
             if path.hasSuffix("/actions") { return await calls.next() == 0 ? (200, comments) : (429, Data()) }

@@ -2,7 +2,7 @@ import Foundation
 
 // CF-279: turns a single-PR production rollout card's note into a structured summary for TestPanel and DeliverablesView
 // (PR links, checks, conflicts, optional GitHub review status, branch rules, task summaries, and approve answer),
-// binds rollout actions to the active `Dispatcher | Sergio ask:` round, validates replies via `AnswerSender`,
+// binds rollout actions to the active `Dispatcher | Sergio ask:` round, validates replies via `AnswerPoster`,
 // and reads the post-merge `Merged:` + deploy `Pinned:` lines.
 
 /// One labeled row displayed on the single-PR rollout approval or merged card.
@@ -108,7 +108,7 @@ public struct SinglePRMergedView: Equatable, Sendable {
     }
 }
 
-/// Result of sending a single-PR rollout answer (approval or change request) through `AnswerSender`.
+/// Result of sending a single-PR rollout answer (approval or change request) through `AnswerPoster`.
 public enum SinglePRRolloutSendResult: Equatable, Sendable {
     case sent(AnswerWindow)
     /// The rollout note or dispatcher ask changed before sending; fresh comments are returned so the UI can refresh.
@@ -560,30 +560,27 @@ public func rolloutStillShown(_ comments: [TrelloComment], expected: PendingSing
     return nil
 }
 
-/// Sends a single-PR rollout approval or change request using `AnswerSender`, first confirming on fresh comments
+/// Sends a single-PR rollout approval or change request using `AnswerPoster`, first confirming on fresh comments
 /// that the rendered ask and (for approvals) approved head SHA have not changed.
 public struct SinglePRRolloutSender: Sendable {
-    let reader: TrelloReader
-    let writer: TrelloWriter
+    let reader: AgentReader
     let dispatcher: @Sendable () async -> DispatcherData?
-    let web: AnswerSender.Web
+    let web: AnswerPoster.Web
     let pause: @Sendable (TimeInterval) async -> Void
 
     public init(
-        reader: TrelloReader,
-        writer: TrelloWriter,
+        reader: AgentReader,
         dispatcher: @escaping @Sendable () async -> DispatcherData?,
-        web: @escaping AnswerSender.Web,
+        web: @escaping AnswerPoster.Web,
         pause: @escaping @Sendable (TimeInterval) async -> Void
     ) {
         self.reader = reader
-        self.writer = writer
         self.dispatcher = dispatcher
         self.web = web
         self.pause = pause
     }
 
-    /// Re-verifies the shown approval SHA and active ask on fresh Trello comments, then posts via `AnswerSender`.
+    /// Re-verifies the shown approval SHA and active ask on fresh comments, then posts via `AnswerPoster`.
     public func sendApproval(card: String, title: String, expected: PendingSinglePRRollout, now: Date = Date()) async -> SinglePRRolloutSendResult {
         guard expected.choice.canApprove, let answer = expected.choice.approveAnswer else {
             return .notSent(coreText("The single PR cannot be approved yet.", table: rolloutTable))
@@ -593,12 +590,12 @@ public struct SinglePRRolloutSender: Sendable {
         case .failed(let result): return result
         }
         let item = PendingAnswer(id: card, title: title, text: answer, typed: false, ask: expected.ask, sendAt: now)
-        // The comments AnswerSender reads right before posting must still show the same question and summary.
-        let sender = AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause)
+        // The comments AnswerPoster reads right before posting must still show the same question and summary.
+        let sender = AnswerPoster(reader: reader, dispatcher: dispatcher, web: web, pause: pause)
         return mapResult(await sender.send(item, check: { rolloutStillShown($0, expected: expected, requireSameChoice: true) }))
     }
 
-    /// Validates `changes: <text>` against `answerProblem`, verifies the active ask on fresh comments, then posts via `AnswerSender`.
+    /// Validates `changes: <text>` against `answerProblem`, verifies the active ask on fresh comments, then posts via `AnswerPoster`.
     public func sendChanges(card: String, title: String, text: String, expected: PendingSinglePRRollout, now: Date = Date()) async -> SinglePRRolloutSendResult {
         guard let answer = singlePRChangesAnswer(text) else {
             return .notSent(coreText("The answer is empty.", table: rolloutTable))
@@ -611,7 +608,7 @@ public struct SinglePRRolloutSender: Sendable {
         case .failed(let result): return result
         }
         let item = PendingAnswer(id: card, title: title, text: answer, typed: true, ask: expected.ask, sendAt: now)
-        let sender = AnswerSender(reader: reader, writer: writer, dispatcher: dispatcher, web: web, pause: pause)
+        let sender = AnswerPoster(reader: reader, dispatcher: dispatcher, web: web, pause: pause)
         return mapResult(await sender.send(item, check: { rolloutStillShown($0, expected: expected, requireSameChoice: false) }))
     }
 
@@ -621,7 +618,7 @@ public struct SinglePRRolloutSender: Sendable {
         let read = await web(reader.comments(card: card))
         if read.status == 429 { return .failed(.notSent(trelloBusy)) }
         guard read.status == 200, let fresh = try? decodeComments(read.data) else {
-            return .failed(.notSent(coreText("Trello did not show the comments on the card.", table: rolloutTable)))
+            return .failed(.notSent(coreText("Cherry Flow's agent did not show the comments on the card.", table: rolloutTable)))
         }
         if let why = rolloutStillShown(fresh, expected: expected, requireSameChoice: requireSameChoice) {
             return .failed(.changed(why, comments: fresh))

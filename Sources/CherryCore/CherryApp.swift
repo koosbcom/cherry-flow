@@ -3,14 +3,17 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The app on Cherry Flow's own store (step 3e). CF-382: the app reads and answers only through CherryAgent's socket; it no
-// longer reads Trello or its key and token. The Trello-shaped paths stay, because the agent serves them (R13).
+// The app on Cherry Flow's own store (step 3e). CF-382: the app reads and answers only through CherryAgent's socket. CF-384:
+// the Trello code is gone. The `/1/...` paths stay, because the agent serves them (R13).
 
 /// In every request to CherryAgent, so `cutover.sh check` can tell that a built app has this code.
 public let cherryFlowStoreMarker = "cherry-flow-store-v1"
 
-/// `.trello` is no longer chosen (CF-382); the case goes with the rest of the Trello code in D26.
-public enum CardStore: Equatable, Sendable { case trello, cherry(socket: String) }
+/// Where the cards live: CherryAgent, on this socket. One case, so `"\(store)"` keys saved before CF-384 still match.
+public enum CardStore: Equatable, Sendable {
+    case cherry(socket: String)
+    public var socket: String { switch self { case .cherry(let socket): socket } }
+}
 
 /// From the dispatcher's `config.json`: always CherryAgent, on the socket the config names or the installer's default.
 public func cardStore(config: Data) -> CardStore { CherryApp.store(config: config) }
@@ -31,10 +34,10 @@ public enum CherryApp {
     }
 
     /// The app's reads, addressed to the agent. The board id is only a name there; a fresh install has no config.json.
-    public static func reader(config: Data?) -> TrelloReader {
+    public static func reader(config: Data?) -> AgentReader {
         struct C: Decodable { var boardId: String? }
         let id = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.boardId ?? ""
-        return .agent(boardID: id.isEmpty ? "cherry" : id)
+        return AgentReader(boardID: id.isEmpty ? "cherry" : id)
     }
 
     public enum BoardState: Equatable, Sendable {
@@ -57,7 +60,7 @@ public var agentNotRunningText: String {
 }
 
 /// How the app loads a request: card requests go to CherryAgent's socket through `AgentWriteGate`, everything else (T3, GitHub)
-/// to the network. A request built for Trello is sent to the agent too, without its key, so nothing reaches api.trello.com.
+/// to the network.
 public struct AppWeb: @unchecked Sendable {
     public typealias Reply = (status: Int?, data: Data)
     let agent: @Sendable (AgentRequest) async -> Reply
@@ -108,9 +111,9 @@ public struct AgentRequest: Equatable, Sendable {
 /// Host of requests that exist only in Cherry Flow mode: moving, creating, free comments.
 let agentHost = "cherry-agent"
 
-/// The same request for CherryAgent: Trello's path and query without the key, the body as it was. Nil for anything else (T3, GitHub).
+/// The request for CherryAgent's socket: its path and query without any key, the body as it was. Nil for anything else (T3, GitHub).
 public func agentRoute(_ r: URLRequest) -> AgentRequest? {
-    guard let url = r.url, let host = url.host, host == "api.trello.com" || host == agentHost else { return nil }
+    guard let url = r.url, url.host == agentHost else { return nil }
     var c = URLComponents(url: url, resolvingAgainstBaseURL: false) ?? URLComponents()
     let kept = (c.queryItems ?? []).filter { !["key", "token"].contains($0.name) }
     c.queryItems = kept.isEmpty ? nil : kept
@@ -122,9 +125,45 @@ public func agentRoute(_ r: URLRequest) -> AgentRequest? {
     return AgentRequest(method: method, target: path + (query.map { "?\($0)" } ?? ""), headers: headers, body: r.httpBody ?? Data())
 }
 
+/// The board's reads, addressed to CherryAgent. They can reach its socket and nothing else. It has no way to write.
+public struct AgentReader: Sendable, Equatable {
+    /// Only a name on the agent; a fresh install has none, and then it is "cherry".
+    public let boardID: String
+    public init(boardID: String) { self.boardID = boardID }
+
+    public func board() -> URLRequest {
+        get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name,idBoard"])
+    }
+    public func comments(card: String) -> URLRequest {
+        get("/1/cards/\(card)/actions", ["filter": "commentCard", "limit": "200", "fields": "data,date", "member": "false", "memberCreator": "false"])
+    }
+    /// Where one card is now.
+    public func card(_ id: String) -> URLRequest { get("/1/cards/\(id)", ["fields": "closed,idBoard", "list": "true"]) }
+
+    private func get(_ path: String, _ query: [String: String]) -> URLRequest {
+        var c = URLComponents()
+        c.scheme = "http"; c.host = agentHost; c.path = path
+        c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        var r = URLRequest(url: c.url!)
+        r.httpMethod = "GET"
+        r.setValue("application/json", forHTTPHeaderField: "Accept")
+        return r
+    }
+}
+
 /// Writes that only Cherry Flow has. They can reach CherryAgent's socket and nothing else.
 public struct CherryWriter: Sendable {
     public init() {}
+    /// The answer to `ask`, the dispatcher's latest question on the card, for `POST agent/answer` (CF-382). The agent checks the
+    /// question and the text again before it writes the comment, and refuses when another question came since.
+    public func answer(card: String, text: String, ask: TrelloComment?) -> URLRequest {
+        var body = ["card": card, "text": text]
+        if let id = ask?.id { body["ask"] = id }
+        var r = request("POST", "/agent/answer", [], form: nil)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return r
+    }
     public func move(card: String, toList list: String) -> URLRequest { request("PUT", "/1/cards/\(card)", [("idList", list), ("pos", "top")], form: nil) }
     /// CF-287: moves only while the card is still in `from` and, with `since` (a comment id), while the dispatcher has not
     /// commented after it; CherryAgent answers 409 otherwise.

@@ -492,6 +492,56 @@
         }
       }
     },
+    "Cherry Flow's agent did not confirm it%@, and the answer is not on the card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O agente do Cherry Flow não confirmou o envio%@, e a resposta não está no cartão."
+          }
+        }
+      }
+    },
+    "Cherry Flow's agent did not confirm it%@. It may have arrived, so look at the card first." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O agente do Cherry Flow não confirmou o envio%@. A resposta pode ter chegado, então olhe o cartão primeiro."
+          }
+        }
+      }
+    },
+    "Cherry Flow's agent did not show the card%@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O agente do Cherry Flow não mostrou o cartão%@."
+          }
+        }
+      }
+    },
+    "Cherry Flow's agent did not show the comments on the card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O agente do Cherry Flow não mostrou os comentários do cartão."
+          }
+        }
+      }
+    },
+    "Cherry Flow's agent refused the answer%@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O agente do Cherry Flow recusou a resposta%@."
+          }
+        }
+      }
+    },
     "Decisions" : {
       "localizations" : {
         "pt-BR" : {
@@ -1737,62 +1787,12 @@
         }
       }
     },
-    "Trello did not confirm it%@, and the answer is not on the card." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Trello não confirmou o envio%@, e a resposta não está no cartão."
-          }
-        }
-      }
-    },
-    "Trello did not confirm it%@. It may have arrived, so look at the card first." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Trello não confirmou o envio%@. A resposta pode ter chegado, então olhe o cartão primeiro."
-          }
-        }
-      }
-    },
-    "Trello did not show the card%@." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Trello não mostrou o cartão%@."
-          }
-        }
-      }
-    },
-    "Trello did not show the comments on the card." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Trello não mostrou os comentários do cartão."
-          }
-        }
-      }
-    },
     "Trello is asking for fewer requests. Try again in a few minutes." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
-          }
-        }
-      }
-    },
-    "Trello refused the comment%@." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Trello recusou o comentário%@."
           }
         }
       }

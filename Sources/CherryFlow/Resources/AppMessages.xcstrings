@@ -1237,16 +1237,6 @@
         }
       }
     },
-    "Not sent to %@: %@.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível enviar para %@: %@."
-          }
-        }
-      }
-    },
     "Not sent to %@: error %lld.": {
       "localizations": {
         "pt-BR": {

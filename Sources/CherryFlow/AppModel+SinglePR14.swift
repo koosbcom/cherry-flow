@@ -120,7 +120,7 @@ extension AppModel {
         return singlePRChangesProblem(clean, window: AnswerWindow(askAt: pending.ask.at))
     }
 
-    /// Sends the rendered `approve owner/repo@sha, …` via `AnswerSender` after verifying the shown SHA and ask did not change.
+    /// Sends the rendered `approve owner/repo@sha, …` via `AnswerPoster` after verifying the shown SHA and ask did not change.
     func approveSinglePRRollout(_ id: String, expected: PendingSinglePRRollout) {
         guard let d = book.deliverables.first(where: { $0.id == id }),
               let card = singlePRRolloutStage(d)?.card,
@@ -146,24 +146,17 @@ extension AppModel {
         Task {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
-            do {
-                let t = try await boardAccess()
-                guard self.folder == from else {
-                    say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
-                    return
-                }
-                let sender = SinglePRRolloutSender(
-                    reader: t.reader,
-                    writer: t.writer,
-                    dispatcher: { try? readDispatcherState(from) },
-                    web: { await Web.load($0) },
-                    pause: { try? await Task.sleep(for: .seconds($0)) }
-                )
-                result = await sender.sendApproval(card: card, title: title, expected: expected)
-            } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+            guard self.folder == from else {
+                say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                 return
             }
+            let sender = SinglePRRolloutSender(
+                reader: boardReader(),
+                dispatcher: { try? readDispatcherState(from) },
+                web: { await Web.load($0) },
+                pause: { try? await Task.sleep(for: .seconds($0)) }
+            )
+            result = await sender.sendApproval(card: card, title: title, expected: expected)
             switch result {
             case .sent(let window):
                 recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
@@ -178,7 +171,7 @@ extension AppModel {
         }
     }
 
-    /// Validates and sends `changes: <text>` via `AnswerSender`, and only on confirmation runs `rejectStage` → `askForFix`.
+    /// Validates and sends `changes: <text>` via `AnswerPoster`, and only on confirmation runs `rejectStage` → `askForFix`.
     func requestSinglePRChanges(_ id: String, text: String, expected: PendingSinglePRRollout, onSent: @escaping @MainActor (Bool) -> Void = { _ in }) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty,
@@ -218,26 +211,18 @@ extension AppModel {
         Task {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
-            do {
-                let t = try await boardAccess()
-                guard self.folder == from else {
-                    say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
-                    onSent(false)
-                    return
-                }
-                let sender = SinglePRRolloutSender(
-                    reader: t.reader,
-                    writer: t.writer,
-                    dispatcher: { try? readDispatcherState(from) },
-                    web: { await Web.load($0) },
-                    pause: { try? await Task.sleep(for: .seconds($0)) }
-                )
-                result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
-            } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+            guard self.folder == from else {
+                say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                 onSent(false)
                 return
             }
+            let sender = SinglePRRolloutSender(
+                reader: boardReader(),
+                dispatcher: { try? readDispatcherState(from) },
+                web: { await Web.load($0) },
+                pause: { try? await Task.sleep(for: .seconds($0)) }
+            )
+            result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
             switch result {
             case .sent(let window):
                 recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
@@ -298,9 +283,9 @@ extension AppModel {
     }
 
     /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. Throws
-    /// when Trello cannot be reached or any card's comments cannot be read; the app's cached comments are never used.
+    /// when any card's comments cannot be read; the app's cached comments are never used.
     private func latestComments(_ cards: Set<String>) async throws -> [String: [TrelloComment]] {
-        guard let reader = try? await boardAccess().reader else { throw SinglePRCommentsError(card: nil) }
+        let reader = boardReader()
         var out: [String: [TrelloComment]] = [:]
         for card in cards.sorted() {
             let r = await Web.load(reader.comments(card: card))

@@ -45,6 +45,17 @@
         }
       }
     },
+    "Cherry Flow's agent did not show the comments on the card.": {
+      "comment": "Error shown when the agent fails to return comments before sending a single-PR rollout answer.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente do Cherry Flow não mostrou os comentários do card."
+          }
+        }
+      }
+    },
     "Conflict": {
       "comment": "Label for a conflict line on the single-PR rollout card.",
       "localizations": {
@@ -52,17 +63,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Conflito"
-          }
-        }
-      }
-    },
-    "Could not reach Trello.": {
-      "comment": "Error shown when Trello credentials or access fail while sending a single-PR rollout answer.",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível acessar o Trello."
           }
         }
       }
@@ -272,17 +272,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "A nota ou pergunta do rollout do PR único mudou. Revise e confirme novamente."
-          }
-        }
-      }
-    },
-    "Trello did not show the comments on the card.": {
-      "comment": "Error shown when Trello fails to return comments before sending a single-PR rollout answer.",
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O Trello não mostrou os comentários do card."
           }
         }
       }

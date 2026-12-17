@@ -30,7 +30,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
                                                 headers: Dictionary(uniqueKeysWithValues: x.headers.map { ($0.key.lowercased(), $0.value) }), body: x.body))
             return (res.status, res.body)
         }
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t"), writer = TrelloWriter(key: "k", token: "t")
+        let reader = AgentReader(boardID: "b1")
         let (status, board) = try send(reader.board())
         #expect(status == 200)
         let lists = try decodeLists(board)
@@ -39,7 +39,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         #expect(listIDs(board)[.ready] == "l-ready")
         #expect(try decodeComments(send(reader.comments(card: "CF-1")).1).count == 80) // the app asks for up to 200
         #expect(try send(reader.card("CF-1")).0 == 200)
-        #expect(try send(writer.comment(card: "CF-1", text: "retry")).0 == 200)
+        #expect(try send(CherryWriter().comment(card: "CF-1", text: "retry")).0 == 200)
         let last = try s.changes(since: .distantPast).last
         #expect(last?.author == "user" && last?.detail == "retry")
         let w = CherryWriter()
@@ -95,7 +95,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         let before = try s.changes(since: .distantPast).count
         let w = CherryWriter()
         for write in [w.comment(card: "CF-1", text: "retry"), w.move(card: "CF-1", toList: "l-ready"), w.create(list: "l-todo", name: "[Shop] Two", desc: "x"),
-                      TrelloWriter(key: "k", token: "t").comment(card: "CF-1", text: "answer")] {
+                      CherryWriter().answer(card: "CF-1", text: "answer", ask: nil)] {
             let route = try #require(agentRoute(write))
             #expect(gate.send(route) == .refused(.mismatch(app: "0.0.9", agent: appVersion), text))
         }

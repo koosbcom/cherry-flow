@@ -116,9 +116,9 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         #expect(withCoreText(Self.pt) { overrideAfter("keep it", typed: true, window: AnswerWindow(askAt: asked, resumeTo: "ci")) } == "override: keep it")
     }
 
-    // MARK: AnswerSender.swift
+    // MARK: AnswerPoster.swift
 
-    /// A Trello that answers every request from fixed values.
+    /// A CherryAgent that answers every request from fixed values.
     struct Trello: Sendable {
         var card: Int? = 200, comments: Int? = 200, post: Int? = 200
         var list = "Needs Sergio", closed = false, askOnCard = true
@@ -135,8 +135,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
 
     func send(_ t: Trello, text: String = "per line", state: CardState? = CardState(shortLink: "x", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")) async -> String? {
         let data = state.map { DispatcherData(cards: ["x": $0]) }
-        let sender = AnswerSender(reader: TrelloReader(boardID: "b", key: "k", token: "t"), writer: TrelloWriter(key: "k", token: "t"),
-                                  dispatcher: { data }, web: { t.answer($0) }, pause: { _ in })
+        let sender = AnswerPoster(reader: AgentReader(boardID: "b"), dispatcher: { data }, web: { t.answer($0) }, pause: { _ in })
         let answer = PendingAnswer(id: "x", title: "A task", text: text, typed: true, ask: TrelloComment(at: asked, text: "Builder asks: which one?"), sendAt: noon)
         switch await withCoreText(Self.pt, { await sender.send(answer) }) {
         case .sent: return nil
@@ -144,7 +143,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         }
     }
 
-    @Test("CF-221 AnswerSender: every reason an answer was not sent") func notSent() async {
+    @Test("CF-221 AnswerPoster: every reason an answer was not sent") func notSent() async {
         var unreadable = Trello(post: 500); unreadable.comments = 200
         var reasons: [String?] = [
             await send(Trello(card: 500)),
@@ -162,8 +161,8 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         // No clear reply and the comments can't be read afterwards: unsure.
         reasons.append(await send(Trello(comments: 200, post: nil)))
         #expect(reasons.allSatisfy { $0 != nil })
-        translated(reasons.compactMap { $0 }, "AnswerSender")
-        #expect(reasons[0] == "PT:Trello did not show the card PT:(error 500).")
+        translated(reasons.compactMap { $0 }, "AnswerPoster")
+        #expect(reasons[0] == "PT:Cherry Flow's agent did not show the card PT:(error 500).")
         #expect(withCoreText(Self.pt) { trelloBusy }.hasPrefix("PT:"))
     }
 

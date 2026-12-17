@@ -40,7 +40,7 @@ enum Keychain {
 
 enum Web {
     private static let session = URLSession(configuration: .ephemeral)
-    /// Set from the dispatcher's config.json. CF-382: always CherryAgent's socket; card requests never go to Trello.
+    /// Set from the dispatcher's config.json. CF-382: always CherryAgent's socket.
     nonisolated(unsafe) static var store = CherryApp.store(config: nil)
 
     /// CF-376: told when AgentWriteGate refused a write, so the app shows why. Set once at launch.
@@ -53,12 +53,7 @@ enum Web {
 
     /// Status is nil when nothing answered. `store` is read when the call is made, so a caller can pin the board it checked against.
     static func load(_ request: URLRequest, store: CardStore = Web.store) async -> (status: Int?, data: Data) {
-        await web(socket: socket(store)).load(request)
-    }
-
-    private static func socket(_ store: CardStore) -> String {
-        if case .cherry(let socket) = store { return socket }
-        return CherryApp.defaultSocket()
+        await web(socket: store.socket).load(request)
     }
 
     private static func web(socket: String) -> AppWeb {
