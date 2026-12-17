@@ -1,0 +1,2 @@
+{"get": "/api/orchestration/shell", "status": 401, "body": {"_tag": "Unauthorized", "message": "invalid token"}}
+{"get": "/api/orchestration/threads/thread:project:proj-shop:0000-idle", "status": 403, "body": {"_tag": "Forbidden"}}
