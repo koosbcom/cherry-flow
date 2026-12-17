@@ -69,4 +69,61 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
         let back = try rewriteIDs(out, store: s, toTrello: true) // for an undo
         #expect(back.changed == 4 && String(decoding: back.data, as: UTF8.self).contains(#""rollout":"\#(b)""#))
     }
+
+    // CF-376: the app writes through AgentWriteGate, which reads /health first and refuses a write to an agent of another version.
+    private func agentWithOneCard() throws -> (Store, AgentWriteGate.Transport) {
+        let s = try Store(path: ":memory:", now: Clock().tick)
+        _ = try s.importBoard(Data("""
+        {"id":"b1","lists":[{"id":"l-todo","name":"To Do","pos":1},{"id":"l-ready","name":"Ready","pos":2}],
+         "cards":[{"id":"\(tid(90, "aaaaaaaaaaaaaaaa"))","shortLink":"Aaaa1111","name":"[Shop] One","desc":"Repo: acme/shop","idList":"l-todo","pos":1}]}
+        """.utf8), actions: Data("[]".utf8))
+        let router = Router(store: s, dispatcher: { nil })
+        let transport: AgentWriteGate.Transport = { x in
+            let parts = x.target.split(separator: "?", maxSplits: 1)
+            let res = router.handle(HTTPRequest(method: x.method, path: String(parts[0]), query: parts.count > 1 ? formDecode(String(parts[1])) : [:],
+                                                headers: Dictionary(uniqueKeysWithValues: x.headers.map { ($0.key.lowercased(), $0.value) }), body: x.body))
+            return (res.status, res.body)
+        }
+        return (s, transport)
+    }
+
+    @Test("T44 a mismatched agent is not written through") func mismatchedAgentRefused() throws {
+        let (s, transport) = try agentWithOneCard()
+        let gate = AgentWriteGate(app: "0.0.9", transport: transport)
+        #expect(gate.versionState() == .mismatch(app: "0.0.9", agent: appVersion))
+        let text = "Cherry Flow's background agent is version \(appVersion); this app is 0.0.9. Run the installer from Settings ▸ Agent."
+        let before = try s.changes(since: .distantPast).count
+        let w = CherryWriter()
+        for write in [w.comment(card: "CF-1", text: "retry"), w.move(card: "CF-1", toList: "l-ready"), w.create(list: "l-todo", name: "[Shop] Two", desc: "x"),
+                      TrelloWriter(key: "k", token: "t").comment(card: "CF-1", text: "answer")] {
+            let route = try #require(agentRoute(write))
+            #expect(gate.send(route) == .refused(.mismatch(app: "0.0.9", agent: appVersion), text))
+        }
+        #expect(try s.changes(since: .distantPast).count == before)
+        #expect(try s.resolve("CF-2") == nil)
+    }
+
+    @Test("T44 a write stamped with another app version is refused by the agent itself") func agentRefusesOtherAppVersion() throws {
+        let (s, transport) = try agentWithOneCard()
+        let before = try s.changes(since: .distantPast).count
+        var route = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "retry")))
+        route.headers[agentAppVersionHeader] = "0.0.9"
+        let reply = try #require(transport(route))
+        #expect(reply.status == agentWriteRefusedStatus && agentHealthVersion(reply.data) == appVersion)
+        #expect(try s.changes(since: .distantPast).count == before)
+        // An agent swapped in after /health said the same version: the gate still refuses, with the receiving agent's version.
+        let swapped = AgentWriteGate(app: "0.0.9") { r in r.target == "/health" ? (200, Data(#"{"ok":true,"version":"0.0.9"}"#.utf8)) : transport(r) }
+        #expect(swapped.send(try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "retry")))) == .refused(.mismatch(app: "0.0.9", agent: appVersion), agentMismatchText(app: "0.0.9", agent: appVersion)))
+        #expect(try s.changes(since: .distantPast).count == before)
+    }
+
+    @Test("T44 same versions: the write goes through") func matchingAgentWritten() throws {
+        let (s, transport) = try agentWithOneCard()
+        let gate = AgentWriteGate(app: appVersion, transport: transport)
+        #expect(gate.versionState() == .match)
+        let route = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: "retry")))
+        guard case .answered(let status, _) = gate.send(route) else { Issue.record("the write was not sent"); return }
+        #expect(status == 200)
+        #expect(try s.changes(since: .distantPast).last?.detail == "retry")
+    }
 }

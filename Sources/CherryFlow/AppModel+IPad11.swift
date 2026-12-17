@@ -254,8 +254,8 @@ final class IPadSetup {
     private func agent(_ socket: String, _ method: String, _ target: String, _ body: Data?) async -> (status: Int, data: Data)? {
         var headers = ["Accept": "application/json", "X-Cherry-Client": cherryFlowStoreMarker]
         if method != "GET" { headers["X-Cherry-Author"] = "user"; headers["Content-Type"] = "application/json" }
-        let h = headers
-        return await Task.detached { agentHTTP(socket: socket, method: method, target: target, headers: h, body: body, timeout: 20) }.value
+        let reply = await Web.agent(socket: socket, AgentRequest(method: method, target: target, headers: headers, body: body ?? Data())) // CF-376: through the write gate
+        return reply.status.map { ($0, reply.data) }
     }
 
     private func problem(_ reply: (status: Int, data: Data)?) -> String {

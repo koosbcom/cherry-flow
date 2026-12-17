@@ -63,6 +63,13 @@ struct RootView: View {
                     .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.97, anchor: model.featureFromHero ? UnitPoint(x: 0.3, y: 0.4) : .topTrailing).combined(with: .opacity))
             }
         }
+        // CF-376: the flows hide the sidebar, so the agent warning and its Settings button show over them too.
+        .overlay(alignment: .bottomLeading) {
+            if open, model.agentMismatch17 != nil {
+                AgentMismatchBanner().padding(14).frame(maxWidth: 340, alignment: .leading)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(18)
+            }
+        }
         // One backdrop for the whole window; the flow has its own places for the spheres.
         .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
         .animation(still ? nil : .cherrySpring, value: model.openTask)
@@ -172,6 +179,7 @@ private struct Sidebar: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
+                AgentMismatchBanner() // CF-376
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 Text("Answers are posted on Trello as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
