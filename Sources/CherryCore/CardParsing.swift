@@ -27,6 +27,10 @@ public func dependencies(_ desc: String) -> [String] {
 
 /// The card's `Repo:` line, which decides whether the dispatcher takes it.
 public func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
+/// CF-414: the stage on a stage card's `Stage:` line (`local`, `dev` or `prod`).
+public func stageLine(_ desc: String) -> StageKind? { desc.firstMatch(of: /(?m)^Stage:[ \t]*(\w+)/).flatMap { StageKind(rawValue: String($0.1).lowercased()) } }
+/// CF-414: true when the card brings a feature branch in (`Promote:` line).
+public func promoteLine(_ desc: String) -> Bool { desc.firstMatch(of: /(?m)^Promote:[ \t]*\S/) != nil }
 
 /// Agents write Markdown. `[cart.md:18](/long/path)` becomes `cart.md:18`, and bold and code marks go.
 func plain(_ text: String) -> String {

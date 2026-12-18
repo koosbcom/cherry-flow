@@ -119,7 +119,7 @@ public enum SinglePRRolloutSendResult: Equatable, Sendable {
 
 private let rolloutTable = "SinglePRRollout"
 
-private func canonicalGitHubPRURL(repo: String, number: Int) -> URL? {
+func canonicalGitHubPRURL(repo: String, number: Int) -> URL? {
     guard number > 0, repo.wholeMatch(of: /[\w.-]+\/[\w.-]+/) != nil else { return nil }
     var c = URLComponents()
     c.scheme = "https"

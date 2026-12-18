@@ -5,6 +5,8 @@ import Foundation
 // time, oldest merge first. A `Released:` or `Not released:` line goes on the card and ends the card's attempt; a nil leaves
 // the card due for the next refresh. Nothing is stored on disk, so a merge made while the app was closed is picked up after it
 // opens.
+// CF-414: a delivery whose prod stage card is in Done adds one job per merged repo to the same queue, once the prod card's
+// comments were read; each line goes to the prod card.
 
 /// A line that could not be commented yet, kept for the board its job came from.
 struct ReleasePendingLine: Equatable {
@@ -37,27 +39,62 @@ extension AppModel {
         guard !sample, releaseWorker == nil, trello.value != nil else { return }
         let board = releaseBoardKey
         let pending = releasePending.filter { $0.board == board }
-        let jobs = releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments,
-                                    running: releasesInProgress.union(pending.map(\.card)))
-            .filter { !releaseMergedBefore.contains(releaseKey($0)) }
-        guard !jobs.isEmpty || !pending.isEmpty else { return }
-        releasesInProgress.formUnion(jobs.map(\.card))
+        let jobs = jobsToStart(board: board, pending: pending)
+        let unread = deliveryCardsToRead(board: board)
+        guard !jobs.isEmpty || !pending.isEmpty || !unread.isEmpty else { return }
+        releasesInProgress.formUnion(jobs.map(\.key))
         releaseWorker = Task { [weak self] in
-            await self?.releaseBatch(jobs, pending: pending, board: board)
-            self?.releasesInProgress.subtract(jobs.map(\.card))
+            let more = await self?.releaseBatch(jobs, pending: pending, board: board, unread: unread) ?? []
+            self?.releasesInProgress.subtract(jobs.map(\.key) + more)
             self?.releaseWorker = nil
         }
     }
 
-    private func releaseKey(_ job: ReleaseJob) -> String { "\(job.card)\n\(job.releaseSince.timeIntervalSinceReferenceDate)" }
+    /// CF-414: the `Released:` and `Not released:` lines on the delivery's prod stage card, one row per repo.
+    func deliveryReleases(_ d: Deliverable) -> [DeliveryReleaseRow] {
+        guard let card = deliveryProdStage(d)?.card else { return [] }
+        return deliveryReleaseRows(comments: cardTexts(card))
+    }
+
+    private func releaseKey(_ job: ReleaseJob) -> String { "\(job.key)\n\(job.releaseSince.timeIntervalSinceReferenceDate)" }
+
+    /// Every due job, standalone cards and deliveries, that is not running, waiting to comment or known to be too old.
+    private func jobsToStart(board: String, pending: [ReleasePendingLine]) -> [ReleaseJob] {
+        let running = releasesInProgress.union(pending.map { releaseJobKey(card: $0.card, repo: $0.repo) })
+        return dueReleaseJobs(board: board).filter { !running.contains($0.key) && !releaseMergedBefore.contains(releaseKey($0)) }
+    }
+
+    /// Standalone jobs, then each delivery's jobs whose prod card's comments were read on this board.
+    private func dueReleaseJobs(board: String) -> [ReleaseJob] {
+        let rules = releaseRules(), tasks = snapshot.releaseCandidates
+        let standalone = releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: [])
+        let deliveries = book.deliverables.flatMap { d -> [ReleaseJob] in
+            guard let card = deliveryProdStage(d)?.card, releaseCommentsRead.contains(board + "\n" + card) else { return [] }
+            return dueDeliveryReleases(deliverable: d, tasks: tasks, comments: comments, rules: rules)
+        }
+        return standalone + deliveries
+    }
+
+    /// Prod stage cards in Done, of a project with release on, whose comments were not read on this board yet.
+    private func deliveryCardsToRead(board: String) -> [String] {
+        let rules = releaseRules(), done = Set(snapshot.releaseCandidates.filter { $0.list == .done && $0.stage == .prod }.map(\.id))
+        var cards: [String] = []
+        for d in book.deliverables where rules[d.project]?.release == true {
+            guard let card = deliveryProdStage(d)?.card, done.contains(card), !releaseCommentsRead.contains(board + "\n" + card),
+                  !cards.contains(card) else { continue }
+            cards.append(card)
+        }
+        return cards
+    }
 
     private func releaseRules() -> ProjectRulesBook {
         ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
     }
 
-    private func releaseBatch(_ jobs: [ReleaseJob], pending: [ReleasePendingLine], board: String) async {
+    /// Returns the keys of the delivery jobs it added to `releasesInProgress`.
+    private func releaseBatch(_ jobs: [ReleaseJob], pending: [ReleasePendingLine], board: String, unread: [String]) async -> [String] {
         let storeNow = store
-        guard let access = try? await trelloAccess(), releaseBoardKey == board, store == storeNow else { return }
+        guard let access = try? await trelloAccess(), releaseBoardKey == board, store == storeNow else { return [] }
         let origin = ReleaseOrigin(board: board, reader: access.reader, writer: access.writer, store: storeNow)
 
         // Lines made earlier whose comment failed. The comment may have been saved with its answer lost, so the card is read
@@ -70,14 +107,24 @@ extension AppModel {
             }
         }
 
+        // A delivery's prod card in Done: its comments say which repos merged (`Merged:`) and which were answered already.
+        for card in unread {
+            _ = await releaseComments(card: card, repo: "", origin: origin, fresh: false)
+        }
+        guard releaseBoardKey == board else { return [] }
+        let more = jobsToStart(board: board, pending: releasePending.filter { $0.board == board })
+            .filter { job in !jobs.contains { $0.key == job.key } }
+        releasesInProgress.formUnion(more.map(\.key))
+        let all = jobs + more
+
         // Oldest merge first, so a newer release never takes the commits of an older merge. A repo whose order is not
         // known (a PR or a card's comments could not be read, or a job had to wait) runs nothing more in this batch.
         let runner = AppModel.toolRunner
-        let order = await Task.detached { orderReleaseJobs(jobs, runner: runner) }.value
+        let order = await Task.detached { orderReleaseJobs(all, runner: runner) }.value
         releaseMergedBefore.formUnion(order.mergedBefore.map(releaseKey))
         var blocked = order.deferredRepos
         for job in order.run where !blocked.contains(job.repo.lowercased()) {
-            guard releaseBoardKey == board else { return }
+            guard releaseBoardKey == board else { return more.map(\.key) }
             switch await releaseComments(card: job.card, repo: job.repo, origin: origin, fresh: false) {
             case .answered: continue
             case .unread: blocked.insert(job.repo.lowercased()); continue
@@ -86,6 +133,7 @@ extension AppModel {
             guard releaseStillDue(job, board: board) else { continue }
             if await runRelease(job, origin: origin) == nil { blocked.insert(job.repo.lowercased()) }
         }
+        return more.map(\.key)
     }
 
     /// Done cards' comments are not read with the board, so each card's are read once per board before its first job
@@ -103,8 +151,7 @@ extension AppModel {
 
     /// The job is still due on its own board: the card, its comments and the rule as they are now.
     private func releaseStillDue(_ job: ReleaseJob, board: String) -> Bool {
-        releaseBoardKey == board
-            && releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments, running: []).contains(job)
+        releaseBoardKey == board && dueReleaseJobs(board: board).contains(job)
     }
 
     /// Runs the job and comments its line; returns the line, or nil when the job had nothing to do yet.

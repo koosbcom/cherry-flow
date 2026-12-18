@@ -16,10 +16,18 @@ public struct ReleaseJob: Equatable, Hashable, Sendable {
     public var pr: URL
     /// Merges before this date never make a release.
     public var releaseSince: Date
-    public init(card: String, shortLink: String, project: String, repo: String, pr: URL, releaseSince: Date) {
+    /// CF-414: the merge commit the card says the PR made (`Merged:` line). GitHub must say the same, or nothing is released.
+    public var mergeSha: String?
+    public init(card: String, shortLink: String, project: String, repo: String, pr: URL, releaseSince: Date, mergeSha: String? = nil) {
         self.card = card; self.shortLink = shortLink; self.project = project; self.repo = repo; self.pr = pr; self.releaseSince = releaseSince
+        self.mergeSha = mergeSha
     }
+    /// One job per card and repo: a delivery's prod card has one job for each repo it merged.
+    public var key: String { releaseJobKey(card: card, repo: repo) }
 }
+
+/// The key of the job for `repo` on `card`.
+public func releaseJobKey(card: String, repo: String) -> String { card + "\n" + repo.lowercased() }
 
 /// True when the card's text names no feature, stage or promote: a card made on its own.
 public func isStandaloneCard(desc: String) -> Bool {
@@ -58,8 +66,78 @@ public func hasReleaseLine(_ comments: [TrelloComment], repo: String) -> Bool {
 }
 
 /// The jobs a refresh starts: every due job that is not already running. A job that returned nil is due again at once.
+/// `running` holds job keys (`releaseJobKey`) or whole cards.
 public func releaseJobsToRun(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]], running: Set<String>) -> [ReleaseJob] {
-    dueStandaloneReleases(tasks: tasks, rules: rules, comments: comments).filter { !running.contains($0.card) }
+    dueStandaloneReleases(tasks: tasks, rules: rules, comments: comments).filter { !running.contains($0.key) && !running.contains($0.card) }
+}
+
+// MARK: - CF-414: a delivery's release
+
+/// The delivery's prod stage of this round, if it has one that was not skipped.
+public func deliveryProdStage(_ d: Deliverable) -> Stage? {
+    d.stages.last { $0.kind == .prod && $0.decided != .skipped && $0.card != nil }
+}
+
+/// The jobs of a delivery whose prod stage card is in Done (`Stage: prod`, list Done) in a project with release on: one per
+/// repo that merged, and none for a repo that already has a `Released:` or `Not released:` line on the prod card. With a
+/// single PR the repos come from the `Merged: <owner/repo>#<n>@<sha>` lines (on the prod card, or in its kept stage note),
+/// aimed at that merge sha; without one, from the delivery's promote cards in Done with a PR in their repo. A `Merged:` line
+/// or a merged promote with the prod card anywhere but Done makes nothing. `runReleaseJob` still checks each PR is `MERGED`.
+public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], comments: [String: [TrelloComment]], rules: ProjectRulesBook) -> [ReleaseJob] {
+    guard let rule = rules[d.project], rule.release, let since = rule.releaseSince, let stage = deliveryProdStage(d),
+          let prod = tasks.first(where: { $0.id == stage.card }), prod.list == .done, prod.stage == .prod else { return [] }
+    let said = comments[prod.id] ?? []
+    var jobs: [ReleaseJob] = []
+    func add(_ repo: String, _ pr: URL, _ sha: String?) {
+        guard !jobs.contains(where: { $0.repo.lowercased() == repo.lowercased() }), !hasReleaseLine(said, repo: repo) else { return }
+        jobs.append(ReleaseJob(card: prod.id, shortLink: prod.shortLink, project: d.project, repo: repo, pr: pr, releaseSince: since, mergeSha: sha))
+    }
+    if d.isSinglePR {
+        for ref in rolloutMerged(comments: said.map(\.text), stageNote: stage.note)?.merged ?? [] {
+            if let url = canonicalGitHubPRURL(repo: ref.repo, number: ref.number) { add(ref.repo, url, ref.sha.lowercased()) }
+        }
+    } else {
+        let mine = { (t: TaskItem) in
+            d.cards[t.id] != nil || (same(t.project, d.project) && t.topic.map { same($0, d.feature) } == true)
+        }
+        for t in tasks where t.list == .done && t.promote && mine(t) {
+            guard let pr = t.pr, let prRepo = pullRequestRepo(pr) else { continue }
+            let named = [t.repo, t.cardRepo].compactMap { $0 }
+            guard named.allSatisfy({ $0.lowercased() == prRepo.lowercased() }) else { continue }
+            add(named.first ?? prRepo, pr, nil)
+        }
+    }
+    return jobs
+}
+
+private func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespaces).lowercased() == b.trimmingCharacters(in: .whitespaces).lowercased() }
+
+/// One repo's release as the Deliverables screen shows it.
+public struct DeliveryReleaseRow: Equatable, Sendable {
+    public var repo: String
+    /// "Release <tag>" or "Not released: <why>", in the app's language (the reason stays as the card has it).
+    public var text: String
+    /// The release page, for a `Released:` line.
+    public var url: URL?
+    public var released: Bool { url != nil }
+    public init(repo: String, text: String, url: URL?) { self.repo = repo; self.text = text; self.url = url }
+}
+
+/// The release lines on a delivery's prod card, one row per repo in the order they first appear: the first line of a repo
+/// is the one that spent its attempt.
+public func deliveryReleaseRows(comments: [String]) -> [DeliveryReleaseRow] {
+    var rows: [DeliveryReleaseRow] = []
+    for line in comments.flatMap(parseReleaseLines) {
+        switch line {
+        case let .released(repo, tag, url):
+            guard !rows.contains(where: { $0.repo.lowercased() == repo.lowercased() }) else { continue }
+            rows.append(DeliveryReleaseRow(repo: repo, text: coreText("Release %@", table: "ProjectRules", tag), url: URL(string: url)))
+        case let .notReleased(repo, why):
+            guard !rows.contains(where: { $0.repo.lowercased() == repo.lowercased() }) else { continue }
+            rows.append(DeliveryReleaseRow(repo: repo, text: coreText("Not released: %@", table: "ProjectRules", why), url: nil))
+        }
+    }
+    return rows
 }
 
 /// What GitHub says about the due jobs' PRs.
@@ -111,6 +189,10 @@ public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Se
     // 1. Only a merge GitHub confirms, and only one made since the rule was turned on.
     let view = runner.run(prViewCommand(job), in: triggerDir)
     guard view.status == 0, let pr = mergedPR(view.out), pr.mergedAt >= job.releaseSince else { return nil }
+    // CF-414: the merge the prod card names is the one released; GitHub saying another means the line is wrong.
+    if let sha = job.mergeSha, sha.lowercased() != pr.mergeSha {
+        return notReleased("GitHub's merge commit \(pr.mergeSha) is not \(sha) from the Merged: line")
+    }
 
     var asked = 0
     while true {

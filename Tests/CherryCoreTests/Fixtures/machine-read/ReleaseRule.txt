@@ -52,3 +52,6 @@ the dispatcher has no T3 project for \() # agent error in AppModel+ReleaseRule.s
 the node command was not found # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
 T3 did not name the new thread # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
 the latest release kept changing while the agent chose the level # Not released reason on the card: the latest release moved in every round of asking the agent
+
+# CF-414: English text in Sources/CherryCore/ReleaseTrigger.swift for a delivery's release.
+GitHub's merge commit \() is not \() from the Merged: line # Not released reason on the prod card: GitHub's merge commit differs from the card's Merged: line

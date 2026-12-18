@@ -100,6 +100,17 @@
         }
       }
     },
+    "Not released: %@" : {
+      "comment" : "Deliverables screen: no release was made for one repo of the delivery. The reason, as the card says it in English.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem release: %@"
+          }
+        }
+      }
+    },
     "Project rules" : {
       "comment" : "Rules… sheet: accessibility label of the free text box.",
       "localizations" : {
@@ -118,6 +129,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Publicar um release no GitHub quando o trabalho for mesclado"
+          }
+        }
+      }
+    },
+    "Release %@" : {
+      "comment" : "Deliverables screen: link to the release made for one repo when the delivery reached production. The release tag.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release %@"
           }
         }
       }
