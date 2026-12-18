@@ -35,23 +35,25 @@ public func pullRequestRepo(_ url: URL) -> String? {
 }
 
 /// The cards in Done with a PR, standalone, of a project with release on, and without a `Released:` or `Not released:` line
-/// for their repo yet. The card must name its repo (dispatcher state or `Repo:` line) and the PR must be in it. A card last
-/// changed before the rule was turned on was merged before it too, so it is left out. Whether the PR is merged, and when, is
-/// `runReleaseJob`'s to check.
+/// for their repo yet. The card must name its repo (dispatcher state or `Repo:` line) and the PR must be in it. Whether the PR
+/// is merged, and whether that was after `releaseSince`, is read from GitHub by `orderReleaseJobs` and `runReleaseJob`.
 public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]]) -> [ReleaseJob] {
     tasks.compactMap { task in
         guard task.list == .done, task.standalone, let pr = task.pr, let prRepo = pullRequestRepo(pr) else { return nil }
         let named = [task.repo, task.cardRepo].compactMap { $0 }
         guard let repo = named.first, named.allSatisfy({ $0.lowercased() == prRepo.lowercased() }),
-              let rule = rules[task.project], rule.release, let since = rule.releaseSince,
-              task.cardActivity.map({ $0 >= since }) ?? true else { return nil }
-        let lines = (comments[task.id] ?? []).flatMap { parseReleaseLines($0.text) }
-        let answered = lines.contains { line in
-            switch line {
-            case let .released(r, _, _), let .notReleased(r, _): return r.lowercased() == repo.lowercased()
-            }
+              let rule = rules[task.project], rule.release, let since = rule.releaseSince else { return nil }
+        return hasReleaseLine(comments[task.id] ?? [], repo: repo) ? nil
+            : ReleaseJob(card: task.id, shortLink: task.shortLink, project: task.project, repo: repo, pr: pr, releaseSince: since)
+    }
+}
+
+/// True when a comment holds a `Released:` or `Not released:` line for `repo`.
+public func hasReleaseLine(_ comments: [TrelloComment], repo: String) -> Bool {
+    comments.flatMap { parseReleaseLines($0.text) }.contains { line in
+        switch line {
+        case let .released(r, _, _), let .notReleased(r, _): return r.lowercased() == repo.lowercased()
         }
-        return answered ? nil : ReleaseJob(card: task.id, shortLink: task.shortLink, project: task.project, repo: repo, pr: pr, releaseSince: since)
     }
 }
 
@@ -60,58 +62,79 @@ public func releaseJobsToRun(tasks: [TaskItem], rules: ProjectRulesBook, comment
     dueStandaloneReleases(tasks: tasks, rules: rules, comments: comments).filter { !running.contains($0.card) }
 }
 
-/// The jobs in the order their releases must go out: merged PRs by `mergedAt`, oldest first, so each release's range starts
-/// at the one before it; PRs that are not merged (or could not be read) after them, in the order given.
-public func orderReleaseJobs(_ jobs: [ReleaseJob], runner: any CommandRunner) -> [ReleaseJob] {
-    let dated = jobs.enumerated().map { i, job -> (job: ReleaseJob, at: Date?, i: Int) in
-        let view = runner.run(prViewCommand(job), in: triggerDir)
-        return (job, view.status == 0 ? mergedPR(view.out)?.mergedAt : nil, i)
-    }
-    return dated.sorted { a, b in
-        switch (a.at, b.at) {
-        case let (x?, y?): return x != y ? x < y : a.i < b.i
-        case (.some, nil): return true
-        case (nil, .some): return false
-        case (nil, nil): return a.i < b.i
-        }
-    }.map(\.job)
+/// What GitHub says about the due jobs' PRs.
+public struct ReleaseOrder: Equatable, Sendable {
+    /// Merged since `releaseSince`, oldest merge first: the order their releases must go out in, so each release's range
+    /// starts at the one before it.
+    public var run: [ReleaseJob] = []
+    /// Merged before `releaseSince`: never a release. A merge date does not change, so the app need not ask again.
+    public var mergedBefore: [ReleaseJob] = []
+    /// Not merged yet (open, queued, closed): due again on a later refresh.
+    public var waiting: [ReleaseJob] = []
+    /// Repos left out of this refresh because one of their PRs could not be read: the order of their merges is unknown,
+    /// and a newer release made first would leave an older merge with no commits of its own.
+    public var deferredRepos: Set<String> = []
 }
 
-/// Runs one job: nil when there is nothing to do yet (the PR is not `MERGED`, `gh` could not be read, or `stillDue` says the
-/// card or rule changed) or ever (merged before `releaseSince`); otherwise the one line for the card. In order: `gh pr view`,
-/// a release already on the merge commit, the latest release and the commits since it, the agent's level (asked again once
-/// if its reply cannot be read), the latest release once more, then `publishRelease` on the merge commit.
+/// Reads each due job's PR and orders the merged ones by `mergedAt`. Every job of a repo with a PR that could not be read
+/// waits for a later refresh.
+public func orderReleaseJobs(_ jobs: [ReleaseJob], runner: any CommandRunner) -> ReleaseOrder {
+    var order = ReleaseOrder()
+    var merged: [(job: ReleaseJob, at: Date, i: Int)] = []
+    for (i, job) in jobs.enumerated() {
+        let view = runner.run(prViewCommand(job), in: triggerDir)
+        guard view.status == 0, let state = prState(view.out) else { order.deferredRepos.insert(job.repo.lowercased()); continue }
+        if let pr = state.merged {
+            if pr.mergedAt < job.releaseSince { order.mergedBefore.append(job) } else { merged.append((job, pr.mergedAt, i)) }
+        } else {
+            order.waiting.append(job)
+        }
+    }
+    order.run = merged.sorted { $0.at != $1.at ? $0.at < $1.at : $0.i < $1.i }.map(\.job)
+        .filter { !order.deferredRepos.contains($0.repo.lowercased()) }
+    return order
+}
+
+/// Runs one job: nil when there is nothing to do yet (the PR is not `MERGED`, `gh` could not be read before anything was
+/// published, or `stillDue` says the card or rule changed) or ever (merged before `releaseSince`); otherwise the one line
+/// for the card. In order: `gh pr view`; a read-only pass of the publishing steps, which finds a release already on the
+/// merge commit or reads the commits the publisher would ship; the agent's level for those commits (asked again once if its
+/// reply cannot be read); then the publishing steps for real, which publish only if they read the same commits, and
+/// otherwise go back to the agent about the new ones.
 /// `ask` sends a prompt to the agent and returns its reply; later calls go to the same conversation.
 public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Sendable (String) async throws -> String,
                           stillDue: @Sendable () async -> Bool = { true }, lockFolder: URL = releaseLockFolder()) async -> String? {
     let repo = job.repo
     func notReleased(_ why: String) -> String { releaseLineText(.notReleased(repo: repo, why: why)) }
+    let notYet = PublishStop(line: .notReleased(repo: repo, why: "not decided yet"))
 
     // 1. Only a merge GitHub confirms, and only one made since the rule was turned on.
     let view = runner.run(prViewCommand(job), in: triggerDir)
     guard view.status == 0, let pr = mergedPR(view.out), pr.mergedAt >= job.releaseSince else { return nil }
 
-    // 2. A release already on the merge (an earlier run whose line was lost): publishRelease returns it, or why not, before
-    //    it would create anything, so the decision passed is never used and the agent is not asked.
-    let tags = runner.run(["gh", "api", "repos/\(repo)/tags", "--paginate", "--jq", ".[] | .name + \" \" + .commit.sha"], in: triggerDir)
-    guard tags.status == 0 else { return nil }
-    let tagged = tags.out.split(whereSeparator: \.isNewline).contains { line in
-        let parts = line.split(separator: " ")
-        return parts.count == 2 && isReleaseSemver(String(parts[0])) && parts[1].lowercased() == pr.mergeSha
-    }
-    if tagged {
-        return publishRelease(repo: repo, mergeSha: pr.mergeSha, decision: ReleaseDecision(level: .patch, why: "Already released.", commits: []),
-                              floor: nil, runner: runner, lockFolder: lockFolder)
-    }
-
-    // 3. The range and the agent's level. If another release came out while the agent was answering, the range changed:
-    //    ask again about the new one, so the level and the notes cite only commits this release ships.
     var asked = 0
     while true {
-        guard let (base, range) = releaseRange(repo: repo, head: pr.mergeSha, runner: runner) else { return nil }
+        // 2. Read-only: the publishing steps stop where they would decide, so nothing is created here.
+        var shipping: [ReleaseCommit]?
+        let probe = publish(repo: repo, mergeSha: pr.mergeSha, runner: runner, lockFolder: lockFolder) { range in
+            shipping = range
+            return .failure(notYet)
+        }
+        guard let range = shipping else {
+            // They stopped before deciding: a release already on the merge (an earlier run whose line was lost), a tag
+            // there without a release, or a read that failed, which is tried again on the next refresh.
+            switch probe {
+            case .released: return releaseLineText(probe)
+            case let .notReleased(_, why) where why.hasPrefix("tag ") && why.hasSuffix(" without a release"): return releaseLineText(probe)
+            case .notReleased: return nil
+            }
+        }
+        guard let base = latestReleaseTag(repo: repo, runner: runner) else { return nil }
         guard !range.isEmpty else { return notReleased("no commits since \(base ?? "the start")") }
         guard asked < releaseRangeRounds else { return notReleased("the latest release kept changing while the agent chose the level") }
         asked += 1
+
+        // 3. The agent's level for exactly these commits.
         let decision: ReleaseDecision
         do {
             switch parseReleaseDecision(try await ask(releaseLevelPrompt(repo: repo, previousTag: base, commits: range)), range: range) {
@@ -127,37 +150,50 @@ public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Se
         } catch {
             return notReleased("the agent could not be asked: \(error)")
         }
-        guard let (nowBase, _) = releaseRange(repo: repo, head: pr.mergeSha, runner: runner, commits: false) else { return nil }
-        guard nowBase == base else { continue }
 
         // 4. The card, the rule and the board may have changed while the agent answered.
         guard await stillDue() else { return nil }
-        return publishRelease(repo: repo, mergeSha: pr.mergeSha, decision: decision, floor: releaseFloor(range), runner: runner, lockFolder: lockFolder)
+
+        // 5. Publish, but only the commits the agent saw. If another release came out meanwhile, the publisher reads other
+        //    commits: nothing is created and the agent is asked about the new ones.
+        var decided = false, moved = false
+        let line = publish(repo: repo, mergeSha: pr.mergeSha, runner: runner, lockFolder: lockFolder) { now in
+            guard now.map(\.sha) == range.map(\.sha) else { moved = true; return .failure(notYet) }
+            decided = true
+            return .success((decision, releaseFloor(now)))
+        }
+        if moved { continue }
+        if case .released = line { return releaseLineText(line) }
+        // A stop before the decision created nothing, so the card stays due; one after it is the publisher's answer.
+        return decided ? releaseLineText(line) : nil
     }
+}
+
+/// The latest release's tag: `.some(nil)` when the repo has none yet, nil when `gh` could not say.
+private func latestReleaseTag(repo: String, runner: any CommandRunner) -> String?? {
+    let latest = runner.run(["gh", "api", "repos/\(repo)/releases/latest"], in: triggerDir)
+    if latest.status == 0 {
+        struct Latest: Decodable { var tag_name: String }
+        guard let tag = (try? JSONDecoder().decode(Latest.self, from: Data(latest.out.utf8)))?.tag_name else { return nil }
+        return .some(tag)
+    }
+    return (latest.err + latest.out).contains("HTTP 404") ? .some(nil) : nil
 }
 
 /// How many times a job asks the agent about a range before it gives up on a latest release that keeps moving.
 let releaseRangeRounds = 3
 
-/// The latest release's tag (nil: none yet) and, with `commits`, the commits from it to `head`; nil when `gh` could not say.
-private func releaseRange(repo: String, head: String, runner: any CommandRunner, commits: Bool = true) -> (base: String?, range: [ReleaseCommit])? {
-    var base: String?
-    let latest = runner.run(["gh", "api", "repos/\(repo)/releases/latest"], in: triggerDir)
-    if latest.status == 0 {
-        struct Latest: Decodable { var tag_name: String }
-        guard let tag = (try? JSONDecoder().decode(Latest.self, from: Data(latest.out.utf8)))?.tag_name else { return nil }
-        base = tag
-    } else if !(latest.err + latest.out).contains("HTTP 404") {
-        return nil
-    }
-    guard commits else { return (base, []) }
-    let listed = runner.run(releaseCommitsCommand(repo: repo, base: base, head: head), in: triggerDir)
-    guard listed.status == 0, let range = parseReleaseCommits(listed.out) else { return nil }
-    return (base, range)
-}
-
 private func prViewCommand(_ job: ReleaseJob) -> [String] {
     ["gh", "pr", "view", job.pr.absoluteString, "--json", "state,mergeCommit,mergedAt"]
+}
+
+/// The PR's state: `merged` set when it is `MERGED`; nil when the answer cannot be read.
+func prState(_ json: String) -> (state: String, merged: (mergeSha: String, mergedAt: Date)?)? {
+    struct View: Decodable { var state: String }
+    guard let view = try? JSONDecoder().decode(View.self, from: Data(json.utf8)) else { return nil }
+    if view.state != "MERGED" { return (view.state, nil) }
+    guard let merged = mergedPR(json) else { return nil }
+    return (view.state, merged)
 }
 
 /// A merged PR as `gh pr view --json state,mergeCommit,mergedAt` gives it; nil unless it is `MERGED` with a full sha and a date.

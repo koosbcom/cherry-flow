@@ -151,6 +151,8 @@ final class AppModel {
     @ObservationIgnored var releaseWorker: Task<Void, Never>?
     /// Cards whose comments were read fresh for the release check, by board (`releaseBoardKey`).
     @ObservationIgnored var releaseCommentsRead: Set<String> = []
+    /// Jobs whose PR GitHub says was merged before `releaseSince`: never a release, so not read again this session.
+    @ObservationIgnored var releaseMergedBefore: Set<String> = []
     /// Lines whose comment could not be sent yet, by board and card, sent again on later refreshes.
     @ObservationIgnored var releasePending: [ReleasePendingLine] = []
     @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
@@ -2782,6 +2784,13 @@ extension AppModel {
         hurryTrello()
     }
 
+    /// A comment this app just sent: kept with the card's comments, and shown at once in an open card panel (CF-412).
+    func noteSentComment(_ card: String, _ entry: TrelloComment) {
+        comments[card, default: []].append(entry)
+        if details[card] != nil { details[card]?.comments.append(entry) }
+        hurryTrello()
+    }
+
     /// CF-412: a card's comments as just read, kept so the release check sees its `Released:` line.
     func keepComments(_ card: String, _ fresh: [TrelloComment]) { comments[card] = fresh }
 
@@ -2803,10 +2812,7 @@ extension AppModel {
             let t = try await trelloAccess()
             let r = await Web.load(t.writer.comment(card: card, text: text))
             guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
-            let entry = TrelloComment(at: Date(), text: text)
-            comments[card, default: []].append(entry)
-            if details[card] != nil { details[card]?.comments.append(entry) } // an open panel shows it at once
-            hurryTrello()
+            noteSentComment(card, TrelloComment(at: Date(), text: text))
             return true
         } catch { say(String(localized: "Not sent to \(card): \(String(describing: error)).", table: "AppMessages", bundle: .cherry)); return false }
     }

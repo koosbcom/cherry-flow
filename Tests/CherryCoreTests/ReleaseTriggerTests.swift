@@ -28,12 +28,19 @@ private final class FakeGitHub: CommandRunner, @unchecked Sendable {
     var tags: [(name: String, sha: String)] = [("v1.4.2", older)]
     var releases: [String] = ["v1.4.2"]
     var latestFails = false
+    var viewFails = false
+    /// Runs inside each `releases/latest` answer, with its count, to change the repo between two reads.
+    var onLatest: (FakeGitHub, Int) -> Void = { _, _ in }
+    private var latestReads = 0
+    /// PRs whose `gh pr view` fails.
+    var unreadable: Set<URL> = []
     private(set) var commands: [[String]] = []
     private let lock = NSLock()
     func run(_ args: [String], in dir: URL) -> CommandResult { lock.withLock { answer(args) } }
     func release(_ tag: String, on sha: String) { lock.withLock { tags.append((tag, sha)); releases.append(tag) } }
     private func answer(_ args: [String]) -> CommandResult {
         commands.append(args)
+        if args.starts(with: ["gh", "pr", "view"]), unreadable.contains(URL(string: args[3])!) { return fail("gh: Server Error (HTTP 502)") }
         if args.starts(with: ["gh", "pr", "view"]), let pr = prs[URL(string: args[3])!] {
             let merged = pr.state == "MERGED"
             return ok(#"{"state":"\#(pr.state)","mergeCommit":\#(merged ? #"{"oid":"\#(pr.sha)"}"# : "null"),"mergedAt":\#(merged ? "\"\(iso(pr.at))\"" : "null")}"#)
@@ -41,6 +48,8 @@ private final class FakeGitHub: CommandRunner, @unchecked Sendable {
         if args.starts(with: ["gh", "api", "repos/\(repo)/tags"]) { return ok(tags.map { "\($0.name) \($0.sha)\n" }.joined()) }
         if args.starts(with: ["gh", "api", "repos/\(repo)/releases/latest"]) {
             if latestFails { return fail("gh: Server Error (HTTP 502)") }
+            latestReads += 1
+            onLatest(self, latestReads)
             return releases.last.map { ok(#"{"tag_name":"\#($0)"}"#) } ?? fail("gh: Not Found (HTTP 404)")
         }
         if args.count > 2, args[0...1] == ["gh", "api"], args[2].hasPrefix("repos/\(repo)/compare/") {
@@ -57,6 +66,7 @@ private final class FakeGitHub: CommandRunner, @unchecked Sendable {
             return ok()
         }
         if args.starts(with: ["gh", "release", "view"]) {
+            if viewFails { return fail("gh: Server Error (HTTP 502)") }
             guard releases.contains(args[3]) else { return fail("release not found") }
             return ok(#"{"url":"https://github.com/\#(repo)/releases/tag/\#(args[3])"}"#)
         }
@@ -98,7 +108,7 @@ private func task(_ id: String = "c1", list: ListKind = .done, project: String =
 /// One refresh as the app runs it: the jobs to run, oldest merge first, each line commented on its card.
 private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comments: inout [String: [TrelloComment]]) async -> [String] {
     var posted: [String] = []
-    let jobs = orderReleaseJobs(releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: []), runner: gh)
+    let jobs = orderReleaseJobs(releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: []), runner: gh).run
     for job in jobs {
         if let line = await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) {
             posted.append(line); comments[job.card, default: []].append(TrelloComment(at: noon, text: line))
@@ -157,8 +167,6 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         let off = ProjectRulesBook(rules: ["Garden": ProjectRules(release: false, text: "commit in English")])
         #expect(dueStandaloneReleases(tasks: [task()], rules: off, comments: [:]).isEmpty)
         #expect(dueStandaloneReleases(tasks: [task(project: "Elsewhere")], rules: rules, comments: [:]).isEmpty)
-        // A card last changed before the rule was on was merged before it too.
-        #expect(dueStandaloneReleases(tasks: [task(activity: ago(90))], rules: rules, comments: [:]).isEmpty)
         // A Not released line for the repo also spends the attempt; one for another repo does not.
         let notReleased = TrelloComment(at: noon, text: "Not released: \(repo): the agent's level could not be read")
         #expect(dueStandaloneReleases(tasks: [task()], rules: rules, comments: ["c1": [notReleased]]).isEmpty)
@@ -173,6 +181,16 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         #expect(gh.creates.isEmpty)
         #expect(gh.commands.allSatisfy { $0.starts(with: ["gh", "pr", "view"]) })
         #expect(agent.prompts.isEmpty)
+        #expect(orderReleaseJobs([job], runner: gh) == ReleaseOrder(mergedBefore: [job]))
+    }
+
+    @Test("a card moved to Done before the rule was on, whose PR merged after it, gets its release") func doneBeforeMergedAfter() async throws {
+        // The card went to Done with its PR queued; the queue merged it once the rule was on. GitHub's mergedAt decides.
+        let job = try #require(dueStandaloneReleases(tasks: [task(activity: ago(90))], rules: rules, comments: [:]).first)
+        let gh = FakeGitHub(), agent = FakeAgent([goodReply])
+        gh.prs[prURL]?.at = ago(30)
+        #expect(orderReleaseJobs([job], runner: gh).run == [job])
+        #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) == releasedLine("v1.5.0"))
     }
 
     @Test("a PR not yet MERGED waits without a line and stays due") func notMerged() async throws {
@@ -181,6 +199,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         gh.prs[prURL]?.state = "OPEN"
         #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) == nil)
         #expect(gh.creates.isEmpty && agent.prompts.isEmpty)
+        #expect(orderReleaseJobs([job], runner: gh) == ReleaseOrder(waiting: [job]))
         // Nothing was written, so the card is still due, and the app's next refresh runs it again.
         #expect(releaseJobsToRun(tasks: [task()], rules: rules, comments: [:], running: []) == [job])
         #expect(releaseJobsToRun(tasks: [task()], rules: rules, comments: [:], running: ["c1"]).isEmpty)
@@ -234,6 +253,36 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         #expect(comments["c2"]?.map(\.text) == [releasedLine("v1.6.0")])
         #expect(agent.prompts == [releaseLevelPrompt(repo: repo, previousTag: "v1.4.2", commits: [feat]),
                                   releaseLevelPrompt(repo: repo, previousTag: "v1.5.0", commits: [feat2])])
+    }
+
+    @Test("a repo with a PR that cannot be read releases nothing until the order of its merges is known") func unreadableOrder() async throws {
+        let gh = FakeGitHub(), agent = FakeAgent([reply(feat), reply(feat2)])
+        gh.history.append(feat2)
+        gh.prs[pr2URL] = ("MERGED", feat2.sha, ago(5))
+        gh.unreadable = [prURL] // the older PR cannot be read this time
+        var comments: [String: [TrelloComment]] = [:]
+        let tasks = [task("c2", pr: pr2URL), task("c1")]
+        let order = orderReleaseJobs(releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: []), runner: gh)
+        #expect(order.run.isEmpty && order.deferredRepos == [repo])
+        #expect(await refresh(tasks, gh: gh, agent: agent, comments: &comments).isEmpty)
+        #expect(gh.creates.isEmpty)
+        gh.unreadable = []
+        #expect(await refresh(tasks, gh: gh, agent: agent, comments: &comments) == [releasedLine("v1.5.0"), releasedLine("v1.6.0")])
+    }
+
+    @Test("a release that the publisher sees but the agent did not sends the job back to the agent") func publisherRangeMoved() async throws {
+        let gh = FakeGitHub(), agent = FakeAgent([#"{"level":"major","why":"Two changes that break the old settings file.","commits":["a1b2c3d","b2c3d4e"]}"#, goodReply])
+        gh.history.insert(mid, at: 1)
+        // Reads 1 and 2 are the read-only pass and the prompt's tag; read 3 is the publisher's own, after the agent answered.
+        gh.onLatest = { g, n in if n == 3 { g.tags.append(("v1.4.3", mid.sha)); g.releases.append("v1.4.3") } }
+        let job = try #require(dueStandaloneReleases(tasks: [task()], rules: rules, comments: [:]).first)
+        let line = await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks)
+        #expect(line == releasedLine("v1.5.0"))
+        #expect(agent.prompts.count == 2)
+        #expect(agent.prompts.last == releaseLevelPrompt(repo: repo, previousTag: "v1.4.3", commits: [feat]))
+        let create = try #require(gh.creates.first)
+        #expect(gh.creates.count == 1)
+        #expect(!create[create.firstIndex(of: "--notes")! + 1].contains("a1b2c3d"))
     }
 
     @Test("a release that comes out while the agent answers makes the job ask again about the new range") func rangeMoved() async throws {
@@ -291,6 +340,31 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         gh.latestFails = true // the latest release is never read: the tag on the merge answers first
         #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) == releasedLine("v1.5.0"))
         #expect(gh.creates.isEmpty && agent.prompts.isEmpty)
+    }
+
+    @Test("a release on the merge whose url cannot be read now leaves the card due") func recoveryReadFails() async throws {
+        let job = try #require(dueStandaloneReleases(tasks: [task()], rules: rules, comments: [:]).first)
+        let gh = FakeGitHub(), agent = FakeAgent([])
+        gh.release("v1.5.0", on: feat.sha)
+        gh.viewFails = true
+        #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) == nil)
+        #expect(gh.creates.isEmpty && agent.prompts.isEmpty)
+        gh.viewFails = false
+        #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) == releasedLine("v1.5.0"))
+    }
+
+    @Test("finding a release on the merge never creates one, and a gone release goes through the agent") func recoveryNeverCreates() async throws {
+        let job = try #require(dueStandaloneReleases(tasks: [task()], rules: rules, comments: [:]).first)
+        // A tag on the merge whose release is gone: D11's stop, with nothing created and the agent not asked.
+        let gh = FakeGitHub(), agent = FakeAgent([goodReply])
+        gh.tags.append(("v1.5.0", feat.sha))
+        let line = await runReleaseJob(job, runner: gh, ask: agent.ask, stillDue: { false }, lockFolder: testLocks)
+        #expect(line == "Not released: \(repo): tag v1.5.0 already on \(feat.sha) without a release")
+        #expect(gh.creates.isEmpty && agent.prompts.isEmpty)
+        // Tag and release both gone: the normal flow, which asks the agent and here stops at stillDue.
+        gh.tags.removeLast()
+        #expect(await runReleaseJob(job, runner: gh, ask: agent.ask, stillDue: { false }, lockFolder: testLocks) == nil)
+        #expect(gh.creates.isEmpty && agent.prompts.count == 1)
     }
 
     @Test("every English sentence in ReleaseTrigger.swift and AppModel+ReleaseRule.swift is in ReleaseRule.txt with a reason") func machineRead() throws {

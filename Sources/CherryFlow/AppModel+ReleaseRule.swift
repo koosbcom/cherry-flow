@@ -10,8 +10,21 @@ import Foundation
 struct ReleasePendingLine: Equatable {
     var board: String
     var card: String
+    var repo: String
     var line: String
 }
+
+/// The board a batch works on, with the Trello access and store read for it: every read and comment of the batch uses
+/// these, never whatever board is current when the request goes out.
+private struct ReleaseOrigin {
+    let board: String
+    let reader: TrelloReader
+    let writer: TrelloWriter
+    let store: CardStore
+}
+
+/// What a card's comments say before its job runs.
+private enum ReleaseComments { case due, answered, unread }
 
 /// The agent's thread for one job: the first prompt starts it, later ones go to the same thread.
 @MainActor private final class ReleaseThread {
@@ -26,6 +39,7 @@ extension AppModel {
         let pending = releasePending.filter { $0.board == board }
         let jobs = releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments,
                                     running: releasesInProgress.union(pending.map(\.card)))
+            .filter { !releaseMergedBefore.contains(releaseKey($0)) }
         guard !jobs.isEmpty || !pending.isEmpty else { return }
         releasesInProgress.formUnion(jobs.map(\.card))
         releaseWorker = Task { [weak self] in
@@ -35,35 +49,56 @@ extension AppModel {
         }
     }
 
+    private func releaseKey(_ job: ReleaseJob) -> String { "\(job.card)\n\(job.releaseSince.timeIntervalSinceReferenceDate)" }
+
     private func releaseRules() -> ProjectRulesBook {
         ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
     }
 
     private func releaseBatch(_ jobs: [ReleaseJob], pending: [ReleasePendingLine], board: String) async {
-        // Lines made earlier whose comment failed: sent again while their board is the one shown.
-        for p in pending where releaseBoardKey == board {
-            if await postComment(p.card, p.line) { releasePending.removeAll { $0 == p } }
+        let storeNow = store
+        guard let access = try? await trelloAccess(), releaseBoardKey == board, store == storeNow else { return }
+        let origin = ReleaseOrigin(board: board, reader: access.reader, writer: access.writer, store: storeNow)
+
+        // Lines made earlier whose comment failed. The comment may have been saved with its answer lost, so the card is read
+        // first and the line is dropped if it is already there.
+        for p in pending {
+            switch await releaseComments(card: p.card, repo: p.repo, origin: origin, fresh: true) {
+            case .answered: releasePending.removeAll { $0 == p }
+            case .due: if await releasePost(p.card, p.line, origin: origin) { releasePending.removeAll { $0 == p } }
+            case .unread: continue
+            }
         }
-        var checked: [ReleaseJob] = []
-        for job in jobs where await commentsSayDue(job, board: board) { checked.append(job) }
-        // Oldest merge first, so a newer release never swallows the range of an older one.
+
+        // Oldest merge first, so a newer release never takes the commits of an older merge. A repo whose order is not
+        // known (a PR or a card's comments could not be read, or a job had to wait) runs nothing more in this batch.
         let runner = AppModel.toolRunner
-        let ordered = await Task.detached { orderReleaseJobs(checked, runner: runner) }.value
-        for job in ordered { await runRelease(job, board: board) }
+        let order = await Task.detached { orderReleaseJobs(jobs, runner: runner) }.value
+        releaseMergedBefore.formUnion(order.mergedBefore.map(releaseKey))
+        var blocked = order.deferredRepos
+        for job in order.run where !blocked.contains(job.repo.lowercased()) {
+            guard releaseBoardKey == board else { return }
+            switch await releaseComments(card: job.card, repo: job.repo, origin: origin, fresh: false) {
+            case .answered: continue
+            case .unread: blocked.insert(job.repo.lowercased()); continue
+            case .due: break
+            }
+            guard releaseStillDue(job, board: board) else { continue }
+            if await runRelease(job, origin: origin) == nil { blocked.insert(job.repo.lowercased()) }
+        }
     }
 
-    /// Done cards' comments are not read with the board, so each card's are read once per board before its first job:
-    /// a line already there ends the attempt. A failed read leaves the card for the next refresh.
-    private func commentsSayDue(_ job: ReleaseJob, board: String) async -> Bool {
-        let key = board + "\n" + job.card
-        if !releaseCommentsRead.contains(key) {
-            guard let reader = try? await trelloAccess().reader else { return false }
-            let r = await Web.load(reader.comments(card: job.card))
-            guard r.status == 200, let found = try? decodeComments(r.data), releaseBoardKey == board else { return false }
-            keepComments(job.card, found)
+    /// Done cards' comments are not read with the board, so each card's are read once per board before its first job
+    /// (`fresh` reads them again).
+    private func releaseComments(card: String, repo: String, origin: ReleaseOrigin, fresh: Bool) async -> ReleaseComments {
+        let key = origin.board + "\n" + card
+        if fresh || !releaseCommentsRead.contains(key) {
+            let r = await Web.load(origin.reader.comments(card: card), store: origin.store)
+            guard r.status == 200, let found = try? decodeComments(r.data), releaseBoardKey == origin.board else { return .unread }
+            keepComments(card, found)
             releaseCommentsRead.insert(key)
         }
-        return releaseStillDue(job, board: board)
+        return hasReleaseLine(comments[card] ?? [], repo: repo) ? .answered : .due
     }
 
     /// The job is still due on its own board: the card, its comments and the rule as they are now.
@@ -72,19 +107,31 @@ extension AppModel {
             && releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments, running: []).contains(job)
     }
 
-    private func runRelease(_ job: ReleaseJob, board: String) async {
+    /// Runs the job and comments its line; returns the line, or nil when the job had nothing to do yet.
+    private func runRelease(_ job: ReleaseJob, origin: ReleaseOrigin) async -> String? {
         let thread = ReleaseThread()
         let line = await runReleaseJob(job, runner: AppModel.toolRunner, ask: { [weak self] prompt in
             guard let self else { throw CancellationError() }
             return try await self.askReleaseAgent(prompt, job: job, thread: thread)
         }, stillDue: { [weak self] in
-            await self?.releaseStillDue(job, board: board) ?? false
+            await self?.releaseStillDue(job, board: origin.board) ?? false
         })
         if let id = thread.id { settleHelper(id) }
-        guard let line else { return } // nothing written: the card stays due for the next refresh
-        // The line goes to the board the job came from. If that board is not shown, or the comment fails, it waits.
-        if releaseBoardKey == board, await postComment(job.card, line) { return }
-        releasePending.append(ReleasePendingLine(board: board, card: job.card, line: line))
+        guard let line else { return nil } // nothing written: the card stays due for the next refresh
+        // The line goes to the board the job came from; if that fails it waits and is sent again on a later refresh.
+        if await !releasePost(job.card, line, origin: origin) {
+            releasePending.append(ReleasePendingLine(board: origin.board, card: job.card, repo: job.repo, line: line))
+        }
+        return line
+    }
+
+    /// Comments `line` on the card through the origin's writer and store. False when it was not sent.
+    private func releasePost(_ card: String, _ line: String, origin: ReleaseOrigin) async -> Bool {
+        guard releaseBoardKey == origin.board else { return false }
+        let r = await Web.load(origin.writer.comment(card: card, text: line), store: origin.store)
+        guard r.status == 200 else { return false }
+        if releaseBoardKey == origin.board { noteSentComment(card, TrelloComment(at: Date(), text: line)) }
+        return true
     }
 
     /// Sends one prompt to the release agent and waits for its reply. The error text ends up in a `Not released:` line on the
