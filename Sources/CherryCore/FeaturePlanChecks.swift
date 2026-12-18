@@ -10,6 +10,7 @@ public struct PlanProblem: Equatable, Sendable {
     public var card: String?
     public var message: String
     public var blocking: Bool
+    public var fix: PlanFix? = nil // CF-421 phase 0: not filled yet
     public init(card: String?, message: String, blocking: Bool = true) { self.card = card; self.message = message; self.blocking = blocking }
 }
 
