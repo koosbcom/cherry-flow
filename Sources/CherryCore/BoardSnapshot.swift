@@ -40,6 +40,11 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     /// CF-412: the repo on the card's `Repo:` line, and when the card last changed on the board.
     public var cardRepo: String? = nil
     public var cardActivity: Date? = nil
+    /// CF-414: the stage on the card's `Stage:` line, and true when it has a `Promote:` line.
+    public var stage: StageKind? = nil
+    public var promote: Bool = false
+    /// CF-414: the cards on its `Depends on:` line (CF ids or short links).
+    public var dependsOn: [String] = []
 }
 
 public struct Column: Equatable, Sendable {
@@ -54,6 +59,7 @@ public struct BoardSnapshot: Sendable {
     /// Short link to project, for every card on the board, including Done cards too old to show.
     public var projectOf: [String: String] = [:]
     /// CF-412: Done standalone cards with a PR, including those too old to show; the release rule looks at these.
+    /// CF-414: also every Done prod stage card and Done promote card with a PR, which a delivery's release reads.
     public var releaseCandidates: [TaskItem] = []
     public init() {}
 
@@ -90,11 +96,13 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             snapshot.projectOf[card.shortLink] = project
             let standalone = isStandaloneCard(desc: card.desc) && (features[card.id] ?? "").isEmpty
             // CF-412: every Done standalone card with a PR, however old, may still owe a release.
-            if list == .done, standalone, let pr = state?.pr {
-                var t = TaskItem(id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: nil, list: list,
+            let stage = stageLine(card.desc), promote = promoteLine(card.desc)
+            if list == .done, (standalone && state?.pr != nil) || stage == .prod || (promote && state?.pr != nil) {
+                var t = TaskItem(id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title,
+                                 topic: standalone ? nil : feature(of: card, title: title, features), list: list,
                                  phase: state?.phase, status: taskStatus(state?.phase, in: list), running: false, stuck: nil, since: state?.phaseAt ?? card.lastActivity,
-                                 lastActivity: nil, repo: state?.repo, pr: pr, name: card.name, standalone: true)
-                t.cardRepo = repoLine(card.desc); t.cardActivity = card.lastActivity
+                                 lastActivity: nil, repo: state?.repo, pr: state?.pr, name: card.name, standalone: standalone)
+                t.cardRepo = repoLine(card.desc); t.cardActivity = card.lastActivity; t.stage = stage; t.promote = promote; t.dependsOn = dependencies(card.desc)
                 snapshot.releaseCandidates.append(t)
             }
             if list == .done, now.timeIntervalSince(state?.doneAt ?? card.lastActivity) > doneDays * 86_400 { continue }
@@ -107,7 +115,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
-                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity))
+                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc)))
         }
     }
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.
