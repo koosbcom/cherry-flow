@@ -237,11 +237,12 @@ private func chatVerbatim(project: String) -> [String] {
         "the list names `Backlog`, `To Do`, `Ready` and `Discarded`",
         "card ids such as `CF-<n>`",
         "each `before` value, copied exactly from the card file",
+        "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
         "the `[\(project)] ` title prefix",
     ]
 }
 
-private let chatLanguageExtra = "In this chat that means every text the user reads, whatever language the question or the card files use: the `answer`, each block's verdict, note, steps, checklist, compare and labels, and each proposal's `after` and `why`."
+private let chatLanguageExtra = "In this chat that means every text the user reads, whatever language the question or the card files use: the `answer`, each block's verdict, note, steps, checklist, compare and labels, and each proposal's `after` and `why`, except an `after` that must be one exact word, such as `retry`."
 
 /// Renders the current project's card files (`CF-<n>.md`) and commit history files (`history-<repo>.md`).
 /// Leaves out other projects' cards (matching the Board's exact project name), skips Done and Discarded unless selected,
