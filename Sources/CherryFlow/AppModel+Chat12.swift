@@ -78,6 +78,7 @@ extension AppModel {
             material: material,
             decisions: snapshot.decisions,
             attachments: pendingAttachments,
+            language: .app, // the reply follows the app's language (CF-420)
             run: ChatReadyRunner(ProcessRunner())
         )
         guard epoch == chatEpoch else {
