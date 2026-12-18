@@ -103,10 +103,11 @@ func releaseLockFile(in folder: URL, repo: String, mergeSha: String) -> URL {
     folder.appendingPathComponent("\(repo.lowercased().replacingOccurrences(of: "/", with: "__"))@\(mergeSha.lowercased()).lock")
 }
 
-private struct PublishStop: Error { var line: ReleaseLine }
+struct PublishStop: Error { var line: ReleaseLine } // internal: ReleaseTrigger.swift (CF-412) calls `publish` too
 
-/// The publishing steps; `decide` gets the commits of the release and gives the decision and floor, or why not.
-private func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFolder: URL,
+/// The publishing steps; `decide` gets the commits of the release and gives the decision and floor, or why not. Nothing is
+/// created before `decide` succeeds, so a `decide` that always refuses makes a read-only probe.
+func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFolder: URL,
                      decide: ([ReleaseCommit]) -> Result<(ReleaseDecision, ReleaseLevel?), PublishStop>) -> ReleaseLine {
     func stop(_ why: String) -> PublishStop { PublishStop(line: .notReleased(repo: repo, why: why)) }
     func gh(_ args: [String]) throws -> String {
