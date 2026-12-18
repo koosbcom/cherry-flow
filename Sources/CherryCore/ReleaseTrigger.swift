@@ -35,13 +35,16 @@ public func pullRequestRepo(_ url: URL) -> String? {
 }
 
 /// The cards in Done with a PR, standalone, of a project with release on, and without a `Released:` or `Not released:` line
-/// for their repo yet. The PR must be in the card's repo. Whether it is merged, and when, is `runReleaseJob`'s to check.
+/// for their repo yet. The card must name its repo (dispatcher state or `Repo:` line) and the PR must be in it. A card last
+/// changed before the rule was turned on was merged before it too, so it is left out. Whether the PR is merged, and when, is
+/// `runReleaseJob`'s to check.
 public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]]) -> [ReleaseJob] {
     tasks.compactMap { task in
         guard task.list == .done, task.standalone, let pr = task.pr, let prRepo = pullRequestRepo(pr) else { return nil }
-        let repo = task.repo ?? prRepo
-        guard repo.lowercased() == prRepo.lowercased(),
-              let rule = rules[task.project], rule.release, let since = rule.releaseSince else { return nil }
+        let named = [task.repo, task.cardRepo].compactMap { $0 }
+        guard let repo = named.first, named.allSatisfy({ $0.lowercased() == prRepo.lowercased() }),
+              let rule = rules[task.project], rule.release, let since = rule.releaseSince,
+              task.cardActivity.map({ $0 >= since }) ?? true else { return nil }
         let lines = (comments[task.id] ?? []).flatMap { parseReleaseLines($0.text) }
         let answered = lines.contains { line in
             switch line {
@@ -52,68 +55,109 @@ public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, co
     }
 }
 
-/// Runs one job: nil when there is nothing to do yet (the PR is not `MERGED`, or `gh` could not say) or ever (merged before
-/// `releaseSince`); otherwise the one line for the card. In order: `gh pr view`, the latest release and the commits since
-/// it, the agent's level (asked again once if its reply cannot be read), then `publishRelease` on the merge commit.
-/// `ask` sends a prompt to the agent and returns its reply; the second call is the retry, on the same conversation.
+/// The jobs a refresh starts: every due job that is not already running. A job that returned nil is due again at once.
+public func releaseJobsToRun(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]], running: Set<String>) -> [ReleaseJob] {
+    dueStandaloneReleases(tasks: tasks, rules: rules, comments: comments).filter { !running.contains($0.card) }
+}
+
+/// The jobs in the order their releases must go out: merged PRs by `mergedAt`, oldest first, so each release's range starts
+/// at the one before it; PRs that are not merged (or could not be read) after them, in the order given.
+public func orderReleaseJobs(_ jobs: [ReleaseJob], runner: any CommandRunner) -> [ReleaseJob] {
+    let dated = jobs.enumerated().map { i, job -> (job: ReleaseJob, at: Date?, i: Int) in
+        let view = runner.run(prViewCommand(job), in: triggerDir)
+        return (job, view.status == 0 ? mergedPR(view.out)?.mergedAt : nil, i)
+    }
+    return dated.sorted { a, b in
+        switch (a.at, b.at) {
+        case let (x?, y?): return x != y ? x < y : a.i < b.i
+        case (.some, nil): return true
+        case (nil, .some): return false
+        case (nil, nil): return a.i < b.i
+        }
+    }.map(\.job)
+}
+
+/// Runs one job: nil when there is nothing to do yet (the PR is not `MERGED`, `gh` could not be read, or `stillDue` says the
+/// card or rule changed) or ever (merged before `releaseSince`); otherwise the one line for the card. In order: `gh pr view`,
+/// a release already on the merge commit, the latest release and the commits since it, the agent's level (asked again once
+/// if its reply cannot be read), the latest release once more, then `publishRelease` on the merge commit.
+/// `ask` sends a prompt to the agent and returns its reply; later calls go to the same conversation.
 public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Sendable (String) async throws -> String,
-                          lockFolder: URL = releaseLockFolder()) async -> String? {
+                          stillDue: @Sendable () async -> Bool = { true }, lockFolder: URL = releaseLockFolder()) async -> String? {
     let repo = job.repo
     func notReleased(_ why: String) -> String { releaseLineText(.notReleased(repo: repo, why: why)) }
 
     // 1. Only a merge GitHub confirms, and only one made since the rule was turned on.
-    let view = runner.run(["gh", "pr", "view", job.pr.absoluteString, "--json", "state,mergeCommit,mergedAt"], in: triggerDir)
+    let view = runner.run(prViewCommand(job), in: triggerDir)
     guard view.status == 0, let pr = mergedPR(view.out), pr.mergedAt >= job.releaseSince else { return nil }
 
-    // 2. What the agent reads: the commits since the latest release, up to the merge.
-    var base: String?
-    let latest = runner.run(["gh", "api", "repos/\(repo)/releases/latest"], in: triggerDir)
-    if latest.status == 0 {
-        struct Latest: Decodable { var tag_name: String }
-        guard let tag = (try? JSONDecoder().decode(Latest.self, from: Data(latest.out.utf8)))?.tag_name else {
-            return notReleased("the latest release could not be read")
-        }
-        base = tag
-    } else if !(latest.err + latest.out).contains("HTTP 404") {
-        return notReleased(triggerError(latest))
+    // 2. A release already on the merge (an earlier run whose line was lost): publishRelease returns it, or why not, before
+    //    it would create anything, so the decision passed is never used and the agent is not asked.
+    let tags = runner.run(["gh", "api", "repos/\(repo)/tags", "--paginate", "--jq", ".[] | .name + \" \" + .commit.sha"], in: triggerDir)
+    guard tags.status == 0 else { return nil }
+    let tagged = tags.out.split(whereSeparator: \.isNewline).contains { line in
+        let parts = line.split(separator: " ")
+        return parts.count == 2 && isReleaseSemver(String(parts[0])) && parts[1].lowercased() == pr.mergeSha
     }
-    let listed = runner.run(releaseCommitsCommand(repo: repo, base: base, head: pr.mergeSha), in: triggerDir)
-    guard listed.status == 0 else { return notReleased(triggerError(listed)) }
-    guard let range = parseReleaseCommits(listed.out) else { return notReleased("the commits since \(base ?? "the start") could not be read") }
-    if range.isEmpty {
-        // Nothing new since the latest release: it may be this merge's own, made by an earlier run whose line was lost.
-        // With a semver tag on the sha, publishRelease returns that tag's release (or stops) before it would create one,
-        // so the decision passed is never used.
-        let tags = runner.run(["gh", "api", "repos/\(repo)/tags", "--paginate", "--jq", ".[] | .name + \" \" + .commit.sha"], in: triggerDir)
-        guard tags.status == 0 else { return notReleased(triggerError(tags)) }
-        let tagged = tags.out.split(whereSeparator: \.isNewline).contains { line in
-            let parts = line.split(separator: " ")
-            return parts.count == 2 && isReleaseSemver(String(parts[0])) && parts[1].lowercased() == pr.mergeSha
-        }
-        guard tagged else { return notReleased("no commits since \(base ?? "the start")") }
+    if tagged {
         return publishRelease(repo: repo, mergeSha: pr.mergeSha, decision: ReleaseDecision(level: .patch, why: "Already released.", commits: []),
                               floor: nil, runner: runner, lockFolder: lockFolder)
     }
 
-    // 3. The level, read from the agent's reply; one more try with the problem named.
-    let decision: ReleaseDecision
-    do {
-        switch parseReleaseDecision(try await ask(releaseLevelPrompt(repo: repo, previousTag: base, commits: range)), range: range) {
-        case .success(let d): decision = d
-        case .failure(let problem):
-            guard case .success(let d) = parseReleaseDecision(try await ask(retryPrompt(problem)), range: range) else {
-                return notReleased("the agent's level could not be read")
+    // 3. The range and the agent's level. If another release came out while the agent was answering, the range changed:
+    //    ask again about the new one, so the level and the notes cite only commits this release ships.
+    var asked = 0
+    while true {
+        guard let (base, range) = releaseRange(repo: repo, head: pr.mergeSha, runner: runner) else { return nil }
+        guard !range.isEmpty else { return notReleased("no commits since \(base ?? "the start")") }
+        guard asked < releaseRangeRounds else { return notReleased("the latest release kept changing while the agent chose the level") }
+        asked += 1
+        let decision: ReleaseDecision
+        do {
+            switch parseReleaseDecision(try await ask(releaseLevelPrompt(repo: repo, previousTag: base, commits: range)), range: range) {
+            case .success(let d): decision = d
+            case .failure(let problem):
+                guard case .success(let d) = parseReleaseDecision(try await ask(retryPrompt(problem)), range: range) else {
+                    return notReleased("the agent's level could not be read")
+                }
+                decision = d
             }
-            decision = d
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return notReleased("the agent could not be asked: \(error)")
         }
-    } catch is CancellationError {
-        return nil
-    } catch {
-        return notReleased("the agent could not be asked: \(error)")
-    }
+        guard let (nowBase, _) = releaseRange(repo: repo, head: pr.mergeSha, runner: runner, commits: false) else { return nil }
+        guard nowBase == base else { continue }
 
-    // 4. The release on the merge commit, and its line.
-    return publishRelease(repo: repo, mergeSha: pr.mergeSha, decision: decision, floor: releaseFloor(range), runner: runner, lockFolder: lockFolder)
+        // 4. The card, the rule and the board may have changed while the agent answered.
+        guard await stillDue() else { return nil }
+        return publishRelease(repo: repo, mergeSha: pr.mergeSha, decision: decision, floor: releaseFloor(range), runner: runner, lockFolder: lockFolder)
+    }
+}
+
+/// How many times a job asks the agent about a range before it gives up on a latest release that keeps moving.
+let releaseRangeRounds = 3
+
+/// The latest release's tag (nil: none yet) and, with `commits`, the commits from it to `head`; nil when `gh` could not say.
+private func releaseRange(repo: String, head: String, runner: any CommandRunner, commits: Bool = true) -> (base: String?, range: [ReleaseCommit])? {
+    var base: String?
+    let latest = runner.run(["gh", "api", "repos/\(repo)/releases/latest"], in: triggerDir)
+    if latest.status == 0 {
+        struct Latest: Decodable { var tag_name: String }
+        guard let tag = (try? JSONDecoder().decode(Latest.self, from: Data(latest.out.utf8)))?.tag_name else { return nil }
+        base = tag
+    } else if !(latest.err + latest.out).contains("HTTP 404") {
+        return nil
+    }
+    guard commits else { return (base, []) }
+    let listed = runner.run(releaseCommitsCommand(repo: repo, base: base, head: head), in: triggerDir)
+    guard listed.status == 0, let range = parseReleaseCommits(listed.out) else { return nil }
+    return (base, range)
+}
+
+private func prViewCommand(_ job: ReleaseJob) -> [String] {
+    ["gh", "pr", "view", job.pr.absoluteString, "--json", "state,mergeCommit,mergedAt"]
 }
 
 /// A merged PR as `gh pr view --json state,mergeCommit,mergedAt` gives it; nil unless it is `MERGED` with a full sha and a date.
@@ -133,9 +177,3 @@ private func githubDate(_ text: String) -> Date? {
 }
 
 private let triggerDir = FileManager.default.temporaryDirectory
-
-/// The first line `gh` printed about its failure.
-private func triggerError(_ r: CommandResult) -> String {
-    (r.err + "\n" + r.out).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
-        ?? "gh exited \(r.status)"
-}

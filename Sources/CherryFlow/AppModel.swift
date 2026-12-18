@@ -148,8 +148,11 @@ final class AppModel {
     @ObservationIgnored private var commentsSeen: [String: Date] = [:]
     // CF-412: the standalone release jobs of this session (AppModel+ReleaseRule.swift). Nothing about them is stored on disk.
     @ObservationIgnored var releasesInProgress: Set<String> = []
-    @ObservationIgnored var releaseRetryAt: [String: Date] = [:]
     @ObservationIgnored var releaseWorker: Task<Void, Never>?
+    /// Cards whose comments were read fresh for the release check, by board (`releaseBoardKey`).
+    @ObservationIgnored var releaseCommentsRead: Set<String> = []
+    /// Lines whose comment could not be sent yet, by board and card, sent again on later refreshes.
+    @ObservationIgnored var releasePending: [ReleasePendingLine] = []
     @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
@@ -2782,6 +2785,11 @@ extension AppModel {
     /// CF-412: a card's comments as just read, kept so the release check sees its `Released:` line.
     func keepComments(_ card: String, _ fresh: [TrelloComment]) { comments[card] = fresh }
 
+    /// CF-412: the board a release job came from; its line is only sent while that board is the one read.
+    var releaseBoardKey: String {
+        [folder, String(describing: store), trelloStore.map { String(describing: $0) } ?? "", trelloBoard ?? ""].joined(separator: "\n")
+    }
+
     /// Replaces cached comments for a card after a fresh read (e.g. when a rollout note changed before sending).
     func refreshCardComments(_ card: String, comments fresh: [TrelloComment], from: String) {
         guard folder == from else { return }
@@ -2795,7 +2803,9 @@ extension AppModel {
             let t = try await trelloAccess()
             let r = await Web.load(t.writer.comment(card: card, text: text))
             guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
-            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+            let entry = TrelloComment(at: Date(), text: text)
+            comments[card, default: []].append(entry)
+            if details[card] != nil { details[card]?.comments.append(entry) } // an open panel shows it at once
             hurryTrello()
             return true
         } catch { say(String(localized: "Not sent to \(card): \(String(describing: error)).", table: "AppMessages", bundle: .cherry)); return false }

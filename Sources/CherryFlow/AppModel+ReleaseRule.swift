@@ -2,58 +2,89 @@ import CherryCore
 import Foundation
 
 // CF-412: the release rule for standalone cards. On every board refresh (never on the sample board) the due jobs run one at a
-// time. A `Released:` or `Not released:` line goes on the card and ends the card's attempt; a nil leaves the card due for a
-// later refresh. Nothing is stored on disk, so a merge made while the app was closed is picked up after it opens.
+// time, oldest merge first. A `Released:` or `Not released:` line goes on the card and ends the card's attempt; a nil leaves
+// the card due for the next refresh. Nothing is stored on disk, so a merge made while the app was closed is picked up after it
+// opens.
 
-/// The agent's thread for one job: the first prompt starts it, the retry goes to the same thread.
+/// A line that could not be commented yet, kept for the board its job came from.
+struct ReleasePendingLine: Equatable {
+    var board: String
+    var card: String
+    var line: String
+}
+
+/// The agent's thread for one job: the first prompt starts it, later ones go to the same thread.
 @MainActor private final class ReleaseThread {
     var id: String?
     var turn = 0
 }
 
 extension AppModel {
-    /// How long a job that had nothing to do yet waits before it runs again.
-    private static let releaseRetryGap: TimeInterval = 60
-
     func runDueReleases() {
         guard !sample, releaseWorker == nil, trello.value != nil else { return }
-        let book = ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
-        let now = Date()
-        let due = dueStandaloneReleases(tasks: snapshot.tasks, rules: book, comments: comments)
-            .filter { !releasesInProgress.contains($0.card) && now >= releaseRetryAt[$0.card] ?? .distantPast }
-        guard !due.isEmpty else { return }
-        releasesInProgress.formUnion(due.map(\.card))
+        let board = releaseBoardKey
+        let pending = releasePending.filter { $0.board == board }
+        let jobs = releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments,
+                                    running: releasesInProgress.union(pending.map(\.card)))
+        guard !jobs.isEmpty || !pending.isEmpty else { return }
+        releasesInProgress.formUnion(jobs.map(\.card))
         releaseWorker = Task { [weak self] in
-            for job in due {
-                await self?.runRelease(job)
-                self?.releasesInProgress.remove(job.card)
-            }
+            await self?.releaseBatch(jobs, pending: pending, board: board)
+            self?.releasesInProgress.subtract(jobs.map(\.card))
             self?.releaseWorker = nil
         }
     }
 
-    private func runRelease(_ job: ReleaseJob) async {
-        // Done cards' comments are not read with the board, so read them now: a line already there ends the attempt.
-        guard let reader = try? await trelloAccess().reader else { releaseRetryAt[job.card] = Date().addingTimeInterval(Self.releaseRetryGap); return }
-        let r = await Web.load(reader.comments(card: job.card))
-        guard r.status == 200, let found = try? decodeComments(r.data) else {
-            releaseRetryAt[job.card] = Date().addingTimeInterval(Self.releaseRetryGap); return
-        }
-        keepComments(job.card, found)
-        let book = ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
-        let task = snapshot.tasks.filter { $0.id == job.card }
-        guard dueStandaloneReleases(tasks: task, rules: book, comments: [job.card: found]) == [job] else { return }
+    private func releaseRules() -> ProjectRulesBook {
+        ProjectRulesBook.load(url: projectRulesURL(home: FileManager.default.homeDirectoryForCurrentUser))
+    }
 
+    private func releaseBatch(_ jobs: [ReleaseJob], pending: [ReleasePendingLine], board: String) async {
+        // Lines made earlier whose comment failed: sent again while their board is the one shown.
+        for p in pending where releaseBoardKey == board {
+            if await postComment(p.card, p.line) { releasePending.removeAll { $0 == p } }
+        }
+        var checked: [ReleaseJob] = []
+        for job in jobs where await commentsSayDue(job, board: board) { checked.append(job) }
+        // Oldest merge first, so a newer release never swallows the range of an older one.
+        let runner = AppModel.toolRunner
+        let ordered = await Task.detached { orderReleaseJobs(checked, runner: runner) }.value
+        for job in ordered { await runRelease(job, board: board) }
+    }
+
+    /// Done cards' comments are not read with the board, so each card's are read once per board before its first job:
+    /// a line already there ends the attempt. A failed read leaves the card for the next refresh.
+    private func commentsSayDue(_ job: ReleaseJob, board: String) async -> Bool {
+        let key = board + "\n" + job.card
+        if !releaseCommentsRead.contains(key) {
+            guard let reader = try? await trelloAccess().reader else { return false }
+            let r = await Web.load(reader.comments(card: job.card))
+            guard r.status == 200, let found = try? decodeComments(r.data), releaseBoardKey == board else { return false }
+            keepComments(job.card, found)
+            releaseCommentsRead.insert(key)
+        }
+        return releaseStillDue(job, board: board)
+    }
+
+    /// The job is still due on its own board: the card, its comments and the rule as they are now.
+    private func releaseStillDue(_ job: ReleaseJob, board: String) -> Bool {
+        releaseBoardKey == board
+            && releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: releaseRules(), comments: comments, running: []).contains(job)
+    }
+
+    private func runRelease(_ job: ReleaseJob, board: String) async {
         let thread = ReleaseThread()
         let line = await runReleaseJob(job, runner: AppModel.toolRunner, ask: { [weak self] prompt in
             guard let self else { throw CancellationError() }
             return try await self.askReleaseAgent(prompt, job: job, thread: thread)
+        }, stillDue: { [weak self] in
+            await self?.releaseStillDue(job, board: board) ?? false
         })
         if let id = thread.id { settleHelper(id) }
-        guard let line else { releaseRetryAt[job.card] = Date().addingTimeInterval(Self.releaseRetryGap); return }
-        releaseRetryAt[job.card] = nil
-        // A comment that fails to send leaves the card due; the next run finds the release on the merge and does not make another.
-        if !(await postComment(job.card, line)) { releaseRetryAt[job.card] = Date().addingTimeInterval(Self.releaseRetryGap) }
+        guard let line else { return } // nothing written: the card stays due for the next refresh
+        // The line goes to the board the job came from. If that board is not shown, or the comment fails, it waits.
+        if releaseBoardKey == board, await postComment(job.card, line) { return }
+        releasePending.append(ReleasePendingLine(board: board, card: job.card, line: line))
     }
 
     /// Sends one prompt to the release agent and waits for its reply. The error text ends up in a `Not released:` line on the
