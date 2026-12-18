@@ -1449,9 +1449,9 @@ final class AppModel {
         rebuild()
         followDeliverables()
         say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
-        // CF-413: after the rebuild, so the rules land under the name the sidebar shows (a dispatcher project keeps its own
-        // spelling), and after the message above, so a failed move stays on screen.
-        moveRules(from: from, to: projectsWithAdded.first { sameName($0, to) } ?? to)
+        // CF-413: under the name CherryAgent confirms (a dispatcher project renamed back keeps its own spelling), and after
+        // the message above, so a failed move stays on screen.
+        moveRules(from: from, to: await confirmedProjectName(to))
         hurryTrello()
         return nil
     }

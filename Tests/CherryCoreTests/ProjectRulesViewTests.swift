@@ -46,7 +46,7 @@ import Testing
         let keys = try Self.tableKeys()
         let asked = try Self.asked(in: Self.files, call: /(?:String\(localized:|Text\()\s*"((?:[^"\\]|\\.)*)",\s*(?:table|tableName): "ProjectRules"/)
         #expect(asked.count >= 10)
-        #expect(asked.filter { !keys.contains($0.key) && !keys.contains($0.key.replacingOccurrences(of: "%@", with: "%lld")) }.map { "\($0.file): \($0.key)" } == [])
+        #expect(asked.filter { !keys.contains($0.key) }.map { "\($0.file): \($0.key)" } == [])
     }
 
     private static func tableKeys() throws -> Set<String> {
@@ -61,7 +61,9 @@ import Testing
         for file in files {
             let text = try sourceLines(file).joined(separator: "\n")
             for m in text.matches(of: call) {
-                out.append((file, String(m.1).replacing(/\\\([^)]*\)/, with: "%@")))
+                // The character limit is an Int, so its key reads %lld; every other interpolation here is a String.
+                let key = String(m.1).replacing("\\(projectRulesLimit)", with: "%lld")
+                out.append((file, key.replacing(/\\\([^)]*\)/, with: "%@")))
             }
         }
         return out

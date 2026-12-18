@@ -50,6 +50,17 @@ extension AppModel {
         do { try moveProjectRules(url: projectRulesFile, from: old, to: new) } catch { sayRulesNotUpdated(error) }
     }
 
+    /// The name a renamed project is shown under, as CherryAgent's board now reads: a dispatcher project renamed back to its
+    /// own name in other capitals is shown with its own spelling. The sample board, or a board that can't be read, keeps
+    /// what the sidebar shows now, else the name typed.
+    func confirmedProjectName(_ to: String) async -> String {
+        let local = projectsWithAdded.first { sameName($0, to) } ?? to
+        guard !sample, case .cherry = store, let reader = try? await trelloAccess().reader else { return local }
+        let r = await Web.load(reader.board(), store: store)
+        guard r.status == 200, let lists = try? decodeLists(r.data) else { return local }
+        return lists.flatMap(\.cards).lazy.map { parseTitle($0.name).project }.first { sameName($0, to) } ?? local
+    }
+
     /// After a delete only, also on the sample board (its own file).
     func dropRules(_ project: String) {
         do { try dropProjectRules(url: projectRulesFile, project: project) } catch { sayRulesNotUpdated(error) }
