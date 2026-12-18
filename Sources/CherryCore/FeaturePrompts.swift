@@ -452,7 +452,7 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 /// The first message of the interviewer's thread.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
-                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en) -> String {
+                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
@@ -479,7 +479,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - You may read code, specs and git history. Never read or print secrets.
     - \(materialNote)
 
-    Project: \(project)
+    \(projectRulesSection(projectRules, "What you ask, recommend and propose follows the project's rules below."))Project: \(project)
     Repos: \(repos.isEmpty ? "(none)" : repos.joined(separator: ", "))
 
     \(fenced("His description", description))
@@ -493,12 +493,29 @@ public func interviewerPrompt(project: String, description: String, attachments:
     return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
 }
 
+/// The "Project rules" section with the block from `projectRulesBlock` and what it means for this agent, or "" without a
+/// block, so a prompt without rules stays byte for byte as it was.
+func projectRulesSection(_ block: String?, _ note: String) -> String {
+    guard let block, !block.isEmpty else { return "" }
+    return "Project rules\n" + note + "\n" + block + "\n\n"
+}
+
+/// What the project's rules mean for the planner, at the start and in every revision.
+let plannerRulesNote = "plan each card so that what it builds and how it checks the work keep to them."
+
+/// The project's rules re-read for a later turn, so edits made since the thread started reach it; nil without a block.
+func projectRulesTurn(_ block: String?, _ note: String) -> String? {
+    guard let block, !block.isEmpty else { return nil }
+    return "Project rules\nThe project's rules as they are now, in place of any earlier version. " + note + "\n" + block
+}
+
 /// Cherry Flow reads the `runsIn` option he picks word for word, so these stay English in every language.
 let runsInLabels = "the option labels of a `runsIn` question: \"production\", environment names such as \"staging\", and stage lists such as \"local, staging, production\", spelled exactly so"
 
 /// The next message to the interviewer: his answer, or the line he reopened, or a request for the first question.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
-public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft, budget: Int? = nil) -> String {
+public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft, budget: Int? = nil,
+                            projectRules: String? = nil) -> String {
     let asked = draft.asked.count, budget = budget ?? (draft.size ?? .medium).questionBudget
     let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
@@ -524,6 +541,7 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
     }
     if let new = newFilesSection(newFiles) { parts.append(new) }
     parts.append(fenced("The deliverable panel now", deliverableText(draft.deliverable)))
+    if let rules = projectRulesTurn(projectRules, "What you ask, recommend and propose follows them.") { parts.append(rules) }
     parts.append(turnNote)
     parts.append(replyReminder("one question or a lock proposal"))
     return parts.joined(separator: "\n\n")
@@ -561,7 +579,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = [],
-                          language: OutputLanguage = .en) -> String {
+                          language: OutputLanguage = .en, projectRules: String? = nil) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let rolloutRule = deliverable.stages.map { stages in
         let local = stages.contains { $0.kind == .local && $0.on }
@@ -621,7 +639,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - Leave `checkChanges` empty in this first plan.
     - \(materialNote)
 
-    \(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
+    \(projectRulesSection(projectRules, "Every card you write follows the project's rules below: \(plannerRulesNote)"))\(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
 
     \(fenced("Research notes", notes))
 
@@ -635,20 +653,20 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
 }
 
 /// Sends the refuter's findings back to the planner.
-public func plannerRevision(findings: [RefuterVerdict.Finding]) -> String {
+public func plannerRevision(findings: [RefuterVerdict.Finding], projectRules: String? = nil) -> String {
     let list = findings.map { "- \($0.card.map { "\($0): " } ?? "")\($0.problem)" }.joined(separator: "\n")
     return """
     A separate check of your plan found the problems below. Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed.
 
     \(fenced("What the check found", list))
 
-    \(turnNote)
+    \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(turnNote)
     \(replyReminder("a `plan`"))
     """
 }
 
 /// Sends Sergio's request, in his words, to the planner.
-public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles: [FeatureFile] = []) -> String {
+public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles: [FeatureFile] = [], projectRules: String? = nil) -> String {
     let current = plan.map {
         "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n"
     } ?? ""
@@ -657,7 +675,7 @@ public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles:
 
     \(current)\(newFilesSection(newFiles).map { $0 + "\n\n" } ?? "")\(fenced("His request", request))
 
-    \(readOnly) The other rules still hold too.
+    \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(readOnly) The other rules still hold too.
     \(replyReminder("a `plan`"))
     """
 }

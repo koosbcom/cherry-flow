@@ -125,6 +125,9 @@ private struct DeliverableDetail: View {
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel && model.singlePRRolloutChoice(d) == nil) }
                     if let on = d.singlePR { SinglePRMode(on: on, links: d.singlePRs) }
                     if let merged = model.singlePRMerged(d) { SinglePRMergedBox(merged: merged) }
+                    // CF-414: the release of each repo the delivery merged, with or without a single PR.
+                    let releases = model.deliveryReleases(d)
+                    if !releases.isEmpty { DeliveryReleasesBox(rows: releases) }
                     // CF-277: gh failed on the single PR. Shown here whatever the panel or the complaint shows.
                     if let problem = model.singlePRProblem(d.id) { Text(verbatim: problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                     if let line = model.estimateLine(d) { Text(line).font(.system(size: 13)).foregroundStyle(Color.soft) }
@@ -717,6 +720,30 @@ private struct SinglePRMergedBox: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: line.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
                     Text(verbatim: line.value).font(.system(size: 13, design: .monospaced)).foregroundStyle(Color.soft).textSelection(.enabled)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 14))
+    }
+}
+
+/// CF-414: one line per repo once the delivery reached production: a link to its release, or why there is none, in amber.
+private struct DeliveryReleasesBox: View {
+    let rows: [DeliveryReleaseRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: row.repo).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.soft)
+                    if let url = row.url {
+                        Link(destination: url) { Text(verbatim: row.text) }.font(.system(size: 13))
+                    } else {
+                        Text(verbatim: row.text).font(.system(size: 13)).foregroundStyle(Color.amber)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
                 }
             }
         }
