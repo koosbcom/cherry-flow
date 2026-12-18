@@ -63,6 +63,8 @@ private final class FakeGitHub: CommandRunner, @unchecked Sendable {
             let name = args[i + 1], tag = args[3]
             if args[2] == "create" {
                 if refuse.contains(name) { return fail("HTTP 403: Resource not accessible by integration") }
+                // The card asks for a published release: a draft is refused here, so a test that expects a release fails.
+                if args.contains("--draft") { return fail("draft releases are not what the release rule publishes") }
                 let target = args[args.firstIndex(of: "--target")! + 1]
                 repos[name]!.tags.append((tag, target)); repos[name]!.releases.append(tag)
                 return ok()
@@ -104,17 +106,58 @@ private final class FakeAgent: @unchecked Sendable {
     var count: Int { lock.withLock { prompts.count } }
 }
 
-/// One refresh as the app runs it: the rules read from disk, the due jobs (standalone and the delivery's), oldest merge
-/// first, each line commented on its card.
+/// Trello in memory. Comments arrive as the app's `TrelloWriter` builds them and are read back with `TrelloReader` and
+/// `decodeComments`, so a line reaches a card only through the request the app sends.
+private final class FakeTrello: @unchecked Sendable {
+    private var stored: [String: [(at: Date, text: String)]] = [:]
+    private var clock = noon
+    let writer = TrelloWriter(key: "k-invented", token: "t-invented")
+    let reader = TrelloReader(boardID: "b-invented", key: "k-invented", token: "t-invented")
+
+    /// A comment someone else wrote (the dispatcher's `Merged:` lines).
+    func seed(_ card: String, _ text: String, at: Date) { stored[card, default: []].append((at, text)) }
+
+    /// Takes a comment request: POST `/1/cards/<card>/actions/comments` with a `text=` form. Returns the HTTP status.
+    func send(_ r: URLRequest) -> Int {
+        let parts = r.url?.path.split(separator: "/").map(String.init) ?? []
+        guard r.httpMethod == "POST", parts.count == 5, parts[0] == "1", parts[1] == "cards", parts[3...] == ["actions", "comments"],
+              let body = r.httpBody.map({ String(decoding: $0, as: UTF8.self) }), body.hasPrefix("text="),
+              let text = String(body.dropFirst(5)).removingPercentEncoding else { return 400 }
+        clock = clock.addingTimeInterval(1)
+        stored[parts[2], default: []].append((clock, text))
+        return 200
+    }
+
+    /// Answers a comments read: GET `/1/cards/<card>/actions` with `filter=commentCard`, Trello's shape, newest first.
+    func answer(_ r: URLRequest) -> Data {
+        let parts = r.url?.path.split(separator: "/").map(String.init) ?? []
+        let query = URLComponents(url: r.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard r.httpMethod == "GET", parts.count == 4, parts[3] == "actions",
+              query.contains(URLQueryItem(name: "filter", value: "commentCard")) else { return Data("[]".utf8) }
+        let items: [[String: Any]] = (stored[parts[2]] ?? []).reversed().enumerated().map { i, c in
+            ["id": "a\(i)", "date": ISO8601DateFormatter().string(from: c.at), "data": ["text": c.text]]
+        }
+        return try! JSONSerialization.data(withJSONObject: items)
+    }
+
+    /// A card's comments as the app reads them.
+    func comments(_ card: String) throws -> [TrelloComment] { try decodeComments(answer(reader.comments(card: card))) }
+}
+
+/// One refresh as the app runs it: the rules read from disk, every candidate card's comments read from Trello, the due jobs
+/// (standalone and the delivery's), oldest merge first, each line sent as a comment on the job's card. Returns what was sent.
 private func refresh(board: BoardSnapshot, deliverables: [Deliverable] = [], home: Home, gh: FakeGitHub, agent: FakeAgent,
-                     comments: inout [String: [TrelloComment]]) async -> [String] {
+                     trello: FakeTrello) async throws -> [(card: String, line: String)] {
     let rules = ProjectRulesBook.load(url: home.rules), tasks = board.releaseCandidates
+    var comments: [String: [TrelloComment]] = [:]
+    for t in tasks { comments[t.id] = try trello.comments(t.id) }
     let jobs = releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: [])
         + deliverables.flatMap { dueDeliveryReleases(deliverable: $0, tasks: tasks, comments: comments, rules: rules) }
-    var posted: [String] = []
+    var posted: [(card: String, line: String)] = []
     for job in orderReleaseJobs(jobs, runner: gh).run {
         if let line = await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: home.locks) {
-            posted.append(line); comments[job.card, default: []].append(TrelloComment(at: noon, text: line))
+            #expect(trello.send(trello.writer.comment(card: job.card, text: line)) == 200)
+            posted.append((job.card, line))
         }
     }
     return posted
@@ -196,36 +239,46 @@ private func refresh(board: BoardSnapshot, deliverables: [Deliverable] = [], hom
         ])
         let board = buildSnapshot(trello: [TrelloList(name: "Done", cards: [lone, other])], dispatcher: dispatcher, t3: nil, now: noon)
 
-        var comments: [String: [TrelloComment]] = [:]
-        let posted = await refresh(board: board, home: home, gh: gh, agent: agent, comments: &comments)
+        let trello = FakeTrello()
+        let posted = try await refresh(board: board, home: home, gh: gh, agent: agent, trello: trello)
         let url = "https://github.com/\(app)/releases/tag/v1.3.0"
-        #expect(posted == ["Released: \(app)@v1.3.0 \(url)"])
-        #expect(comments["id-aaaa1111"]?.map(\.text) == ["Released: \(app)@v1.3.0 \(url)"])
-        #expect(comments["id-bbbb2222"] == nil) // a feature's card is not standalone
-        #expect(parseReleaseLines(posted[0]) == [.released(repo: app, tag: "v1.3.0", url: url)])
+        let line = "Released: \(app)@v1.3.0 \(url)"
+        try #require(posted.count == 1)
+        #expect(posted[0].card == "id-aaaa1111")
+        #expect(posted[0].line == line)
+        // Read back from Trello: the line is on the standalone card only.
+        #expect(try trello.comments("id-aaaa1111").map(\.text) == [line])
+        #expect(try trello.comments("id-bbbb2222").isEmpty) // a feature's card is not standalone
+        #expect(try trello.comments("id-aaaa1111").flatMap { parseReleaseLines($0.text) } == [.released(repo: app, tag: "v1.3.0", url: url)])
 
-        // One release, on the merge sha, above v1.2.0, with the agent's why in the notes.
-        let create = try #require(gh.creates.first)
-        #expect(gh.creates.count == 1)
+        // One published release (no draft), on the merge sha, above v1.2.0, with the agent's why in the notes.
+        try #require(gh.creates.count == 1)
+        let create = gh.creates[0]
         #expect(Array(create.prefix(8)) == ["gh", "release", "create", "v1.3.0", "--repo", app, "--target", appMerge])
+        #expect(!create.contains("--draft"))
+        #expect(create.contains("--latest"))
         let notes = try #require(create.firstIndex(of: "--notes").map { create[$0 + 1] })
         #expect(notes.contains("Level: minor"))
         #expect(notes.contains(why))
         #expect(notes.contains("- \(featSha.prefix(7)) feat: seed packets"))
-        #expect(agent.count == 1)
+        try #require(agent.count == 1)
         #expect(agent.prompts[0].contains("The commits since v1.2.0:"))
         #expect(gh.commands.allSatisfy { $0.first == "gh" })
 
-        // A second refresh finds the line on the card and does nothing.
+        // A second refresh reads the line back from the card and does nothing.
         let before = gh.commands.count
-        #expect(await refresh(board: board, home: home, gh: gh, agent: agent, comments: &comments).isEmpty)
+        #expect(try await refresh(board: board, home: home, gh: gh, agent: agent, trello: trello).isEmpty)
         #expect(gh.creates.count == 1)
         #expect(gh.commands.count == before)
         #expect(agent.count == 1)
+        #expect(try trello.comments("id-aaaa1111").map(\.text) == [line])
 
-        // Even with the line lost, the release already on the merge sha is found and none is created.
-        var lost: [String: [TrelloComment]] = [:]
-        #expect(await refresh(board: board, home: home, gh: gh, agent: agent, comments: &lost) == posted)
+        // Even with the line lost (a Trello without it), the release already on the merge sha is found and none is created.
+        let lost = FakeTrello()
+        let again = try await refresh(board: board, home: home, gh: gh, agent: agent, trello: lost)
+        #expect(again.map(\.card) == ["id-aaaa1111"])
+        #expect(again.map(\.line) == [line])
+        #expect(try lost.comments("id-aaaa1111").map(\.text) == [line])
         #expect(gh.creates.count == 1)
         #expect(agent.count == 1)
     }
@@ -242,39 +295,46 @@ private func refresh(board: BoardSnapshot, deliverables: [Deliverable] = [], hom
             if refused { gh.refuse = [app] }
             let agent = FakeAgent(why: "Adds garden beds.")
 
-            // The prod stage card of a single PR delivery, approved and in Done, with one Merged: line per repo.
+            // The prod stage card of a single PR delivery, approved and in Done, with the dispatcher's Merged: lines on it.
             let prod = card("cccc3333", "[Garden] Garden beds: prod", desc: "Topic: Beds\nStage: prod\nRepo: \(api)", active: ago(5))
             let board = buildSnapshot(trello: [TrelloList(name: "Done", cards: [prod])], dispatcher: DispatcherData(), t3: nil, now: noon)
             var d = Deliverable(project: "Garden", feature: "Beds", name: "Garden beds")
             d.singlePR = true
             d.stages = [Stage(kind: .dev, card: "id-dev"), Stage(kind: .prod, card: "id-cccc3333")]
-            var comments = ["id-cccc3333": [TrelloComment(at: ago(8), text: "Merged: \(api)#7@\(apiMerge)\nMerged: \(app)#42@\(appMerge)")]]
+            let trello = FakeTrello()
+            let merged = "Merged: \(api)#7@\(apiMerge)\nMerged: \(app)#42@\(appMerge)"
+            trello.seed("id-cccc3333", merged, at: ago(8))
 
-            let posted = await refresh(board: board, deliverables: [d], home: home, gh: gh, agent: agent, comments: &comments)
+            let posted = try await refresh(board: board, deliverables: [d], home: home, gh: gh, agent: agent, trello: trello)
             let apiURL = "https://github.com/\(api)/releases/tag/v1.3.0", appURL = "https://github.com/\(app)/releases/tag/v1.3.0"
-            #expect(posted.count == 2)
-            #expect(posted[0] == "Released: \(api)@v1.3.0 \(apiURL)")
-            #expect(gh.creates.map { Array($0.prefix(8)) }.first == ["gh", "release", "create", "v1.3.0", "--repo", api, "--target", apiMerge])
+            try #require(posted.count == 2)
+            #expect(posted.map(\.card) == ["id-cccc3333", "id-cccc3333"])
+            #expect(posted[0].line == "Released: \(api)@v1.3.0 \(apiURL)")
+            try #require(gh.creates.count == 2)
+            #expect(gh.creates.allSatisfy { !$0.contains("--draft") && $0.contains("--latest") })
+            #expect(Array(gh.creates[0].prefix(8)) == ["gh", "release", "create", "v1.3.0", "--repo", api, "--target", apiMerge])
+            #expect(Array(gh.creates[1].prefix(8)) == ["gh", "release", "create", "v1.3.0", "--repo", app, "--target", appMerge])
 
-            // The Deliverables screen reads the prod card's lines: one row per repo.
-            let rows = deliveryReleaseRows(comments: comments["id-cccc3333"]!.map(\.text))
+            // The Deliverables screen reads the prod card's comments back from Trello: one row per repo.
+            let lines = try trello.comments("id-cccc3333").map(\.text)
+            #expect(Set(lines) == Set([merged] + posted.map(\.line)))
+            let rows = deliveryReleaseRows(comments: lines)
             if refused {
-                #expect(gh.creates.count == 2)
-                #expect(posted[1] == "Not released: \(app): HTTP 403: Resource not accessible by integration")
-                #expect(rows == [DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)),
-                                 DeliveryReleaseRow(repo: app, text: "Not released: HTTP 403: Resource not accessible by integration", url: nil)])
+                #expect(posted[1].line == "Not released: \(app): HTTP 403: Resource not accessible by integration")
+                #expect(Set(rows.map(\.repo)) == [api, app])
+                #expect(rows.first { $0.repo == api } == DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)))
+                #expect(rows.first { $0.repo == app } == DeliveryReleaseRow(repo: app, text: "Not released: HTTP 403: Resource not accessible by integration", url: nil))
                 #expect(rows.filter(\.released).count == 1)
             } else {
-                #expect(gh.creates.count == 2)
-                #expect(Array(gh.creates[1].prefix(8)) == ["gh", "release", "create", "v1.3.0", "--repo", app, "--target", appMerge])
-                #expect(posted[1] == "Released: \(app)@v1.3.0 \(appURL)")
-                #expect(rows == [DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)),
-                                 DeliveryReleaseRow(repo: app, text: "Release v1.3.0", url: URL(string: appURL))])
+                #expect(posted[1].line == "Released: \(app)@v1.3.0 \(appURL)")
+                #expect(Set(rows.map(\.repo)) == [api, app])
+                #expect(rows.first { $0.repo == api } == DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)))
+                #expect(rows.first { $0.repo == app } == DeliveryReleaseRow(repo: app, text: "Release v1.3.0", url: URL(string: appURL)))
             }
 
-            // Every repo has its line now: a second refresh makes nothing, the refused one included.
+            // Every repo has its line on the card now: a second refresh makes nothing, the refused one included.
             let creates = gh.creates.count
-            #expect(await refresh(board: board, deliverables: [d], home: home, gh: gh, agent: agent, comments: &comments).isEmpty)
+            #expect(try await refresh(board: board, deliverables: [d], home: home, gh: gh, agent: agent, trello: trello).isEmpty)
             #expect(gh.creates.count == creates)
         }
     }
