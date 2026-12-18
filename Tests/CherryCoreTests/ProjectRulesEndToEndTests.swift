@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import CherryCore
 
@@ -316,20 +319,18 @@ private func refresh(board: BoardSnapshot, deliverables: [Deliverable] = [], hom
             #expect(Array(gh.creates[1].prefix(8)) == ["gh", "release", "create", "v1.3.0", "--repo", app, "--target", appMerge])
 
             // The Deliverables screen reads the prod card's comments back from Trello: one row per repo.
-            let lines = try trello.comments("id-cccc3333").map(\.text)
-            #expect(Set(lines) == Set([merged] + posted.map(\.line)))
+            let lines = mergedCardComments(try trello.comments("id-cccc3333"), []).map(\.text)
+            #expect(lines == [merged] + posted.map(\.line))
             let rows = deliveryReleaseRows(comments: lines)
             if refused {
                 #expect(posted[1].line == "Not released: \(app): HTTP 403: Resource not accessible by integration")
-                #expect(Set(rows.map(\.repo)) == [api, app])
-                #expect(rows.first { $0.repo == api } == DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)))
-                #expect(rows.first { $0.repo == app } == DeliveryReleaseRow(repo: app, text: "Not released: HTTP 403: Resource not accessible by integration", url: nil))
+                #expect(rows == [DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)),
+                                 DeliveryReleaseRow(repo: app, text: "Not released: HTTP 403: Resource not accessible by integration", url: nil)])
                 #expect(rows.filter(\.released).count == 1)
             } else {
                 #expect(posted[1].line == "Released: \(app)@v1.3.0 \(appURL)")
-                #expect(Set(rows.map(\.repo)) == [api, app])
-                #expect(rows.first { $0.repo == api } == DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)))
-                #expect(rows.first { $0.repo == app } == DeliveryReleaseRow(repo: app, text: "Release v1.3.0", url: URL(string: appURL)))
+                #expect(rows == [DeliveryReleaseRow(repo: api, text: "Release v1.3.0", url: URL(string: apiURL)),
+                                 DeliveryReleaseRow(repo: app, text: "Release v1.3.0", url: URL(string: appURL))])
             }
 
             // Every repo has its line on the card now: a second refresh makes nothing, the refused one included.
