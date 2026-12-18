@@ -45,6 +45,17 @@
         }
       }
     },
+    "No rules yet" : {
+      "comment" : "Hover card line: the project has no rules saved.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma regra ainda"
+          }
+        }
+      }
+    },
     "The rules could not be read: %@" : {
       "comment" : "Rules… screen: opening the rules file failed. The reason.",
       "localizations" : {

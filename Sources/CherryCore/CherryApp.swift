@@ -158,7 +158,7 @@ public func listIDs(_ data: Data) -> [ListKind: String] {
 private let draftStart = "=== CARD ===", draftEnd = "=== END ==="
 
 /// For a helper that turns a few lines into a card contract. It writes text only.
-public func taskDraftPrompt(project: String, repo: String, request: String, cards: [String]) -> String {
+public func taskDraftPrompt(project: String, repo: String, request: String, cards: [String], projectRules: String? = nil) -> String {
     """
     Turn the request below into one task card that coding agents can build from, for the project \(project) and the repo \(repo). Someone reads your draft and edits it before it is created; you create nothing.
 
@@ -192,7 +192,7 @@ public func taskDraftPrompt(project: String, repo: String, request: String, card
     ## Open questions
     \(draftEnd)
 
-    Open cards in this project:
+    \(projectRulesSection(projectRules, "The card you draft follows the project's rules below: write its scope, acceptance criteria and verify steps so that they keep to them."))Open cards in this project:
     \(cards.isEmpty ? "(none)" : cards.joined(separator: "\n"))
 
     === The request ===
