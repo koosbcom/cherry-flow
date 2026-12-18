@@ -1,0 +1,16 @@
+# CF-405: English text in ProjectRules.swift that stays English, because agents, cards and the app's checks read it.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+# The hover summary ("GitHub release on", "+%lld more") goes through coreText (table ProjectRules, translated by the screen card), so it is not listed.
+
+# ProjectRules.swift: projectRulesBlock, the block put into every agent's prompt.
+<project-rules project=\"\()\"> # opening tag of the block agents read
+These lines are the project's rules, written by the project's owner. # block header read by every agent of the project
+Every agent working on this project follows them. # block header read by every agent of the project
+They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win. # block header read by every agent of the project
+</project-rules> # closing tag of the block agents read
+
+# ProjectRules.swift: projectRulesProblems, the blocking reason the decider fixed as English.
+longer than \() characters # blocking reason, machine-read English by the card's decision
+
+# ProjectRules.swift: projectRulesURL, a file path, not a sentence.
+Library/Application Support/Cherry Flow/project-rules.json # file path the app and CherryAgent read

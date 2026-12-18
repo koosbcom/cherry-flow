@@ -1,0 +1,57 @@
+# CF-406: English text in Sources/CherryCore/ReleaseDecision.swift. It goes to the release agent or to GitHub, so it stays English.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+
+# releaseLevelPrompt: the prompt sent to the release agent.
+The commits since \(): # prompt line before the commit list, sent to the release agent
+There is no release yet. The commits so far: # prompt line before the commit list when the repo has no release, sent to the release agent
+Choose the semantic version level of the next release of \(). \() \() Rules: - Use "patch" for fixes only, "minor" for new features that break nothing, and "major" when a user must change something to keep working. - A commit subject with `!:` or a body with BREAKING CHANGE is at least major, whatever you choose. - Cite the commits that decided the level by the short sha shown above. - Write "why" in English: it is published as the release notes. - For "major", say in "why" what breaks, in at least \() characters. Reply with only this JSON object, nothing before or after it: {"level":"patch|minor|major","why":"<one or two sentences>","commits":["<short sha>"]} # the prompt sent to the release agent, with the JSON request line it must answer
+- \() \() # one commit line of the prompt and of the notes: short sha and subject
+
+# parseReleaseDecision: refusals sent back to the release agent through retryPrompt.
+The reply is not valid JSON\(). Reply with only the JSON object. # refusal sent back to the release agent
+The reply must be one JSON object, in braces. # refusal sent back to the release agent
+The level is missing; use one of: \(). # refusal sent back to the release agent
+\"\()\" is not a level; use one of: \(). # refusal sent back to the release agent
+The why is empty. Say in one or two sentences why this level fits. # refusal sent back to the release agent
+A major release needs a reason of at least \() characters that says what breaks. # refusal sent back to the release agent
+Every entry in commits must be a short sha in quotes, as a JSON string. # refusal sent back to the release agent
+No commit is cited. List in commits the short shas of the commits that decided the level. # refusal sent back to the release agent
+Commit \() is not one of the commits listed. Cite only the short shas shown in the list. # refusal sent back to the release agent
+
+# releaseNotes: the release notes published on GitHub.
+Level: \() # first line of the release notes on GitHub
+ (agent chose \(); raised by BREAKING CHANGE) # level line suffix on GitHub when the floor raised the agent's level
+ (agent chose \(); raised by BREAKING CHANGE in \()) # level line suffix on GitHub naming the breaking commits
+Commits: # heading of the cited commits in the release notes on GitHub
+
+# CF-411: English text in Sources/CherryCore/ReleasePublish.swift. The lines go to the card and the dispatcher.
+Released: \()@\() \() # release line on the card: repo, tag and the release url
+Not released: \(): \() # release line on the card: repo and why nothing was published
+tag \() already on \() without a release # Not released reason on the card: a semver tag is on the merge sha with no release
+not an owner/repo name # Not released reason on the card: the repo argument is malformed
+\() is not a full merge sha # Not released reason on the card: the sha argument is malformed
+the release of \() has no url # Not released reason on the card: gh release view gave no usable url
+the latest release could not be read # Not released reason on the card: gh api releases/latest gave unreadable JSON
+the commits since \() could not be read # Not released reason on the card: the compare or commits answer was unreadable
+the url of release \() could not be read # Not released reason on the card: the release was created but its url is unknown
+the decision file does not fit the commits: \() # Not released reason on the card: parseReleaseDecision refused the decision file
+gh exited \() # Not released reason on the card when gh printed no error text
+usage: cherry-flow release --repo <owner/repo> --sha <40 hex> --decision-file <json> # usage line of the CLI, read by the dispatcher
+could not lock \() # Not released reason on the card: the per-merge lock file could not be taken
+decision file: \() # second line of the CLI's wrong-use output: why parseReleaseDecision refused the file, read by the dispatcher
+Library/Application Support/Cherry Flow/release-locks # file path of the per-user release lock folder, not shown to people
+\() is not a short commit sha # second line of the CLI's wrong-use output: a cited commit is not 4 to 40 hex digits
+
+# CF-412: English text in Sources/CherryCore/ReleaseTrigger.swift. The lines go to the card; the rest are gh arguments.
+the agent's level could not be read # Not released reason on the card: the agent's reply failed parseReleaseDecision twice
+the agent could not be asked: \() # Not released reason on the card: the agent's thread could not be started or read
+no commits since \() # Not released reason on the card: the merge adds nothing since the latest release
+not decided yet # placeholder stop of the read-only publishing pass, never commented: the job reads the commits and asks the agent
+the dispatcher's settings could not be read # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
+the dispatcher has no T3 project for \() # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
+the node command was not found # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
+T3 did not name the new thread # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
+the latest release kept changing while the agent chose the level # Not released reason on the card: the latest release moved in every round of asking the agent
+
+# CF-414: English text in Sources/CherryCore/ReleaseTrigger.swift for a delivery's release.
+GitHub's merge commit \() is not \() from the Merged: line # Not released reason on the prod card: GitHub's merge commit differs from the card's Merged: line
