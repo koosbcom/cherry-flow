@@ -613,7 +613,8 @@ private struct ActionBar: View {
             guard FlyProbe.pending, let d = draft, d.phase == .review, let n = d.plan?.cards.count else { return }
             FlyProbe.pending = false
             // Its own task: the bar goes away when the flow closes, and the probe goes on after that.
-            Task { await FlyProbe.run(cards: n, create: { create(d) }, closed: { !model.featureOpen }, screen: { model.screen }, reduceMotion: still) }
+            // As the Create button does: with objections it asks first, and the probe answers in the dialog (CF-419).
+            Task { await FlyProbe.run(cards: n, create: { if d.plan?.objections.isEmpty ?? true { create(d) } else { confirming = true } }, closed: { !model.featureOpen }, screen: { model.screen }, reduceMotion: still) }
         }
     }
 
@@ -766,7 +767,7 @@ private struct ActionBar: View {
                             : ui.unsaved ? String(localized: "Save or close the card you are editing first", table: "Feature", bundle: .cherry)
                             : String(localized: "Creates every card in To Do, then the deliverable", table: "Feature", bundle: .cherry))
         .confirmationDialog(String(localized: "The check still objects. Create anyway?", table: "Feature", bundle: .cherry), isPresented: $confirming) {
-            Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) { create(d) }
+            Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) { FlyProbe.dialogAnswered(); create(d) }
         } message: {
             Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".", tableName: "Feature", bundle: .cherry)
         }
@@ -783,6 +784,7 @@ private struct ActionBar: View {
     /// Esc skips to the end. Nothing here holds input. The timing comes from `CreateFlight`: the cards are sent with one change
     /// and counted in a few steps, so the board is not redrawn once per card. With Reduce Motion the cards are in To Do at once.
     private func create(_ d: FeatureDraft) {
+        FlyProbe.createStarted()
         ui.closeEditor()
         let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
         ui.creating = true

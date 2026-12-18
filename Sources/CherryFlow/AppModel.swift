@@ -1590,6 +1590,9 @@ final class AppModel {
         var d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
         // `--fly-probe-refuse`: a plan the check blocks, so Create fails and the probe must say so and stop.
         if CommandLine.arguments.contains("--fly-probe-refuse") { d.plan?.cards[0].repo = "nowhere/none" }
+        // CF-419: one objection, so Create asks first; and the card to open in the inspector before Create.
+        if FlyProbe.objections { d.plan?.objections = [FlyProbe.objection] }
+        if let ref = FlyProbe.editor { featureFocus[d.id] = ref }
         editFeatureDrafts { $0.save(d) }
         openFeatureFlow(d.id)
     }
@@ -2221,6 +2224,7 @@ final class AppModel {
     /// After the cards flew to To Do: the deliverable, now Planned. The draft is put away once its deliverable is saved.
     func showCreatedFeature() {
         featureOpen = false
+        FlyProbe.toolbarShown()
         if let id = featureShown { saveCreatedFeature(id) }
         screen = .deliverables
     }

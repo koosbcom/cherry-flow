@@ -54,6 +54,7 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
+        .onChange(of: inspectorShown, initial: true) { _, shown in FlyProbe.inspector(shown: shown) }
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
             wantsInspector = want
             if want { inspectorShown = true; return }

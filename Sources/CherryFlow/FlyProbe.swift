@@ -12,6 +12,11 @@ import QuartzCore
 /// `--fly-probe-still` turns Reduce Motion on for this process only (as `-reduceMotion YES` does), so SwiftUI's
 /// `accessibilityReduceMotion` is true in every view, as with the system setting on; the system setting is not changed. `--fly-probe-timeline` lists every
 /// hitch. `--fly-probe-refuse` plans a feature the check blocks, to see the probe stop when Create fails. `--fly-probe-record <file.mov>` films the window (only its rectangle, brought to the front) with `screencapture`.
+///
+/// CF-419: `--fly-probe-objections` gives the sample plan one objection, so Create asks first and the probe answers Create anyway
+/// in the real dialog. `--fly-probe-editor <ref>` opens that card in the inspector before Create. After the flow closes the probe
+/// prints `order:` (when the inspector collapsed, the flight started and the toolbar came back, on the host clock) and, with
+/// objections, whether Create started after the dialog was dismissed.
 @MainActor enum FlyProbe {
     /// The card count asked for; nil without `--fly-probe`.
     static let cards: Int? = {
@@ -30,6 +35,29 @@ import QuartzCore
     }()
     /// Until the probe has pressed Create once.
     static var pending = cards != nil
+    /// `--fly-probe-objections`: the sample plan carries one objection, and the probe answers Create anyway (CF-419).
+    static let objections = cards != nil && CommandLine.arguments.contains("--fly-probe-objections")
+    /// The one objection the sample plan carries with `--fly-probe-objections`.
+    static let objection = RefuterVerdict.Finding(card: "D1", problem: "Part 1 has no test for an empty cart")
+    /// `--fly-probe-editor <ref>`: the card open in the inspector when Create is pressed (CF-419).
+    static let editor: String? = {
+        let args = CommandLine.arguments
+        guard cards != nil, let i = args.firstIndex(of: "--fly-probe-editor") else { return nil }
+        guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { fail(2, "--fly-probe-editor needs a card ref, such as D1") }
+        return args[i + 1]
+    }()
+    /// The probe has pressed Create (or the dialog's Create anyway).
+    private static var pressed = false
+    /// The inspector is shown now, as PlanReviewView last reported it.
+    private static var inspectorOpen = false
+    private static var inspectorCollapsedAt: CFTimeInterval?
+    private static var flightStartAt: CFTimeInterval?
+    private static var toolbarShownAt: CFTimeInterval?
+    /// True from Create anyway's action to the end of that main thread turn.
+    private static var inDialogTurn = false
+    private static var dialogAnsweredAt: CFTimeInterval?
+    /// Whether Create started in a later turn than the dialog's answer; nil before it started.
+    private static var createAfterDialog: Bool?
     private static var meter: FrameMeter?
     private static var tallies: [String: Int] = [:]
     /// When the flow closed, on the host clock (`CACurrentMediaTime`, the same clock as `mach_absolute_time`).
@@ -80,6 +108,7 @@ import QuartzCore
     /// The pill is there: the flight starts now.
     static func mark() {
         guard cards != nil, let view = window?.contentView else { return }
+        if flightStartAt == nil { flightStartAt = CACurrentMediaTime() }
         tallies = [:]
         meter = FrameMeter(view)
     }
@@ -89,6 +118,52 @@ import QuartzCore
         if name == "flow closes" { closedAt = CACurrentMediaTime() }
         meter?.note(name)
     }
+
+    /// PlanReviewView's inspector was shown or collapsed. The first collapse after Create was pressed is `inspector-collapsed`.
+    static func inspector(shown: Bool) {
+        guard cards != nil else { return }
+        inspectorOpen = shown
+        if !shown, pressed, inspectorCollapsedAt == nil { inspectorCollapsedAt = CACurrentMediaTime() }
+    }
+
+    /// The flow closed in the model, so the window's toolbar is shown again.
+    static func toolbarShown() {
+        guard cards != nil, pressed, toolbarShownAt == nil else { return }
+        toolbarShownAt = CACurrentMediaTime()
+    }
+
+    /// Create anyway's action runs: the dialog is dismissed in this turn.
+    static func dialogAnswered() {
+        guard cards != nil else { return }
+        dialogAnsweredAt = CACurrentMediaTime()
+        inDialogTurn = true
+        DispatchQueue.main.async { inDialogTurn = false } // the end of this turn: main queue work runs in order
+    }
+
+    /// The flow's create(_:) begins.
+    static func createStarted() {
+        guard cards != nil, dialogAnsweredAt != nil, createAfterDialog == nil else { return }
+        createAfterDialog = !inDialogTurn
+    }
+
+    /// With `--fly-probe-objections`: presses Create anyway in the dialog, as a click would.
+    private static func answerDialog() async throws {
+        let title = String(localized: "Create anyway", table: "Feature", bundle: .cherry)
+        func button() -> NSButton? {
+            func walk(_ v: NSView) -> NSButton? {
+                if let b = v as? NSButton, b.title == title, b.isEnabled { return b }
+                for c in v.subviews { if let b = walk(c) { return b } }
+                return nil
+            }
+            for w in NSApp.windows where w.isVisible { if let v = w.contentView, let b = walk(v) { return b } }
+            return nil
+        }
+        try await wait(upTo: .seconds(5)) { button() != nil }
+        guard let b = button() else { fail(1, "the Create anyway dialog did not appear") }
+        b.performClick(nil)
+    }
+
+    private static func stamp(_ t: CFTimeInterval?) -> String { t.map { String(format: "%.6f", $0) } ?? "none" }
 
     /// A line the driver script reads at once: unbuffered, unlike `print` into a pipe.
     private static func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
@@ -100,13 +175,21 @@ import QuartzCore
             window?.makeKeyAndOrderFront(nil)
             try await wait(upTo: .seconds(5)) { window?.isKeyWindow == true && NSApp.isActive }
             let film = try await startFilming()
+            if let ref = editor {
+                try await wait(upTo: .seconds(5)) { inspectorOpen }
+                guard inspectorOpen else { fail(1, "the card \(ref) did not open in the inspector") }
+                try await Task.sleep(for: .milliseconds(500)) // the inspector has settled, as when a person reads the card
+            }
             if let content = window?.contentView { cover = over(content).map { Weak(view: $0) } }
+            pressed = true
             create()
+            if objections { try await answerDialog() }
             // Create succeeded once the pill is there (`mark`); a refusal leaves the review open with no pill.
             try await wait(upTo: .seconds(20)) { meter != nil }
             guard meter != nil else { fail(1, "Create did not succeed, so there is nothing to measure") }
             try await wait(upTo: .seconds(20)) { closed() }
             guard closed() else { fail(1, "the flow did not close after Create") }
+            say("flow closed")
             let flight = meter?.stop()
             let counted = tallies
             meter = nil
@@ -138,6 +221,12 @@ import QuartzCore
                 print("flight: " + flight.line)
                 print("main:   " + flight.mainLine)
                 if CommandLine.arguments.contains("--fly-probe-timeline") { print(flight.timeline) }
+            }
+            print("order: inspector-collapsed=\(stamp(inspectorCollapsedAt)) flight-start=\(stamp(flightStartAt)) toolbar-shown=\(stamp(toolbarShownAt))")
+            if let after = createAfterDialog {
+                print(after ? "create started after dialog dismissed" : "create started inside the dialog's dismissal")
+            } else if objections {
+                print("create never started after the dialog")
             }
             print(settle)
             print(input)
