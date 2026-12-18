@@ -38,8 +38,10 @@ struct PlanReviewView: View {
             .frame(maxWidth: .infinity)
             if panelShown {
                 HStack(spacing: 0) {
-                    Divider().overlay(alignment: .center) { resizeHandle }
+                    Divider()
+                    // The handle is inside the panel's frame: the editor's outside-click check must not take a drag on it.
                     panel.frame(width: panelWidth).frame(maxHeight: .infinity, alignment: .top)
+                        .overlay(alignment: .leading) { resizeHandle }
                 }
                 .transition(still ? .opacity : .move(edge: .trailing))
                 .onAppear { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true) }
@@ -47,14 +49,14 @@ struct PlanReviewView: View {
             }
         }
         .onAppear {
-            if let card = model.featureFocus[draft.id] { ui.editing = card }
+            if let card = model.featureFocus[draft.id] { ui.open(card) }
             // The checklist comes up from below just after the deliverable has sealed (UI3 D1).
             Task {
                 try? await Task.sleep(for: .milliseconds(180))
                 withAnimation(Motion.a(Motion.move, still)) { checklistIn = true }
             }
         }
-        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
+        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.open(card) } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
         .onDisappear { ui.inspectorCollapsed = true }
         // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
@@ -74,7 +76,7 @@ struct PlanReviewView: View {
         }
     }
 
-    /// A strip over the divider that drags the panel's width between 320 and 640 pt.
+    /// A strip along the panel's left edge, by the divider, that drags the panel's width between 320 and 640 pt.
     private var resizeHandle: some View {
         Color.clear.frame(width: 8).contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
@@ -119,7 +121,7 @@ struct PlanReviewView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("The check still objects", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
                         ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
-                            Button { ui.editing = f.card } label: {
+                            Button { ui.open(f.card) } label: {
                                 Text(objectionLine(f)).font(.system(size: 13)).foregroundStyle(Color.amber)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     .frame(minHeight: 24)
@@ -422,7 +424,7 @@ private struct WaveBoard: View {
                         ForEach(Array(refs.enumerated()), id: \.element) { i, ref in
                             if let card = byRef[ref] {
                                 PlanCard(card: card, range: estimate?.perCard[ref], problems: problems.filter { $0.card == ref && $0.blocking }.count,
-                                         warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: ui.editing == ref, hovered: $hovered) { ui.editing = ref }
+                                         warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: ui.editing == ref, hovered: $hovered) { ui.open(ref) }
                                     .anchorPreference(key: CardFrames.self, value: .bounds) { focus == nil ? [:] : [ref: $0] }
                                     .opacity(focus == nil || near.contains(ref) ? 1 : 0.55)
                                     .animation(Motion.a(Motion.snap, still), value: focus)

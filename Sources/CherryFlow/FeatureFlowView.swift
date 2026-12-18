@@ -222,9 +222,18 @@ struct FeatureFilesBox: View {
     var creating = false
     /// The card panel has left the view, not only been asked to close. PlanReviewView sets it (CF-419).
     var inspectorCollapsed = true
+    /// From Create pressed until the flow closes no card opens, so the editor can't come back mid-Create (CF-419).
+    /// A refused Create clears it.
+    var createLocked = false
     /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
     @ObservationIgnored var pillFrame: CGRect = .zero
     @ObservationIgnored var boardFrame: CGRect = .zero
+
+    /// Opens a card in the editor, unless Create is running.
+    @MainActor func open(_ ref: String?) {
+        guard !createLocked else { return }
+        editing = ref
+    }
 
     /// Closes the card editor one main actor turn later and with no animation, so the inspector never collapses in the same
     /// update as another change: AppKit traps when the split view's collapse forces a layout mid-update (CF-418).
@@ -359,7 +368,11 @@ struct FeatureFlowView: View {
         run.closed = true
         ui.create = run
         ui.landed = run.total
-        model.showCreatedFeature()
+        // Same gate as the normal end: a panel close still pending finishes before the toolbar comes back (CF-419).
+        Task { @MainActor in
+            await ui.waitForInspector()
+            model.showCreatedFeature()
+        }
     }
 
     /// Glass capsules side by side in one container: the way out, the phase track, the files, and Delete when a draft is open (UI3 A1).
@@ -756,7 +769,7 @@ private struct ActionBar: View {
         .surfaceCapsule()
         Spacer(minLength: 8)
         if !blocking.isEmpty {
-            Button { if let card = blocking.first?.card { ui.editing = card } else if ui.editing != nil { ui.closeEditor() } } label: {
+            Button { if let card = blocking.first?.card { ui.open(card) } else if ui.editing != nil { ui.closeEditor() } } label: {
                 Text("Fix \(blocking.count) first", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
             }
                 .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
@@ -808,12 +821,13 @@ private struct ActionBar: View {
     /// and counted in a few steps, so the board is not redrawn once per card. With Reduce Motion the cards are in To Do at once.
     private func create(_ d: FeatureDraft) {
         FlyProbe.createStarted()
+        ui.createLocked = true
         let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
         Task {
             // The inspector is closed and collapsed before anything else changes (CF-419); waiting, not timing, keeps them apart.
             await ui.closeEditorAndWait()
             ui.creating = true
-            guard await model.createFeature(d.id) else { ui.creating = false; return }
+            guard await model.createFeature(d.id) else { ui.creating = false; ui.createLocked = false; return }
             let flight = CreateFlight(refs: refs, reduceMotion: still)
             ui.landed = flight.animated ? 0 : flight.legs.count // Reduce Motion: the pill's first frame already shows every card
             ui.launch = nil

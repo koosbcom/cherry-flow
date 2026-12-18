@@ -177,7 +177,7 @@ import QuartzCore
             try await wait(upTo: .seconds(5)) { window?.isKeyWindow == true && NSApp.isActive }
             let film = try await startFilming()
             if let ref = editor {
-                try await wait(upTo: .seconds(15)) { inspectorOpen }
+                try await wait(upTo: .seconds(5)) { inspectorOpen }
                 guard inspectorOpen else { fail(1, "the card \(ref) did not open in the inspector") }
                 try await Task.sleep(for: .milliseconds(500)) // the inspector has settled, as when a person reads the card
             }
