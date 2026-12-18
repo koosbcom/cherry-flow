@@ -31,24 +31,33 @@ public func planCheckRepos(project: String, served: [String], cardRepos: Set<Str
     return own.isEmpty ? all : own
 }
 
-/// The repos a project can use, by the plan check's rule (only served repos), each with its source: config.json's of its business,
-/// those it added (still building), those its cards use. A repo config.json gives another business, or another building project
-/// added, is left out. `configRepos`: config.json's repo → business.
+/// The repos a project can use, each with its source. Eligible: what the plan check counts (`planCheckRepos`, its fallback
+/// included) plus config.json's repos of its business, less any repo another project owns. Ownership: config.json decides first
+/// (a repo it gives a business belongs to that business, whatever an `added` entry says); a repo it serves with no business is
+/// claimed by no one; otherwise another building project's `added` claims it. Sources: config.json for every repo it serves,
+/// then added, then cards. `configRepos`: config.json's repo → business (repos with a business); `configServed`: every repo
+/// config.json serves, with or without a business.
 public func projectRepoSources(project: String, business: String?, served: Set<String>, configRepos: [String: String],
-                               projects: [String: ProjectStep9], cardRepos: Set<String>) -> [ProjectRepo] {
+                               projects: [String: ProjectStep9], cardRepos: Set<String>, configServed: Set<String> = []) -> [ProjectRepo] {
     let me = normalizedBusiness(project), biz = business.map(normalizedBusiness)
     let mine = projects.first { normalizedBusiness($0.key) == me }?.value.added.flatMap { $0.building ? $0 : nil }
-    var claimed: Set<String> = []
-    for (repo, b) in configRepos where normalizedBusiness(b) != biz { claimed.insert(repo.lowercased()) }
-    for (name, s) in projects where normalizedBusiness(name) != me {
-        guard let a = s.added, a.building else { continue }
-        for repo in a.repos.keys { claimed.insert(repo.lowercased()) }
+    let configOwner = Dictionary(configRepos.map { ($0.key.lowercased(), normalizedBusiness($0.value)) }, uniquingKeysWith: { a, _ in a })
+    let inConfig = Set(configServed.map { $0.lowercased() }).union(configOwner.keys)
+    func claimed(_ repo: String) -> Bool {
+        let k = repo.lowercased()
+        if let owner = configOwner[k] { return owner != biz }
+        if inConfig.contains(k) { return false }
+        return projects.contains { name, s in
+            normalizedBusiness(name) != me && s.added?.building == true && s.added?.repos.keys.contains { $0.lowercased() == k } == true
+        }
     }
+    let planned = planCheckRepos(project: project, served: Array(served), cardRepos: cardRepos, added: Set(mine?.repos.keys.map { $0 } ?? []))
+    let ownConfig = served.filter { configOwner[$0.lowercased()] != nil && configOwner[$0.lowercased()] == biz }
     var out: [String: RepoSource] = [:]
-    for repo in served where !claimed.contains(repo.lowercased()) {
-        if let b = configRepos[repo], normalizedBusiness(b) == biz { out[repo] = .config }
+    for repo in Set(planned).union(ownConfig) where !claimed(repo) {
+        if inConfig.contains(repo.lowercased()) { out[repo] = .config }
         else if mine?.repos[repo] != nil { out[repo] = .added }
-        else if cardRepos.contains(repo) { out[repo] = .cards }
+        else { out[repo] = .cards }
     }
     return out.sorted { $0.key.lowercased() < $1.key.lowercased() }.map { ProjectRepo(repo: $0.key, source: $0.value) }
 }
@@ -101,8 +110,10 @@ public func addRepoRows(detected: [DetectedRepo], existing: ExistingProject, own
 /// Problems per row, keyed by the row's `github`; a row with none is absent. The same checks Add project… makes (`sheetProblems`
 /// for the folder and GitHub, `repoProblems` for what the dispatcher kit would drop). `otherRepos`: "owner/name" → the project
 /// that uses it; `configRepos`: config.json's repos; `configTaken`: its T3 projects and folders.
+/// `ownRepos`: the repos the project already added (any spelling of one is refused, so the earlier entry is never overwritten).
 public func addRepoProblems(_ rows: [SheetRepo], project: String, detected: [DetectedRepo], otherRepos: [String: String],
-                            configRepos: Set<String>, configTaken: Set<String>) -> [String: [String]] {
+                            configRepos: Set<String>, configTaken: Set<String>, ownRepos: Set<String> = []) -> [String: [String]] {
+    let ownKeys = Set(ownRepos.map { $0.lowercased() })
     let all = detected.flatMap { [$0] + $0.children }
     var out: [String: [String]] = [:]
     func add(_ key: String, _ p: String) { if out[key]?.contains(p) != true { out[key, default: []].append(p) } }
@@ -122,6 +133,12 @@ public func addRepoProblems(_ rows: [SheetRepo], project: String, detected: [Det
         for p in repoProblems(r.github, stand, configRepos: configRepos, configTaken: configTaken, others: []) {
             add(r.github, p + ".")
         }
+        if ownKeys.contains(r.github.lowercased()) {
+            add(r.github, coreText("%@ is already one of %@'s repos.", table: "AddRepo", r.github, project))
+        }
+        if !isPushableBranch(r.baseBranch) {
+            add(r.github, coreText("\"%@\" is not a branch name Git takes: use letters, digits, / - _ or . (no spaces, no : or ..).", table: "AddRepo", r.baseBranch))
+        }
     }
     var seen: Set<String> = []
     for r in rows where !seen.insert(r.github.lowercased()).inserted {
@@ -130,21 +147,44 @@ public func addRepoProblems(_ rows: [SheetRepo], project: String, detected: [Det
     return out
 }
 
+/// A branch name `git check-ref-format --branch` takes and `pushBase` will push (no leading + or -, no :).
+public func isPushableBranch(_ b: String) -> Bool {
+    guard !b.isEmpty, !b.hasPrefix("-"), !b.hasPrefix("+"), !b.hasPrefix("/"), !b.hasSuffix("/"), !b.hasSuffix("."), !b.hasSuffix(".lock"),
+          b != "@", !b.contains(".."), !b.contains("@{"), !b.contains("//") else { return false }
+    let bad = CharacterSet(charactersIn: " ~^:?*[\\\u{7f}").union(.controlCharacters)
+    guard b.unicodeScalars.allSatisfy({ !bad.contains($0) }) else { return false }
+    return b.split(separator: "/").allSatisfy { !$0.hasPrefix(".") && !$0.hasSuffix(".lock") }
+}
+
+/// Whether origin has `branch`: true, false, or nil when Git could not tell (no network, no access). Never prompts.
+public func originHasBranch(folder: String, branch: String, runner: any CommandRunner) -> Bool? {
+    let r = runner.run(["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/\(branch)"],
+                       in: URL(fileURLWithPath: folder, isDirectory: true))
+    switch r.status { case 0: return true; case 2: return false; default: return nil }
+}
+
 // MARK: - The plan and the merge
 
 /// Only the per-repo steps of `setupPlan`, in its order: create and push (each asks), the T3 project (skipped when T3 has the
 /// folder), the dispatcher, onboarding cards. Never settings, vault or the starter note: those are the project's.
-public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: ExistingProject, detected: [DetectedRepo] = []) -> [SetupStep] {
+/// `unpushed`: repos with an origin whose base branch origin does not have yet (a push that never happened): they get the push step too.
+/// A repo with its own T3 project keeps it; the others of a folder holding several share one step for that folder.
+public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: ExistingProject, detected: [DetectedRepo] = [],
+                          unpushed: Set<String> = []) -> [SetupStep] {
     var steps: [SetupStep] = []
     for r in repos where r.createRemote {
         steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
         steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
     }
+    for r in repos where !r.createRemote && unpushed.contains(r.github) {
+        steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
+    }
     var folders: Set<String> = []
     for r in repos {
-        let folder = t3Folder(for: r.folder, detected: detected)
+        let id = r.t3Project ?? existing.t3Projects[r.folder]
+        let folder = id != nil ? r.folder : t3Folder(for: r.folder, detected: detected)
         guard folders.insert(folder).inserted else { continue }
-        if let id = r.t3Project ?? existing.t3Projects[folder] ?? existing.t3Projects[r.folder] {
+        if let id = id ?? existing.t3Projects[folder] {
             steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
         } else {
             steps.append(SetupStep(kind: .t3Project(folder: folder)))
@@ -157,10 +197,10 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
 
 /// The plan when Add repo… may run, else its refusal and no steps.
 public func addRepoStart(_ repos: [SheetRepo], project: String, added: AddedProject?, configBusiness: String?, sample: Bool,
-                         existing: ExistingProject, detected: [DetectedRepo] = []) -> (steps: [SetupStep], refusal: String?) {
+                         existing: ExistingProject, detected: [DetectedRepo] = [], unpushed: Set<String> = []) -> (steps: [SetupStep], refusal: String?) {
     let gate = addRepoGate(project: project, added: added, configBusiness: configBusiness, sample: sample)
     if let refusal = addRepoRefusal(gate, project: project) { return ([], refusal) }
-    return (repoSetupPlan(repos, project: project, existing: existing, detected: detected), nil)
+    return (repoSetupPlan(repos, project: project, existing: existing, detected: detected, unpushed: unpushed), nil)
 }
 
 /// The project's `added` section with the new repos merged in (never replaced): the repos are made as Add project… makes them,
@@ -169,7 +209,9 @@ public func addedWithNewRepos(_ repos: [SheetRepo], into old: AddedProject?, bus
                               settings: AppSettings, configPicks: [String: [String: ModelPick]]) -> AddedProject {
     var sheet = ProjectSheet(name: business, business: old?.business ?? business)
     sheet.wip = old?.wip ?? wip
-    sheet.repos = repos
+    // A repo the project already has keeps its entry: Add repo… only adds.
+    let had = Set((old?.building == true ? old?.repos.keys.map { $0.lowercased() } : nil) ?? [])
+    sheet.repos = repos.filter { !had.contains($0.github.lowercased()) }
     sheet.existing = existing
     return mergedAdded(addedProject(from: sheet, settings: settings, configPicks: configPicks), into: old)
 }
@@ -188,6 +230,8 @@ public struct RepoDraft: Codable, Equatable, Sendable, Identifiable {
     public var steps: [SetupStep] = []
     public var createdRepos: Set<String> = []
     public var t3Added: Set<String> = []
+    /// Repos with an origin whose base branch origin did not have when the folders were read: they get a push step.
+    public var unpushed: Set<String> = []
     public var created: Date
     public init(id: String, project: String, folders: [String], created: Date) { self.id = id; self.project = project; self.folders = folders; self.created = created }
 }

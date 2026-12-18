@@ -77,7 +77,10 @@ struct AddRepoSheet: View {
     }
 
     private func hasNoOrigin(_ r: SheetRepo, _ d: RepoDraft) -> Bool {
-        d.detected.flatMap { [$0] + $0.children }.first { $0.folder == r.folder }?.github == nil
+        // Only a repo with no origin at all: one with an origin elsewhere is refused, not created.
+        let all: [DetectedRepo] = d.detected.flatMap { [$0] + $0.children }
+        guard let found = all.first(where: { $0.folder == r.folder }) else { return false }
+        return found.github == nil && found.otherRemote == nil
     }
 
     private func binding<V>(_ r: SheetRepo, _ path: WritableKeyPath<SheetRepo, V>) -> Binding<V> {
@@ -93,8 +96,15 @@ struct AddRepoSheet: View {
 
     private func checklist(_ d: RepoDraft) -> some View {
         Section(String(localized: "Steps", table: "AddRepo", bundle: .cherry)) {
-            ForEach(d.steps) { step in RepoStepRow(step: step) }
+            ForEach(d.steps) { step in RepoStepRow(step: step, sheet: shownSheet(d)) }
         }
+    }
+
+    /// The rows as a sheet, so a step's title names the branch that is pushed.
+    private func shownSheet(_ d: RepoDraft) -> ProjectSheet {
+        var s = ProjectSheet(name: d.project, business: d.project)
+        s.repos = d.repos
+        return s
     }
 
     // MARK: The bar
@@ -129,13 +139,14 @@ struct AddRepoSheet: View {
 /// One step: its state, its line, and Approve or Retry where it needs him.
 private struct RepoStepRow: View {
     let step: SetupStep
+    let sheet: ProjectSheet
     @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             icon.frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 3) {
-                Text(setupStepTitle(step.kind, sheet: nil)).fixedSize(horizontal: false, vertical: true)
+                Text(setupStepTitle(step.kind, sheet: sheet)).fixedSize(horizontal: false, vertical: true)
                 if let line {
                     Text(line).font(.callout).foregroundStyle(isFailed ? Color.amber : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)

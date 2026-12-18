@@ -35,7 +35,7 @@ extension AppModel {
         let cards = Set(snapshot.tasks.filter { $0.project == project }.compactMap(\.repo))
         return projectRepoSources(project: project, business: projectBusiness()(project), served: served,
                                   configRepos: sample ? [:] : configData.map { CherryCore.configRepoBusinesses(config: $0) } ?? [:],
-                                  projects: step9ByProject, cardRepos: cards)
+                                  projects: step9ByProject, cardRepos: cards, configServed: sample ? [] : configRepoNames())
     }
 
     // MARK: Start
@@ -56,8 +56,11 @@ extension AppModel {
         guard repoRun == token else { return }
         let existing = await existingHere(name: project, folders: detected.map(\.folder))
         guard repoRun == token else { return }
-        // New repos go to the owner of the project's vault, else of its repos, else the account gh is signed in as.
-        var owner = projectSettings(project).vaultOwner ?? vaultOwner(repos: projectRepos(project).map(\.repo), override: nil)
+        // New repos go to the owner of the project's vault (named in Settings, else its vault repo's), else of its repos, else
+        // the account gh is signed in as.
+        let vaultRepoOwner = existing.vaultRepo.flatMap { r -> String? in let parts = r.split(separator: "/"); return parts.count >= 2 ? String(parts[parts.count - 2]) : nil }
+        var owner = projectSettings(project).vaultOwner.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            ?? vaultRepoOwner ?? vaultOwner(repos: projectRepos(project).map(\.repo), override: nil)
         var limited = false
         let lacksRemote = detected.flatMap { $0.isGit ? [$0] : $0.children }.contains { $0.isGit && $0.github == nil }
         if lacksRemote, owner == nil {
@@ -71,6 +74,13 @@ extension AppModel {
         draft.detected = detected
         draft.existing = existing
         draft.repos = addRepoRows(detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
+        // A repo with an origin whose base branch is not there yet (a push that never happened) gets the push step too.
+        let withOrigin = draft.repos.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
+        let missing = await Task.detached {
+            withOrigin.filter { originHasBranch(folder: $0.1, branch: $0.2, runner: runner) == false }.map(\.0)
+        }.value
+        guard repoRun == token else { return }
+        draft.unpushed = Set(missing)
         repoDraft = draft
     }
 
@@ -82,7 +92,8 @@ extension AppModel {
     }
 
     /// Problems per row (keyed by its GitHub name): what Add project… would refuse for it.
-    func repoRowProblems(_ d: RepoDraft) -> [String: [String]] {
+    /// `keeping`: repos this draft itself saved before a Retry, which are not "already one of its repos".
+    func repoRowProblems(_ d: RepoDraft, keeping: Set<String> = []) -> [String: [String]] {
         let data = configData
         let config = data.map { CherryCore.configRepoBusinesses(config: $0) } ?? [:]
         let mine = configBusiness(d.project)
@@ -93,8 +104,9 @@ extension AppModel {
             for r in a.repos.keys where others[r] == nil { others[r] = name }
         }
         for (r, b) in d.existing.takenRepos where others[r] == nil { others[r] = b }
+        let own = Set(step9(d.project).added.flatMap { $0.building ? Array($0.repos.keys) : nil } ?? []).subtracting(keeping)
         return addRepoProblems(d.repos, project: d.project, detected: d.detected, otherRepos: others,
-                               configRepos: configRepoNames(), configTaken: configTaken(data))
+                               configRepos: configRepoNames(), configTaken: configTaken(data), ownRepos: own)
     }
 
     /// Problems that hold back Add for every row: no builder or verifier model to give the new repos.
@@ -108,7 +120,7 @@ extension AppModel {
         let problems = repoRowProblems(d).values.flatMap { $0 } + repoPickProblems
         guard problems.isEmpty else { return problems }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
-                                 sample: sample, existing: d.existing, detected: d.detected)
+                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: d.unpushed)
         if let refusal = start.refusal { return [refusal] }
         changeRepoDraft(d.id) { $0.steps = start.steps }
         await runRepoSteps()
@@ -160,7 +172,9 @@ extension AppModel {
         while repoRun == token, let d = repoDraft, let step = d.steps.first(where: { !repoStepFinished($0.state) }) {
             guard step.state == .waiting else { break }
             setRepoStep(step.id, .running, draft: d.id)
-            repoBusy = String(localized: "Setting up: \(setupStepTitle(step.kind, sheet: nil))", table: "AddRepo", bundle: .cherry)
+            var shown = ProjectSheet(name: d.project, business: d.project)
+            shown.repos = d.repos
+            repoBusy = String(localized: "Setting up: \(setupStepTitle(step.kind, sheet: shown))", table: "AddRepo", bundle: .cherry)
             let state: SetupStepState
             if sample {
                 try? await Task.sleep(for: .seconds(0.6))
@@ -207,7 +221,10 @@ extension AppModel {
             let detected = d.detected
             changeRepoDraft(draft) { d in
                 d.t3Added.insert(folder)
-                for i in d.repos.indices where d.repos[i].folder == folder || t3Folder(for: d.repos[i].folder, detected: detected) == folder { d.repos[i].t3Project = found.id }
+                // A repo with its own T3 project keeps it.
+                for i in d.repos.indices where d.repos[i].t3Project == nil && (d.repos[i].folder == folder || t3Folder(for: d.repos[i].folder, detected: detected) == folder) {
+                    d.repos[i].t3Project = found.id
+                }
             }
             return found.done
 
@@ -215,21 +232,33 @@ extension AppModel {
             // Rows with a T3 project from the plan (skipped step) keep it; the others got theirs from the T3 step.
             var rows = d.repos
             for i in rows.indices where rows[i].t3Project == nil {
-                rows[i].t3Project = d.existing.t3Projects[t3Folder(for: rows[i].folder, detected: d.detected)] ?? d.existing.t3Projects[rows[i].folder]
+                rows[i].t3Project = d.existing.t3Projects[rows[i].folder] ?? d.existing.t3Projects[t3Folder(for: rows[i].folder, detected: d.detected)]
             }
             let missing = rows.filter { $0.t3Project == nil }.map(\.github)
             if !missing.isEmpty { throw Problem(description: String(localized: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.", table: "AddProject", bundle: .cherry)) }
+            var s = step9(d.project)
+            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: d.project) ?? "") }
+            // Ownership again, as it is now: config.json or another project may have taken a repo while he approved. Repos this
+            // draft saved before a Retry (same folder) are not a clash.
+            let saved = Set(rows.filter { r in s.added?.repos[r.github]?.localPath == r.folder }.map(\.github))
+            let now = repoRowProblems(d, keeping: saved).values.flatMap { $0 }
+            if !now.isEmpty { throw Problem(description: now.joined(separator: " ")) }
+            // Every branch must be on GitHub: a push that failed, or a draft closed before it, must not register the repo.
+            let check = rows.map { ($0.github, $0.folder, $0.baseBranch) }
+            let notPushed = await Task.detached { check.filter { originHasBranch(folder: $0.1, branch: $0.2, runner: runner) != true }.map { "\($0.0) (\($0.2))" } }.value
+            if !notPushed.isEmpty {
+                throw Problem(description: String(localized: "GitHub does not show the base branch of \(notPushed.joined(separator: ", ")) yet, so nothing was registered. Push it, then Retry.", table: "AddRepo", bundle: .cherry))
+            }
             let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
-            let own = Set(configRepoNames().map { $0.lowercased() })
-            rows = rows.filter { !own.contains($0.github.lowercased()) } // config.json serves those already, and wins
-            var s = step9(d.project)
-            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: d.project) ?? "") }
             let business = s.added?.business ?? configBusiness(d.project) ?? addedBusinessName(d.project)
             // Merged into what the project has, never replacing it: its earlier repos, business and WIP stay.
             let merged = addedWithNewRepos(rows, into: s.added, business: business, wip: s.wip ?? 2, existing: d.existing, settings: appSettings, configPicks: picks)
-            let kit = CherryCore.addedProblems(merged, project: d.project, projects: step9ByProject,
+            // The kit's checks for the new repos only: an earlier entry config.json now serves stays, and blocks nothing.
+            var fresh = merged
+            fresh.repos = merged.repos.filter { k, _ in rows.contains { $0.github == k } }
+            let kit = CherryCore.addedProblems(fresh, project: d.project, projects: step9ByProject,
                                                configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [],
                                                configRepos: configRepoNames(), configTaken: configTaken(data))
             if !kit.isEmpty { throw Problem(description: kit.joined(separator: " ")) }
@@ -251,7 +280,9 @@ extension AppModel {
                 switch s.kind { case .createRemote(let r), .push(let r): repoStepFinished(s.state) ? nil : r; default: nil }
             })
             var sheet = ProjectSheet(name: d.project, business: addedBusinessName(d.project))
-            sheet.repos = d.repos
+            // Only repos now registered for this project, from this folder, get cards.
+            let registered = step9(d.project).added.flatMap { $0.building ? $0.repos : nil } ?? [:]
+            sheet.repos = d.repos.filter { registered[$0.github]?.localPath == $0.folder }
             let cards = onboardingCards(sheet, detected: d.detected, ready: Set(d.repos.map(\.github)).subtracting(pending))
             return try await createOnboardingCards(cards)
 

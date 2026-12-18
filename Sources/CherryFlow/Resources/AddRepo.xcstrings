@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "\"%@\" is not a branch name Git takes: use letters, digits, / - _ or . (no spaces, no : or ..)." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\"%@\" não é um nome de branch que o Git aceita: use letras, dígitos, / - _ ou . (sem espaços, sem : ou ..)."
+          }
+        }
+      }
+    },
+    "%@ is already one of %@'s repos." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já é um dos repos de %@."
+          }
+        }
+      }
+    },
     "%@ is no longer on the sheet" : {
       "localizations" : {
         "pt-BR" : {
@@ -197,6 +217,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "pelos cards dele"
+          }
+        }
+      }
+    },
+    "GitHub does not show the base branch of %@ yet, so nothing was registered. Push it, then Retry." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O GitHub ainda não mostra a branch base de %@, então nada foi registrado. Envie-a e depois tente de novo."
           }
         }
       }
