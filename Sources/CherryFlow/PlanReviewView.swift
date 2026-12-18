@@ -2,7 +2,7 @@ import CherryCore
 import SwiftUI
 
 /// After the lock: the deliverable pinned on top as one line, then a checklist of the planning steps while they run, and the review
-/// once they are done: the estimate, the waves as rows, the card being edited in the inspector (decisions 16 and 17, UI3 C4).
+/// once they are done: the estimate, the waves as rows, the card being edited in the side panel (decisions 16 and 17, UI3 C4).
 /// Create and the planner request are in the flow's action bar.
 struct PlanReviewView: View {
     let draft: FeatureDraft
@@ -11,38 +11,40 @@ struct PlanReviewView: View {
     @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var checklistIn = false
-    /// What the inspector shows. It opens at once but collapses one main actor turn later with no animation, whatever closed
-    /// it (the editor, `reviewing` turning false, a draft switch, the flow reset), so AppKit's split view collapse never runs in
-    /// another change's update or animation (CF-418).
-    @State private var inspectorShown = false
-    @State private var wantsInspector = false
+    /// Whether the card panel shows. It is our own view beside the review, not SwiftUI's `.inspector`: AppKit's split view
+    /// item collapse trapped during Create, from SwiftUI's own animation callback (CF-419).
+    @State private var panelShown = false
+    @State private var panelWidth: CGFloat = 420
+    @State private var dragStart: CGFloat?
 
     private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PinnedDeliverable(draft: draft, lock: lock)
-            ZStack(alignment: .top) {
-                if let plan = draft.plan, reviewing {
-                    review(plan).transition(.opacity)
-                } else if checklistIn || still {
-                    planning.transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                PinnedDeliverable(draft: draft, lock: lock)
+                ZStack(alignment: .top) {
+                    if let plan = draft.plan, reviewing {
+                        review(plan).transition(.opacity)
+                    } else if checklistIn || still {
+                        planning.transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // On the ZStack, not the container: the panel must not inherit these transactions (CF-418).
+                .animation(Motion.a(Motion.move, still), value: reviewing)
+                .animation(Motion.a(Motion.move, still), value: draft.phase)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            // On the ZStack, not the container: the inspector must not inherit these transactions (CF-418).
-            .animation(Motion.a(Motion.move, still), value: reviewing)
-            .animation(Motion.a(Motion.move, still), value: draft.phase)
-        }
-        .inspector(isPresented: Binding(get: { inspectorShown }, set: { if !$0 { closeEditor() } })) {
-            Group {
-                if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
-                    CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
-                } else {
-                    Text("Select a card to edit its text.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
+            .frame(maxWidth: .infinity)
+            if panelShown {
+                HStack(spacing: 0) {
+                    Divider().overlay(alignment: .center) { resizeHandle }
+                    panel.frame(width: panelWidth).frame(maxHeight: .infinity, alignment: .top)
                 }
+                .transition(still ? .opacity : .move(edge: .trailing))
+                .onAppear { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true) }
+                .onDisappear { ui.inspectorCollapsed = true; FlyProbe.inspector(shown: false) }
             }
-            .inspectorColumnWidth(min: 320, ideal: 420, max: 640)
         }
         .onAppear {
             if let card = model.featureFocus[draft.id] { ui.editing = card }
@@ -54,37 +56,35 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
-        .onChange(of: inspectorShown, initial: true) { _, shown in
-            if shown { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true); return }
-            // Collapsed once AppKit's split view says so and one more turn has run, so its layout pass is over (CF-419).
-            Task { @MainActor in
-                let end = ContinuousClock.now + .seconds(1)
-                while inspectorItemOpen() && ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(5)) }
-                await Task.yield()
-                guard !inspectorShown else { return }
-                ui.inspectorCollapsed = true
-                FlyProbe.inspector(shown: false)
-            }
-        }
         .onDisappear { ui.inspectorCollapsed = true }
+        // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
-            wantsInspector = want
-            if want { inspectorShown = true; return }
-            Task { @MainActor in
-                guard !wantsInspector, inspectorShown else { return }
-                withTransaction(Transaction(animation: nil)) { inspectorShown = false }
-            }
+            guard want != panelShown else { return }
+            if want { withAnimation(Motion.a(Motion.move, still)) { panelShown = true } }
+            else { withTransaction(Transaction(animation: nil)) { panelShown = false } }
         }
     }
 
-    /// AppKit still shows an inspector split view item in a window of this app.
-    private func inspectorItemOpen() -> Bool {
-        func walk(_ v: NSView) -> Bool {
-            if let s = v as? NSSplitView, let c = s.delegate as? NSSplitViewController,
-               c.splitViewItems.contains(where: { $0.behavior == .inspector && !$0.isCollapsed }) { return true }
-            return v.subviews.contains(where: walk)
+    /// The card being edited, or a hint when none is.
+    @ViewBuilder private var panel: some View {
+        if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
+            CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
+        } else {
+            Text("Select a card to edit its text.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
         }
-        return NSApp.windows.contains { w in w.isVisible && (w.contentView.map(walk) ?? false) }
+    }
+
+    /// A strip over the divider that drags the panel's width between 320 and 640 pt.
+    private var resizeHandle: some View {
+        Color.clear.frame(width: 8).contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in
+                    let start = dragStart ?? panelWidth
+                    dragStart = start
+                    panelWidth = min(640, max(320, start - g.translation.width))
+                }
+                .onEnded { _ in dragStart = nil })
     }
 
     /// Closing the editor with changed text asks first.

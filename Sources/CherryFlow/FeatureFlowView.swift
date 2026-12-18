@@ -220,7 +220,7 @@ struct FeatureFilesBox: View {
     var landed = 0
     /// Create was pressed and the cards are being made; the button stays until they fly.
     var creating = false
-    /// The inspector is collapsed in AppKit, not only asked to collapse. PlanReviewView sets it (CF-419).
+    /// The card panel has left the view, not only been asked to close. PlanReviewView sets it (CF-419).
     var inspectorCollapsed = true
     /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
     @ObservationIgnored var pillFrame: CGRect = .zero
