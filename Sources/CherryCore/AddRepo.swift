@@ -51,7 +51,9 @@ public func projectRepoSources(project: String, business: String?, served: Set<S
             normalizedBusiness(name) != me && s.added?.building == true && s.added?.repos.keys.contains { $0.lowercased() == k } == true
         }
     }
-    let planned = planCheckRepos(project: project, served: Array(served), cardRepos: cardRepos, added: Set(mine?.repos.keys.map { $0 } ?? []))
+    // Claimed repos leave first, so an old card naming another project's repo can't switch the fallback off.
+    let free = served.filter { !claimed($0) }
+    let planned = planCheckRepos(project: project, served: Array(free), cardRepos: cardRepos, added: Set(mine?.repos.keys.map { $0 } ?? []))
     let ownConfig = served.filter { configOwner[$0.lowercased()] != nil && configOwner[$0.lowercased()] == biz }
     var out: [String: RepoSource] = [:]
     for repo in Set(planned).union(ownConfig) where !claimed(repo) {

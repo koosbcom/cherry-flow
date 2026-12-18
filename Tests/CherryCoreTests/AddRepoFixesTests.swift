@@ -124,4 +124,12 @@ import Testing
                                       configServed: ["example-org/config"])
         #expect(list.map(\.repo) == ["example-org/card", "example-org/config"])
     }
+
+    @Test("F1 an old card naming another project's repo does not switch off the fallback")
+    func claimedCardKeepsFallback() {
+        let list = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/meadow-api", "example-org/shared-lib"],
+                                      configRepos: ["example-org/meadow-api": "meadow"], projects: [:], cardRepos: ["example-org/meadow-api"],
+                                      configServed: ["example-org/meadow-api", "example-org/shared-lib"])
+        #expect(list == [ProjectRepo(repo: "example-org/shared-lib", source: .config)])
+    }
 }
