@@ -77,7 +77,7 @@ extension AppModel {
         // A repo with an origin whose base branch is not there yet (a push that never happened) gets the push step too.
         let withOrigin = draft.repos.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
         let missing = await Task.detached {
-            withOrigin.filter { originHasBranch(folder: $0.1, branch: $0.2, runner: runner) == false }.map(\.0)
+            withOrigin.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) == false }.map(\.0)
         }.value
         guard repoRun == token else { return }
         draft.unpushed = Set(missing)
@@ -119,8 +119,22 @@ extension AppModel {
         guard let d = repoDraft, d.steps.isEmpty, repoBusy == nil else { return [] }
         let problems = repoRowProblems(d).values.flatMap { $0 } + repoPickProblems
         guard problems.isEmpty else { return problems }
+        // The branches as he left them on the sheet: one GitHub does not have yet gets the push step (asked of Git now).
+        var unpushed = d.unpushed
+        if !sample {
+            let token = UUID()
+            repoRun = token
+            repoBusy = String(localized: "Reading the folders", table: "AddRepo", bundle: .cherry)
+            let runner = setupRunner
+            let withRemote = d.repos.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
+            let missing = await Task.detached { withRemote.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) != true }.map(\.0) }.value
+            guard repoRun == token, repoDraft?.id == d.id else { return [] }
+            repoBusy = nil
+            unpushed = Set(missing)
+        }
+        guard let d = repoDraft, d.steps.isEmpty else { return [] }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
-                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: d.unpushed)
+                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed)
         if let refusal = start.refusal { return [refusal] }
         changeRepoDraft(d.id) { $0.steps = start.steps }
         await runRepoSteps()
@@ -189,7 +203,7 @@ extension AppModel {
 
     private func runRepoStep(_ kind: SetupStepKind, draft: String) async throws -> String {
         guard let d = repoDraft, d.id == draft else { throw Problem(description: String(localized: "Add repo… was closed", table: "AddRepo", bundle: .cherry)) }
-        let runner = setupRunner
+        let runner = setupRunner, token = repoRun
         func row(_ github: String) throws -> SheetRepo {
             guard let r = d.repos.first(where: { $0.github == github }) else { throw Problem(description: String(localized: "\(github) is no longer on the sheet", table: "AddRepo", bundle: .cherry)) }
             return r
@@ -236,19 +250,22 @@ extension AppModel {
             }
             let missing = rows.filter { $0.t3Project == nil }.map(\.github)
             if !missing.isEmpty { throw Problem(description: String(localized: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.", table: "AddProject", bundle: .cherry)) }
-            var s = step9(d.project)
-            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: d.project) ?? "") }
-            // Ownership again, as it is now: config.json or another project may have taken a repo while he approved. Repos this
-            // draft saved before a Retry (same folder) are not a clash.
-            let saved = Set(rows.filter { r in s.added?.repos[r.github]?.localPath == r.folder }.map(\.github))
-            let now = repoRowProblems(d, keeping: saved).values.flatMap { $0 }
-            if !now.isEmpty { throw Problem(description: now.joined(separator: " ")) }
-            // Every branch must be on GitHub: a push that failed, or a draft closed before it, must not register the repo.
+            // Every branch must be on GitHub: a push that failed, or a draft closed before it, must not register the repo. Asked
+            // first, since it waits on the network; everything after it runs without waiting, on the state as it is then.
             let check = rows.map { ($0.github, $0.folder, $0.baseBranch) }
-            let notPushed = await Task.detached { check.filter { originHasBranch(folder: $0.1, branch: $0.2, runner: runner) != true }.map { "\($0.0) (\($0.2))" } }.value
+            let notPushed = await Task.detached { check.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) != true }.map { "\($0.0) (\($0.2))" } }.value
+            // Closed (or closed and opened again) while Git answered: this run no longer writes anything.
+            guard repoRun == token, repoDraft?.id == draft else { throw Problem(description: String(localized: "Add repo… was closed", table: "AddRepo", bundle: .cherry)) }
             if !notPushed.isEmpty {
                 throw Problem(description: String(localized: "GitHub does not show the base branch of \(notPushed.joined(separator: ", ")) yet, so nothing was registered. Push it, then Retry.", table: "AddRepo", bundle: .cherry))
             }
+            var s = step9(d.project)
+            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: d.project) ?? "") }
+            // Ownership again, read now, right before the merge: config.json or another project may have taken a repo meanwhile.
+            // Repos this draft saved before a Retry (same folder) are not a clash.
+            let saved = Set(rows.filter { r in s.added?.repos[r.github]?.localPath == r.folder }.map(\.github))
+            let now = repoRowProblems(d, keeping: saved).values.flatMap { $0 }
+            if !now.isEmpty { throw Problem(description: now.joined(separator: " ")) }
             let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }

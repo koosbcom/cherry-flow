@@ -87,3 +87,37 @@ import Testing
         #expect(absent.asked.first?.contains("GIT_TERMINAL_PROMPT=0") == true)
     }
 }
+
+// CF-422 round 2 (F1, F5, F10): the same rule on both sides.
+@Suite struct AddRepoRound2Tests {
+    final class Remotes: CommandRunner, @unchecked Sendable {
+        var asked: [[String]] = []
+        func run(_ args: [String], in dir: URL) -> CommandResult {
+            asked.append(args)
+            if args == ["git", "remote"] { return CommandResult(status: 0, out: "upstream\n", err: "") }
+            if args == ["git", "remote", "get-url", "upstream"] { return CommandResult(status: 0, out: "git@github.com:example-org/api.git\n", err: "") }
+            return CommandResult(status: 0, out: "", err: "")
+        }
+    }
+
+    @Test("F5 HEAD is refused on the sheet, as Git and the push refuse it")
+    func headRefused() {
+        #expect(!isPushableBranch("HEAD"))
+        #expect(throws: SetupFailure.self) { try pushBase(folder: "/w/a", repo: "example-org/a", branch: "HEAD", hasPrivacyCheck: false, runner: Remotes()) }
+    }
+
+    @Test("F10 the branch is asked of the remote that points at the GitHub repo, whatever its name")
+    func upstreamRemote() {
+        let r = Remotes()
+        #expect(githubHasBranch(folder: "/w/api", repo: "example-org/api", branch: "main", runner: r) == true)
+        #expect(r.asked.last?.contains("upstream") == true && r.asked.last?.contains("origin") == false)
+    }
+
+    @Test("F1 Settings and the plan check pick the same repos: config.json's own repo counts even when cards name another")
+    func sameSelection() {
+        let list = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/config", "example-org/card"],
+                                      configRepos: ["example-org/config": "orchard"], projects: [:], cardRepos: ["example-org/card"],
+                                      configServed: ["example-org/config"])
+        #expect(list.map(\.repo) == ["example-org/card", "example-org/config"])
+    }
+}

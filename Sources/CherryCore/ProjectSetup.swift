@@ -92,7 +92,7 @@ private func strictGitHubRepo(_ url: String) -> String? {
 /// validated and pushed with an explicit refspec. Never forces.
 public func pushBase(folder: String, repo: String, branch: String, hasPrivacyCheck: Bool, runner: any CommandRunner) throws -> String {
     let dir = URL(fileURLWithPath: folder, isDirectory: true)
-    guard !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
+    guard isPushableBranch(branch), !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
           runner.run(["git", "check-ref-format", "--branch", branch], in: dir).status == 0 else {
         throw SetupFailure(coreText("\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.", table: "AddProject", branch))
     }

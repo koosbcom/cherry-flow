@@ -150,7 +150,7 @@ public func addRepoProblems(_ rows: [SheetRepo], project: String, detected: [Det
 /// A branch name `git check-ref-format --branch` takes and `pushBase` will push (no leading + or -, no :).
 public func isPushableBranch(_ b: String) -> Bool {
     guard !b.isEmpty, !b.hasPrefix("-"), !b.hasPrefix("+"), !b.hasPrefix("/"), !b.hasSuffix("/"), !b.hasSuffix("."), !b.hasSuffix(".lock"),
-          b != "@", !b.contains(".."), !b.contains("@{"), !b.contains("//") else { return false }
+          b != "@", b != "HEAD", !b.contains(".."), !b.contains("@{"), !b.contains("//") else { return false }
     let bad = CharacterSet(charactersIn: " ~^:?*[\\\u{7f}").union(.controlCharacters)
     guard b.unicodeScalars.allSatisfy({ !bad.contains($0) }) else { return false }
     return b.split(separator: "/").allSatisfy { !$0.hasPrefix(".") && !$0.hasSuffix(".lock") }
@@ -160,6 +160,19 @@ public func isPushableBranch(_ b: String) -> Bool {
 public func originHasBranch(folder: String, branch: String, runner: any CommandRunner) -> Bool? {
     let r = runner.run(["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/\(branch)"],
                        in: URL(fileURLWithPath: folder, isDirectory: true))
+    switch r.status { case 0: return true; case 2: return false; default: return nil }
+}
+
+/// Whether GitHub's `repo` has `branch`, asked of the folder's remote that points at it (origin, upstream or any name), else of
+/// its GitHub URL: true, false, or nil when Git could not tell. Never prompts.
+public func githubHasBranch(folder: String, repo: String, branch: String, runner: any CommandRunner) -> Bool? {
+    let dir = URL(fileURLWithPath: folder, isDirectory: true)
+    let names = runner.run(["git", "remote"], in: dir).out.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let named = names.first { n in
+        githubRepo(fromRemote: runner.run(["git", "remote", "get-url", n], in: dir).out.trimmingCharacters(in: .whitespacesAndNewlines))?.lowercased() == repo.lowercased()
+    }
+    let target = named ?? "https://github.com/\(repo).git"
+    let r = runner.run(["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "ls-remote", "--exit-code", "--heads", target, "refs/heads/\(branch)"], in: dir)
     switch r.status { case 0: return true; case 2: return false; default: return nil }
 }
 
