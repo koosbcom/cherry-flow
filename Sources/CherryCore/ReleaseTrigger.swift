@@ -81,7 +81,8 @@ public func deliveryProdStage(_ d: Deliverable) -> Stage? {
 /// The jobs of a delivery whose prod stage card is in Done (`Stage: prod`, list Done) in a project with release on: one per
 /// repo that merged, and none for a repo that already has a `Released:` or `Not released:` line on the prod card. With a
 /// single PR the repos come from the `Merged: <owner/repo>#<n>@<sha>` lines (on the prod card, or in its kept stage note),
-/// aimed at that merge sha; without one, from the delivery's promote cards in Done with a PR in their repo. A `Merged:` line
+/// aimed at that merge sha; without one, from the promote cards of this round in Done with a PR in their repo: those that
+/// wait for the round's local stage card, the latest done first when a repo has two. A `Merged:` line
 /// or a merged promote with the prod card anywhere but Done makes nothing. `runReleaseJob` still checks each PR is `MERGED`.
 public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], comments: [String: [TrelloComment]], rules: ProjectRulesBook) -> [ReleaseJob] {
     guard let rule = rules[d.project], rule.release, let since = rule.releaseSince, let stage = deliveryProdStage(d),
@@ -97,10 +98,16 @@ public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], c
             if let url = canonicalGitHubPRURL(repo: ref.repo, number: ref.number) { add(ref.repo, url, ref.sha.lowercased()) }
         }
     } else {
+        // A restart makes new promote cards that wait for the new local stage card; the old round's stay in Done.
+        let local = d.stages.last { $0.kind == .local }?.card
+        let localRefs = Set([local, local.flatMap { d.cards[$0]?.shortLink }].compactMap { $0?.lowercased() })
         let mine = { (t: TaskItem) in
-            d.cards[t.id] != nil || (same(t.project, d.project) && t.topic.map { same($0, d.feature) } == true)
+            guard d.cards[t.id] != nil || (same(t.project, d.project) && t.topic.map { same($0, d.feature) } == true) else { return false }
+            return localRefs.isEmpty || t.dependsOn.contains { localRefs.contains($0.lowercased()) }
         }
-        for t in tasks where t.list == .done && t.promote && mine(t) {
+        let promotes = tasks.filter { $0.list == .done && $0.promote && mine($0) }
+            .sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) }
+        for t in promotes {
             guard let pr = t.pr, let prRepo = pullRequestRepo(pr) else { continue }
             let named = [t.repo, t.cardRepo].compactMap { $0 }
             guard named.allSatisfy({ $0.lowercased() == prRepo.lowercased() }) else { continue }
@@ -190,7 +197,8 @@ public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Se
     let view = runner.run(prViewCommand(job), in: triggerDir)
     guard view.status == 0, let pr = mergedPR(view.out), pr.mergedAt >= job.releaseSince else { return nil }
     // CF-414: the merge the prod card names is the one released; GitHub saying another means the line is wrong.
-    if let sha = job.mergeSha, sha.lowercased() != pr.mergeSha {
+    // The line may abbreviate the sha (7 to 40 hex); the release always targets GitHub's full one.
+    if let sha = job.mergeSha?.lowercased(), sha.count < 7 || !pr.mergeSha.hasPrefix(sha) {
         return notReleased("GitHub's merge commit \(pr.mergeSha) is not \(sha) from the Merged: line")
     }
 

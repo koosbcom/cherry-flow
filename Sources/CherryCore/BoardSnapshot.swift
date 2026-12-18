@@ -43,6 +43,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     /// CF-414: the stage on the card's `Stage:` line, and true when it has a `Promote:` line.
     public var stage: StageKind? = nil
     public var promote: Bool = false
+    /// CF-414: the cards on its `Depends on:` line (CF ids or short links).
+    public var dependsOn: [String] = []
 }
 
 public struct Column: Equatable, Sendable {
@@ -100,7 +102,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                                  topic: standalone ? nil : feature(of: card, title: title, features), list: list,
                                  phase: state?.phase, status: taskStatus(state?.phase, in: list), running: false, stuck: nil, since: state?.phaseAt ?? card.lastActivity,
                                  lastActivity: nil, repo: state?.repo, pr: state?.pr, name: card.name, standalone: standalone)
-                t.cardRepo = repoLine(card.desc); t.cardActivity = card.lastActivity; t.stage = stage; t.promote = promote
+                t.cardRepo = repoLine(card.desc); t.cardActivity = card.lastActivity; t.stage = stage; t.promote = promote; t.dependsOn = dependencies(card.desc)
                 snapshot.releaseCandidates.append(t)
             }
             if list == .done, now.timeIntervalSince(state?.doneAt ?? card.lastActivity) > doneDays * 86_400 { continue }
@@ -113,7 +115,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
-                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote))
+                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc)))
         }
     }
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.

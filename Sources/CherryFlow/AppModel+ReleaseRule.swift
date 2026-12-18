@@ -75,11 +75,12 @@ extension AppModel {
         return standalone + deliveries
     }
 
-    /// Prod stage cards in Done, of a project with release on, whose comments were not read on this board yet.
+    /// Prod stage cards in Done whose comments were not read on this board yet. Read whether or not release is on, so the
+    /// Deliverables screen still shows the release lines already on the card after the rule is turned off.
     private func deliveryCardsToRead(board: String) -> [String] {
-        let rules = releaseRules(), done = Set(snapshot.releaseCandidates.filter { $0.list == .done && $0.stage == .prod }.map(\.id))
+        let done = Set(snapshot.releaseCandidates.filter { $0.list == .done && $0.stage == .prod }.map(\.id))
         var cards: [String] = []
-        for d in book.deliverables where rules[d.project]?.release == true {
+        for d in book.deliverables {
             guard let card = deliveryProdStage(d)?.card, done.contains(card), !releaseCommentsRead.contains(board + "\n" + card),
                   !cards.contains(card) else { continue }
             cards.append(card)

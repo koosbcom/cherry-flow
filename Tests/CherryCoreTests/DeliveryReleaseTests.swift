@@ -70,17 +70,21 @@ private let agent: @Sendable (String) async throws -> String = { prompt in
     return #"{"level":"minor","why":"Adds garden beds.","commits":["\#(sha.prefix(7))"]}"#
 }
 
-private func task(_ id: String, list: ListKind = .done, stage: StageKind? = nil, promote: Bool = false, repo: String? = nil, pr: URL? = nil) -> TaskItem {
+private func task(_ id: String, list: ListKind = .done, stage: StageKind? = nil, promote: Bool = false, repo: String? = nil, pr: URL? = nil,
+                  after: [String] = ["CF-901"], since: Date? = nil) -> TaskItem {
     var t = TaskItem(id: id, shortLink: "s-\(id)", url: URL(string: "https://trello.com/c/s-\(id)")!, project: "Garden", title: "A card",
-                     topic: "Beds", list: list, phase: nil, status: "Done", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: pr)
-    t.stage = stage; t.promote = promote; t.cardRepo = repo
+                     topic: "Beds", list: list, phase: nil, status: "Done", running: false, stuck: nil, since: since, lastActivity: nil, repo: repo, pr: pr)
+    t.stage = stage; t.promote = promote; t.cardRepo = repo; t.dependsOn = promote ? after : []
     return t
 }
 
+/// Its local stage card of this round is CF-901; promote cards wait for it.
 private func delivery(singlePR: Bool, promotes: [String] = []) -> Deliverable {
     var d = Deliverable(project: "Garden", feature: "Beds", name: "Garden beds")
     d.singlePR = singlePR
-    d.stages = [Stage(kind: .dev, card: "dev"), Stage(kind: .prod, card: "prod")]
+    d.stages = singlePR ? [Stage(kind: .dev, card: "dev"), Stage(kind: .prod, card: "prod")]
+        : [Stage(kind: .local, card: "CF-901", round: 2), Stage(kind: .prod, card: "prod", round: 2)]
+    d.history = [Stage(kind: .local, card: "CF-801", decided: .void), Stage(kind: .prod, card: "old-prod", decided: .void)]
     for p in promotes { d.cards[p] = SeenCard(title: p, shortLink: "s-\(p)", stage: .done, started: true) }
     return d
 }
@@ -155,12 +159,67 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
         let tasks = [task("prod", stage: .prod)]
         let lines = await refresh(delivery(singlePR: true), tasks, gh: gh, comments: &comments)
         #expect(lines.count == 2)
+        #expect(lines.filter { $0.hasPrefix("Released: ") }.count == 1 && lines.filter { $0.hasPrefix("Not released: ") }.count == 1)
         #expect(lines.contains("Not released: \(api): HTTP 403: Resource not accessible by integration"))
         #expect(lines.contains("Released: \(app)@v1.1.0 https://github.com/\(app)/releases/tag/v1.1.0"))
         #expect(gh.creates.map { $0[3] } == ["v1.1.0", "v1.1.0"])
         #expect(gh.creates.allSatisfy { $0[$0.firstIndex(of: "--target")! + 1] == ($0.contains(api) ? apiMerge : appMerge) })
         // Both attempts are spent: the next refresh asks nothing.
         #expect(await refresh(delivery(singlePR: true), tasks, gh: gh, comments: &comments).isEmpty)
+    }
+
+    @Test("S4 the second repo's release refused still leaves the first one released") func secondFails() async throws {
+        let gh = FakeGitHub()
+        gh.refuse = [app]
+        var comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        let lines = await refresh(delivery(singlePR: true), [task("prod", stage: .prod)], gh: gh, comments: &comments)
+        // The api job runs first (same merge time, listed first), the app one second.
+        #expect(lines == ["Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0",
+                          "Not released: \(app): HTTP 403: Resource not accessible by integration"])
+        #expect(gh.creates.count == 2)
+    }
+
+    @Test("after a restart only the promote cards of this round count, in either order") func restartedRound() throws {
+        let d = delivery(singlePR: false, promotes: ["old", "new"])
+        let oldPR = URL(string: "https://github.com/\(api)/pull/3")!
+        let old = task("old", promote: true, repo: api, pr: oldPR, after: ["CF-801"], since: ago(3000))
+        let new = task("new", promote: true, repo: api, pr: apiPR, after: ["CF-901"], since: ago(100))
+        let prod = task("prod", stage: .prod)
+        for order in [[old, new], [new, old]] {
+            let jobs = dueDeliveryReleases(deliverable: d, tasks: order + [prod], comments: [:], rules: rules)
+            #expect(jobs.map(\.pr) == [apiPR])
+        }
+        // Only the old round's promote in Done: nothing to release for this round yet.
+        #expect(dueDeliveryReleases(deliverable: d, tasks: [old, prod], comments: [:], rules: rules).isEmpty)
+        // The local card named by its short link counts too.
+        var byLink = d
+        byLink.cards["CF-901"] = SeenCard(title: "local", shortLink: "Lcl90100", stage: .done, started: true)
+        let linked = task("new", promote: true, repo: api, pr: apiPR, after: ["Lcl90100"], since: ago(100))
+        #expect(dueDeliveryReleases(deliverable: byLink, tasks: [old, linked, prod], comments: [:], rules: rules).map(\.pr) == [apiPR])
+    }
+
+    @Test("an abbreviated Merged: sha matches GitHub's full one and the release targets the full sha") func shortSha() async throws {
+        let gh = FakeGitHub()
+        let note = "Merged: \(api)#7@\(apiMerge.prefix(7))"
+        var comments = ["prod": [TrelloComment(at: ago(20), text: note)]]
+        let lines = await refresh(delivery(singlePR: true), [task("prod", stage: .prod)], gh: gh, comments: &comments)
+        #expect(lines == ["Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"])
+        #expect(gh.creates.first.map { $0[$0.firstIndex(of: "--target")! + 1] } == apiMerge)
+    }
+
+    @Test("Stage: takes its whole value, so prod-preview is no prod stage") func stageValue() throws {
+        #expect(stageLine("Topic: Beds\nStage: prod\nRepo: \(api)") == .prod)
+        #expect(stageLine("Stage: prod  \nRepo: \(api)") == .prod)
+        #expect(stageLine("Stage: prod-preview\nRepo: \(api)") == nil)
+        #expect(stageLine("Stage: production") == nil)
+        let preview = buildSnapshot(trello: [TrelloList(name: "Done", cards: [card("pppp1111", "[Garden] Beds: preview", desc: "Topic: Beds\nStage: prod-preview")])],
+                                    dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(preview.releaseCandidates.isEmpty)
+        #expect(preview.tasks.first?.stage == nil)
+        var t = task("prod", stage: nil)
+        t.stage = stageLine("Stage: prod-preview")
+        let comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        #expect(dueDeliveryReleases(deliverable: delivery(singlePR: true), tasks: [t], comments: comments, rules: rules).isEmpty)
     }
 
     @Test("a repo already released is not asked again") func alreadyReleased() async throws {
