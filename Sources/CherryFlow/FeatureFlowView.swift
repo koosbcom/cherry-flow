@@ -605,6 +605,93 @@ private struct PhaseTrack: View {
 }
 
 /// The problems as lines, each with its card: the help of "Fix N first".
+/// "D3: message", "21 cards: message" or the message alone for a problem of the whole plan: one group's line (CF-421).
+func groupTitle(_ g: PlanProblemGroup) -> String {
+    switch g.cards.count {
+    case 0: g.message
+    case 1: "\(g.cards[0]): \(g.message)"
+    default: String(localized: "\(g.cards.count) cards: \(g.message)", table: "Feature", bundle: .cherry)
+    }
+}
+
+/// The help of "Fix N first": each group's line, then how to fix it.
+func groupList(_ groups: [PlanProblemGroup]) -> String {
+    groups.map { g in [groupTitle(g), g.fix?.how].compactMap { $0 }.joined(separator: "\n") }.joined(separator: "\n\n")
+}
+
+/// The button a plan problem's fix offers (CF-421): ask the planner, or register the repo with Add project…; an edit has none.
+/// `held`: the card editor has unsaved text, which the planner would not see.
+struct PlanFixButton: View {
+    let draft: FeatureDraft
+    let fix: PlanFix
+    let request: String?
+    var held = false
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        switch fix.kind {
+        case .askPlanner:
+            if let request {
+                PaneButton(String(localized: "Ask the planner to fix this", table: "Feature", bundle: .cherry),
+                           disabled: held || model.featureWork[draft.id] != nil || draft.phase != .review) { model.askForPlanChange(draft.id, request) }
+                    .help(String(localized: "The planner revises the plan for this problem; the check runs again.", table: "Feature", bundle: .cherry))
+            }
+        case .registerRepo(_, let project):
+            PaneButton(String(localized: "Register the repo…", table: "Feature", bundle: .cherry), disabled: held) { model.registerRepo(for: project) }
+                .help(String(localized: "Opens Add project… for this project; choose the repo's folder there. The draft is kept.", table: "Feature", bundle: .cherry))
+        case .editCard:
+            EmptyView()
+        }
+    }
+}
+
+/// One group of plan problems: its line, the cards it is on, how to fix it and the fix's button.
+struct ProblemGroupRow: View {
+    let draft: FeatureDraft
+    let group: PlanProblemGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(groupTitle(group), systemImage: "exclamationmark.triangle.fill").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
+                .fixedSize(horizontal: false, vertical: true)
+            if group.cards.count > 1 {
+                Text(verbatim: group.cards.joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let fix = group.fix {
+                Text(fix.how).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                PlanFixButton(draft: draft, fix: fix, request: group.request)
+            }
+        }
+    }
+}
+
+/// What a blocked Create shows (CF-421): only `reason` when there is one, otherwise each group of problems with its fix.
+private struct BlockedCreate: View {
+    let draft: FeatureDraft
+    let groups: [PlanProblemGroup]
+    let reason: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Nothing was created", tableName: "Feature", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            if let reason {
+                Text(reason).font(.system(size: 13))
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(Array(groups.enumerated()), id: \.offset) { _, g in ProblemGroupRow(draft: draft, group: g) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 440)
+            }
+        }
+        .padding(16)
+        .frame(width: 420, alignment: .leading)
+    }
+}
+
 func problemList(_ problems: [PlanProblem]) -> String {
     problems.map { p -> String in
         guard let card = p.card else { return p.message }
@@ -631,6 +718,7 @@ private struct ActionBar: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var reopening = false
     @State private var confirming = false
+    @State private var explaining = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -730,6 +818,7 @@ private struct ActionBar: View {
 
     @ViewBuilder private func review(_ d: FeatureDraft, _ plan: FeaturePlan, working: Bool) -> some View {
         let blocking = blockingProblems(model.planProblems(d))
+        let groups = groupProblems(blocking)
         let waiting = model.filesWaitingForPlanner(d)
         let typed = !ui.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         @Bindable var ui = ui
@@ -768,36 +857,46 @@ private struct ActionBar: View {
         .frame(maxWidth: 500)
         .surfaceCapsule()
         Spacer(minLength: 8)
-        if !blocking.isEmpty {
+        if !groups.isEmpty {
             Button { if let card = blocking.first?.card { ui.open(card) } else if ui.editing != nil { ui.closeEditor() } } label: {
-                Text("Fix \(blocking.count) first", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
+                Text("Fix \(groups.count) first", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).frame(minHeight: 24)
             }
                 .buttonStyle(PlainButton()).foregroundStyle(Color.amber)
-                .help(problemList(blocking))
+                .help(groupList(groups))
         } else if ui.unsaved {
             missing(String(localized: "Save or close the card first", table: "Feature", bundle: .cherry))
         } else if working {
             missing(String(localized: "The planner is working", table: "Feature", bundle: .cherry))
         }
         let ready = blocking.isEmpty && !ui.unsaved && !working && d.phase == .review
-        Button { if plan.objections.isEmpty { create(d) } else { confirming = true } } label: {
+        // CF-421: why Create would do nothing. Unsaved text or a working planner is the only reason shown; otherwise the problems.
+        let reason: String? = ui.unsaved ? String(localized: "Save or close the card first", table: "Feature", bundle: .cherry)
+            : working ? String(localized: "The planner is working", table: "Feature", bundle: .cherry) : nil
+        let blocked = !ready && !ui.creating && d.phase == .review && (reason != nil || !groups.isEmpty)
+        let title = ui.creating ? String(localized: "Creating…", table: "Feature", bundle: .cherry) : String(localized: "Create feature", table: "Feature", bundle: .cherry)
+        Button {
+            if ready { if plan.objections.isEmpty { create(d) } else { confirming = true } } else if blocked { explaining = true } // nothing is created
+        } label: {
             HStack(spacing: 8) {
-                Text(ui.creating ? String(localized: "Creating…", table: "Feature", bundle: .cherry) : String(localized: "Create feature", table: "Feature", bundle: .cherry)).font(.system(size: 15, weight: .semibold))
+                Text(title).font(.system(size: 15, weight: .semibold))
                 if !ui.creating { Text("⌘↩").font(.system(size: 13, weight: .medium)).opacity(0.75).accessibilityHidden(true) }
             }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 18).frame(height: 36)
-                .surfaceCapsule(tint: Color.cherry, id: "action", in: ns)
+                .surfaceCapsule(tint: blocked ? Color.gray : Color.cherry, id: "action", in: ns)
                 .contentShape(.capsule)
-                .opacity(ready ? 1 : 0.45)
+                .opacity(ready || blocked ? 1 : 0.45)
         }
         .buttonStyle(PlainButton(radius: 18))
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(!ready)
-        .help(String(localized: "All cards are created together in To Do, or none is (⌘↩).", table: "Feature", bundle: .cherry))
-        .accessibilityHint(!blocking.isEmpty ? String(localized: "Fix the problems first", table: "Feature", bundle: .cherry)
-                            : ui.unsaved ? String(localized: "Save or close the card you are editing first", table: "Feature", bundle: .cherry)
+        .help(blocked ? String(localized: "Shows what stops the feature from being created (⌘↩).", table: "Feature", bundle: .cherry)
+              : String(localized: "All cards are created together in To Do, or none is (⌘↩).", table: "Feature", bundle: .cherry))
+        .accessibilityLabel(blocked ? String(localized: "Create feature, blocked: \(reason ?? groups.first?.message ?? "")", table: "Feature", bundle: .cherry) : title)
+        .accessibilityHint(blocked ? String(localized: "Shows what stops it and how to fix it", table: "Feature", bundle: .cherry)
                             : String(localized: "Creates every card in To Do, then the deliverable", table: "Feature", bundle: .cherry))
+        .popover(isPresented: $explaining, arrowEdge: .top) {
+            BlockedCreate(draft: d, groups: groups, reason: reason).keepsOpenAcrossApps()
+        }
         .confirmationDialog(String(localized: "The check still objects. Create anyway?", table: "Feature", bundle: .cherry), isPresented: $confirming) {
             Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) {
                 FlyProbe.dialogAnswered()

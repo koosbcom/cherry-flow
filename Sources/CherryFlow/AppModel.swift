@@ -1564,11 +1564,22 @@ final class AppModel {
     /// How often he takes the recommendation (decision 27).
     var recommendationShare: Double? { recommendationRate(featureDrafts.active + featureDrafts.archived) }
 
-    /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
-    func featureRepos(_ project: String) -> [String] {
-        let all = sample ? Array(Set(snapshot.tasks.compactMap(\.repo))).sorted() : taskRepos
-        let own = all.filter { r in snapshot.tasks.contains { $0.repo == r && $0.project == project } || addedRepoNames(project).contains(r) }
-        return own.isEmpty ? all : own
+    /// The repos a project's cards may name: the chat's rule (CF-421), so a config.json repo with the project's business counts.
+    func featureRepos(_ project: String) -> [String] { featureProjectRepos(project).repos.sorted() }
+
+    /// `featureRepos` with the other projects' repos and the project's business, for the repo problem's how.
+    func featureProjectRepos(_ project: String) -> ProjectRepos {
+        let served = sample ? Set(snapshot.tasks.compactMap(\.repo)) : repos ?? []
+        var added = Dictionary(step9ByProject.keys.map { ($0, addedRepoNames($0)) }, uniquingKeysWith: { $0.union($1) })
+        return CherryCore.featureProjectRepos(project: project, tasks: snapshot.tasks, served: served, added: added,
+                                              businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses)
+    }
+
+    /// "Register the repo…" (CF-421): Add project… with the project's name filled in and no folders. A draft already there resumes instead.
+    func registerRepo(for project: String) {
+        loadProjectDraft()
+        if projectDraft == nil { projectStartForm = (project, []) }
+        openAddProject(self)
     }
 
     func openFeatureFlow(_ id: String? = nil, fromHero: Bool = false) {
@@ -2154,7 +2165,7 @@ final class AppModel {
         FlyProbe.tally("planProblems")
         guard let plan = plan ?? d.plan else { return [] }
         let existing = Set(snapshot.tasks.flatMap { [$0.id, $0.shortLink] })
-        return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: Set(featureRepos(d.project)), existing: existing)
+        return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: featureProjectRepos(d.project), existing: existing)
     }
 
     // Creating
