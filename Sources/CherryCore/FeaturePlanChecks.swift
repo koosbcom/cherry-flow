@@ -12,8 +12,10 @@ public struct PlanProblem: Equatable, Sendable {
     public var message: String
     public var blocking: Bool
     public var fix: PlanFix?
-    public init(card: String?, message: String, blocking: Bool = true, fix: PlanFix? = nil) {
-        self.card = card; self.message = message; self.blocking = blocking; self.fix = fix
+    /// Which card of the plan it is about, by position: two cards may share a ref (CF-421 F3). Nil for problems found by ref only.
+    public var index: Int?
+    public init(card: String?, message: String, blocking: Bool = true, fix: PlanFix? = nil, index: Int? = nil) {
+        self.card = card; self.message = message; self.blocking = blocking; self.fix = fix; self.index = index
     }
 }
 
@@ -32,7 +34,9 @@ public struct PlanFix: Hashable, Sendable {
     public var kind: PlanFixKind
     public var how: String
     public var request: String?
-    public init(kind: PlanFixKind, how: String, request: String? = nil) { self.kind = kind; self.how = how; self.request = request }
+    /// For `.registerRepo`: the project that already claims the repo. Add project… would refuse it, so no button is offered.
+    public var owner: String?
+    public init(kind: PlanFixKind, how: String, request: String? = nil, owner: String? = nil) { self.kind = kind; self.how = how; self.request = request; self.owner = owner }
 }
 
 /// The repos a project's cards may name, with what the repo problem needs to explain itself (CF-421, from `featureProjectRepos`).
@@ -77,19 +81,19 @@ private func planProblems(_ plan: FeaturePlan, deliverable: DeliverableDraft, pr
     let refs = Set(plan.cards.map(\.ref))
     var seen: Set<String> = []
     let graph = plannedGraph(plan)
-    for c in plan.cards {
-        if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: coreText("%@ is not a ref like D1, D2…", table: "Feature", c.ref), fix: askPlanner(.text))) }
-        if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: coreText("More than one card is %@.", table: "Feature", c.ref), fix: askPlanner(.text))) }
+    for (i, c) in plan.cards.enumerated() {
+        if c.ref.wholeMatch(of: /D\d+/) == nil { problems.append(PlanProblem(card: c.ref, message: coreText("%@ is not a ref like D1, D2…", table: "Feature", c.ref), fix: askPlanner(.heading), index: i)) }
+        if !seen.insert(c.ref).inserted { problems.append(PlanProblem(card: c.ref, message: coreText("More than one card is %@.", table: "Feature", c.ref), fix: askPlanner(.heading), index: i)) }
     }
-    for c in plan.cards {
-        problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0.0, fix: $0.1) }
-        problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0, fix: askPlanner(.dependencies)) }
+    for (i, c) in plan.cards.enumerated() {
+        problems += toDoProblems(c, feature: deliverable.feature, project: project, repos: repos).map { PlanProblem(card: c.ref, message: $0.0, fix: $0.1, index: i) }
+        problems += dependencyProblems(c, refs: refs, existing: existing, graph: graph).map { PlanProblem(card: c.ref, message: $0, fix: askPlanner(.dependencies), index: i) }
         problems += needsSergio(c.desc).map { line, need in
             let edit = PlanFix(kind: .editCard, how: coreText("Open the card and rewrite that line so a test, a log, a PR state or a diff proves it, then save. Nobody signs it off for the agent.", table: "Feature"))
             return switch need {
-            case .sergio: PlanProblem(card: c.ref, message: coreText("This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”", table: "Feature", line), fix: edit)
-            case .namedApprover: PlanProblem(card: c.ref, message: coreText("This acceptance criterion waits for a named person's approval; make it a test, log, PR state or diff: “%@”", table: "Feature", line), fix: edit)
-            case .maybe: PlanProblem(card: c.ref, message: coreText("May need a person: %@", table: "Feature", line), blocking: false)
+            case .sergio: PlanProblem(card: c.ref, message: coreText("This acceptance criterion needs Sergio; make it a test, log, PR state or diff: “%@”", table: "Feature", line), fix: edit, index: i)
+            case .namedApprover: PlanProblem(card: c.ref, message: coreText("This acceptance criterion waits for a named person's approval; make it a test, log, PR state or diff: “%@”", table: "Feature", line), fix: edit, index: i)
+            case .maybe: PlanProblem(card: c.ref, message: coreText("May need a person: %@", table: "Feature", line), blocking: false, index: i)
             }
         }
     }
@@ -103,12 +107,14 @@ private func planProblems(_ plan: FeaturePlan, deliverable: DeliverableDraft, pr
 }
 
 /// Which family of rule an `.askPlanner` problem comes from, for its how line.
-enum PlannerFix { case text, size, dependencies, cycle, shape }
+/// `heading`: the title or the ref, which the card editor can't change (it saves the text only), so only the planner can.
+enum PlannerFix { case text, heading, size, dependencies, cycle, shape }
 
 /// An `.askPlanner` fix with its how line; `checkPlan` adds the request.
 func askPlanner(_ family: PlannerFix) -> PlanFix {
     let how = switch family {
     case .text: coreText("Ask the planner to fix the card's text, or edit it here and save.", table: "Feature")
+    case .heading: coreText("Ask the planner to change the card's title or ref; the editor here changes only the card's text.", table: "Feature")
     case .size: coreText("Ask the planner to shorten the card or split it in two.", table: "Feature")
     case .dependencies: coreText("Ask the planner to fix what the card waits for and its Depends on: line.", table: "Feature")
     case .cycle: coreText("Ask the planner to break the cycle, so one of the cards no longer waits for the other.", table: "Feature")
@@ -124,12 +130,12 @@ func registerRepoFix(_ repo: String, project: String, repos: ProjectRepos) -> Pl
     let listed = names.count > 5 ? coreText("%@ and %lld more", table: "Feature", names.prefix(5).joined(separator: ", "), names.count - 5) : names.joined(separator: ", ")
     let other = names.isEmpty ? coreText("%@ has no repo yet, so register one.", table: "Feature", project)
         : coreText("Or ask the planner to use one of %@'s repos: %@.", table: "Feature", project, listed)
-    let register: String
     if let owner = repos.owners[repo] {
-        register = coreText("%1$@ is a repo of %2$@, not of %3$@. Register it for %3$@ with Add project… → %3$@ → its folder, if both projects really share it.", table: "Feature", repo, owner, project)
-    } else {
-        register = coreText("Register it with Add project… → %1$@ → the repo's folder, or add it to repos in the dispatcher's config.json with \"business\": \"%2$@\".", table: "Feature", project, repos.business)
+        // Already claimed (its cards, Add project… or its business in config.json): registering it again would be refused.
+        let claimed = coreText("%1$@ belongs to %2$@, so it can't be registered for %3$@. If this card is %2$@'s work, plan it as a %2$@ feature.", table: "Feature", repo, owner, project)
+        return PlanFix(kind: .registerRepo(repo: repo, project: project), how: claimed + " " + other, owner: owner)
     }
+    let register = coreText("Register it with Add project… → %1$@ → the repo's folder, or add it to repos in the dispatcher's config.json with \"business\": \"%2$@\".", table: "Feature", project, repos.business)
     return PlanFix(kind: .registerRepo(repo: repo, project: project), how: register + " " + other)
 }
 
@@ -169,9 +175,10 @@ func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: Set<S
 func toDoProblems(_ c: CardDraft, feature: String, project: String, repos: ProjectRepos) -> [(String, PlanFix)] {
     var out: [(String, PlanFix)] = []
     let text = askPlanner(.text)
+    let heading = askPlanner(.heading)
     let title = c.title.trimmingCharacters(in: .whitespacesAndNewlines)
     if let m = title.wholeMatch(of: /\[([^\]\n]+)\]\s+\S.*/), m.1.trimmingCharacters(in: .whitespaces) == project {} else {
-        out.append((coreText("The title must start with [%@] and then say what the card does.", table: "Feature", project), text))
+        out.append((coreText("The title must start with [%@] and then say what the card does.", table: "Feature", project), heading))
     }
     if let named = c.desc.firstMatch(of: /(?m)^Repo:\s*(\S+)/)?.1 {
         if named != c.repo { out.append((coreText("The Repo: line names %@, but the card's repo is %@.", table: "Feature", String(named), c.repo), text)) }

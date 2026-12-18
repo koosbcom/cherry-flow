@@ -17,11 +17,13 @@ public struct PlanProblemGroup: Equatable, Sendable {
 /// Groups keep the order of their first problem, and each group's cards the order they came in.
 public func groupProblems(_ problems: [PlanProblem]) -> [PlanProblemGroup] {
     struct Key: Hashable { var plan: Bool; var message: String; var blocking: Bool; var kind: PlanFixKind?; var how: String? }
-    var groups: [PlanProblemGroup] = [], index: [Key: Int] = [:], requests: [[String]] = []
+    // A card is told apart by its place in the plan, so two cards sharing a ref both count (CF-421 F3); one card reported twice counts once.
+    struct Seen: Hashable { var index: Int?; var ref: String }
+    var groups: [PlanProblemGroup] = [], index: [Key: Int] = [:], requests: [[String]] = [], seen: [Set<Seen>] = []
     for p in problems {
         let key = Key(plan: p.card == nil, message: p.message, blocking: p.blocking, kind: p.fix?.kind, how: p.fix?.how)
         if let i = index[key] {
-            if let card = p.card, !groups[i].cards.contains(card) { groups[i].cards.append(card) }
+            if let card = p.card, seen[i].insert(Seen(index: p.index, ref: card)).inserted { groups[i].cards.append(card) }
             if let r = p.fix?.request, !requests[i].contains(r) { requests[i].append(r) }
         } else {
             index[key] = groups.count
@@ -29,6 +31,7 @@ public func groupProblems(_ problems: [PlanProblem]) -> [PlanProblemGroup] {
             fix?.request = nil
             groups.append(PlanProblemGroup(message: p.message, blocking: p.blocking, fix: fix, cards: p.card.map { [$0] } ?? []))
             requests.append(p.fix?.request.map { [$0] } ?? [])
+            seen.append(p.card.map { [Seen(index: p.index, ref: $0)] } ?? [])
         }
     }
     for i in groups.indices where !requests[i].isEmpty { groups[i].request = requests[i].joined(separator: "\n") }
@@ -56,7 +59,15 @@ public func featureProjectRepos(project: String, tasks: [TaskItem], served: Set<
     }
     let all = Set(businesses.values).union(configBusinesses.map { $0.lowercased() })
     // Resolved as the chat does: an exact match wins over the plural fallback (`Shops` → `shop`).
-    let n = project.trimmingCharacters(in: .whitespaces).lowercased()
-    let business = all.contains(n) ? n : all.sorted().first { n == $0 + "s" } ?? n
+    func businessOf(_ name: String) -> String {
+        let n = name.trimmingCharacters(in: .whitespaces).lowercased()
+        return all.contains(n) ? n : all.sorted().first { n == $0 + "s" } ?? n
+    }
+    let business = businessOf(project)
+    // A repo config.json gives another business belongs to the project of that business (F6), named as the app knows it.
+    let names = Set(tasks.map(\.project)).union(added.keys).sorted()
+    for (r, b) in businesses.sorted(by: { $0.key < $1.key }) where b != business && !repos.contains(r) && owners[r] == nil {
+        owners[r] = names.first { businessOf($0) == b } ?? b
+    }
     return ProjectRepos(repos: repos, owners: owners, business: business)
 }

@@ -226,6 +226,8 @@ struct FeatureFilesBox: View {
     /// A refused Create clears it.
     var createLocked = false
     /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
+    /// The pointer is over Create: the card editor's outside click lets that click through, so Create can explain (CF-421 F4).
+    @ObservationIgnored var overCreate = false
     @ObservationIgnored var pillFrame: CGRect = .zero
     @ObservationIgnored var boardFrame: CGRect = .zero
 
@@ -636,10 +638,10 @@ struct PlanFixButton: View {
                            disabled: held || model.featureWork[draft.id] != nil || draft.phase != .review) { model.askForPlanChange(draft.id, request) }
                     .help(String(localized: "The planner revises the plan for this problem; the check runs again.", table: "Feature", bundle: .cherry))
             }
-        case .registerRepo(_, let project):
+        case .registerRepo(_, let project) where fix.owner == nil: // a repo another project claims can't be registered again
             PaneButton(String(localized: "Register the repo…", table: "Feature", bundle: .cherry), disabled: held) { model.registerRepo(for: project) }
                 .help(String(localized: "Opens Add project… for this project; choose the repo's folder there. The draft is kept.", table: "Feature", bundle: .cherry))
-        case .editCard:
+        case .registerRepo, .editCard:
             EmptyView()
         }
     }
@@ -800,6 +802,8 @@ private struct ActionBar: View {
             }
             missing(String(localized: "You can close this window; Cherry Flow tells you when the plan is ready.", table: "Feature", bundle: .cherry))
             Spacer(minLength: 0)
+            // A revision asked from the review: the plan is still there, so Create stays and says why it waits (CF-421 F5).
+            if let plan = d.plan, working { createButton(d, plan, ready: false, blocked: true, reason: String(localized: "The planner is working", table: "Feature", bundle: .cherry), groups: []) }
         }
     }
 
@@ -873,6 +877,12 @@ private struct ActionBar: View {
         let reason: String? = ui.unsaved ? String(localized: "Save or close the card first", table: "Feature", bundle: .cherry)
             : working ? String(localized: "The planner is working", table: "Feature", bundle: .cherry) : nil
         let blocked = !ready && !ui.creating && d.phase == .review && (reason != nil || !groups.isEmpty)
+        createButton(d, plan, ready: ready, blocked: blocked, reason: reason, groups: groups)
+    }
+
+    /// Create: with ⌘↩. Ready, it creates (asking first when the check still objects); blocked, it opens what stops it,
+    /// and nothing is created (CF-421). Gray while blocked.
+    @ViewBuilder private func createButton(_ d: FeatureDraft, _ plan: FeaturePlan, ready: Bool, blocked: Bool, reason: String?, groups: [PlanProblemGroup]) -> some View {
         let title = ui.creating ? String(localized: "Creating…", table: "Feature", bundle: .cherry) : String(localized: "Create feature", table: "Feature", bundle: .cherry)
         Button {
             if ready { if plan.objections.isEmpty { create(d) } else { confirming = true } } else if blocked { explaining = true } // nothing is created
@@ -894,6 +904,8 @@ private struct ActionBar: View {
         .accessibilityLabel(blocked ? String(localized: "Create feature, blocked: \(reason ?? groups.first?.message ?? "")", table: "Feature", bundle: .cherry) : title)
         .accessibilityHint(blocked ? String(localized: "Shows what stops it and how to fix it", table: "Feature", bundle: .cherry)
                             : String(localized: "Creates every card in To Do, then the deliverable", table: "Feature", bundle: .cherry))
+        .onHover { ui.overCreate = $0 }
+        .onDisappear { ui.overCreate = false }
         .popover(isPresented: $explaining, arrowEdge: .top) {
             BlockedCreate(draft: d, groups: groups, reason: reason).keepsOpenAcrossApps()
         }

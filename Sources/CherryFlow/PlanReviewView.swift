@@ -628,6 +628,7 @@ private struct CardEditor: View {
             isPresented: { ui.editing == card.ref && model.featureOpen },
             kind: .overlay,
             zOrder: PanelLayer.inspector,
+            canDismiss: { !ui.overCreate }, // a click on Create opens its explanation instead (CF-421 F4)
             dismiss: close
         )
         .onAppear { text = card.desc }

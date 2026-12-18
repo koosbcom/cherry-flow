@@ -2956,22 +2956,32 @@
         }
       }
     },
-    "%1$@ is a repo of %2$@, not of %3$@. Register it for %3$@ with Add project… → %3$@ → its folder, if both projects really share it." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ é um repositório de %2$@, não de %3$@. Registre-o para %3$@ com Adicionar projeto… → %3$@ → a pasta dele, se os dois projetos de fato o compartilham."
-          }
-        }
-      }
-    },
     "Register it with Add project… → %1$@ → the repo's folder, or add it to repos in the dispatcher's config.json with \"business\": \"%2$@\"." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Registre-o com Adicionar projeto… → %1$@ → a pasta do repositório, ou adicione-o em repos no config.json do dispatcher com \"business\": \"%2$@\"."
+          }
+        }
+      }
+    },
+    "Ask the planner to change the card's title or ref; the editor here changes only the card's text." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que mude o título ou o ref do card; o editor aqui muda só o texto do card."
+          }
+        }
+      }
+    },
+    "%1$@ belongs to %2$@, so it can't be registered for %3$@. If this card is %2$@'s work, plan it as a %2$@ feature." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ pertence a %2$@, então não pode ser registrado para %3$@. Se este card é trabalho de %2$@, planeje-o como uma feature de %2$@."
           }
         }
       }
