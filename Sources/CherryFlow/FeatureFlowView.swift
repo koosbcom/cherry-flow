@@ -786,7 +786,11 @@ private struct ActionBar: View {
                             : ui.unsaved ? String(localized: "Save or close the card you are editing first", table: "Feature", bundle: .cherry)
                             : String(localized: "Creates every card in To Do, then the deliverable", table: "Feature", bundle: .cherry))
         .confirmationDialog(String(localized: "The check still objects. Create anyway?", table: "Feature", bundle: .cherry), isPresented: $confirming) {
-            Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) { FlyProbe.dialogAnswered(); create(d) }
+            Button(String(localized: "Create anyway", table: "Feature", bundle: .cherry)) {
+                FlyProbe.dialogAnswered()
+                // One turn later: not inside the dialog's dismissal transaction (CF-419).
+                Task { @MainActor in await Task.yield(); create(d) }
+            }
         } message: {
             Text("The refuter still found problems after two rounds of fixes. They are listed under \"The check still objects\".", tableName: "Feature", bundle: .cherry)
         }
@@ -833,6 +837,7 @@ private struct ActionBar: View {
             FlyProbe.note("flow closes")
             ui.create = done
             ui.landed = done.total
+            await ui.waitForInspector() // a collapse still pending finishes before the toolbar comes back (CF-419)
             model.showCreatedFeature()
         }
     }
