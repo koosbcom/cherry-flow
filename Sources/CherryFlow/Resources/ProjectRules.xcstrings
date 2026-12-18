@@ -1,6 +1,28 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ could not be locked" : {
+      "comment" : "Rules… screen: reason a save failed. The rules file name.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível travar %@"
+          }
+        }
+      }
+    },
+    "%@ could not be read; it was left as it is" : {
+      "comment" : "Rules… screen: reason the rules file was not used. The rules file name.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler %@; o arquivo ficou como estava"
+          }
+        }
+      }
+    },
     "+%lld more" : {
       "comment" : "Hover card line: how many more rule lines are not shown. The count.",
       "localizations" : {
@@ -30,6 +52,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nenhuma regra ainda"
+          }
+        }
+      }
+    },
+    "The rules could not be read: %@" : {
+      "comment" : "Rules… screen: opening the rules file failed. The reason.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler as regras: %@"
+          }
+        }
+      }
+    },
+    "The rules could not be saved: %@" : {
+      "comment" : "Rules… screen: writing the rules file failed. The system's reason.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar as regras: %@"
           }
         }
       }
