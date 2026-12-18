@@ -2,7 +2,7 @@ import CherryCore
 import SwiftUI
 
 /// After the lock: the deliverable pinned on top as one line, then a checklist of the planning steps while they run, and the review
-/// once they are done: the estimate, the waves as rows, the card being edited in the inspector (decisions 16 and 17, UI3 C4).
+/// once they are done: the estimate, the waves as rows, the card being edited in the side panel (decisions 16 and 17, UI3 C4).
 /// Create and the planner request are in the flow's action bar.
 struct PlanReviewView: View {
     let draft: FeatureDraft
@@ -11,48 +11,90 @@ struct PlanReviewView: View {
     @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var checklistIn = false
+    /// Whether the card panel shows. It is our own view beside the review, not SwiftUI's `.inspector`: AppKit's split view
+    /// item collapse trapped during Create, from SwiftUI's own animation callback (CF-419).
+    @State private var panelShown = false
+    @State private var panelWidth: CGFloat = 420
+    @State private var dragStart: CGFloat?
 
     private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            PinnedDeliverable(draft: draft, lock: lock)
-            ZStack(alignment: .top) {
-                if let plan = draft.plan, reviewing {
-                    review(plan).transition(.opacity)
-                } else if checklistIn || still {
-                    planning.transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                PinnedDeliverable(draft: draft, lock: lock)
+                ZStack(alignment: .top) {
+                    if let plan = draft.plan, reviewing {
+                        review(plan).transition(.opacity)
+                    } else if checklistIn || still {
+                        planning.transition(still ? .opacity : .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .move(edge: .top).combined(with: .opacity)))
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // On the ZStack, not the container: the panel must not inherit these transactions (CF-418).
+                .animation(Motion.a(Motion.move, still), value: reviewing)
+                .animation(Motion.a(Motion.move, still), value: draft.phase)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        .animation(Motion.a(Motion.move, still), value: reviewing)
-        .animation(Motion.a(Motion.move, still), value: draft.phase)
-        .inspector(isPresented: Binding(get: { ui.editing != nil && reviewing }, set: { if !$0 { closeEditor() } })) {
-            Group {
-                if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
-                    CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
-                } else {
-                    Text("Select a card to edit its text.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
-                }
+            .frame(maxWidth: .infinity)
+            if panelShown {
+                // The divider and its drag strip are drawn inside the panel's frame, so the editor's outside-click check
+                // counts a press on either as inside and leaves the drag to them.
+                panel.frame(width: panelWidth).frame(maxHeight: .infinity, alignment: .top)
+                    .overlay(alignment: .leading) {
+                        ZStack(alignment: .leading) {
+                            resizeHandle
+                            Rectangle().fill(.separator).frame(width: 1).allowsHitTesting(false)
+                        }
+                    }
+                .transition(still ? .opacity : .move(edge: .trailing))
+                .onAppear { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true) }
+                .onDisappear { ui.inspectorCollapsed = true; FlyProbe.inspector(shown: false) }
             }
-            .inspectorColumnWidth(min: 320, ideal: 420, max: 640)
         }
         .onAppear {
-            if let card = model.featureFocus[draft.id] { ui.editing = card }
+            if let card = model.featureFocus[draft.id] { ui.open(card) }
             // The checklist comes up from below just after the deliverable has sealed (UI3 D1).
             Task {
                 try? await Task.sleep(for: .milliseconds(180))
                 withAnimation(Motion.a(Motion.move, still)) { checklistIn = true }
             }
         }
-        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
+        .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.open(card) } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
+        .onDisappear { ui.inspectorCollapsed = true }
+        // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
+        .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
+            guard want != panelShown else { return }
+            if want { withAnimation(Motion.a(Motion.move, still)) { panelShown = true } }
+            else { withTransaction(Transaction(animation: nil)) { panelShown = false } }
+        }
+    }
+
+    /// The card being edited, or a hint when none is.
+    @ViewBuilder private var panel: some View {
+        if let ref = ui.editing, let card = draft.plan?.cards.first(where: { $0.ref == ref }) {
+            CardEditor(draft: draft, card: card, close: closeEditor).id(ref)
+        } else {
+            Text("Select a card to edit its text.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary).padding(20)
+        }
+    }
+
+    /// A strip along the panel's left edge, over the divider, that drags the panel's width between 320 and 640 pt.
+    private var resizeHandle: some View {
+        Color.clear.frame(width: 8).contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in
+                    let start = dragStart ?? panelWidth
+                    dragStart = start
+                    panelWidth = min(640, max(320, start - g.translation.width))
+                }
+                .onEnded { _ in dragStart = nil })
     }
 
     /// Closing the editor with changed text asks first.
     private func closeEditor() {
-        if ui.unsaved { ui.askDiscard = true } else { ui.editing = nil }
+        if ui.unsaved { ui.askDiscard = true } else { ui.closeEditor() }
     }
 
     /// Research, cards, check and estimate as a live checklist; what is known so far below it.
@@ -82,7 +124,7 @@ struct PlanReviewView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("The check still objects", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
                         ForEach(Array(plan.objections.enumerated()), id: \.offset) { _, f in
-                            Button { ui.editing = f.card } label: {
+                            Button { ui.open(f.card) } label: {
                                 Text(objectionLine(f)).font(.system(size: 13)).foregroundStyle(Color.amber)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                     .frame(minHeight: 24)
@@ -385,7 +427,7 @@ private struct WaveBoard: View {
                         ForEach(Array(refs.enumerated()), id: \.element) { i, ref in
                             if let card = byRef[ref] {
                                 PlanCard(card: card, range: estimate?.perCard[ref], problems: problems.filter { $0.card == ref && $0.blocking }.count,
-                                         warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: ui.editing == ref, hovered: $hovered) { ui.editing = ref }
+                                         warnings: problems.filter { $0.card == ref && !$0.blocking }.map(\.message), on: ui.editing == ref, hovered: $hovered) { ui.open(ref) }
                                     .anchorPreference(key: CardFrames.self, value: .bounds) { focus == nil ? [:] : [ref: $0] }
                                     .opacity(focus == nil || near.contains(ref) ? 1 : 0.55)
                                     .animation(Motion.a(Motion.snap, still), value: focus)
@@ -566,7 +608,7 @@ private struct CardEditor: View {
                 PaneButton(String(localized: "Close", table: "Common", bundle: .cherry), action: close)
                 Spacer()
                 PaneButton(String(localized: "Save the text", table: "Feature", bundle: .cherry), disabled: text == card.desc || model.featureWork[draft.id] != nil || draft.phase != .review) {
-                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.editing = nil
+                    model.editFeatureCard(draft.id, ref: card.ref, desc: text); ui.unsaved = false; ui.closeEditor()
                 }
                 .keyboardShortcut("s", modifiers: .command)
             }

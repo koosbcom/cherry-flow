@@ -347,6 +347,7 @@ public struct ChatSession: Equatable, Sendable {
         attachments: [ChatAttachment] = [],
         maxFileBytes: Int64 = ChatAttachmentLimits.maxFileBytes,
         maxFilesPerMessage: Int = ChatAttachmentLimits.maxFilesPerMessage,
+        language: OutputLanguage = .en,
         run: any CommandRunner
     ) async -> ChatTurnOutcome {
         // The pending bubble must be the question asked: one that does not match is replaced, so no answer lands on another question.
@@ -364,6 +365,7 @@ public struct ChatSession: Equatable, Sendable {
             attachments: attachments,
             maxFileBytes: maxFileBytes,
             maxFilesPerMessage: maxFilesPerMessage,
+            language: language,
             run: run
         ) else {
             return .failed(question: dropPending() ?? question)
@@ -423,6 +425,7 @@ public struct ChatSession: Equatable, Sendable {
         attachments: [ChatAttachment],
         maxFileBytes: Int64,
         maxFilesPerMessage: Int,
+        language: OutputLanguage,
         run: any CommandRunner
     ) async -> ChatTurn? {
         let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
@@ -537,7 +540,8 @@ public struct ChatSession: Equatable, Sendable {
             context: context,
             filesFolder: filesDir,
             question: question,
-            attachments: copiedAttachments
+            attachments: copiedAttachments,
+            language: language
         )
         let args = [material.claude.path] + chatArguments(
             session: activeSessionID,
@@ -807,7 +811,7 @@ private func evaluateReply(
     cards: [CardSnapshot],
     decisions: [Decision]
 ) -> EvaluatedReply {
-    let reply = parseChatReply(text)
+    let reply = parseChatReply(text, credentials: Set(cards.flatMap { credentialNeeds(desc: $0.desc) }))
     var items: [ChatProposalItem] = []
     var refusals: [ChatRefusal] = []
 

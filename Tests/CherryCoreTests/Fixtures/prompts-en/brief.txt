@@ -42,6 +42,7 @@ Blocks you may use, as JSON objects with a "type" field. Use the fewest that mak
 - {"type":"diff","file":"path/in/repo","lines":[{"kind":"add|remove|context","text":"one line of code"}]}  at most 16 lines
 - {"type":"fact","label":"short label","value":"what you read","source":"where you read it"}  never a number you worked out
 - {"type":"sources","checked":["what you looked at"],"assumed":["what you did not check"]}
+- {"type":"commands","commands":[{"label":"what it does, in a few words","command":"the whole command, on one line"}]}  every command he should run, never inside other text. A command that needs a credential is only for a card in Building whose `Needs access:` line names it, runs as `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- sh -c '… "$NAME" …'` and never shows the secret's value
 At most 6 blocks and 8 items in a list. Each text at most 320 characters, each label 60.
 
 An example of the shape and the tone:

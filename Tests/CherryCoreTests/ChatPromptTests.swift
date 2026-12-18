@@ -117,6 +117,29 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         }
     }
 
+    @Test("CF-396 the prompt asks for commands in a commands block, visual blocks and a short reply")
+    func commandsAndConcise() {
+        let prompt = chatPrompt(
+            material: sampleMaterial(selected: "CF-12"),
+            context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+            filesFolder: filesURL,
+            question: "How do I run the deploy?"
+        )
+        #expect(prompt.contains("Put every command the user should run in a `commands` block"))
+        #expect(prompt.contains("never inside a sentence or a note"))
+        #expect(prompt.contains("Be short."))
+        #expect(prompt.contains("prefer a visual block (steps, checklist, compare, diff) to a paragraph"))
+        #expect(prompt.contains("Use 3 blocks or fewer"))
+        #expect(prompt.contains("only for a card in Building whose `Needs access:` line names that credential"))
+        #expect(prompt.contains("the CLI's full path in double quotes"))
+        #expect(prompt.contains(credentialRunRule))
+        #expect(prompt.contains(credentialRunPrefix))
+        #expect(prompt.contains("Never write the secret's value."))
+        #expect(prompt.contains(#"{"blocks": [...], "proposals": [...]}"#))
+        #expect(prompt.contains(#""type":"commands""#))
+        #expect(prompt.contains("At most \(ExplainLimits.blocks) blocks")) // the 6-block limit is unchanged
+    }
+
     @Test("F3 all six proposal examples use ChatProposals field names (why, after, list) and no unknown keys")
     func proposalExamplesMatchParserFields() throws {
         let prompt = chatPrompt(

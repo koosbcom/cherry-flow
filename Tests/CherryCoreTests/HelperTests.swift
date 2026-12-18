@@ -88,4 +88,21 @@ private func snapshot(_ items: [(String, String)], runs: [String]) throws -> Dat
         let gone = h.ended([]), again = h.ended([])
         #expect(gone == ["t2"] && again.isEmpty)
     }
+
+    @Test("CF-420 F1 the ready question on a started thread asks for the app's language; English is unchanged") func followUpLanguage() throws {
+        let preset = "What would you do, and why?"
+        let en = helperFollowUp(preset), enDefault = helperFollowUp(preset, language: .en)
+        #expect(en == enDefault && en == "\(readOnly) The other rules still hold too. \(answerRules) \(replyShape)\n\n=== The question ===\n\(preset)")
+        #expect(en.contains("in the language of the question") && !en.contains("Brazilian Portuguese"))
+
+        let pt = helperFollowUp(preset, language: .ptBR)
+        #expect(pt.contains("in Brazilian Portuguese, written plainly") && !pt.contains("in the language of the question"))
+        #expect(pt.contains("Write every free-text value in Brazilian Portuguese") && pt.contains("block `type` values"))
+        #expect(pt.contains(replyStart) && pt.contains(replyEnd) && pt.hasSuffix("=== The question ===\n\(preset)"))
+
+        // An existing pt-BR thread: the brief, then the ready question. The screen still reads the question as asked.
+        let brief = briefPrompt(context(), facts: DecisionFacts(project: "Shop", task: "Keep the cart", repo: "acme/storefront"), options: ["Per line"], language: .ptBR)
+        let t = decodeTalk(try snapshot([("user_message", brief), ("assistant_message", "Resumo."), ("user_message", pt), ("assistant_message", "Eu faria por linha.")], runs: ["completed", "completed"]))
+        #expect(t?.turns.last == .init(question: preset, answer: "Eu faria por linha."))
+    }
 }

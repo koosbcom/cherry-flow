@@ -600,7 +600,7 @@ final class AppModel {
                 guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
                 if let thread = helperThreads.thread(decision) {
-                    _ = try await node.run(prompt: helperFollowUp(question)) { helperSend(helper, thread: thread, promptFile: $0) }
+                    _ = try await node.run(prompt: helperFollowUp(question, language: .app)) { helperSend(helper, thread: thread, promptFile: $0) }
                 } else {
                     let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question, language: .app)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
                     guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
@@ -1612,6 +1612,9 @@ final class AppModel {
         var d = SampleFeature.manyCards(cards, project: project, repo: repo, at: now)
         // `--fly-probe-refuse`: a plan the check blocks, so Create fails and the probe must say so and stop.
         if CommandLine.arguments.contains("--fly-probe-refuse") { d.plan?.cards[0].repo = "nowhere/none" }
+        // CF-419: one objection, so Create asks first; and the card to open in the inspector before Create.
+        if FlyProbe.objections { d.plan?.objections = [FlyProbe.objection] }
+        if let ref = FlyProbe.editor { featureFocus[d.id] = ref }
         editFeatureDrafts { $0.save(d) }
         openFeatureFlow(d.id)
     }
@@ -2243,6 +2246,7 @@ final class AppModel {
     /// After the cards flew to To Do: the deliverable, now Planned. The draft is put away once its deliverable is saved.
     func showCreatedFeature() {
         featureOpen = false
+        FlyProbe.toolbarShown()
         if let id = featureShown { saveCreatedFeature(id) }
         screen = .deliverables
     }

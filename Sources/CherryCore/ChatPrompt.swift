@@ -130,7 +130,8 @@ public func chatPrompt(
     context: ChatScreenContext,
     filesFolder: URL,
     question: String,
-    attachments: [ChatAttachment] = []
+    attachments: [ChatAttachment] = [],
+    language: OutputLanguage = .en
 ) -> String {
     let repoLines: String = material.repoFolders.isEmpty
         ? "- (none)"
@@ -176,7 +177,7 @@ public func chatPrompt(
         ? "(See the attached files.)"
         : question
 
-    return """
+    let text = """
     You are the read-only chat agent inside Cherry Flow for project \(material.project). Answer the user's question about what is on screen, and when their request needs a card changed, propose each change so they can review and press Apply.
 
     Rules (hold on every turn):
@@ -199,10 +200,15 @@ public func chatPrompt(
 
     \(plainWritingRules)
 
+    How to answer:
+    - Be short. Show, don't tell: prefer a visual block (steps, checklist, compare, diff) to a paragraph. Use 3 blocks or fewer when that is enough, and a note only for what fits no other block.
+    - Put every command the user should run in a `commands` block, one command per item with a short label, never inside a sentence or a note.
+    - Offer a command that needs a project credential only for a card in Building whose `Needs access:` line names that credential; check its card file first, and if it is not, say what is missing instead. Write the command whole, as the credential rule above says: the CLI's full path in double quotes, that card's real id after `--card`, and the value read as `"$NAME"` inside a single-quoted `sh -c '…'`. Never write the secret's value.
+
     Reply shape:
     End your reply with one JSON object between a line `\(ChatPromptFormat.replyStart)` and a line `\(ChatPromptFormat.replyEnd)`:
-    {"answer": [...], "proposals": [...]}
-    - "answer" is a list of explain blocks from the catalog below.
+    {"blocks": [...], "proposals": [...]}
+    - "blocks" is a list of explain blocks from the catalog below. Use "answer" (one plain sentence, instead of "blocks") only for a reply so small no block fits.
     - "proposals" is a list of proposal objects using the exact six kinds and field names above, or [] when you propose no changes.
 
     \(explainCatalog)
@@ -222,7 +228,25 @@ public func chatPrompt(
     === The question ===
     \(questionBody)
     """
+    // English stays byte-identical; another language adds one block last, and everything the app parses stays English.
+    return inLanguage(text, language, alsoVerbatim: chatVerbatim(project: material.project), extra: chatLanguageExtra)
 }
+
+/// What the chat reply keeps in English, word for word, because the app parses it or Apply compares it.
+private func chatVerbatim(project: String) -> [String] {
+    [
+        "the delimiter lines `\(ChatPromptFormat.replyStart)` and `\(ChatPromptFormat.replyEnd)`",
+    ] + helperVerbatim + [
+        "the proposal kinds `editTitle`, `editText`, `comment`, `move`, `create` and `answerDecision`",
+        "the list names `Backlog`, `To Do`, `Ready` and `Discarded`",
+        "card ids such as `CF-<n>`",
+        "each `before` value, copied exactly from the card file",
+        "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
+        "the `[\(project)] ` title prefix",
+    ]
+}
+
+private let chatLanguageExtra = "In this chat that means every text the user reads, whatever language the question or the card files use: the `answer`, each block's verdict, note, steps, checklist, compare and labels, and each proposal's `after` and `why`, except an `after` that must be one exact word, such as `retry`."
 
 /// Renders the current project's card files (`CF-<n>.md`) and commit history files (`history-<repo>.md`).
 /// Leaves out other projects' cards (matching the Board's exact project name), skips Done and Discarded unless selected,

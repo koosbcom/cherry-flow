@@ -72,7 +72,13 @@ public func helperPrompt(_ c: HelperContext, question: String, language: OutputL
     return text
 }
 
-public func helperFollowUp(_ question: String) -> String { "\(readOnly) The other rules still hold too. \(answerRules) \(replyShape)\n\n\(marker)\n\(question)" }
+/// A question on a helper thread that already started. English is unchanged; in another language the answer follows it, not the
+/// language of the question, because the ready questions are always sent in English (CF-420).
+public func helperFollowUp(_ question: String, language: OutputLanguage = .en) -> String {
+    guard language != .en else { return "\(readOnly) The other rules still hold too. \(answerRules) \(replyShape)\n\n\(marker)\n\(question)" }
+    let rules = answerRules.replacingOccurrences(of: "in the language of the question", with: "in \(language.promptName)")
+    return "\(readOnly) The other rules still hold too. \(rules) \(replyShape)\n\n\(languageBlock(language, alsoVerbatim: helperVerbatim))\n\n\(marker)\n\(question)"
+}
 
 /// How to answer a question, repeated in every follow-up: a thread that began with a brief never saw the first question's rules.
 let answerRules = "Answer the question in the first block, with a verdict when there is a bottom line. Prefer one visual block to notes. About 120 words in all, a sources block for what you checked and what you assume, in the language of the question, written plainly."

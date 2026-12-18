@@ -835,4 +835,19 @@ private func makeDecision(
         let clearedReason = staleness(checked, current: closedSnap)
         #expect(clearedReason?.contains("cleared") == true)
     }
+
+    @Test("CF-420 F2 a pt-BR answerDecision keeps `retry` verbatim and reaches Apply with a Portuguese why") func ptBRRetryStaysVerbatim() {
+        let card = CardSnapshot(card: "CF-20", title: "[Storefront] Rounding", desc: standaloneContractDesc, list: .needsYou, openAskAt: sampleTime)
+        let starting = makeDecision(cardID: "CF-20", question: "Could not start. Retry?", resumeTo: "starting")
+        let translated = ChatProposal(id: "p1", kind: .answerDecision, card: "CF-20", before: starting.question, after: "tentar novamente", why: "O build falhou por um motivo passageiro.")
+        #expect((try? validate(translated, project: "Storefront", cards: [card], decisions: [starting]).get()) == nil)
+        let retry = ChatProposal(id: "p2", kind: .answerDecision, card: "CF-20", before: starting.question, after: "retry", why: "O build falhou por um motivo passageiro.")
+        let checked = try? validate(retry, project: "Storefront", cards: [card], decisions: [starting]).get()
+        #expect(checked?.proposal.after == "retry" && checked?.proposal.why == "O build falhou por um motivo passageiro.")
+        // The pt-BR chat prompt tells the model so.
+        let prompt = chatPrompt(material: ChatMaterial(project: "Storefront", cards: [], claude: URL(fileURLWithPath: "/usr/local/bin/claude"), support: URL(fileURLWithPath: "/tmp/s")),
+                                context: ChatScreenContext(screen: "Decisions", project: "Storefront"), filesFolder: URL(fileURLWithPath: "/tmp/f"), question: "O que você faria, e por quê?", language: .ptBR)
+        #expect(prompt.contains("the word `retry`, which stays exactly `retry`"))
+        #expect(prompt.contains("except an `after` that must be one exact word, such as `retry`"))
+    }
 }

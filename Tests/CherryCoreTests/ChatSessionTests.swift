@@ -821,6 +821,68 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(staleness(loaded.checked, current: loaded.checked.snapshot) == nil)
     }
 
+    @Test("CF-396 a reply's commands block reaches the turn whole, credential command included")
+    func commandsBlockReachesTurn() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let reply = replyEnvelope([
+            "blocks": [
+                ["type": "steps", "steps": [
+                    ["text": "Save DEPLOY_TOKEN in the project's credentials", "state": "now"],
+                    ["text": "Run the deploy through cherry-flow run", "state": "next"],
+                ]],
+                ["type": "commands", "commands": [
+                    ["label": "Build", "command": "swift build"],
+                    ["label": "Deploy", "command": credentialRunPrefix + "CF-12 -- ./scripts/deploy.sh --env staging"],
+                ]],
+            ],
+            "proposals": [],
+        ])
+        var session = ChatSession(support: support)
+        await session.ask("How do I deploy?", context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                          material: sampleMaterial(support: support), decisions: [], run: FakeChatRunner([echoReply(reply)]))
+
+        #expect(session.problem == nil)
+        let blocks = try #require(session.turns.last?.blocks)
+        #expect(blocks.count == 2)
+        guard case .commands(let commands) = blocks[1] else { Issue.record("no commands block"); return }
+        #expect(commands.map(\.command) == ["swift build", credentialRunPrefix + "CF-12 -- ./scripts/deploy.sh --env staging"])
+        #expect(copyAllText(commands) == "swift build\n" + credentialRunPrefix + "CF-12 -- ./scripts/deploy.sh --env staging")
+    }
+
+    @Test("CF-396 a command with a secret's value is withheld and asked to be fixed once")
+    func secretCommandIsFixed() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let leaky = replyEnvelope(["blocks": [["type": "commands", "commands": [["label": "Deploy", "command": "DEPLOY_TOKEN=tok-123 ./scripts/deploy.sh"]]]], "proposals": []])
+        let fixed = replyEnvelope(["blocks": [["type": "commands", "commands": [["label": "Deploy", "command": credentialRunPrefix + "CF-12 -- ./scripts/deploy.sh"]]]], "proposals": []])
+        let runner = FakeChatRunner([echoReply(leaky), echoReply(fixed)])
+        var session = ChatSession(support: support)
+        await session.ask("How do I deploy?", context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                          material: sampleMaterial(support: support), decisions: [], run: runner)
+        #expect(session.problem == nil)
+        #expect(session.turns.last?.blocks == [.commands([CopyCommand("Deploy", credentialRunPrefix + "CF-12 -- ./scripts/deploy.sh")])])
+        #expect(!(session.turns.last?.blocks?.flatMap(\.texts).joined().contains("tok-123") ?? true))
+    }
+
+    @Test("CF-396 a reply that reads a credential a card declares, outside the wrapper, is asked to be fixed once")
+    func declaredCredentialNeedsWrapper() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let card = ChatCard(id: "CF-12", title: "[Storefront] Deploy the shop", list: .building, desc: "Repo: acme/storefront\nNeeds access: DEPLOY_KEY\n")
+        let bare = replyEnvelope(["blocks": [["type": "commands", "commands": [["label": "Deploy", "command": #"curl -H "Authorization: Bearer $DEPLOY_KEY" https://api.example.test"#]]]], "proposals": []])
+        let wrapped = credentialRunPrefix + #"CF-12 -- sh -c 'printf "Authorization: Bearer %s" "$DEPLOY_KEY" | curl -H @- https://api.example.test'"#
+        let fixed = replyEnvelope(["blocks": [["type": "commands", "commands": [["label": "Deploy", "command": wrapped]]]], "proposals": []])
+        let runner = FakeChatRunner([echoReply(bare), echoReply(fixed)])
+        var session = ChatSession(support: support)
+        await session.ask("How do I deploy?", context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                          material: sampleMaterial(support: support, cards: [card]), decisions: [], run: runner)
+        #expect(session.problem == nil)
+        #expect(runner.calls.count >= 2)
+        #expect(session.turns.last?.blocks == [.commands([CopyCommand("Deploy", wrapped)])])
+    }
+
     @Test("ChatProposalStore round-trips all proposal states and clear removes proposals.json")
     func proposalStoreRoundTripsAllStatesAndClears() throws {
         let support = try makeTempSupport()

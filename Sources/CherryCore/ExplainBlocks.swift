@@ -54,6 +54,166 @@ public struct OptionCompare: Codable, Equatable, Sendable {
 public struct Step: Codable, Equatable, Sendable { public var text: String; public var state: StepState; public init(_ text: String, _ state: StepState) { self.text = text; self.state = state } }
 public struct Check: Codable, Equatable, Sendable { public var text: String; public var state: CheckState; public init(_ text: String, _ state: CheckState) { self.text = text; self.state = state } }
 public struct DiffLine: Codable, Equatable, Sendable { public var kind: DiffKind; public var text: String; public init(_ kind: DiffKind, _ text: String) { self.kind = kind; self.text = text } }
+/// One command Sergio can copy and run, with a short label that says what it does. The command is shown whole, on one line.
+public struct CopyCommand: Codable, Equatable, Sendable {
+    public var label: String
+    public var command: String
+    public init(_ label: String, _ command: String) { self.label = label; self.command = command }
+}
+
+/// What Copy all puts on the clipboard: every command, in order, one per line.
+public func copyAllText(_ commands: [CopyCommand]) -> String { commands.map(\.command).joined(separator: "\n") }
+
+/// How a command that uses a credential starts: the CLI at the fixed path the app installs (a shell's PATH may not have
+/// it), quoted for the space in it, then the card. Same form as `credentialRunRule`.
+public let credentialRunPrefix = #""$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card "#
+
+/// Why a command can't be shown, or nil when it can. The command is shown and copied exactly as written, so one that
+/// spans lines is refused rather than changed. So is one that shows a secret inline, and one that reads a credential
+/// the project declares (`credentials`, from its cards' `Needs access:` lines) outside the wrapper or where the user's
+/// own shell, not the wrapped command, would expand it.
+public func commandProblem(_ command: String, credentials: Set<String> = []) -> String? {
+    if command.contains(where: \.isNewline) { return "put it on one line, or split it into several commands" }
+    let fix = "run it as `\(credentialRunPrefix)<card id> -- sh -c '… \"$NAME\" …'` and let the wrapper supply the value"
+    // In the exact wrapper shape the child shell reads the script, so its own quotes decide; anything else is read as typed.
+    if let what = inlineSecret(wrappedScript(command) ?? command) { return "it shows \(what) inline; never show a secret, \(fix)" }
+    let used = credentials.sorted().filter { name in
+        (try? Regex(#"\$\{?"# + name + "(?![A-Za-z0-9_])")).map { command.firstMatch(of: $0) != nil } ?? false
+    }
+    guard let first = used.first else { return nil }
+    guard command.hasPrefix(credentialRunPrefix),
+          let cut = command.range(of: " -- ", range: command.index(command.startIndex, offsetBy: credentialRunPrefix.count)..<command.endIndex),
+          !command[command.index(command.startIndex, offsetBy: credentialRunPrefix.count)..<cut.lowerBound].contains(" ") else {
+        return "it reads \(first) without the wrapper; \(fix)"
+    }
+    let wrapped = String(command[cut.upperBound...])
+    if let name = used.first(where: { expandsOutsideSingleQuotes(wrapped, name: $0) }) {
+        return "the user's shell would expand \(name) to nothing before the wrapper runs; read it as \"$\(name)\" inside a single-quoted `sh -c '…'`"
+    }
+    // The wrapper runs the program itself, with no shell, so only a shell it starts can expand the name.
+    let script = wrapped.firstMatch(of: /^(?:\S*\/)?(?:sh|bash|zsh)\s+-c\s+(.*)$/).map { firstShellWord(String($0.output.1)) }
+    // Strict: in the script every mention of a declared name must be a real expansion. A `\$`, a single quote, or a
+    // bare mention without `$` is refused rather than worked out.
+    func onlyExpanded(_ script: String, _ name: String) -> Bool {
+        if script.contains("\\$") || script.contains("'") || script.contains("$$") { return false }
+        let mentions = (try? Regex("(?:^|[^A-Za-z0-9_])" + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
+        let expansions = (try? Regex(#"\$\{?"# + name + "(?![A-Za-z0-9_])")).map { script.matches(of: $0).count } ?? 0
+        return mentions == expansions && expandsOutsideSingleQuotes(script, name: name)
+    }
+    if let name = used.first(where: { name in script.map { !onlyExpanded($0, name) } ?? true }) {
+        return "the wrapped command would get $\(name) as plain text; read it as \"$\(name)\" inside a single-quoted `sh -c '…'`"
+    }
+    return nil
+}
+
+/// The first word of a shell line as the shell passes it on: quotes removed, pieces joined, up to unquoted space.
+func firstShellWord(_ line: String) -> String { shellWord(line).word }
+
+/// The first shell word of `line` and what follows it, unparsed.
+func shellWord(_ line: String) -> (word: String, rest: Substring) {
+    var out = "", single = false, double = false
+    var i = line.startIndex
+    while i < line.endIndex {
+        let c = line[i]
+        i = line.index(after: i)
+        if single { if c == "'" { single = false } else { out.append(c) }; continue }
+        if c == "\\" {
+            guard i < line.endIndex else { break }
+            let n = line[i]
+            i = line.index(after: i)
+            if double && !"$`\"\\".contains(n) { out.append(c) }
+            out.append(n); continue
+        }
+        if c == "'" && !double { single = true; continue }
+        if c == "\"" { double.toggle(); continue }
+        if c.isWhitespace && !double { return (out, line[line.index(before: i)...]) }
+        out.append(c)
+    }
+    // An unclosed quote is not one word: hand back the whole line as unread.
+    return (out, single || double ? line[...] : line[line.endIndex...])
+}
+
+/// The script of a command in the exact wrapper shape: `credentialRunPrefix` + card id + ` -- ` + `sh|bash|zsh -c` and one
+/// shell word, with nothing after it. Nil for any other command.
+func wrappedScript(_ command: String) -> String? {
+    guard command.hasPrefix(credentialRunPrefix) else { return nil }
+    let after = command.dropFirst(credentialRunPrefix.count)
+    guard let m = after.wholeMatch(of: /[^\s]+ -- (?:\S*\/)?(?:sh|bash|zsh)\s+-c\s+(.+)/) else { return nil }
+    let (word, rest) = shellWord(String(m.output.1))
+    return rest.isEmpty ? word : nil
+}
+
+/// Whether `$name` or `${name}` appears in `line` where a shell would expand it: outside single quotes, not after `$$`.
+func expandsOutsideSingleQuotes(_ line: String, name: String) -> Bool {
+    let chars = Array(line)
+    var single = false, double = false, i = 0
+    while i < chars.count {
+        let c = chars[i]
+        if single { if c == "'" { single = false } }
+        else if c == "\\" { i += 1 }
+        else if c == "'" && !double { single = true }
+        else if c == "\"" { double.toggle() }
+        else if c == "$", i + 1 < chars.count, chars[i + 1] == "$" { i += 1 } // `$$` is the PID, then plain text
+        else if c == "$" {
+            var j = i + 1
+            if j < chars.count, chars[j] == "{" { j += 1 }
+            let word = String(chars[j..<chars.count].prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+            if word == name { return true }
+        }
+        i += 1
+    }
+    return false
+}
+
+/// What secret the command shows as a literal, or nil. A reference such as `"$API_TOKEN"` or printf's `%s` names
+/// the secret without showing it, and a name that points at it (a file, a path) or counts something (`--max-tokens`)
+/// is not one.
+func inlineSecret(_ command: String) -> String? {
+    func secretish(_ name: String) -> Bool {
+        let n = name.lowercased().replacingOccurrences(of: "-", with: "_")
+        guard n.firstMatch(of: /token|secret|passw(or)?d|api_?key|private_?key|access_?key|credential/) != nil else { return false }
+        if n.hasSuffix("tokens") || n.firstMatch(of: /(^|_)(max|min|num|count|limit|budget|len|length|ttl|expiry|expires)(_|$)/) != nil { return false }
+        return n.firstMatch(of: /_(file|path|env|name|id|url|dir)$/) == nil
+    }
+    // Strict: a value is a reference only when the shell expands a name in it (`$NAME` or `${NAME}`, not single-quoted,
+    // not escaped). A lone or trailing `$`, `\$`, `$(…)` or anything else it can't classify counts as the secret itself.
+    // A bare printf format (`%s`) is a reference only as part of printf's format argument (the header check below).
+    func literal(_ raw: Substring) -> Bool {
+        let value = String(raw)
+        if value.hasPrefix("'") { return true }
+        return value.firstMatch(of: /(?:^|[^\\$])\$\{?[A-Za-z_]/) == nil // a `$` not after a backslash or another `$`
+    }
+    // Whether the shell reading `command` is inside single quotes at `index`, where nothing expands.
+    func singleQuoted(at index: String.Index) -> Bool {
+        var single = false, double = false, escaped = false
+        for c in command[..<index] {
+            if escaped { escaped = false; continue }
+            if single { if c == "'" { single = false }; continue }
+            if c == "\\" { escaped = true } else if c == "'" && !double { single = true } else if c == "\"" { double.toggle() }
+        }
+        return single
+    }
+    let value = #"("[^"]*"|'[^']*'|[^\s"'-][^\s]*)"#
+    for m in command.matches(of: try! Regex(#"([A-Za-z_][A-Za-z0-9_]*)="# + value)) {
+        if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of \(name)" }
+    }
+    for m in command.matches(of: try! Regex(#"(?i)(?:^|\s)--?([a-z][a-z_-]*)(?:=|\s+)"# + value)) {
+        if let name = m.output[1].substring, let v = m.output[2].substring, secretish(String(name)), literal(v) { return "the value of --\(name)" }
+    }
+    // A `%s` passes only when the header is printf's own format argument, and a `$` in single quotes stays plain text.
+    for m in command.matches(of: /(?i)(printf\s+["']?)?authorization:\s*(?:bearer|basic|token)\s+([^\s"']+)/) {
+        let v = m.output.2
+        if m.output.1 != nil, String(v).firstMatch(of: /^%[-+ #0-9.]*[sbqd]$/) != nil { continue }
+        if singleQuoted(at: v.startIndex) || literal(v) { return "an Authorization value" }
+    }
+    for m in command.matches(of: /(?i)(?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:([^\s"']+)/) where singleQuoted(at: m.output.1.startIndex) || literal(m.output.1) {
+        return "a password after --user"
+    }
+    for m in command.matches(of: /:\/\/[^\/\s:@]+:([^@\s\/]+)@/) where singleQuoted(at: m.output.1.startIndex) || literal(m.output.1) {
+        return "a password in a URL"
+    }
+    return nil
+}
 
 /// What the app knows how to draw. Anything else in a reply is dropped and counted.
 public enum ExplainBlock: Equatable, Sendable {
@@ -68,6 +228,8 @@ public enum ExplainBlock: Equatable, Sendable {
     /// A fact the helper read, with where it read it. Never a number it worked out.
     case fact(label: String, value: String, source: String)
     case sources(checked: [String], assumed: [String])
+    /// Commands to run, each with a Copy button, and Copy all for the lot.
+    case commands([CopyCommand])
 }
 
 /// Limits that keep a block small enough to read at a glance.
@@ -86,12 +248,13 @@ Blocks you may use, as JSON objects with a "type" field. Use the fewest that mak
 - {"type":"diff","file":"path/in/repo","lines":[{"kind":"add|remove|context","text":"one line of code"}]}  at most \(ExplainLimits.diffLines) lines
 - {"type":"fact","label":"short label","value":"what you read","source":"where you read it"}  never a number you worked out
 - {"type":"sources","checked":["what you looked at"],"assumed":["what you did not check"]}
+- {"type":"commands","commands":[{"label":"what it does, in a few words","command":"the whole command, on one line"}]}  every command he should run, never inside other text. A command that needs a credential is only for a card in Building whose `Needs access:` line names it, runs as `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow" run --card <card id> -- sh -c '… "$NAME" …'` and never shows the secret's value
 At most \(ExplainLimits.blocks) blocks and \(ExplainLimits.items) items in a list. Each text at most \(ExplainLimits.text) characters, each label \(ExplainLimits.label).
 """
 
 /// The blocks in a decoded JSON array, and what was wrong. A bad block is dropped, never fatal; the caller asks for one fix when
 /// there are problems, and shows the text when nothing usable is left.
-public func explainBlocks(from json: Any?) -> (blocks: [ExplainBlock], problems: [String]) {
+public func explainBlocks(from json: Any?, credentials: Set<String> = []) -> (blocks: [ExplainBlock], problems: [String]) {
     guard let array = json as? [Any] else { return ([], ["\"blocks\" must be a list of block objects"]) }
     var blocks: [ExplainBlock] = [], problems: [String] = []
     if array.count > ExplainLimits.blocks { problems.append("use at most \(ExplainLimits.blocks) blocks, not \(array.count)") }
@@ -151,6 +314,18 @@ public func explainBlocks(from json: Any?) -> (blocks: [ExplainBlock], problems:
             let checked = strings(o["checked"]), assumed = strings(o["assumed"])
             if checked.isEmpty && assumed.isEmpty { problems.append("\(at) (sources) needs \"checked\" or \"assumed\""); continue }
             blocks.append(.sources(checked: checked, assumed: assumed))
+        case "commands":
+            guard let l = list("commands") else { continue }
+            let commands = l.enumerated().compactMap { i, x -> CopyCommand? in
+                // The command stays exactly as written (a trailing escaped space is part of it); trimming only finds an empty one.
+                guard let label = (x["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty,
+                      let command = x["command"] as? String, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    problems.append("\(at) (commands): every command needs \"label\" and \"command\""); return nil
+                }
+                if let why = commandProblem(command, credentials: credentials) { problems.append("\(at) (commands): command \(i + 1) can't be shown: \(why)"); return nil }
+                return CopyCommand(String(label.prefix(ExplainLimits.label)), command)
+            }
+            if !commands.isEmpty { blocks.append(.commands(commands)) }
         default: problems.append("\(at) has the unknown type \"\(type)\"; use only the types listed")
         }
     }
@@ -170,6 +345,7 @@ extension ExplainBlock {
         case .diff(let f, _): [f] // code is code
         case .fact(let l, let v, let s): [l, v, s]
         case .sources(let c, let a): c + a
+        case .commands(let c): c.map(\.label) // commands are code
         }
     }
 }

@@ -34,6 +34,14 @@
       "desc": "Repo: acme/other\nDepends on: none\n\n## Acceptance criteria\n- CSV export tests pass.",
       "idList": "l-todo",
       "pos": 1
+    },
+    {
+      "id": "6b000cd0dddddddddddddddd",
+      "shortLink": "Chat4444",
+      "name": "[Sample] Check the billing webhook on the sandbox",
+      "desc": "Repo: acme/sample\nTopic: Billing\nDepends on: none\nNeeds access: BILLING_SANDBOX_KEY\n\nPost a test event to the sandbox webhook.\n\n## Acceptance criteria\n- The sandbox webhook answers 200.",
+      "idList": "l-build",
+      "pos": 1
     }
   ]
 }

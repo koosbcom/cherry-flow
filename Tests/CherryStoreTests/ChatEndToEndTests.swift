@@ -993,6 +993,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         let otherDescBefore = try #require(try hub.cardDesc("CF-3"))
 
         let board = try hub.loadBoardState()
+        let buildingBefore = board.lists.first { $0.name == "Building" }?.cards.map(\.id) ?? []
         let context = chatContext(
             screen: .board,
             project: "Sample",
@@ -1062,7 +1063,66 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
         #expect(try hub.cardDesc("CF-3") == otherDescBefore)
         let after = try hub.loadBoardState()
         #expect(after.lists.first { $0.name == "Backlog" }?.cards.map(\.id) == ["CF-1"])
-        #expect(after.lists.first { $0.name == "Building" }?.cards.isEmpty ?? true)
+        // Building holds exactly the cards it held before (CF-4, from the fixture, for S6).
+        #expect(after.lists.first { $0.name == "Building" }?.cards.map(\.id) ?? [] == buildingBefore)
         #expect(hub.processHomes.allSatisfy { $0 == hub.home.path })
+    }
+
+    @Test("CF-396 S6 the answer that was three paragraphs comes as steps, a checklist and a commands block")
+    func s6VisualAnswerInsteadOfParagraphs() async throws {
+        let hub = try ChatHub()
+        defer { hub.stop() }
+        let board = try hub.loadBoardState()
+        let context = chatContext(screen: .board, project: "Sample", openTask: "CF-1", pickedDecision: nil, pickedDeliverable: nil)
+
+        // CF-4, on the board the store serves, is the card the credential command is for: in Building, and its Needs
+        // access line names the key, so `cherry-flow run --card CF-4` finds it and may grant it.
+        let material = hub.material(selected: context.card, board: board)
+        let sandbox = try #require(material.cards.first { $0.id == "CF-4" })
+        let stored = try #require(try hub.freshCard("CF-4"))
+        #expect(stored.list == .building && credentialNeeds(desc: stored.desc) == ["BILLING_SANDBOX_KEY"])
+
+        func answer(_ fixture: String) async throws -> ChatTurn {
+            var session = ChatSession(support: hub.support)
+            await session.ask(
+                "How do I get CF-1 moving?",
+                context: context,
+                material: material,
+                decisions: board.snapshot.decisions,
+                run: hub.claudeRunner(replyFixture: fixture)
+            )
+            #expect(session.problem == nil)
+            return try #require(session.turns.last)
+        }
+
+        // Before: three paragraphs of text, the commands buried in the last one.
+        let before = try await answer("replies/s6-before-three-paragraphs.txt")
+        #expect(before.blocks == nil)
+        #expect(before.answer?.components(separatedBy: "\n\n").count == 3)
+        #expect(before.answer?.contains("cherry-flow run --card CF-4 --") == true)
+
+        // After: the same facts as visual blocks, at most three, every command in a commands block.
+        let after = try await answer("replies/s6-visual.txt")
+        #expect(after.answer == nil)
+        let blocks = try #require(after.blocks)
+        #expect(blocks.count <= 3)
+        #expect(!blocks.contains { if case .note = $0 { true } else { false } })
+        #expect(blocks.contains { switch $0 { case .steps, .checklist, .compare: true; default: false } })
+        let commands = blocks.compactMap { if case .commands(let c) = $0 { c } else { nil } }.flatMap { $0 }
+        let keyed = credentialRunPrefix + #"CF-4 -- sh -c 'printf "Authorization: Bearer %s" "$BILLING_SANDBOX_KEY" | curl -H @- https://sandbox.example.test/webhook'"#
+        #expect(commands.map(\.command) == ["swift test --filter BillingTests", keyed])
+        #expect(copyAllText(commands) == "swift test --filter BillingTests\n" + keyed)
+        // The card it names may get the key: in Building, with the name on its Needs access line.
+        #expect(sandbox.list == .building && credentialNeeds(desc: sandbox.desc) == ["BILLING_SANDBOX_KEY"])
+        #expect(commandProblem(keyed, credentials: ["BILLING_SANDBOX_KEY"]) == nil)
+        let prose = blocks.flatMap(\.texts).joined(separator: "\n")
+        #expect(!prose.contains("swift test") && !prose.contains("cherry-flow run"))
+        #expect(prose.contains("webhook schema") && prose.contains("half-to-even"))
+
+        // The prompt sent asked for exactly that.
+        let lastLaunch = try #require(try hub.promptLaunches().last)
+        let prompt = try #require(promptArgument(lastLaunch))
+        #expect(prompt.contains("Put every command the user should run in a `commands` block"))
+        #expect(prompt.contains("Be short."))
     }
 }
