@@ -79,6 +79,7 @@ extension AppModel {
     /// After a project is renamed: its step 8 and 9 settings and its paused vault follow the new name, and the
     /// dispatcher business it fed stays named, since CherryAgent keeps the business in the titles.
     func moveProjectSettings(from: String, to: String) {
+        moveRules(from: from, to: to) // CF-413: before the guard, since a project can have rules and no settings
         guard let old = projectBook.projects[from] else { return }
         var moved = old
         var s = moved.step9 ?? ProjectStep9()

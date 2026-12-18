@@ -73,6 +73,7 @@ struct RootView: View {
         .sheet(item: Binding(get: { model.groupEdit }, set: { model.groupEdit = $0 })) { GroupEditSheet(edit: $0).environment(model).preferredColorScheme(.dark) }
         .sheet(item: Binding(get: { model.repoOffer }, set: { model.repoOffer = $0 })) { RepoOfferSheet(offer: $0).environment(model).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { model.credentials16.screen != nil }, set: { if !$0 { model.closeCredentials() } })) { CredentialsView().environment(model).preferredColorScheme(.dark) }
+        .sheet(isPresented: Binding(get: { model.projectRulesScreen != nil }, set: { if !$0 { model.closeProjectRules() } })) { ProjectRulesSheet().environment(model).preferredColorScheme(.dark) }
         .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 
@@ -231,6 +232,7 @@ private struct Sidebar: View {
         .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
         .contextMenu { if let value { GroupEditMenu(project: value) } }
+        .projectHoverCard(value) // CF-413: mouse hover only; the keyboard way in is Rules… in the context menu
     }
 
     /// "Projects" with a "+" at its end: the macOS way to add to a sidebar list. Always visible rather than on hover

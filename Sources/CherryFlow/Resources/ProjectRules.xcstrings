@@ -34,6 +34,50 @@
         }
       }
     },
+    "Can't save: %@" : {
+      "comment" : "Rules… sheet: what blocks saving, such as a GitHub token in the text.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não dá para salvar: %@"
+          }
+        }
+      }
+    },
+    "Check this rule: %@" : {
+      "comment" : "Rules… sheet: a warning about one rule, such as one that force-pushes.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confira esta regra: %@"
+          }
+        }
+      }
+    },
+    "Delete…" : {
+      "comment" : "Hover card button: deletes the project.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apagar…"
+          }
+        }
+      }
+    },
+    "Every agent of this project follows these lines. They never override AGENTS.md or the card." : {
+      "comment" : "Rules… sheet: explains the free text box.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo agente deste projeto segue estas linhas. Elas nunca passam por cima do AGENTS.md nem do card."
+          }
+        }
+      }
+    },
     "GitHub release on" : {
       "comment" : "Hover card line: the project's GitHub release rule is turned on.",
       "localizations" : {
@@ -52,6 +96,83 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nenhuma regra ainda"
+          }
+        }
+      }
+    },
+    "Project rules" : {
+      "comment" : "Rules… sheet: accessibility label of the free text box.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras do projeto"
+          }
+        }
+      }
+    },
+    "Publish a GitHub release when work merges" : {
+      "comment" : "Rules… sheet: toggle for the ready-made release rule.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Publicar um release no GitHub quando o trabalho for mesclado"
+          }
+        }
+      }
+    },
+    "Rename…" : {
+      "comment" : "Hover card button: renames the project.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renomear…"
+          }
+        }
+      }
+    },
+    "Rules for %@" : {
+      "comment" : "Rules… sheet title. The project name.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras de %@"
+          }
+        }
+      }
+    },
+    "Rules…" : {
+      "comment" : "Hover card button and project context menu item: opens the Rules… sheet.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras…"
+          }
+        }
+      }
+    },
+    "The project's rules were not updated: %@" : {
+      "comment" : "Message after a rename or delete when the rules file could not follow. The reason.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As regras do projeto não foram atualizadas: %@"
+          }
+        }
+      }
+    },
+    "The release is made with your gh login, so it starts every workflow of the repo that runs on release." : {
+      "comment" : "Rules… sheet: warning under the release toggle.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O release é criado com o seu login do gh, então dispara todo workflow do repositório que roda em release."
           }
         }
       }

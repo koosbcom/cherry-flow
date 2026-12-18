@@ -118,6 +118,7 @@ final class AppModel {
     var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
+    var projectRulesScreen: ProjectRulesScreen? // CF-413: the open Rules… sheet, see AppModel+ProjectRules.swift
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
@@ -1487,6 +1488,7 @@ final class AppModel {
         return await discardGroup(.deleteProject(project)) {
             $0.dropProject(project)
             if let p = self.project, sameName(p, project) { self.project = nil; self.topic = nil }
+            self.dropRules(project) // CF-413: a deleted project's rules leave project-rules.json
         }
     }
 
@@ -2621,7 +2623,10 @@ extension AppModel {
         try? JSONEncoder().encode(projectBook).write(to: projectsFile, options: .atomic)
     }
     /// Step 9: a renamed project's entry goes; `moveProjectSettings` puts it under the new name.
-    func removeProjectSettings(_ project: String) { projectBook.projects[project] = nil }
+    func removeProjectSettings(_ project: String) {
+        projectBook.projects[project] = nil
+        dropRules(project) // CF-413: a renamed project's rules moved first, so this only drops a deleted project's
+    }
     func projectSettings(_ project: String) -> ProjectSettings { projectBook.projects[project] ?? ProjectSettings(stages: [.prod]) }
     /// Every project the board knows, for Settings.
     var knownProjects: [String] { Array(Set(snapshot.tasks.map(\.project)).union(projectBook.projects.keys)).filter { $0 != "Other" }.sorted() }
