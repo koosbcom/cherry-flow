@@ -117,6 +117,19 @@ public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], c
     return jobs
 }
 
+/// The prod stage cards whose comments the release needs, by the id the delivery saved: those in Done (for the jobs and the
+/// rows), and those gone from the board (archived) whose stage passed, for the rows already written. Whether release is on
+/// does not matter: the rows show what the card says. A card still in another list waits.
+public func deliveryReleaseCards(_ deliverables: [Deliverable], doneProd: Set<String>, onBoard: Set<String>) -> [String] {
+    var cards: [String] = []
+    for d in deliverables {
+        guard let stage = deliveryProdStage(d), let card = stage.card, !cards.contains(card) else { continue }
+        let passed = stage.decided == .approved || !(stage.note ?? "").isEmpty
+        if doneProd.contains(card) || (!onBoard.contains(card) && passed) { cards.append(card) }
+    }
+    return cards
+}
+
 private func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespaces).lowercased() == b.trimmingCharacters(in: .whitespaces).lowercased() }
 
 /// One repo's release as the Deliverables screen shows it.

@@ -222,6 +222,26 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
         #expect(dueDeliveryReleases(deliverable: delivery(singlePR: true), tasks: [t], comments: comments, rules: rules).isEmpty)
     }
 
+    @Test("the release rows read a prod card in Done or archived after its stage passed, by its saved id") func rowCards() throws {
+        var shipped = delivery(singlePR: true)
+        shipped.stages[1].note = mergedNote + "\nPinned: \(api)@\(apiMerge)"
+        var waiting = delivery(singlePR: true)
+        waiting.stages[1].card = "prod-2"
+        var approved = delivery(singlePR: false)
+        approved.stages[1].card = "prod-3"; approved.stages[1].decided = .approved
+        // Archived (on no list) after it shipped: read by id, whatever the release rule says.
+        #expect(deliveryReleaseCards([shipped], doneProd: [], onBoard: []) == ["prod"])
+        #expect(deliveryReleaseCards([approved], doneProd: [], onBoard: []) == ["prod-3"])
+        // In Done: read. Still in another list, or gone before its stage passed: not read.
+        #expect(deliveryReleaseCards([waiting], doneProd: ["prod-2"], onBoard: ["prod-2"]) == ["prod-2"])
+        #expect(deliveryReleaseCards([waiting], doneProd: [], onBoard: ["prod-2"]).isEmpty)
+        #expect(deliveryReleaseCards([waiting], doneProd: [], onBoard: []).isEmpty)
+        #expect(deliveryReleaseCards([shipped], doneProd: [], onBoard: ["prod"]).isEmpty)
+        // Once read, its rows come from the comments alone.
+        let released = "Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"
+        #expect(deliveryReleaseRows(comments: [mergedNote, released]).map(\.repo) == [api])
+    }
+
     @Test("a repo already released is not asked again") func alreadyReleased() async throws {
         let d = delivery(singlePR: true)
         let released = "Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"
