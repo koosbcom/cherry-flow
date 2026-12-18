@@ -287,7 +287,7 @@ private func businessProblems(_ n: String, wip: Int, config: [String], earlier: 
 }
 
 /// Why the kit would refuse an added repo; empty when it takes it. `others`: other added repo names (any case clash refuses both).
-private func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
+func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
     var out: [String] = []
     if !isRepoName(repo) { out.append(coreText("%@ is not an owner/name repo", table: "AddProject", repo)) }
     if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append(coreText("config.json already has %@, and keeps it", table: "AddProject", repo)) }
