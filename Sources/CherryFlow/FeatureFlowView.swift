@@ -220,6 +220,8 @@ struct FeatureFilesBox: View {
     var landed = 0
     /// Create was pressed and the cards are being made; the button stays until they fly.
     var creating = false
+    /// The inspector is collapsed in AppKit, not only asked to collapse. PlanReviewView sets it (CF-419).
+    var inspectorCollapsed = true
     /// Where the "in To Do" pill and the board are. Read once, when the cards leave; no view reads them while it draws.
     @ObservationIgnored var pillFrame: CGRect = .zero
     @ObservationIgnored var boardFrame: CGRect = .zero
@@ -232,6 +234,23 @@ struct FeatureFilesBox: View {
         Task { @MainActor in
             guard self.editing == ref else { return }
             withTransaction(Transaction(animation: nil)) { self.editing = nil }
+        }
+    }
+
+    /// Closes the card editor and returns once the inspector has collapsed, so nothing else changes the window while the
+    /// split view lays out (CF-419: AppKit traps when the toolbar dirties constraints during that layout). At most 2 s.
+    @MainActor func closeEditorAndWait() async {
+        if editing != nil { withTransaction(Transaction(animation: nil)) { editing = nil } }
+        await waitForInspector()
+    }
+
+    /// Returns once no inspector collapse is pending, at most 2 s; on timeout it notes it and goes on.
+    @MainActor func waitForInspector() async {
+        let end = ContinuousClock.now + .seconds(2)
+        while !inspectorCollapsed {
+            guard ContinuousClock.now < end else { FlyProbe.note("inspector wait timed out"); return }
+            // A short sleep, not Task.yield: the run loop must get its turn to commit the collapse.
+            try? await Task.sleep(for: .milliseconds(5))
         }
     }
 }
@@ -785,10 +804,11 @@ private struct ActionBar: View {
     /// and counted in a few steps, so the board is not redrawn once per card. With Reduce Motion the cards are in To Do at once.
     private func create(_ d: FeatureDraft) {
         FlyProbe.createStarted()
-        ui.closeEditor()
         let refs = d.plan.map { p in waves(p).flatMap { $0 } } ?? []
-        ui.creating = true
         Task {
+            // The inspector is closed and collapsed before anything else changes (CF-419); waiting, not timing, keeps them apart.
+            await ui.closeEditorAndWait()
+            ui.creating = true
             guard await model.createFeature(d.id) else { ui.creating = false; return }
             let flight = CreateFlight(refs: refs, reduceMotion: still)
             ui.landed = flight.animated ? 0 : flight.legs.count // Reduce Motion: the pill's first frame already shows every card

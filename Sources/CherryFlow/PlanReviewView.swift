@@ -54,7 +54,19 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.editing = card } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
-        .onChange(of: inspectorShown, initial: true) { _, shown in FlyProbe.inspector(shown: shown) }
+        .onChange(of: inspectorShown, initial: true) { _, shown in
+            if shown { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true); return }
+            // Collapsed once AppKit's split view says so and one more turn has run, so its layout pass is over (CF-419).
+            Task { @MainActor in
+                let end = ContinuousClock.now + .seconds(1)
+                while inspectorItemOpen() && ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(5)) }
+                await Task.yield()
+                guard !inspectorShown else { return }
+                ui.inspectorCollapsed = true
+                FlyProbe.inspector(shown: false)
+            }
+        }
+        .onDisappear { ui.inspectorCollapsed = true }
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
             wantsInspector = want
             if want { inspectorShown = true; return }
@@ -63,6 +75,16 @@ struct PlanReviewView: View {
                 withTransaction(Transaction(animation: nil)) { inspectorShown = false }
             }
         }
+    }
+
+    /// AppKit still shows an inspector split view item in a window of this app.
+    private func inspectorItemOpen() -> Bool {
+        func walk(_ v: NSView) -> Bool {
+            if let s = v as? NSSplitView, let c = s.delegate as? NSSplitViewController,
+               c.splitViewItems.contains(where: { $0.behavior == .inspector && !$0.isCollapsed }) { return true }
+            return v.subviews.contains(where: walk)
+        }
+        return NSApp.windows.contains { w in w.isVisible && (w.contentView.map(walk) ?? false) }
     }
 
     /// Closing the editor with changed text asks first.
