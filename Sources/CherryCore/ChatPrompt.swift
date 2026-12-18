@@ -126,7 +126,8 @@ public func chatPrompt(
     context: ChatScreenContext,
     filesFolder: URL,
     question: String,
-    attachments: [ChatAttachment] = []
+    attachments: [ChatAttachment] = [],
+    language: OutputLanguage = .en
 ) -> String {
     let repoLines: String = material.repoFolders.isEmpty
         ? "- (none)"
@@ -172,7 +173,7 @@ public func chatPrompt(
         ? "(See the attached files.)"
         : question
 
-    return """
+    let text = """
     You are the read-only chat agent inside Cherry Flow for project \(material.project). Answer the user's question about what is on screen, and when their request needs a card changed, propose each change so they can review and press Apply.
 
     Rules (hold on every turn):
@@ -223,7 +224,24 @@ public func chatPrompt(
     === The question ===
     \(questionBody)
     """
+    // English stays byte-identical; another language adds one block last, and everything the app parses stays English.
+    return inLanguage(text, language, alsoVerbatim: chatVerbatim(project: material.project), extra: chatLanguageExtra)
 }
+
+/// What the chat reply keeps in English, word for word, because the app parses it or Apply compares it.
+private func chatVerbatim(project: String) -> [String] {
+    [
+        "the delimiter lines `\(ChatPromptFormat.replyStart)` and `\(ChatPromptFormat.replyEnd)`",
+    ] + helperVerbatim + [
+        "the proposal kinds `editTitle`, `editText`, `comment`, `move`, `create` and `answerDecision`",
+        "the list names `Backlog`, `To Do`, `Ready` and `Discarded`",
+        "card ids such as `CF-<n>`",
+        "each `before` value, copied exactly from the card file",
+        "the `[\(project)] ` title prefix",
+    ]
+}
+
+private let chatLanguageExtra = "In this chat that means every text the user reads, whatever language the question or the card files use: the `answer`, each block's verdict, note, steps, checklist, compare and labels, and each proposal's `after` and `why`."
 
 /// Renders the current project's card files (`CF-<n>.md`) and commit history files (`history-<repo>.md`).
 /// Leaves out other projects' cards (matching the Board's exact project name), skips Done and Discarded unless selected,
