@@ -124,7 +124,15 @@ struct GroupEditMenu: View {
                 Divider()
                 Button(String(localized: "Delete Feature…", table: "Shell", bundle: .cherry), role: .destructive) { model.groupEdit = .deleteFeature(project: project, feature: feature) }
             }
-        } else if model.canEditGroup(project: project) {
+        } else {
+            // CF-413: every project has rules, on any board; this is the way to them without hovering.
+            Button(String(localized: "Rules…", table: "ProjectRules", bundle: .cherry)) { model.openProjectRules(project: project) }
+            if model.canEditGroup(project: project) { projectEditItems }
+        }
+    }
+
+    @ViewBuilder private var projectEditItems: some View {
+        Group {
             Button(String(localized: "Rename Project…", table: "Shell", bundle: .cherry)) { model.groupEdit = .renameProject(project) }
             if model.canOpenCredentials {
                 Button(String(localized: "Credentials…", table: "Credentials", bundle: .cherry)) { model.openCredentials(project: project) }

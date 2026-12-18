@@ -118,6 +118,7 @@ final class AppModel {
     var cliLink16: String? // CF-302: why the fixed cherry-flow link could not be made, see AppModel+CLILink16.swift
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
+    var projectRulesScreen: ProjectRulesScreen? // CF-413: the open Rules… sheet, see AppModel+ProjectRules.swift
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
@@ -1448,6 +1449,9 @@ final class AppModel {
         rebuild()
         followDeliverables()
         say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
+        // CF-413: after the message above, so a failed move stays on screen. A spelling the sidebar shows differently is matched
+        // when the card or the sheet opens (`reconcileRulesKey`).
+        moveRules(from: from, to: to)
         hurryTrello()
         return nil
     }
@@ -1487,6 +1491,7 @@ final class AppModel {
         return await discardGroup(.deleteProject(project)) {
             $0.dropProject(project)
             if let p = self.project, sameName(p, project) { self.project = nil; self.topic = nil }
+            self.dropRules(project) // CF-413: a deleted project's rules leave project-rules.json
         }
     }
 
