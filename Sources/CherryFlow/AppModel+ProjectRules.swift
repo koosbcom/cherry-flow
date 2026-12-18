@@ -48,8 +48,11 @@ extension AppModel {
 
     /// After a rename, also on the sample board (its own file). A file that cannot be read stays as it is and the failure is
     /// said; the rename itself already happened.
+    /// The source is the exact key, else its one spelling in other capitals (rules not yet matched to the row); the
+    /// destination is the name typed.
     func moveRules(from old: String, to new: String) {
-        do { try moveProjectRules(url: projectRulesFile, from: old, to: new) } catch { sayRulesNotUpdated(error) }
+        let source = projectRulesKeyToMatch(ProjectRulesBook.load(url: projectRulesFile), shown: old) ?? old
+        do { try moveProjectRules(url: projectRulesFile, from: source, to: new) } catch { sayRulesNotUpdated(error) }
     }
 
     /// After a delete only, also on the sample board (its own file): the project's key and any spelled in other capitals.

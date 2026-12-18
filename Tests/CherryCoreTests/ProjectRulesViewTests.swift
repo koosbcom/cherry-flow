@@ -110,6 +110,20 @@ import Testing
         #expect(projectRulesKeyToMatch(ProjectRulesBook.load(url: url), shown: "Shop") == nil)
     }
 
+    @Test("a rename finds rules under another spelling and moves them to the typed name") func renameFindsSpelling() throws {
+        // Garden → Orchard → garden left them under `garden` while the row shows `Garden`; then Garden → Shed, with no open between.
+        let url = try file(["garden": "Keep the beds watered", "Shop": "Ship on Fridays"])
+        let old = "Garden", new = "Shed"
+        let source = projectRulesKeyToMatch(ProjectRulesBook.load(url: url), shown: old) ?? old
+        try moveProjectRules(url: url, from: source, to: new)
+        #expect(texts(url) == ["Shed": "Keep the beds watered", "Shop": "Ship on Fridays"])
+        // An exact key wins over another spelling.
+        let both = try file(["Garden": "Keep the beds watered", "garden": "Water at dawn"])
+        let exact = projectRulesKeyToMatch(ProjectRulesBook.load(url: both), shown: old) ?? old
+        try moveProjectRules(url: both, from: exact, to: new)
+        #expect(texts(both) == ["Shed": "Keep the beds watered", "garden": "Water at dawn"])
+    }
+
     @Test("a delete drops every spelling of the project") func deleteDropsBoth() throws {
         let url = try file(["Garden": "Keep the beds watered", "garden": "Water at dawn", "Shop": "Ship on Fridays"])
         let keys = projectRulesKeysToDrop(ProjectRulesBook.load(url: url), project: "Garden")
