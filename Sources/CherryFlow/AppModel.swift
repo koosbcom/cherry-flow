@@ -1592,9 +1592,9 @@ final class AppModel {
 
     /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
     func featureRepos(_ project: String) -> [String] {
-        // CF-422: the same selection Settings › Projects › Repos lists (config.json's owner first); every served repo while none is.
-        let own = projectRepos(project).map(\.repo)
-        return own.isEmpty ? (sample ? Array(Set(snapshot.tasks.compactMap(\.repo))).sorted() : taskRepos) : own
+        // CF-422: exactly what Settings › Projects › Repos lists: the plan check's rule (its fallback included), with config.json's
+        // owner first and no repo another project owns.
+        projectRepos(project).map(\.repo)
     }
 
     func openFeatureFlow(_ id: String? = nil, fromHero: Bool = false) {

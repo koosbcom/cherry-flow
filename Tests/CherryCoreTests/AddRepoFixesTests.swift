@@ -76,15 +76,18 @@ import Testing
         #expect(p["example-org/a"]?.contains { $0.contains("not a branch name Git takes") } == true, "\(p)")
     }
 
-    @Test("F7 a repo whose branch origin lacks gets the push step again; ls-remote never prompts")
+    @Test("F7 a repo whose branch GitHub lacks gets the push step again; ls-remote never prompts and must name the exact ref")
     func unpushedGetsPush() {
         let steps = repoSetupPlan([row("/w/a", "example-org/a", t3: "t3")], project: "Orchard", existing: ExistingProject(), unpushed: ["example-org/a"])
         #expect(steps.first?.kind == .push(repo: "example-org/a") && steps.first?.state == .needsApproval)
-        let absent = Runner(2), present = Runner(0), offline = Runner(128)
-        #expect(originHasBranch(folder: "/w/a", branch: "main", runner: absent) == false)
-        #expect(originHasBranch(folder: "/w/a", branch: "main", runner: present) == true)
-        #expect(originHasBranch(folder: "/w/a", branch: "main", runner: offline) == nil)
-        #expect(absent.asked.first?.contains("GIT_TERMINAL_PROMPT=0") == true)
+        let absent = Runner(2), offline = Runner(128)
+        #expect(githubHasBranch(folder: "/w/a", repo: "example-org/a", branch: "main", runner: absent) == false)
+        #expect(githubHasBranch(folder: "/w/a", repo: "example-org/a", branch: "main", runner: offline) == nil)
+        #expect(absent.asked.last?.contains("GIT_TERMINAL_PROMPT=0") == true)
+        // F13: ls-remote matches by suffix; only the exact ref counts.
+        #expect(!lsRemoteHasRef("abc\trefs/heads/archive/refs/heads/main\n", "refs/heads/main"))
+        #expect(lsRemoteHasRef("abc\trefs/heads/archive/refs/heads/main\ndef\trefs/heads/main\n", "refs/heads/main"))
+        #expect(!lsRemoteHasRef("", "refs/heads/main"))
     }
 }
 
@@ -96,6 +99,7 @@ import Testing
             asked.append(args)
             if args == ["git", "remote"] { return CommandResult(status: 0, out: "upstream\n", err: "") }
             if args == ["git", "remote", "get-url", "upstream"] { return CommandResult(status: 0, out: "git@github.com:example-org/api.git\n", err: "") }
+            if args.contains("ls-remote") { return CommandResult(status: 0, out: "abc\trefs/heads/\(args.last?.split(separator: "/").last ?? "")\n", err: "") }
             return CommandResult(status: 0, out: "", err: "")
         }
     }

@@ -61,6 +61,16 @@
         }
       }
     },
+    "A repo changed while GitHub was asked. Press Add again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um repo mudou enquanto o GitHub era consultado. Aperte Adicionar de novo."
+          }
+        }
+      }
+    },
     "Add" : {
       "localizations" : {
         "pt-BR" : {
@@ -117,6 +127,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "adicionado no Cherry Flow"
+          }
+        }
+      }
+    },
+    "Asking GitHub for the base branches" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perguntando ao GitHub pelas branches base"
           }
         }
       }
@@ -217,6 +237,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "pelos cards dele"
+          }
+        }
+      }
+    },
+    "GitHub could not be asked whether %@ has its base branch. Check the network, then press Add again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível perguntar ao GitHub se %@ tem a branch base. Confira a rede e aperte Adicionar de novo."
           }
         }
       }
@@ -384,16 +414,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quadro de exemplo: nada é registrado de verdade"
-          }
-        }
-      }
-    },
-    "Sample: nothing was written." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Exemplo: nada foi gravado."
           }
         }
       }

@@ -74,19 +74,13 @@ extension AppModel {
         draft.detected = detected
         draft.existing = existing
         draft.repos = addRepoRows(detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
-        // A repo with an origin whose base branch is not there yet (a push that never happened) gets the push step too.
-        let withOrigin = draft.repos.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
-        let missing = await Task.detached {
-            withOrigin.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) == false }.map(\.0)
-        }.value
-        guard repoRun == token else { return }
-        draft.unpushed = Set(missing)
         repoDraft = draft
     }
 
     /// He edited a row (GitHub name, base branch, Require CI, Create on GitHub). Only before Add.
     func editRepoRow(_ row: SheetRepo) {
-        guard var d = repoDraft, d.steps.isEmpty, let i = d.repos.firstIndex(where: { $0.folder == row.folder }) else { return }
+        // Not while GitHub is asked about the rows (Add plans from the rows it asked about).
+        guard repoBusy == nil, var d = repoDraft, d.steps.isEmpty, let i = d.repos.firstIndex(where: { $0.folder == row.folder }) else { return }
         d.repos[i] = row
         repoDraft = d
     }
@@ -119,18 +113,24 @@ extension AppModel {
         guard let d = repoDraft, d.steps.isEmpty, repoBusy == nil else { return [] }
         let problems = repoRowProblems(d).values.flatMap { $0 } + repoPickProblems
         guard problems.isEmpty else { return problems }
-        // The branches as he left them on the sheet: one GitHub does not have yet gets the push step (asked of Git now).
-        var unpushed = d.unpushed
+        // The branches as he left them on the sheet (rows can't change while repoBusy is set): a branch GitHub confirms it
+        // lacks gets the push step; one Git could not ask about (no network) is asked again on the next Add.
+        var unpushed: Set<String> = []
         if !sample {
             let token = UUID()
             repoRun = token
-            repoBusy = String(localized: "Reading the folders", table: "AddRepo", bundle: .cherry)
-            let runner = setupRunner
-            let withRemote = d.repos.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
-            let missing = await Task.detached { withRemote.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) != true }.map(\.0) }.value
+            repoBusy = String(localized: "Asking GitHub for the base branches", table: "AddRepo", bundle: .cherry)
+            let runner = setupRunner, asked = d.repos
+            let withRemote = asked.filter { !$0.createRemote }.map { ($0.github, $0.folder, $0.baseBranch) }
+            let answers = await Task.detached { withRemote.map { ($0.0, githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner)) } }.value
             guard repoRun == token, repoDraft?.id == d.id else { return [] }
             repoBusy = nil
-            unpushed = Set(missing)
+            guard repoDraft?.repos == asked else { return [String(localized: "A repo changed while GitHub was asked. Press Add again.", table: "AddRepo", bundle: .cherry)] }
+            let unknown = answers.filter { $0.1 == nil }.map(\.0)
+            if !unknown.isEmpty {
+                return [String(localized: "GitHub could not be asked whether \(unknown.joined(separator: ", ")) has its base branch. Check the network, then press Add again.", table: "AddRepo", bundle: .cherry)]
+            }
+            unpushed = Set(answers.filter { $0.1 == false }.map(\.0))
         }
         guard let d = repoDraft, d.steps.isEmpty else { return [] }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
@@ -177,28 +177,21 @@ extension AppModel {
         switch s { case .done, .skipped: true; default: false }
     }
 
-    /// In order; stops at a step that asks or one that failed.
+    /// In order, with Add project…'s runner (`runChecklist`); stops at a step that asks or one that failed.
     private func runRepoSteps() async {
-        guard repoBusy == nil else { return }
+        guard repoBusy == nil, let id = repoDraft?.id else { return }
         let token = UUID()
         repoRun = token
         defer { if repoRun == token { repoBusy = nil } }
-        while repoRun == token, let d = repoDraft, let step = d.steps.first(where: { !repoStepFinished($0.state) }) {
-            guard step.state == .waiting else { break }
-            setRepoStep(step.id, .running, draft: d.id)
-            var shown = ProjectSheet(name: d.project, business: d.project)
-            shown.repos = d.repos
-            repoBusy = String(localized: "Setting up: \(setupStepTitle(step.kind, sheet: shown))", table: "AddRepo", bundle: .cherry)
-            let state: SetupStepState
-            if sample {
-                try? await Task.sleep(for: .seconds(0.6))
-                state = .done(String(localized: "Sample: nothing was written.", table: "AddRepo", bundle: .cherry))
-            } else {
-                do { state = .done(try await runRepoStep(step.kind, draft: d.id)) } catch { state = .failed("\(error)") }
-            }
-            guard repoRun == token, repoDraft?.id == d.id else { break }
-            setRepoStep(step.id, state, draft: d.id)
-        }
+        await runChecklist(owns: { repoRun == token && self.repoDraft?.id == id },
+                           steps: { self.repoDraft?.steps },
+                           set: { self.setRepoStep($0, $1, draft: id) },
+                           say: { kind in
+                               var shown = ProjectSheet(name: self.repoDraft?.project ?? "", business: "")
+                               shown.repos = self.repoDraft?.repos ?? []
+                               self.repoBusy = String(localized: "Setting up: \(setupStepTitle(kind, sheet: shown))", table: "AddRepo", bundle: .cherry)
+                           },
+                           run: { try await self.runRepoStep($0, draft: id) })
     }
 
     private func runRepoStep(_ kind: SetupStepKind, draft: String) async throws -> String {

@@ -383,19 +383,32 @@ extension AppModel {
     /// The checklist, in order, with `projectBusy` held by `token`; clears it at the end if this run still owns it.
     private func runSteps(_ token: UUID) async {
         defer { releaseProject(token) }
-        while owns(token), let d = projectDraft, d.locked, let step = d.steps.first(where: { !isFinished($0.state) }) {
+        guard let id = projectDraft?.id else { return }
+        await runChecklist(owns: { self.owns(token) && self.projectDraft?.id == id && self.projectDraft?.locked == true },
+                           steps: { self.projectDraft?.steps },
+                           set: { self.setStep($0, $1, draft: id) },
+                           say: { self.projectSays(String(localized: "Setting up: \(self.stepTitle($0))", table: "AddProject", bundle: .cherry), token) },
+                           run: { try await self.run($0, draft: id, token: token) })
+    }
+
+    /// The setup checklist's runner, shared by Add project… and Add repo… (each with its own draft): runs the waiting steps in
+    /// order and stops at one that needs his approval or failed. `owns` false (cancelled, closed, another draft) stops it and
+    /// keeps the step's result out of the draft.
+    func runChecklist(owns: () -> Bool, steps: () -> [SetupStep]?, set: (String, SetupStepState) -> Void, say: (SetupStepKind) -> Void,
+                      run: (SetupStepKind) async throws -> String) async {
+        while owns(), let step = steps()?.first(where: { !isFinished($0.state) }) {
             guard step.state == .waiting else { break } // needs his approval, or failed: he decides
-            setStep(step.id, .running, draft: d.id)
-            projectSays(String(localized: "Setting up: \(stepTitle(step.kind))", table: "AddProject", bundle: .cherry), token)
+            set(step.id, .running)
+            say(step.kind)
             let state: SetupStepState
             if sample {
                 try? await Task.sleep(for: .seconds(0.6))
                 state = .done(String(localized: "Sample: nothing was written.", table: "AddProject", bundle: .cherry))
             } else {
-                do { state = .done(try await run(step.kind, draft: d.id, token: token)) } catch { state = .failed("\(error)") }
+                do { state = .done(try await run(step.kind)) } catch { state = .failed("\(error)") }
             }
-            guard owns(token), projectDraft?.id == d.id else { break } // cancelled meanwhile
-            setStep(step.id, state, draft: d.id)
+            guard owns() else { break } // cancelled meanwhile
+            set(step.id, state)
         }
     }
 

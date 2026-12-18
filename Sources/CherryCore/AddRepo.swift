@@ -156,13 +156,6 @@ public func isPushableBranch(_ b: String) -> Bool {
     return b.split(separator: "/").allSatisfy { !$0.hasPrefix(".") && !$0.hasSuffix(".lock") }
 }
 
-/// Whether origin has `branch`: true, false, or nil when Git could not tell (no network, no access). Never prompts.
-public func originHasBranch(folder: String, branch: String, runner: any CommandRunner) -> Bool? {
-    let r = runner.run(["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "ls-remote", "--exit-code", "--heads", "origin", "refs/heads/\(branch)"],
-                       in: URL(fileURLWithPath: folder, isDirectory: true))
-    switch r.status { case 0: return true; case 2: return false; default: return nil }
-}
-
 /// Whether GitHub's `repo` has `branch`, asked of the folder's remote that points at it (origin, upstream or any name), else of
 /// its GitHub URL: true, false, or nil when Git could not tell. Never prompts.
 public func githubHasBranch(folder: String, repo: String, branch: String, runner: any CommandRunner) -> Bool? {
@@ -173,7 +166,18 @@ public func githubHasBranch(folder: String, repo: String, branch: String, runner
     }
     let target = named ?? "https://github.com/\(repo).git"
     let r = runner.run(["env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "git", "ls-remote", "--exit-code", "--heads", target, "refs/heads/\(branch)"], in: dir)
-    switch r.status { case 0: return true; case 2: return false; default: return nil }
+    switch r.status {
+    case 0: return lsRemoteHasRef(r.out, "refs/heads/\(branch)")
+    case 2: return false
+    default: return nil
+    }
+}
+
+/// True when `ls-remote` printed exactly `ref` (it also matches by suffix: refs/heads/archive/refs/heads/main for main).
+func lsRemoteHasRef(_ out: String, _ ref: String) -> Bool {
+    out.split(whereSeparator: \.isNewline).contains { line in
+        line.split(separator: "\t", maxSplits: 1).last.map { $0.trimmingCharacters(in: .whitespaces) == ref } ?? false
+    }
 }
 
 // MARK: - The plan and the merge
@@ -243,8 +247,6 @@ public struct RepoDraft: Codable, Equatable, Sendable, Identifiable {
     public var steps: [SetupStep] = []
     public var createdRepos: Set<String> = []
     public var t3Added: Set<String> = []
-    /// Repos with an origin whose base branch origin did not have when the folders were read: they get a push step.
-    public var unpushed: Set<String> = []
     public var created: Date
     public init(id: String, project: String, folders: [String], created: Date) { self.id = id; self.project = project; self.folders = folders; self.created = created }
 }
