@@ -37,12 +37,15 @@ struct PlanReviewView: View {
             }
             .frame(maxWidth: .infinity)
             if panelShown {
-                HStack(spacing: 0) {
-                    Divider()
-                    // The handle is inside the panel's frame: the editor's outside-click check must not take a drag on it.
-                    panel.frame(width: panelWidth).frame(maxHeight: .infinity, alignment: .top)
-                        .overlay(alignment: .leading) { resizeHandle }
-                }
+                // The divider and its drag strip are drawn inside the panel's frame, so the editor's outside-click check
+                // counts a press on either as inside and leaves the drag to them.
+                panel.frame(width: panelWidth).frame(maxHeight: .infinity, alignment: .top)
+                    .overlay(alignment: .leading) {
+                        ZStack(alignment: .leading) {
+                            resizeHandle
+                            Rectangle().fill(.separator).frame(width: 1).allowsHitTesting(false)
+                        }
+                    }
                 .transition(still ? .opacity : .move(edge: .trailing))
                 .onAppear { ui.inspectorCollapsed = false; FlyProbe.inspector(shown: true) }
                 .onDisappear { ui.inspectorCollapsed = true; FlyProbe.inspector(shown: false) }
@@ -76,7 +79,7 @@ struct PlanReviewView: View {
         }
     }
 
-    /// A strip along the panel's left edge, by the divider, that drags the panel's width between 320 and 640 pt.
+    /// A strip along the panel's left edge, over the divider, that drags the panel's width between 320 and 640 pt.
     private var resizeHandle: some View {
         Color.clear.frame(width: 8).contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
