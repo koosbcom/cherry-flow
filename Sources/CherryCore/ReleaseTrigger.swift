@@ -124,7 +124,7 @@ public func deliveryReleaseCards(_ deliverables: [Deliverable], doneProd: Set<St
     var cards: [String] = []
     for d in deliverables {
         guard let stage = deliveryProdStage(d), let card = stage.card, !cards.contains(card) else { continue }
-        let passed = stage.decided == .approved || !(stage.note ?? "").isEmpty
+        let passed = d.passed(stage) || !(stage.note ?? "").isEmpty
         if doneProd.contains(card) || (!onBoard.contains(card) && passed) { cards.append(card) }
     }
     return cards

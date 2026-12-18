@@ -242,6 +242,16 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
         #expect(deliveryReleaseRows(comments: [mergedNote, released]).map(\.repo) == [api])
     }
 
+    @Test("an archived prod card whose card was counted done is read; counted in another list it is not") func rowCardsCounted() throws {
+        var d = delivery(singlePR: true)
+        d.stages[1].card = "prod-4"
+        #expect(d.stages[1].decided == nil && (d.stages[1].note ?? "").isEmpty)
+        d.cards["prod-4"] = SeenCard(title: "prod stage", shortLink: "s-prod-4", stage: .done, started: true)
+        #expect(deliveryReleaseCards([d], doneProd: [], onBoard: []) == ["prod-4"])
+        d.cards["prod-4"] = SeenCard(title: "prod stage", shortLink: "s-prod-4", stage: .needsYou, started: true)
+        #expect(deliveryReleaseCards([d], doneProd: [], onBoard: []).isEmpty)
+    }
+
     @Test("a repo already released is not asked again") func alreadyReleased() async throws {
         let d = delivery(singlePR: true)
         let released = "Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"
