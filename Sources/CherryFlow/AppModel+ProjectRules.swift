@@ -44,15 +44,14 @@ extension AppModel {
         if screen.problem == nil { closeProjectRules() }
     }
 
-    /// After a rename. A file that cannot be read stays as it is; the rename itself already happened.
+    /// After a rename, also on the sample board (its own file). A file that cannot be read stays as it is and the failure is
+    /// said; the rename itself already happened.
     func moveRules(from old: String, to new: String) {
-        guard !sample else { return }
         do { try moveProjectRules(url: projectRulesFile, from: old, to: new) } catch { sayRulesNotUpdated(error) }
     }
 
-    /// After a delete, or the old name's entry once a rename moved it (then nothing is left to drop).
+    /// After a delete only, also on the sample board (its own file).
     func dropRules(_ project: String) {
-        guard !sample else { return }
         do { try dropProjectRules(url: projectRulesFile, project: project) } catch { sayRulesNotUpdated(error) }
     }
 

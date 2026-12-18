@@ -63,7 +63,7 @@ struct ProjectRulesSheet: View {
 
     /// What blocks the save, what only warns, and the last save's problem: all in amber.
     @ViewBuilder private var notes: some View {
-        let blocking = screen?.blocking ?? [], warnings = screen?.warnings ?? []
+        let blocking = (screen?.blocking ?? []).map(shown), warnings = screen?.warnings ?? []
         if !blocking.isEmpty || !warnings.isEmpty || screen?.problem != nil {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(blocking, id: \.self) { item in
@@ -78,6 +78,12 @@ struct ProjectRulesSheet: View {
             }
             .font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// CherryCore keeps the length reason in English for machines; the sheet shows it translated.
+    private func shown(_ reason: String) -> String {
+        guard reason == "longer than \(projectRulesLimit) characters" else { return reason }
+        return String(localized: "longer than \(projectRulesLimit) characters", table: "ProjectRules", bundle: .cherry)
     }
 
     private func close() {
@@ -115,7 +121,7 @@ private struct ProjectHoverCardHost: ViewModifier {
                 }
                 .onHover { send($0 ? .enterCard : .leaveCard) }
                 .onExitCommand { send(.escape) }
-                .keepsOpenAcrossApps()
+                // No `keepsOpenAcrossApps()`: a click in another app is a click outside, and this card closes on it at once.
             }
             .onDisappear { wake?.cancel() }
     }

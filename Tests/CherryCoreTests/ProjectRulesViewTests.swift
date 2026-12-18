@@ -46,7 +46,7 @@ import Testing
         let keys = try Self.tableKeys()
         let asked = try Self.asked(in: Self.files, call: /(?:String\(localized:|Text\()\s*"((?:[^"\\]|\\.)*)",\s*(?:table|tableName): "ProjectRules"/)
         #expect(asked.count >= 10)
-        #expect(asked.filter { !keys.contains($0.key) }.map { "\($0.file): \($0.key)" } == [])
+        #expect(asked.filter { !keys.contains($0.key) && !keys.contains($0.key.replacingOccurrences(of: "%@", with: "%lld")) }.map { "\($0.file): \($0.key)" } == [])
     }
 
     private static func tableKeys() throws -> Set<String> {

@@ -1449,6 +1449,9 @@ final class AppModel {
         rebuild()
         followDeliverables()
         say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
+        // CF-413: after the rebuild, so the rules land under the name the sidebar shows (a dispatcher project keeps its own
+        // spelling), and after the message above, so a failed move stays on screen.
+        moveRules(from: from, to: projectsWithAdded.first { sameName($0, to) } ?? to)
         hurryTrello()
         return nil
     }
@@ -2623,10 +2626,7 @@ extension AppModel {
         try? JSONEncoder().encode(projectBook).write(to: projectsFile, options: .atomic)
     }
     /// Step 9: a renamed project's entry goes; `moveProjectSettings` puts it under the new name.
-    func removeProjectSettings(_ project: String) {
-        projectBook.projects[project] = nil
-        dropRules(project) // CF-413: a renamed project's rules moved first, so this only drops a deleted project's
-    }
+    func removeProjectSettings(_ project: String) { projectBook.projects[project] = nil }
     func projectSettings(_ project: String) -> ProjectSettings { projectBook.projects[project] ?? ProjectSettings(stages: [.prod]) }
     /// Every project the board knows, for Settings.
     var knownProjects: [String] { Array(Set(snapshot.tasks.map(\.project)).union(projectBook.projects.keys)).filter { $0 != "Other" }.sorted() }

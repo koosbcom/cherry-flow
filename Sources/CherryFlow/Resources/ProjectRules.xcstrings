@@ -199,6 +199,17 @@
         }
       }
     },
+    "longer than %lld characters" : {
+      "comment" : "Rules… sheet: why the text can't be saved. The character limit.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mais de %lld caracteres"
+          }
+        }
+      }
+    },
     "probe" : {
       "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations" : {
