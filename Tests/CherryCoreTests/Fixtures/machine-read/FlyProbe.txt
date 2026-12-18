@@ -1,3 +1,13 @@
 # CF-335: FlyProbe.swift text that stays English. Each line: <string> # <reason>.
 Create did not succeed, so there is nothing to measure # --fly-probe's error on stderr, read by a developer or a script measuring the Create sequence; never shown in the app
 S5 failed: \() click(s) on Board after the close settled did not open the board # --fly-probe's S5 failure on stderr, read by a developer or a script; never shown in the app
+order: inspector-collapsed=\() flight-start=\() toolbar-shown=\() # CF-419: --fly-probe's order line on stdout, read by scripts/create-crash-probe.sh; never shown in the app
+create started after dialog dismissed # CF-419: --fly-probe's line on stdout, read by scripts/create-crash-probe.sh; never shown in the app
+create started inside the dialog's dismissal # CF-419: --fly-probe's line on stdout, read by scripts/create-crash-probe.sh; never shown in the app
+create never started after the dialog # CF-419: --fly-probe's line on stdout, read by scripts/create-crash-probe.sh; never shown in the app
+flow closed # CF-419: --fly-probe's line on stdout, read by scripts/create-crash-probe.sh; never shown in the app
+inspector wait timed out # CF-419: a note in --fly-probe's timeline, read by a developer or a script; never shown in the app
+the Create anyway dialog did not appear # CF-419: --fly-probe's error on stderr, read by a developer or a script; never shown in the app
+the card \() did not open in the inspector # CF-419: --fly-probe's error on stderr, read by a developer or a script; never shown in the app
+--fly-probe-editor needs a card ref, such as D1 # CF-419: --fly-probe's command line error on stderr, read by a developer; never shown in the app
+Part 1 has no test for an empty cart # CF-419: the sample objection --fly-probe-objections puts on the invented plan; never on a real board
