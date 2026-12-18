@@ -14,7 +14,8 @@ extension AppModel {
 
     /// The hover card of `project`, read from the file each time it opens.
     func projectCard(_ project: String) -> HoverCardContent {
-        projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
+        reconcileRulesKey(project)
+        return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                          canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials)
     }
 
@@ -29,6 +30,7 @@ extension AppModel {
     }
 
     func openProjectRules(project: String) {
+        reconcileRulesKey(project)
         var screen = ProjectRulesScreen(project: project, url: projectRulesFile)
         screen.load()
         projectRulesScreen = screen
@@ -50,20 +52,17 @@ extension AppModel {
         do { try moveProjectRules(url: projectRulesFile, from: old, to: new) } catch { sayRulesNotUpdated(error) }
     }
 
-    /// The name a renamed project is shown under, as CherryAgent's board now reads: a dispatcher project renamed back to its
-    /// own name in other capitals is shown with its own spelling. The sample board, or a board that can't be read, keeps
-    /// what the sidebar shows now, else the name typed.
-    func confirmedProjectName(_ to: String) async -> String {
-        let local = projectsWithAdded.first { sameName($0, to) } ?? to
-        guard !sample, case .cherry = store, let reader = try? await trelloAccess().reader else { return local }
-        let r = await Web.load(reader.board(), store: store)
-        guard r.status == 200, let lists = try? decodeLists(r.data) else { return local }
-        return lists.flatMap(\.cards).lazy.map { parseTitle($0.name).project }.first { sameName($0, to) } ?? local
+    /// After a delete only, also on the sample board (its own file): the project's key and any spelled in other capitals.
+    func dropRules(_ project: String) {
+        let keys = Set(projectRulesKeysToDrop(ProjectRulesBook.load(url: projectRulesFile), project: project) + [project])
+        do { for key in keys.sorted() { try dropProjectRules(url: projectRulesFile, project: key) } } catch { sayRulesNotUpdated(error) }
     }
 
-    /// After a delete only, also on the sample board (its own file).
-    func dropRules(_ project: String) {
-        do { try dropProjectRules(url: projectRulesFile, project: project) } catch { sayRulesNotUpdated(error) }
+    /// Puts the rules under the spelling the row shows, when the file has them under one other spelling of it. A file that
+    /// cannot be written stays as it is and the failure is said.
+    private func reconcileRulesKey(_ project: String) {
+        guard let key = projectRulesKeyToMatch(ProjectRulesBook.load(url: projectRulesFile), shown: project) else { return }
+        do { try moveProjectRules(url: projectRulesFile, from: key, to: project) } catch { sayRulesNotUpdated(error) }
     }
 
     private func sayRulesNotUpdated(_ error: Error) {

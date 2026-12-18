@@ -1,3 +1,4 @@
+import CherryCore
 import Foundation
 import Testing
 
@@ -67,5 +68,53 @@ import Testing
             }
         }
         return out
+    }
+}
+
+/// CF-413 F1: the rules file follows the spelling the sidebar shows, as the app's `reconcileRulesKey` and `dropRules` do it.
+@Suite struct ProjectRulesKeyTests {
+    /// A fresh rules file holding `rules`, in its own temporary folder.
+    private func file(_ rules: [String: String]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rules-keys-\(UUID().uuidString)/project-rules.json")
+        try ProjectRulesBook(rules: rules.mapValues { ProjectRules(text: $0) }).save(url: url)
+        return url
+    }
+
+    /// What `reconcileRulesKey` does on open.
+    private func reconcile(_ url: URL, shown: String) throws {
+        guard let key = projectRulesKeyToMatch(ProjectRulesBook.load(url: url), shown: shown) else { return }
+        try moveProjectRules(url: url, from: key, to: shown)
+    }
+
+    private func texts(_ url: URL) -> [String: String] { ProjectRulesBook.load(url: url).rules.mapValues(\.text) }
+
+    @Test("rules under another spelling move to the name the sidebar shows") func movesToShown() throws {
+        let url = try file(["garden": "Keep the beds watered", "Shop": "Ship on Fridays"])
+        try reconcile(url, shown: "Garden")
+        #expect(texts(url) == ["Garden": "Keep the beds watered", "Shop": "Ship on Fridays"])
+    }
+
+    @Test("with both spellings in the file nothing changes") func bothSpellings() throws {
+        let url = try file(["Garden": "Keep the beds watered", "garden": "Water at dawn"])
+        try reconcile(url, shown: "Garden")
+        #expect(texts(url) == ["Garden": "Keep the beds watered", "garden": "Water at dawn"])
+        // Shown under a third spelling, two keys match: still nothing moves.
+        try reconcile(url, shown: "GARDEN")
+        #expect(texts(url) == ["Garden": "Keep the beds watered", "garden": "Water at dawn"])
+    }
+
+    @Test("with no matching key nothing changes") func noMatch() throws {
+        let url = try file(["Shop": "Ship on Fridays"])
+        try reconcile(url, shown: "Garden")
+        #expect(texts(url) == ["Shop": "Ship on Fridays"])
+        #expect(projectRulesKeyToMatch(ProjectRulesBook.load(url: url), shown: "Shop") == nil)
+    }
+
+    @Test("a delete drops every spelling of the project") func deleteDropsBoth() throws {
+        let url = try file(["Garden": "Keep the beds watered", "garden": "Water at dawn", "Shop": "Ship on Fridays"])
+        let keys = projectRulesKeysToDrop(ProjectRulesBook.load(url: url), project: "Garden")
+        #expect(keys == ["Garden", "garden"])
+        for key in keys { try dropProjectRules(url: url, project: key) }
+        #expect(texts(url) == ["Shop": "Ship on Fridays"])
     }
 }

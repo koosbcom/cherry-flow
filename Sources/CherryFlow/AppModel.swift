@@ -1449,9 +1449,9 @@ final class AppModel {
         rebuild()
         followDeliverables()
         say(sample ? String(localized: "Sample board: \(from) would be called \(to)", table: "AppMessages", bundle: .cherry) : String(localized: "\(from) is now \(to)", table: "AppMessages", bundle: .cherry))
-        // CF-413: under the name CherryAgent confirms (a dispatcher project renamed back keeps its own spelling), and after
-        // the message above, so a failed move stays on screen.
-        moveRules(from: from, to: await confirmedProjectName(to))
+        // CF-413: after the message above, so a failed move stays on screen. A spelling the sidebar shows differently is matched
+        // when the card or the sheet opens (`reconcileRulesKey`).
+        moveRules(from: from, to: to)
         hurryTrello()
         return nil
     }
