@@ -1,0 +1,180 @@
+import AppKit
+import SwiftUI
+import CherryCore
+
+// CF-422: the Add repo… sheet, opened from Settings › Projects › <project> › Repos. One row per repo found in the picked folders,
+// its problems under it, then the per-repo checklist with Approve and Retry.
+
+/// Folders only, several at once (a folder holding several repos lists each).
+@MainActor func chooseRepoFolders(_ project: String) -> [URL] {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = false
+    panel.allowsMultipleSelection = true
+    panel.message = String(localized: "Choose the local folder of the repo to add to \(project)", table: "AddRepo", bundle: .cherry)
+    panel.prompt = String(localized: "Choose", table: "AddRepo", bundle: .cherry)
+    return panel.runModal() == .OK ? panel.urls : []
+}
+
+struct AddRepoSheet: View {
+    @Environment(AppModel.self) private var model
+    @State private var refused: [String] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let d = model.repoDraft {
+                Form {
+                    Section {
+                        Text("Add repos to \(d.project)", tableName: "AddRepo", bundle: .cherry).font(.headline)
+                        Text("Only the repo's own steps run: its project, vault and settings stay as they are.", tableName: "AddRepo", bundle: .cherry)
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    if d.steps.isEmpty { rows(d) } else { checklist(d) }
+                }
+                .formStyle(.grouped)
+                bar(d)
+            }
+        }
+        .frame(width: 620, height: 560)
+    }
+
+    // MARK: Before Add
+
+    @ViewBuilder private func rows(_ d: RepoDraft) -> some View {
+        let problems = model.repoRowProblems(d)
+        if d.repos.isEmpty {
+            Section { Text("No git repo in the picked folders.", tableName: "AddRepo", bundle: .cherry).foregroundStyle(Color.amber) }
+        }
+        ForEach(d.repos, id: \.folder) { r in
+            Section(URL(fileURLWithPath: r.folder).lastPathComponent) {
+                LabeledContent(String(localized: "Folder", table: "AddRepo", bundle: .cherry)) {
+                    Text(verbatim: r.folder).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                }
+                if hasNoOrigin(r, d) {
+                    Toggle(String(localized: "Create on GitHub", table: "AddRepo", bundle: .cherry), isOn: binding(r, \.createRemote))
+                }
+                if r.createRemote {
+                    TextField(String(localized: "Name on GitHub", table: "AddRepo", bundle: .cherry), text: binding(r, \.github),
+                              prompt: Text(verbatim: "owner/name"))
+                } else {
+                    LabeledContent(String(localized: "Name on GitHub", table: "AddRepo", bundle: .cherry)) { Text(verbatim: r.github).textSelection(.enabled) }
+                }
+                TextField(String(localized: "Base branch", table: "AddRepo", bundle: .cherry), text: binding(r, \.baseBranch))
+                Toggle(String(localized: "Require CI", table: "AddRepo", bundle: .cherry), isOn: binding(r, \.requireCi))
+                ForEach(problems[r.github] ?? [], id: \.self) { p in
+                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Color.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        let general = model.repoPickProblems + refused
+        if !general.isEmpty {
+            Section {
+                ForEach(general, id: \.self) { p in Text(p).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+    }
+
+    private func hasNoOrigin(_ r: SheetRepo, _ d: RepoDraft) -> Bool {
+        d.detected.flatMap { [$0] + $0.children }.first { $0.folder == r.folder }?.github == nil
+    }
+
+    private func binding<V>(_ r: SheetRepo, _ path: WritableKeyPath<SheetRepo, V>) -> Binding<V> {
+        Binding(get: { model.repoDraft?.repos.first { $0.folder == r.folder }?[keyPath: path] ?? r[keyPath: path] },
+                set: { v in
+                    guard var row = model.repoDraft?.repos.first(where: { $0.folder == r.folder }) else { return }
+                    row[keyPath: path] = v
+                    model.editRepoRow(row)
+                })
+    }
+
+    // MARK: After Add
+
+    private func checklist(_ d: RepoDraft) -> some View {
+        Section(String(localized: "Steps", table: "AddRepo", bundle: .cherry)) {
+            ForEach(d.steps) { step in RepoStepRow(step: step) }
+        }
+    }
+
+    // MARK: The bar
+
+    private func bar(_ d: RepoDraft) -> some View {
+        let finished = !d.steps.isEmpty && d.steps.allSatisfy { if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } }
+        let blocked = model.repoRowProblems(d).values.contains { !$0.isEmpty } || !model.repoPickProblems.isEmpty || d.repos.isEmpty
+        return HStack {
+            if let busy = model.repoBusy {
+                ProgressView().controlSize(.small)
+                Text(busy).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button(finished ? String(localized: "Done", table: "AddRepo", bundle: .cherry) : String(localized: "Close", table: "Common", bundle: .cherry)) {
+                model.closeAddRepo()
+            }
+            .keyboardShortcut(.cancelAction)
+            if d.steps.isEmpty {
+                Button(String(localized: "Add", table: "AddRepo", bundle: .cherry)) {
+                    Task { refused = await model.addRepos() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(blocked || model.repoBusy != nil)
+                .help(blocked ? String(localized: "Fix the problems under the repos first", table: "AddRepo", bundle: .cherry)
+                              : String(localized: "Runs only this repo's steps; create and push ask first", table: "AddRepo", bundle: .cherry))
+            }
+        }
+        .padding(16)
+    }
+}
+
+/// One step: its state, its line, and Approve or Retry where it needs him.
+private struct RepoStepRow: View {
+    let step: SetupStep
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            icon.frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(setupStepTitle(step.kind, sheet: nil)).fixedSize(horizontal: false, vertical: true)
+                if let line {
+                    Text(line).font(.callout).foregroundStyle(isFailed ? Color.amber : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+            Spacer(minLength: 8)
+            switch step.state {
+            case .needsApproval:
+                Button(setupApproveTitle(step.kind)) { Task { await model.approveRepoStep(step.id) } }
+                    .disabled(model.repoBusy != nil)
+            case .failed:
+                Button(String(localized: "Retry", table: "AddRepo", bundle: .cherry)) { Task { await model.retryRepoStep(step.id) } }
+                    .disabled(model.repoBusy != nil)
+            default:
+                EmptyView()
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var isFailed: Bool { if case .failed = step.state { true } else { false } }
+
+    @ViewBuilder private var icon: some View {
+        switch step.state {
+        case .waiting: Image(systemName: "circle").foregroundStyle(.secondary).accessibilityLabel(Text("Waiting", tableName: "AddRepo", bundle: .cherry))
+        case .needsApproval: Image(systemName: "hand.raised.fill").foregroundStyle(Color.amber).accessibilityLabel(Text("Needs your approval", tableName: "AddRepo", bundle: .cherry))
+        case .running: ProgressView().controlSize(.small)
+        case .done: Image(systemName: "checkmark.circle.fill").accessibilityLabel(Text("Done", tableName: "AddRepo", bundle: .cherry))
+        case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(Color.amber).accessibilityLabel(Text("Failed", tableName: "AddRepo", bundle: .cherry))
+        case .skipped: Image(systemName: "arrow.uturn.forward.circle").foregroundStyle(.secondary).accessibilityLabel(Text("Skipped", tableName: "AddRepo", bundle: .cherry))
+        }
+    }
+
+    private var line: String? {
+        switch step.state {
+        case .waiting, .running: nil
+        case .needsApproval: setupApprovalNote(step.kind)
+        case .done(let s), .failed(let s): s.isEmpty ? nil : s
+        case .skipped(let s): s.isEmpty ? String(localized: "Skipped", table: "AddRepo", bundle: .cherry) : String(localized: "Skipped: \(s)", table: "AddRepo", bundle: .cherry)
+        }
+    }
+}

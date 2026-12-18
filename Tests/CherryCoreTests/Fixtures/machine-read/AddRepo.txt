@@ -1,0 +1,2 @@
+# CF-422: Add repo… text that stays English. Each line: <string> # <reason>.
+to be made in T3 # stand-in T3 project id that only feeds the dispatcher kit's checks before the T3 step; never shown or written

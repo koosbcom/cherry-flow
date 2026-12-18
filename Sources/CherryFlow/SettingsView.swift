@@ -664,6 +664,7 @@ private struct ProjectForm: View {
             VaultSection(project: project)
             GraphifySection(project: project, configured: graphifyConfigured)
             StageDefaults(project: project)
+            ReposSection(project: project)
             ProjectDispatcherSection(project: project, business: business)
             ProjectModelsSection(project: project, business: business)
             UrgencySection(project: project)
@@ -677,6 +678,62 @@ private struct ProjectForm: View {
             graphifyConfigured = model.graphifyConfigured
             if model.modelIDs == nil { await model.readModelIDs() }
             if model.toolCheck.isEmpty && !model.sample { await model.checkTools() }
+        }
+    }
+}
+
+/// CF-422: the repos the project can use, with where each comes from, and Add repo….
+private struct ReposSection: View {
+    let project: String
+    @Environment(AppModel.self) private var model
+    @State private var refusal: String?
+
+    var body: some View {
+        let repos = model.projectRepos(project)
+        let gate = model.addRepoGate(project)
+        Section(String(localized: "Repos", table: "AddRepo", bundle: .cherry)) {
+            if repos.isEmpty { Caption(Text("No repo yet.", tableName: "AddRepo", bundle: .cherry)) }
+            ForEach(repos, id: \.repo) { r in
+                LabeledContent {
+                    Text(r.source.label).foregroundStyle(.secondary)
+                } label: {
+                    Text(verbatim: r.repo).textSelection(.enabled)
+                }
+            }
+            HStack {
+                Button(String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)) { addRepo(gate) }
+                    .disabled(gate == .sample || model.repoBusy != nil)
+                    .help(addRepoRefusal(.sample, project: project).flatMap { gate == .sample ? $0 : nil }
+                          ?? String(localized: "Pick the repo's local folder; only its own setup steps run", table: "AddRepo", bundle: .cherry))
+                if let busy = model.repoBusy, model.repoDraft == nil {
+                    ProgressView().controlSize(.small)
+                    Text(busy).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if let refusal {
+                Text(refusal).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                if gate == .unregistered {
+                    Button(String(localized: "Add project…", table: "AddRepo", bundle: .cherry)) { openAddProject(model) }
+                }
+            }
+            if repos.contains(where: { $0.source == .config }) {
+                Caption(Text("Repos from config.json are changed by hand in config.json, as the Dispatcher Runbook says.", tableName: "AddRepo", bundle: .cherry))
+            }
+        }
+        .sheet(isPresented: Binding(get: { model.repoDraft?.project == project }, set: { if !$0 { model.closeAddRepo() } })) {
+            AddRepoSheet()
+        }
+    }
+
+    /// A shut gate says why and opens no picker.
+    private func addRepo(_ gate: AddRepoGate) {
+        refusal = addRepoRefusal(gate, project: project)
+        guard refusal == nil else { return }
+        let folders = chooseRepoFolders(project)
+        guard !folders.isEmpty else { return }
+        Task {
+            await model.startAddRepo(project: project, folders: folders)
+            refusal = model.repoProblem
         }
     }
 }
