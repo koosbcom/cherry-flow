@@ -68,3 +68,51 @@ import Testing
         #expect(repos.owners["acme/ops"] == "ops")
     }
 }
+
+// CF-421 review round 2: shape problems count shared refs, a renamed project keeps its business, and a repo only another
+// project's old cards use can still be registered.
+@Suite struct PlanProblemFixRound2Tests {
+    let round = PlanProblemFixRoundTests()
+
+    @Test("F3 two cards sharing a ref with the same unknown scenario both count")
+    func sharedRefScenario() {
+        var a = round.card("D1"), b = round.card("D1")
+        a.scenarios = ["S9"]; b.scenarios = ["S9"]
+        let groups = groupProblems(round.check([a, b]).filter { $0.message.contains("S9") })
+        #expect(groups.first?.cards == ["D1", "D1"])
+    }
+
+    @Test("F7 a renamed project's config.json repo counts, and its how names the kept business")
+    func keptBusiness() throws {
+        let tasks = [round.task("1", project: "Shop", repo: "acme/shop-api")]
+        let repos = featureProjectRepos(project: "Shop", tasks: tasks, served: ["acme/shop-api", "acme/store-web"], added: [:],
+                                        businesses: ["acme/store-web": "store"], configBusinesses: ["store"], kept: ["Shop": "store"])
+        #expect(repos.repos.contains("acme/store-web"))
+        #expect(repos.business == "store")
+        #expect(repos.owners["acme/store-web"] == nil)
+        let how = try #require(round.check([round.card("D1", repo: "acme/elsewhere")], repos: repos).first { $0.message.contains("elsewhere") }?.fix?.how)
+        #expect(how.contains("\"business\": \"store\""), "\(how)")
+    }
+
+    @Test("F10 a repo only another project's cards use keeps the register button, with that project named")
+    func oldCardOnly() throws {
+        let tasks = [round.task("1", project: "Shop", repo: "acme/shop-api"), round.task("2", project: "Billing", repo: "acme/bills")]
+        let repos = featureProjectRepos(project: "Shop", tasks: tasks, served: ["acme/shop-api", "acme/bills"], added: [:])
+        #expect(repos.owners["acme/bills"] == "Billing")
+        #expect(!repos.registered.contains("acme/bills"))
+        let fix = try #require(round.check([round.card("D1", repo: "acme/bills")], repos: repos).first { $0.message.contains("acme/bills") }?.fix)
+        #expect(fix.owner == nil)
+        #expect(fix.how.contains("Billing") && fix.how.contains("Add project…"))
+        // Registered for Shop with Add project…, the repo is Shop's.
+        let after = featureProjectRepos(project: "Shop", tasks: tasks, served: ["acme/shop-api", "acme/bills"], added: ["Shop": ["acme/bills"]])
+        #expect(after.repos.contains("acme/bills"))
+    }
+
+    @Test("F10 a repo another project added with Add project… is registered, so no button")
+    func addedElsewhere() throws {
+        let repos = featureProjectRepos(project: "Shop", tasks: [], served: ["acme/fleet"], added: ["Fleet": ["acme/fleet"]])
+        #expect(repos.registered.contains("acme/fleet"))
+        let fix = try #require(round.check([round.card("D1", repo: "acme/fleet")], repos: repos).first { $0.message.contains("acme/fleet") }?.fix)
+        #expect(fix.owner == "Fleet")
+    }
+}

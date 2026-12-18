@@ -2985,6 +2985,16 @@
           }
         }
       }
+    },
+    "%1$@ is used by %2$@'s cards. Register it for %3$@ with Add project… → %3$@ → the repo's folder if both projects work in it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ é usado pelos cards de %2$@. Registre-o para %3$@ com Adicionar projeto… → %3$@ → a pasta do repositório, se os dois projetos trabalham nele."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

@@ -40,34 +40,40 @@ public func groupProblems(_ problems: [PlanProblem]) -> [PlanProblemGroup] {
 
 /// The repos a New feature plan may name for `project`: the chat's rule (`chatProjectRepos`), plus which other project
 /// owns each repo it leaves out and the project's business, so the repo problem can say how to fix itself.
-/// `added`: the repos Add project… added, by project.
+/// `added`: the repos Add project… added, by project. `kept`: the business a renamed project kept (project → business, CF-421 F7);
+/// a project not in it has the business its name gives, as in the chat.
 public func featureProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: [String: Set<String>],
-                                businesses: [String: String] = [:], configBusinesses: Set<String> = []) -> ProjectRepos {
-    func same(_ a: String, _ b: String) -> Bool { a.trimmingCharacters(in: .whitespaces).lowercased() == b.trimmingCharacters(in: .whitespaces).lowercased() }
-    let own = added.filter { same($0.key, project) }.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-    let others = added.filter { !same($0.key, project) }
-    let repos = chatProjectRepos(project: project, tasks: tasks, served: served, added: own,
-                                 addedByOthers: others.values.reduce(into: Set<String>()) { $0.formUnion($1) },
+                                businesses: [String: String] = [:], configBusinesses: Set<String> = [], kept: [String: String] = [:]) -> ProjectRepos {
+    let own = added.filter { sameName($0.key, project) }.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+    let others = added.filter { !sameName($0.key, project) }
+    let othersAdded = others.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+    var repos = chatProjectRepos(project: project, tasks: tasks, served: served, added: own, addedByOthers: othersAdded,
                                  businesses: businesses, configBusinesses: configBusinesses)
-    // Another project's tracked cards first, then what it added; the first project by name wins a tie.
-    var owners: [String: String] = [:]
-    for t in tasks.sorted(by: { $0.project < $1.project }) where t.project != project {
-        if let r = t.repo, !repos.contains(r), owners[r] == nil { owners[r] = t.project }
-    }
-    for (p, rs) in others.sorted(by: { $0.key < $1.key }) {
-        for r in rs where !repos.contains(r) && owners[r] == nil { owners[r] = p }
-    }
     let all = Set(businesses.values).union(configBusinesses.map { $0.lowercased() })
-    // Resolved as the chat does: an exact match wins over the plural fallback (`Shops` → `shop`).
+    // Resolved as the chat does: an exact match wins over the plural fallback (`Shops` → `shop`); a kept business wins over both.
     func businessOf(_ name: String) -> String {
+        if let k = kept.first(where: { sameName($0.key, name) })?.value { return k.trimmingCharacters(in: .whitespaces).lowercased() }
         let n = name.trimmingCharacters(in: .whitespaces).lowercased()
         return all.contains(n) ? n : all.sorted().first { n == $0 + "s" } ?? n
     }
     let business = businessOf(project)
-    // A repo config.json gives another business belongs to the project of that business (F6), named as the app knows it.
-    let names = Set(tasks.map(\.project)).union(added.keys).sorted()
+    // A renamed project's configured repos: the chat guesses the business from the new name, so they are added here.
+    let ownTasks = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(own)
+    let taken = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(othersAdded).subtracting(ownTasks)
+    repos.formUnion(served.filter { businesses[$0] == business && !taken.contains($0) })
+    // Registered elsewhere first (Add project… of another project, or another business in config.json): Add project… refuses
+    // those, so `registered` holds them. Then another project's tracked cards, which registering for this project overrides.
+    var owners: [String: String] = [:], registered: Set<String> = []
+    for (p, rs) in others.sorted(by: { $0.key < $1.key }) {
+        for r in rs where !repos.contains(r) && owners[r] == nil { owners[r] = p; registered.insert(r) }
+    }
+    let names = Set(tasks.map(\.project)).union(added.keys).union(kept.keys).sorted()
     for (r, b) in businesses.sorted(by: { $0.key < $1.key }) where b != business && !repos.contains(r) && owners[r] == nil {
         owners[r] = names.first { businessOf($0) == b } ?? b
+        registered.insert(r)
     }
-    return ProjectRepos(repos: repos, owners: owners, business: business)
+    for t in tasks.sorted(by: { $0.project < $1.project }) where t.project != project {
+        if let r = t.repo, !repos.contains(r), owners[r] == nil { owners[r] = t.project }
+    }
+    return ProjectRepos(repos: repos, owners: owners, registered: registered, business: business)
 }

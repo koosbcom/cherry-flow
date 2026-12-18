@@ -44,8 +44,12 @@ public struct PlanFix: Hashable, Sendable {
 public struct ProjectRepos: Equatable, Sendable {
     public var repos: Set<String>
     public var owners: [String: String]
+    /// Repos of `owners` registered for that project (Add project… or config.json), which Add project… won't take again.
+    public var registered: Set<String>
     public var business: String
-    public init(repos: Set<String>, owners: [String: String] = [:], business: String) { self.repos = repos; self.owners = owners; self.business = business }
+    public init(repos: Set<String>, owners: [String: String] = [:], registered: Set<String> = [], business: String) {
+        self.repos = repos; self.owners = owners; self.registered = registered; self.business = business
+    }
 }
 
 /// The problems that stop creation. Empty means **Create feature** can be pressed.
@@ -130,8 +134,13 @@ func registerRepoFix(_ repo: String, project: String, repos: ProjectRepos) -> Pl
     let listed = names.count > 5 ? coreText("%@ and %lld more", table: "Feature", names.prefix(5).joined(separator: ", "), names.count - 5) : names.joined(separator: ", ")
     let other = names.isEmpty ? coreText("%@ has no repo yet, so register one.", table: "Feature", project)
         : coreText("Or ask the planner to use one of %@'s repos: %@.", table: "Feature", project, listed)
+    if let owner = repos.owners[repo], !repos.registered.contains(repo) {
+        // Only another project's cards use it: registering it for this project makes it this one's too.
+        let used = coreText("%1$@ is used by %2$@'s cards. Register it for %3$@ with Add project… → %3$@ → the repo's folder if both projects work in it.", table: "Feature", repo, owner, project)
+        return PlanFix(kind: .registerRepo(repo: repo, project: project), how: used + " " + other)
+    }
     if let owner = repos.owners[repo] {
-        // Already claimed (its cards, Add project… or its business in config.json): registering it again would be refused.
+        // Already registered for another project (Add project… or its business in config.json): registering it again would be refused.
         let claimed = coreText("%1$@ belongs to %2$@, so it can't be registered for %3$@. If this card is %2$@'s work, plan it as a %2$@ feature.", table: "Feature", repo, owner, project)
         return PlanFix(kind: .registerRepo(repo: repo, project: project), how: claimed + " " + other, owner: owner)
     }
@@ -325,8 +334,9 @@ private let notPeoplePT: Set<String> = ["o", "a", "os", "as", "um", "uma", "isso
 func shapeProblems(_ plan: FeaturePlan, scenarios: [String], stages: [StageChoice]? = nil) -> [PlanProblem] {
     var out: [PlanProblem] = []
     let known = Set(scenarios)
-    for c in plan.cards {
-        for s in c.scenarios where !known.contains(s) { out.append(PlanProblem(card: c.ref, message: coreText("Scenario %@ is not one of the deliverable's.", table: "Feature", s))) }
+    // Per card, with its place in the plan, so two cards sharing a ref both count when grouped (CF-421 F3).
+    for (i, c) in plan.cards.enumerated() {
+        for s in c.scenarios where !known.contains(s) { out.append(PlanProblem(card: c.ref, message: coreText("Scenario %@ is not one of the deliverable's.", table: "Feature", s), index: i)) }
     }
     // Built by some card, and tested by the end-to-end card: the end-to-end card alone does not count as building it.
     let served = Set(plan.cards.filter { !$0.isEndToEnd }.flatMap(\.scenarios))
@@ -339,7 +349,9 @@ func shapeProblems(_ plan: FeaturePlan, scenarios: [String], stages: [StageChoic
     }
     if let stages {
         // Step 8: Cherry Flow adds the stage cards; the planner writes none, and exactly one per chosen stage is there.
-        for r in rollouts where r.stage == nil { out.append(PlanProblem(card: r.ref, message: coreText("Cherry Flow adds the stage cards for this feature; %@ should not be a rollout card.", table: "Feature", r.ref))) }
+        for (i, r) in plan.cards.enumerated() where r.isRollout && r.stage == nil {
+            out.append(PlanProblem(card: r.ref, message: coreText("Cherry Flow adds the stage cards for this feature; %@ should not be a rollout card.", table: "Feature", r.ref), index: i))
+        }
         for kind in stages.filter(\.on).map(\.kind) {
             let n = plan.cards.filter { $0.stage == kind }.count
             if n != 1 { out.append(PlanProblem(card: nil, message: coreText("The plan needs one stage card for %@; it has %lld.", table: "Feature", kind.rawValue, n))) }
@@ -352,8 +364,8 @@ func shapeProblems(_ plan: FeaturePlan, scenarios: [String], stages: [StageChoic
     if stages == nil, let r = rollouts.first, rollouts.count == 1 {
         let missing = Set(graph.keys).subtracting(reach(r.ref, graph)).subtracting([r.ref]).sorted(by: refOrder)
         if !missing.isEmpty { out.append(PlanProblem(card: r.ref, message: coreText("The rollout card must come after every other card; it does not wait for %@.", table: "Feature", missing.joined(separator: ", ")))) }
-        for c in plan.cards where c.ref != r.ref && c.dependsOn.contains(r.ref) {
-            out.append(PlanProblem(card: c.ref, message: coreText("%@ depends on the rollout card %@, which must be last.", table: "Feature", c.ref, r.ref)))
+        for (i, c) in plan.cards.enumerated() where c.ref != r.ref && c.dependsOn.contains(r.ref) {
+            out.append(PlanProblem(card: c.ref, message: coreText("%@ depends on the rollout card %@, which must be last.", table: "Feature", c.ref, r.ref), index: i))
         }
     }
     if let e = e2e.first, e2e.count == 1 {

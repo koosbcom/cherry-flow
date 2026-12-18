@@ -1571,8 +1571,10 @@ final class AppModel {
     func featureProjectRepos(_ project: String) -> ProjectRepos {
         let served = sample ? Set(snapshot.tasks.compactMap(\.repo)) : repos ?? []
         var added = Dictionary(step9ByProject.keys.map { ($0, addedRepoNames($0)) }, uniquingKeysWith: { $0.union($1) })
+        // The business a renamed project kept (CF-421 F7), as `projectBusiness()` reads it, when config.json still has it.
+        let kept = sample ? [:] : step9ByProject.compactMapValues(\.business).filter { configBusinesses.contains($0.value.lowercased()) }
         return CherryCore.featureProjectRepos(project: project, tasks: snapshot.tasks, served: served, added: added,
-                                              businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses)
+                                              businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses, kept: kept)
     }
 
     /// "Register the repo…" (CF-421): Add project… with the project's name filled in and no folders. A draft already there resumes instead.
