@@ -1,0 +1,29 @@
+# CF-473: English text in Sources/CherryCore/LintGate.swift. The Lint: lines are written on cards and read back by
+# CherryAgent's done gate, and the refusal is a comment on the card that the dispatcher and the builder read, so it all
+# stays English. One `<string> # <reason>` per line; `\()` stands for an interpolation.
+
+# lintGate: the reason inside a red or waiting verdict, written into the card's Lint: line.
+lint has no CI check # waiting reason for a repo whose lint has no CI check, written into a Lint: line
+lint did not run on this head # waiting reason written into a Lint: line, read by the done gate and the builder
+check \() is still pending # waiting reason written into a Lint: line
+check \() has no conclusion # red reason written into a Lint: line
+check \() is \(), which does not prove lint ran # red reason for SKIPPED or NEUTRAL, written into a Lint: line
+check \() is \() # red reason written into a Lint: line
+
+# lintLine and latestLint: the line format the app and the builder write and the done gate parses.
+Lint: \(): # prefix of every Lint: line, parsed by latestLint
+green @\() # verdict of a Lint: line, parsed by latestLint
+ (local: \()) # marker of a lint run by the builder outside CI, parsed by latestLint
+red @\(): \() # verdict of a Lint: line, parsed by latestLint
+waiting @\(): \() # verdict of a Lint: line, parsed by latestLint
+
+# lintDoneProblem: why CherryAgent refuses the move to Done, thrown and commented on the card.
+Not moved to Done: the project's lint rule is on and \() has lint. # start of the refusal comment read by the dispatcher and the builder
+comment `Lint: \(): green @<head sha> (local: \())` after it passes on the PR head # what the builder writes, inside the refusal comment
+\() No Lint: line for \() yet; its CI check \() must be green on the PR head. # refusal comment read by the dispatcher and the builder
+\() No Lint: line for \() yet; its lint has no CI check, so run it and \(). # refusal comment read by the dispatcher and the builder
+\() The latest Lint: line for \() is red @\(): \() # refusal comment read by the dispatcher and the builder
+\() The latest Lint: line for \() is waiting @\(): \() # refusal comment read by the dispatcher and the builder
+\() The latest Lint: line for \() is a local run, but its lint runs in CI as check \(); only that check counts. # refusal comment read by the dispatcher and the builder
+\() \() has no lint check in CI, so the proof is the builder's local run: \(). # refusal comment read by the dispatcher and the builder
+lint gate # author name CherryAgent records on the refusal comment
