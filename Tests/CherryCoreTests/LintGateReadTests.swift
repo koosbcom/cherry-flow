@@ -6,7 +6,7 @@ import Testing
 // verdict changes. Every sample is invented.
 
 private let ci = RepoLint.configured(command: "swiftlint", check: "lint")
-private let ok = { (out: String) in CommandResult(status: 0, out: out, err: "") }
+private func ok(_ out: String) -> CommandResult { CommandResult(status: 0, out: out, err: "") }
 
 /// Answers `gh pr view` with the head and checks it holds now; records every command.
 private final class FakeRunner: CommandRunner, @unchecked Sendable {
@@ -141,5 +141,13 @@ private func book(_ lint: RepoLint = ci) -> LintBook { LintBook(entries: ["o/r":
         #expect(lintReadLine(job: job, comments: [], runner: runner) == "Lint: o/r: green @a1")
         #expect(lintReadLine(job: job, comments: said(["Lint: o/r: green @a1"]), runner: runner) == nil)
         #expect(runner.commands.count == 2)
+    }
+
+    @Test("S4 a card's creation comes from Cherry Flow's dateCreated, else from its Trello id") func created() throws {
+        let lists = try decodeLists(json(#"[{"name":"Building","cards":[{"id":"CF-9","shortLink":"CF-9","name":"[Storefront] A task","dateLastActivity":"2026-12-08T12:00:00.000Z","dateCreated":"2026-12-08T11:00:00.000Z"},{"id":"6a1b2c3d0000000000000000","shortLink":"abc","name":"[Storefront] B","dateLastActivity":"2026-12-08T12:00:00.000Z"},{"id":"CF-10","shortLink":"CF-10","name":"[Storefront] C","dateLastActivity":"2026-12-08T12:00:00.000Z"}]}]"#))
+        let cards = lists[0].cards
+        #expect(cards[0].created == ago(60))
+        #expect(cards[1].created == Date(timeIntervalSince1970: 0x6a1b2c3d))
+        #expect(cards[2].created == nil)
     }
 }

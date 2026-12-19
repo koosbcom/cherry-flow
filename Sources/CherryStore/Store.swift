@@ -119,12 +119,13 @@ public final class Store {
         var out: [[String: Any]] = []
         for l in lists {
             let id = l[0].text ?? ""
-            let cards = try db.query("SELECT seq, short, name, desc, pos, active FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
+            let cards = try db.query("SELECT seq, short, name, desc, pos, active, created FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
             out.append(["id": id, "name": l[1].text ?? "", "closed": false, "pos": l[2].real ?? 0, "idBoard": board, "cards": cards.map { c in
                 let seq = c[0].int ?? 0, cf = "CF-\(seq)", tags = labels[seq] ?? []
                 return ["id": cf, "shortLink": c[1].text ?? cf, "name": showingTitle(c[2].text ?? "", names), "desc": c[3].text ?? "", "idList": id, "pos": c[4].real ?? 0,
                         "shortUrl": "cherryflow://card/\(cf)", "idLabels": tags.map(\.id), "labels": tags.map { ["id": $0.id, "name": $0.name] },
-                        "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0))] as [String: Any]
+                        "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0)),
+                        "dateCreated": iso(Date(timeIntervalSince1970: c[6].real ?? 0))] as [String: Any]
             }])
         }
         return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
