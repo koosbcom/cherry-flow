@@ -207,10 +207,9 @@ private struct ProjectHoverCardView: View {
                     Divider()
                     Button(role: .destructive) { choose(delete) } label: {
                         Label { Text(verbatim: title(delete)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "trash") }
-                            .font(font(13)).padding(.vertical, 4).contentShape(.rect)
+                            .font(font(13))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.red)
+                    .buttonStyle(HoverCardButton(role: .of(delete), big: big))
                     .accessibilityLabel(Text(verbatim: title(delete)))
                 }
             }
@@ -266,20 +265,16 @@ private struct ProjectHoverCardView: View {
     }
 
     @ViewBuilder private var commonButtons: some View {
+        // Rules… is the primary action (cherry), the others secondary (CF-478).
         ForEach(card.commonActions, id: \.self) { action in
-            if action == .rules {
-                Button { choose(action) } label: { buttonText(action) }
-                    .buttonStyle(.borderedProminent).accessibilityLabel(Text(verbatim: title(action)))
-            } else {
-                Button { choose(action) } label: { buttonText(action) }
-                    .buttonStyle(.bordered).accessibilityLabel(Text(verbatim: title(action)))
-            }
+            Button { choose(action) } label: { buttonText(action) }
+                .buttonStyle(HoverCardButton(role: .of(action), big: big)).accessibilityLabel(Text(verbatim: title(action)))
         }
     }
 
     private func buttonText(_ action: ProjectCardAction) -> some View {
         Text(verbatim: title(action)).font(font(13)).lineLimit(2).multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true).padding(.vertical, big ? 4 : 0)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func label(_ fact: HoverCardFact) -> String {
@@ -298,4 +293,47 @@ private struct ProjectHoverCardView: View {
         case .delete: String(localized: "Delete…", table: "ProjectRules", bundle: .cherry)
         }
     }
+}
+
+/// The hover card's buttons (CF-478): SoftButton's radius, hover fill, focus ring and press, in the card's three roles
+/// with the colours `HoverCardButtonPaint` checks for contrast. Reduce Motion drops the press scale.
+private struct HoverCardButton: ButtonStyle {
+    let role: HoverCardButtonRole
+    var big = false
+    static let radius: CGFloat = 8
+
+    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration, role: role, big: big) }
+
+    private struct Inner: View {
+        let configuration: ButtonStyleConfiguration
+        let role: HoverCardButtonRole
+        let big: Bool
+        @State private var over = false
+        @Environment(\.accessibilityReduceMotion) private var still
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let paint = HoverCardButtonPaint.of(role)
+            configuration.label
+                .foregroundStyle(Color(paint.text))
+                .padding(.horizontal, 10).padding(.vertical, big ? 7 : 5)
+                .frame(minHeight: 28)
+                .background {
+                    RoundedRectangle(cornerRadius: HoverCardButton.radius)
+                        .fill(Color(paint.fill).opacity(over ? paint.hoverFillOpacity : paint.fillOpacity))
+                        .overlay { RoundedRectangle(cornerRadius: HoverCardButton.radius).fill(Color.white.opacity(over ? paint.hoverWash : 0)) }
+                }
+                .contentShape(.rect(cornerRadius: HoverCardButton.radius))
+                .focusRing(HoverCardButton.radius)
+                .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.85 : 1)
+                .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
+                .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
+                .animation(Motion.a(Motion.snap, still), value: over)
+                .onHover { over = $0 }
+        }
+    }
+}
+
+private extension Color {
+    init(_ rgb: RGB) { self.init(red: rgb.r, green: rgb.g, blue: rgb.b) }
 }
