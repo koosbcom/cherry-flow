@@ -45,6 +45,23 @@
         }
       }
     },
+    "Auto-merge on" : {
+      "comment" : "Hover card line: the project's auto-merge rule is turned on.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-merge on"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-merge ligado"
+          }
+        }
+      }
+    },
     "Can't save: %@" : {
       "comment" : "Rules… sheet: what blocks saving, such as a GitHub token in the text.",
       "localizations" : {
@@ -100,6 +117,23 @@
         }
       }
     },
+    "Lint required on" : {
+      "comment" : "Hover card line: the project's rule that lint must pass is turned on.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lint required on"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lint obrigatório ligado"
+          }
+        }
+      }
+    },
     "No rules yet" : {
       "comment" : "Hover card line: the project has no rules saved.",
       "localizations" : {
@@ -140,6 +174,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Publicar um release no GitHub quando o trabalho for mesclado"
+          }
+        }
+      }
+    },
+    "Refactor after each delivery on" : {
+      "comment" : "Hover card line: the project's rule to refactor after each delivery is turned on.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refactor after each delivery on"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refatoração após cada entrega ligada"
           }
         }
       }

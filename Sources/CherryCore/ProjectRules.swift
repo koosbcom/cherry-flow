@@ -171,11 +171,16 @@ public func withoutProjectRulesBlock(_ desc: String) -> String {
     return String(desc[..<start.lowerBound] + desc[end.upperBound...])
 }
 
-/// Short lines for the hover card: release on, then up to three lines of free text and "+N more".
+/// Short lines for the hover card: one per rule that is on (release, auto-merge, refactor, lint), then up to three lines
+/// of free text and "+N more".
 public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
     guard let rules else { return [] }
     var out: [String] = []
+    // One line per rule that is on, before the free text; they don't count toward its three lines.
     if rules.release { out.append(coreText("GitHub release on", table: "ProjectRules")) }
+    if rules.autoMerge { out.append(coreText("Auto-merge on", table: "ProjectRules")) }
+    if rules.refactor { out.append(coreText("Refactor after each delivery on", table: "ProjectRules")) }
+    if rules.lint { out.append(coreText("Lint required on", table: "ProjectRules")) }
     let lines = ruleLines(rules.text)
     out += lines.prefix(3)
     if lines.count > 3 { out.append(coreText("+%lld more", table: "ProjectRules", lines.count - 3)) }

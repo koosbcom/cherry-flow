@@ -1137,6 +1137,15 @@
   }
  },
  "ProjectRules": {
+  "Auto-merge on": {
+   "-": "Auto-merge on"
+  },
+  "Lint required on": {
+   "-": "Lint required on"
+  },
+  "Refactor after each delivery on": {
+   "-": "Refactor after each delivery on"
+  },
   "probe": {
    "-": "English"
   }
