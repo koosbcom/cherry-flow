@@ -13,8 +13,8 @@ public struct ReleaseRepo: Equatable, Hashable, Sendable {
     public init(repo: String, base: String?) { self.repo = repo; self.base = base }
 }
 
-/// One PR merged into a base, as `gh pr list --json number,title,body,mergeCommit,mergedAt` gives it.
-public struct MergedPR: Equatable, Sendable {
+/// One PR merged into a base (named apart from the risk gate's `MergedPR`), as `gh pr list --json number,title,body,mergeCommit,mergedAt` gives it.
+public struct BaseMergedPR: Equatable, Sendable {
     public var number: Int
     public var title: String
     public var body: String
@@ -36,7 +36,7 @@ public struct MergeReleaseJob: Equatable, Sendable {
     public var mergeSha: String
     public var mergedAt: Date
     public var releaseSince: Date
-    public init(project: String, repo: String, base: String, pr: MergedPR, releaseSince: Date) {
+    public init(project: String, repo: String, base: String, pr: BaseMergedPR, releaseSince: Date) {
         self.project = project; self.repo = repo; self.base = base; self.number = pr.number; self.title = pr.title; self.body = pr.body
         self.mergeSha = pr.mergeSha; self.mergedAt = pr.mergedAt; self.releaseSince = releaseSince
     }
@@ -97,7 +97,7 @@ public func releaseBase(repo: String, base: String?, runner: any CommandRunner) 
 
 /// The PRs merged into `base` of `repo` since `since`, oldest merge first; nil when `gh` cannot be read. Only PRs: a push
 /// straight to the base is not in the list. PRs without a full merge sha or date are left out.
-public func mergedPRs(repo: String, base: String, since: Date, runner: any CommandRunner) -> [MergedPR]? {
+public func mergedPRs(repo: String, base: String, since: Date, runner: any CommandRunner) -> [BaseMergedPR]? {
     let list = runner.run(["gh", "pr", "list", "--repo", repo, "--base", base, "--state", "merged",
                            "--search", "merged:>=\(isoDate(since))", "--json", "number,title,body,mergeCommit,mergedAt",
                            "--limit", "100"], in: mergesDir)
@@ -106,10 +106,10 @@ public func mergedPRs(repo: String, base: String, since: Date, runner: any Comma
         var number: Int; var title: String?; var body: String?; var mergeCommit: Commit?; var mergedAt: String?
     }
     guard list.status == 0, let rows = try? JSONDecoder().decode([Row].self, from: Data(list.out.utf8)) else { return nil }
-    return rows.compactMap { row -> MergedPR? in
+    return rows.compactMap { row -> BaseMergedPR? in
         guard let sha = row.mergeCommit?.oid.lowercased(), sha.wholeMatch(of: /[0-9a-f]{40}/) != nil,
               let at = row.mergedAt.flatMap(mergeDate), at >= since else { return nil }
-        return MergedPR(number: row.number, title: row.title ?? "", body: row.body ?? "", mergeSha: sha, mergedAt: at)
+        return BaseMergedPR(number: row.number, title: row.title ?? "", body: row.body ?? "", mergeSha: sha, mergedAt: at)
     }.sorted { $0.mergedAt != $1.mergedAt ? $0.mergedAt < $1.mergedAt : $0.number < $1.number }
 }
 
@@ -159,7 +159,7 @@ public func dueMergeReleases(rules: ProjectRulesBook, repos: [String: [ReleaseRe
             let base: String?
             if let known = bases[id] { base = known } else { base = releaseBase(repo: r.repo, base: r.base, runner: runner); bases[id] = base }
             guard let base, let prs = mergedPRs(repo: r.repo, base: base, since: since, runner: runner) else { continue }
-            var open: [MergedPR] = []
+            var open: [BaseMergedPR] = []
             for pr in prs {
                 let key = ReleaseMergeLedger.key(repo: r.repo, sha: pr.mergeSha)
                 guard ledger.entries[key] == nil, !keys.contains(key), !open.contains(where: { $0.mergeSha == pr.mergeSha }) else { continue }
