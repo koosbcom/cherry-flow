@@ -475,6 +475,7 @@ final class AppModel {
         reconcileDeliveries()
         runDueReleases() // CF-412
         runDueRefactors() // CF-470
+        runDueLintSetups() // CF-472
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }

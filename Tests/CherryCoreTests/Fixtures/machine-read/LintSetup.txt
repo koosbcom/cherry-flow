@@ -1,2 +1,30 @@
 # CF-472: English text in Sources/CherryCore/LintSetup.swift. It is the lint setup card's title and contract, read by the
-# dispatcher and the builder agent, so it stays English. One `<string> # <reason>` per line; `\\()` stands for an interpolation.
+# dispatcher and the builder agent, so it stays English. One `<string> # <reason>` per line; `\()` stands for an interpolation.
+
+# lintSetupCardTitle and lintSetupCardDesc: the card CherryAgent creates in To Do.
+[\()] Set up lint in \() # title of the lint setup card, read by the dispatcher
+[\()] Run lint in CI for \() # title of the lint CI card, read by the dispatcher
+Lint setup: \() # marker line read by lintSetupRepo: the repo this card sets lint up for, so no second card is made
+Depends on: none # contract line the dispatcher parses
+Needs access: none # contract line the dispatcher parses
+Give \() a linter, a lint command and a lint job in CI, so the project's lint rule can check every card. # Goal of the lint setup card, read by the builder agent
+Add the most common linter for the repo's main language, with its usual config file at the root. # Scope of the lint setup card, read by the builder agent
+Add one command named lint that runs it (a package script, a Makefile target or a script the README names). # Scope of the lint setup card, read by the builder agent
+Add one CI job named lint that runs that command on every pull request. # Scope of the lint setup card, read by the builder agent
+Change no code beyond what the linter requires to pass. # Scope of both lint cards, read by the builder agent
+- The repo has the linter's config file at its root and a lint command that runs it. # acceptance criterion of the lint setup card, read by the builder and the verifier
+- CI has a job named lint that runs the lint command and passes on this PR. # acceptance criterion of the lint setup card, read by the builder and the verifier
+- Code changes are only the ones the linter requires; no behaviour change and every test still green. # acceptance criterion of both lint cards, read by the builder and the verifier
+- Required checks green; PR merged. # acceptance criterion of both lint cards, read by the dispatcher
+Run the lint that \() already has in CI, so the project's lint rule can check every card. # Goal of the lint CI card, read by the builder agent
+Current lint command:\n```\n\()\n``` # Scope of the lint CI card: the repo's multi-line lint command, read by the builder agent
+Current lint command: `\()`. # Scope of the lint CI card: the repo's lint command, read by the builder agent
+The repo's current lint command, as its README or AGENTS.md names it. # Scope of the lint CI card when no command was found, read by the builder agent
+Add one CI job named lint to the existing CI that runs that command on every pull request. # Scope of the lint CI card, read by the builder agent
+Add no new linter and change no lint config. # Scope of the lint CI card, read by the builder agent
+- CI has a job named lint that runs the repo's current lint command and passes on this PR. # acceptance criterion of the lint CI card, read by the builder and the verifier
+- No new linter and no new lint config. # acceptance criterion of the lint CI card, read by the builder and the verifier
+The repo's own build, test and lint commands, as its AGENTS.md lists them, all green, and the lint job green on the PR. # Verify section of both lint cards, read by the builder agent
+
+# File path of the book, not shown to people.
+Library/Application Support/Cherry Flow/lint-repos.json # file path of the per-user lint book, read by the app and the done gate
