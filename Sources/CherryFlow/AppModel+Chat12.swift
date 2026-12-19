@@ -67,8 +67,9 @@ extension AppModel {
 
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
         let reader = try? await trelloAccess().reader
-        let material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
+        var material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
+        material.projectRules = projectRulesText(project)
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
         var session = chat
