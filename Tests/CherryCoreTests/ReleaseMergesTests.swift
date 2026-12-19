@@ -66,6 +66,7 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
         let r = FakeRunner([(prList, list(pr(7, shaA, ago(10)), pr(8, shaB, ago(5)))),
                             (["gh", "release", "list"], ok(#"[{"tagName":"v1.1.0"},{"tagName":"v1.0.0"}]"#)),
                             (["gh", "release", "view", "v1.1.0"], ok(#"{"targetCommitish":"main"}"#)),
+                            (["gh", "api", "repos/acme/garden-app/commits/v1.1.0"], ok(String(repeating: "c", count: 40))),
                             (["gh", "release", "view", "v1.0.0"], ok(#"{"targetCommitish":"\#(shaA)"}"#))])
         var ledger = ReleaseMergeLedger()
         let jobs = dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: r)

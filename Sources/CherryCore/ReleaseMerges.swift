@@ -116,7 +116,8 @@ public func mergedPRs(repo: String, base: String, since: Date, runner: any Comma
 /// How many of the newest releases are checked for a target on a due merge.
 let recentReleaseCount = 20
 
-/// The tag of a recent release whose `targetCommitish` is one of `shas`, by sha; nil when the releases cannot be read.
+/// The tag of a recent release that sits on one of `shas`, by sha; nil when the releases cannot be read. A release names its
+/// commit in `targetCommitish`, or names a branch there (made from the branch's head): then its tag's commit says.
 func releasedShas(repo: String, shas: Set<String>, runner: any CommandRunner) -> [String: String]? {
     struct Tag: Decodable { var tagName: String }
     struct Target: Decodable { var targetCommitish: String }
@@ -126,8 +127,15 @@ func releasedShas(repo: String, shas: Set<String>, runner: any CommandRunner) ->
     for tag in tags.map(\.tagName) {
         let view = runner.run(["gh", "release", "view", tag, "--repo", repo, "--json", "targetCommitish"], in: mergesDir)
         guard view.status == 0, let target = try? JSONDecoder().decode(Target.self, from: Data(view.out.utf8)) else { return nil }
-        // A release made from a branch names the branch, which matches no sha.
-        let commit = target.targetCommitish.lowercased()
+        var commit = target.targetCommitish.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if commit.wholeMatch(of: /[0-9a-f]{40}/) == nil {
+            let tagged = runner.run(["gh", "api", "repos/\(repo)/commits/\(tag)", "--jq", ".sha"], in: mergesDir)
+            if tagged.status == 0 {
+                commit = tagged.out.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            } else if !(tagged.err + tagged.out).contains("HTTP 404"), !(tagged.err + tagged.out).contains("HTTP 422") {
+                return nil
+            } // A draft's tag that does not exist yet sits on no commit.
+        }
         if shas.contains(commit), found[commit] == nil { found[commit] = tag }
         if found.count == shas.count { break }
     }
@@ -135,26 +143,36 @@ func releasedShas(repo: String, shas: Set<String>, runner: any CommandRunner) ->
 }
 
 /// The merges due a release, oldest merge first: for each project with release on, each repo's PRs merged into its base
-/// since `releaseSince`, without an entry in the ledger. A merge a recent release already targets goes into the ledger with
-/// that tag instead. A repo whose base, PRs or releases cannot be read makes no job this time. A project with release off
-/// runs no `gh`. `repos` maps a project to its repos (`projectRepos`).
+/// since that project's `releaseSince`, without an entry in the ledger. A merge a recent release already sits on goes into
+/// the ledger with that tag instead. One job per merge (`repo.lowercased()@sha`), even when two PRs or two projects name
+/// it; the first project in name order keeps it. A repo whose base, PRs or releases cannot be read makes no job this time.
+/// A project with release off runs no `gh`. `repos` maps a project to its repos (`projectRepos`).
 public func dueMergeReleases(rules: ProjectRulesBook, repos: [String: [ReleaseRepo]], ledger: inout ReleaseMergeLedger,
                              runner: any CommandRunner) -> [MergeReleaseJob] {
     var jobs: [MergeReleaseJob] = []
-    var seen: Set<String> = []
+    var keys: Set<String> = []
+    var bases: [String: String?] = [:]
     for project in repos.keys.sorted() {
         guard let since = ruleActive(rules[project]) else { continue }
         for r in repos[project] ?? [] {
-            guard !seen.contains(r.repo.lowercased()), let base = releaseBase(repo: r.repo, base: r.base, runner: runner),
-                  let prs = mergedPRs(repo: r.repo, base: base, since: since, runner: runner) else { continue }
-            seen.insert(r.repo.lowercased())
-            let open = prs.filter { ledger.value(repo: r.repo, sha: $0.mergeSha) == nil }
+            let id = r.repo.lowercased()
+            let base: String?
+            if let known = bases[id] { base = known } else { base = releaseBase(repo: r.repo, base: r.base, runner: runner); bases[id] = base }
+            guard let base, let prs = mergedPRs(repo: r.repo, base: base, since: since, runner: runner) else { continue }
+            var open: [MergedPR] = []
+            for pr in prs {
+                let key = ReleaseMergeLedger.key(repo: r.repo, sha: pr.mergeSha)
+                guard ledger.entries[key] == nil, !keys.contains(key), !open.contains(where: { $0.mergeSha == pr.mergeSha }) else { continue }
+                open.append(pr)
+            }
             guard !open.isEmpty, let released = releasedShas(repo: r.repo, shas: Set(open.map(\.mergeSha)), runner: runner) else { continue }
             for pr in open {
                 if let tag = released[pr.mergeSha] {
                     ledger.record(repo: r.repo, sha: pr.mergeSha, value: tag)
                 } else {
-                    jobs.append(MergeReleaseJob(project: project, repo: r.repo, base: base, pr: pr, releaseSince: since))
+                    let job = MergeReleaseJob(project: project, repo: r.repo, base: base, pr: pr, releaseSince: since)
+                    keys.insert(job.key)
+                    jobs.append(job)
                 }
             }
         }
