@@ -1,30 +1,92 @@
 import Foundation
 
-/// One project's rules: the ready-made "GitHub release" rule and the owner's free text.
+/// One project's rules: the four ready-made rules (GitHub release, auto-merge, refactor, lint), each off by default and
+/// dated when turned on, and the owner's free text.
 public struct ProjectRules: Codable, Equatable, Sendable {
     public var release: Bool
     /// When release was turned on. Merges before this date never make a release.
     public var releaseSince: Date?
+    public var autoMerge: Bool
+    public var autoMergeSince: Date?
+    public var refactor: Bool
+    public var refactorSince: Date?
+    public var lint: Bool
+    public var lintSince: Date?
     public var text: String
 
-    public init(release: Bool = false, releaseSince: Date? = nil, text: String = "") {
+    public init(release: Bool = false, releaseSince: Date? = nil, autoMerge: Bool = false, autoMergeSince: Date? = nil,
+                refactor: Bool = false, refactorSince: Date? = nil, lint: Bool = false, lintSince: Date? = nil,
+                text: String = "") {
         self.release = release
         self.releaseSince = releaseSince
+        self.autoMerge = autoMerge
+        self.autoMergeSince = autoMergeSince
+        self.refactor = refactor
+        self.refactorSince = refactorSince
+        self.lint = lint
+        self.lintSince = lintSince
         self.text = text
     }
 
-    /// Turning release on stamps `releaseSince` (kept if it was already on); turning it off clears it.
-    public mutating func setRelease(_ on: Bool, now: Date) {
-        if on, !release || releaseSince == nil { releaseSince = now }
-        if !on { releaseSince = nil }
-        release = on
+    private enum CodingKeys: String, CodingKey {
+        case release, releaseSince, autoMerge, autoMergeSince, refactor, refactorSince, lint, lintSince, text
     }
 
-    /// No release and no free text: nothing worth keeping.
-    public var isEmpty: Bool { !release && ruleLines(text).isEmpty }
+    // Written by hand: synthesized Codable fails on a missing key, so an older file would load as an empty book and the
+    // next save would wipe it. A missing key means off, no date, no text.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        release = try c.decodeIfPresent(Bool.self, forKey: .release) ?? false
+        releaseSince = try c.decodeIfPresent(Date.self, forKey: .releaseSince)
+        autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge) ?? false
+        autoMergeSince = try c.decodeIfPresent(Date.self, forKey: .autoMergeSince)
+        refactor = try c.decodeIfPresent(Bool.self, forKey: .refactor) ?? false
+        refactorSince = try c.decodeIfPresent(Date.self, forKey: .refactorSince)
+        lint = try c.decodeIfPresent(Bool.self, forKey: .lint) ?? false
+        lintSince = try c.decodeIfPresent(Date.self, forKey: .lintSince)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(release, forKey: .release)
+        try c.encodeIfPresent(releaseSince, forKey: .releaseSince)
+        try c.encode(autoMerge, forKey: .autoMerge)
+        try c.encodeIfPresent(autoMergeSince, forKey: .autoMergeSince)
+        try c.encode(refactor, forKey: .refactor)
+        try c.encodeIfPresent(refactorSince, forKey: .refactorSince)
+        try c.encode(lint, forKey: .lint)
+        try c.encodeIfPresent(lintSince, forKey: .lintSince)
+        try c.encode(text, forKey: .text)
+    }
+
+    /// Turning release on stamps `releaseSince` (kept if it was already on); turning it off clears it.
+    public mutating func setRelease(_ on: Bool, now: Date) { Self.set(on, now: now, &release, &releaseSince) }
+    /// Same stamping as `setRelease`.
+    public mutating func setAutoMerge(_ on: Bool, now: Date) { Self.set(on, now: now, &autoMerge, &autoMergeSince) }
+    /// Same stamping as `setRelease`.
+    public mutating func setRefactor(_ on: Bool, now: Date) { Self.set(on, now: now, &refactor, &refactorSince) }
+    /// Same stamping as `setRelease`.
+    public mutating func setLint(_ on: Bool, now: Date) { Self.set(on, now: now, &lint, &lintSince) }
+
+    private static func set(_ on: Bool, now: Date, _ flag: inout Bool, _ since: inout Date?) {
+        if on, !flag || since == nil { since = now }
+        if !on { since = nil }
+        flag = on
+    }
+
+    /// No rule on and no free text: nothing worth keeping.
+    public var isEmpty: Bool { !release && !autoMerge && !refactor && !lint && ruleLines(text).isEmpty }
 }
 
-/// `project-rules.json`: `{"<project>": {"release": …, "releaseSince": …, "text": …}}`, read by the app and CherryAgent.
+/// A rule judges only what happened at or after it was turned on: `at` is the moment of the fact it judges
+/// (a merge, the end of a delivery, a card's creation).
+public func ruleActive(since: Date?, at: Date) -> Bool {
+    guard let since else { return false }
+    return at >= since
+}
+
+/// `project-rules.json`: `{"<project>": {"release": …, "releaseSince": …, "autoMerge": …, "lint": …, "text": …}}`, read by the app and CherryAgent.
 public struct ProjectRulesBook: Equatable, Sendable {
     public var rules: [String: ProjectRules]
 
@@ -82,16 +144,22 @@ public func projectRulesProblems(_ text: String) -> (blocking: [String], warning
     return (blocking, ruleWarnings(text))
 }
 
-/// The block every agent of the project gets, or nil without free text. It sits below AGENTS.md Rules and the card.
+/// The line the lint rule adds to the block (CF-473): the done gate reads the `Lint:` line it asks for.
+public let projectRulesLintLine = "Run the repo's lint before you finish. If the repo's lint has no CI check, comment `Lint: <owner/repo>: green @<head sha> (local: <command>)` after it passes on the PR head."
+
+/// The block every agent of the project gets, or nil without free text and without the lint rule. It sits below AGENTS.md
+/// Rules and the card.
 public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? {
     // NUL first: SQLite stores text up to it, and dropping it after `neutralized` could rebuild a closing tag.
     let lines = ruleLines((rules?.text ?? "").replacingOccurrences(of: "\u{0}", with: ""))
-    guard !lines.isEmpty else { return nil }
+    let lint = rules?.lint == true
+    guard !lines.isEmpty || lint else { return nil }
     var out = ["<project-rules project=\"\(attributeEscaped(project))\">"]
     out.append("These lines are the project's rules, written by the project's owner.")
     out.append("Every agent working on this project follows them.")
     out.append("They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win.")
     out += lines.map { "- " + neutralized($0) }
+    if lint { out.append("- " + projectRulesLintLine) }
     out.append("</project-rules>")
     return out.joined(separator: "\n")
 }
@@ -109,11 +177,16 @@ public func withoutProjectRulesBlock(_ desc: String) -> String {
     return String(desc[..<start.lowerBound] + desc[end.upperBound...])
 }
 
-/// Short lines for the hover card: release on, then up to three lines of free text and "+N more".
+/// Short lines for the hover card: one per rule that is on (release, auto-merge, refactor, lint), then up to three lines
+/// of free text and "+N more".
 public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
     guard let rules else { return [] }
     var out: [String] = []
+    // One line per rule that is on, before the free text; they don't count toward its three lines.
     if rules.release { out.append(coreText("GitHub release on", table: "ProjectRules")) }
+    if rules.autoMerge { out.append(coreText("Auto-merge on", table: "ProjectRules")) }
+    if rules.refactor { out.append(coreText("Refactor after each delivery on", table: "ProjectRules")) }
+    if rules.lint { out.append(coreText("Lint required on", table: "ProjectRules")) }
     let lines = ruleLines(rules.text)
     out += lines.prefix(3)
     if lines.count > 3 { out.append(coreText("+%lld more", table: "ProjectRules", lines.count - 3)) }

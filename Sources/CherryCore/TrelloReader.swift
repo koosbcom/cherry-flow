@@ -10,8 +10,11 @@ public struct TrelloCard: Equatable, Sendable {
     public var desc: String
     public var labels: [String]
     public var lastActivity: Date
-    public init(id: String, shortLink: String, name: String, desc: String = "", labels: [String] = [], lastActivity: Date) {
+    /// CF-474: when the card was made: Cherry Flow's `dateCreated`, else the time in a Trello id. Nil when neither says.
+    public var created: Date?
+    public init(id: String, shortLink: String, name: String, desc: String = "", labels: [String] = [], lastActivity: Date, created: Date? = nil) {
         self.id = id; self.shortLink = shortLink; self.name = name; self.desc = desc; self.labels = labels; self.lastActivity = lastActivity
+        self.created = created ?? trelloIdDate(id)
     }
     public var url: URL { URL(string: "https://trello.com/c/\(shortLink)")! }
 }
@@ -60,17 +63,24 @@ public struct TrelloReader: Sendable {
     }
 }
 
+/// The creation time a Trello id carries in its first 8 hex digits (seconds since 1970), or nil for any other id.
+public func trelloIdDate(_ id: String) -> Date? {
+    guard id.count == 24, id.allSatisfy(\.isHexDigit), let seconds = UInt32(id.prefix(8), radix: 16) else { return nil }
+    return Date(timeIntervalSince1970: TimeInterval(seconds))
+}
+
 public struct BadDate: Error { public var text: String }
 
 private func date(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
 
 public func decodeLists(_ data: Data) throws -> [TrelloList] {
     struct L: Decodable { var name: String; var cards: [C]? }
-    struct C: Decodable { var id, shortLink, name: String; var desc: String?; var labels: [Tag]?; var dateLastActivity: String }
+    struct C: Decodable { var id, shortLink, name: String; var desc: String?; var labels: [Tag]?; var dateLastActivity: String; var dateCreated: String? }
     struct Tag: Decodable { var name: String? }
     return try JSONDecoder().decode([L].self, from: data).map { l in
         TrelloList(name: l.name, cards: try (l.cards ?? []).map { c in
-            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try date(c.dateLastActivity))
+            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try date(c.dateLastActivity),
+                       created: c.dateCreated.flatMap(isoDate))
         })
     }
 }

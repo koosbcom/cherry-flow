@@ -200,8 +200,18 @@ public func orderReleaseJobs(_ jobs: [ReleaseJob], runner: any CommandRunner) ->
 /// reply cannot be read); then the publishing steps for real, which publish only if they read the same commits, and
 /// otherwise go back to the agent about the new ones.
 /// `ask` sends a prompt to the agent and returns its reply; later calls go to the same conversation.
+/// `ledgerURL`: the merge ledger (`releaseMergesURL`) where a released merge's sha is written with its tag (CF-467).
 public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Sendable (String) async throws -> String,
-                          stillDue: @Sendable () async -> Bool = { true }, lockFolder: URL = releaseLockFolder()) async -> String? {
+                          stillDue: @Sendable () async -> Bool = { true }, lockFolder: URL = releaseLockFolder(),
+                          ledgerURL: URL? = nil) async -> String? {
+    await releaseCardJob(job, runner: runner, ask: ask, stillDue: stillDue, lockFolder: lockFolder) { sha, tag in
+        // CF-467: the merge this card released goes into the merge ledger, so no merge job releases it again.
+        if let ledgerURL { ReleaseMergeLedger.update(url: ledgerURL) { $0.record(repo: job.repo, sha: sha, value: tag) } }
+    }
+}
+
+private func releaseCardJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Sendable (String) async throws -> String,
+                            stillDue: @Sendable () async -> Bool, lockFolder: URL, released: (String, String) -> Void) async -> String? {
     let repo = job.repo
     func notReleased(_ why: String) -> String { releaseLineText(.notReleased(repo: repo, why: why)) }
     let notYet = PublishStop(line: .notReleased(repo: repo, why: "not decided yet"))
@@ -227,7 +237,7 @@ public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Se
             // They stopped before deciding: a release already on the merge (an earlier run whose line was lost), a tag
             // there without a release, or a read that failed, which is tried again on the next refresh.
             switch probe {
-            case .released: return releaseLineText(probe)
+            case let .released(_, tag, _): released(pr.mergeSha, tag); return releaseLineText(probe)
             case let .notReleased(_, why) where why.hasPrefix("tag ") && why.hasSuffix(" without a release"): return releaseLineText(probe)
             case .notReleased: return nil
             }
@@ -266,14 +276,14 @@ public func runReleaseJob(_ job: ReleaseJob, runner: any CommandRunner, ask: @Se
             return .success((decision, releaseFloor(now)))
         }
         if moved { continue }
-        if case .released = line { return releaseLineText(line) }
+        if case let .released(_, tag, _) = line { released(pr.mergeSha, tag); return releaseLineText(line) }
         // A stop before the decision created nothing, so the card stays due; one after it is the publisher's answer.
         return decided ? releaseLineText(line) : nil
     }
 }
 
 /// The latest release's tag: `.some(nil)` when the repo has none yet, nil when `gh` could not say.
-private func latestReleaseTag(repo: String, runner: any CommandRunner) -> String?? {
+func latestReleaseTag(repo: String, runner: any CommandRunner) -> String?? {
     let latest = runner.run(["gh", "api", "repos/\(repo)/releases/latest"], in: triggerDir)
     if latest.status == 0 {
         struct Latest: Decodable { var tag_name: String }

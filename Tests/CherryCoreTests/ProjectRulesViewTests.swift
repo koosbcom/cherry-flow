@@ -50,6 +50,62 @@ import Testing
         #expect(asked.filter { !keys.contains($0.key) }.map { "\($0.file): \($0.key)" } == [])
     }
 
+    /// CF-469: the four switches, in order, each with its label and its line of explanation.
+    static let switches: [(label: String, line: String)] = [
+        ("Publish a GitHub release on every merge into the base branch, also merges made outside the app.",
+         "The release is made with your gh login, so it starts every workflow of the repo that runs on release."),
+        ("Auto-merge",
+         "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings."),
+        ("Refactor after each delivery",
+         "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed."),
+        ("Lint required",
+         "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."),
+    ]
+
+    @Test("CF-469 Rules… shows release, auto-merge, refactor and lint switches in that order, each with its line")
+    func fourSwitches() throws {
+        let text = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
+        #expect(text.matches(of: /Toggle\(isOn:/).count == 4)
+        var last = text.startIndex
+        for s in Self.switches {
+            for key in [s.label, s.line] {
+                let call = "Text(\"\(key)\", tableName: \"ProjectRules\""
+                guard let at = text.range(of: call, range: last..<text.endIndex) else {
+                    Issue.record("missing or out of order: \(key)"); continue
+                }
+                last = at.upperBound
+            }
+        }
+        #expect(!text.contains("Publish a GitHub release when work merges"))
+    }
+
+    @Test("CF-469 the switches' sentences are translated and in the golden English copy")
+    func switchSentencesInCatalogs() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/ProjectRules.xcstrings")
+        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
+        let golden = (try JSONSerialization.jsonObject(with: Data(contentsOf: packageRoot.appendingPathComponent(
+            "Tests/CherryCoreTests/Fixtures/catalog-en.json"))) as? [String: [String: [String: String]]])?["ProjectRules"] ?? [:]
+        for key in Self.switches.dropFirst().flatMap({ [$0.label, $0.line] }) + [Self.switches[0].label] {
+            let pt = ((((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"]
+                as? [String: Any])
+            #expect(pt?["state"] as? String == "translated", "\(key)")
+            #expect(golden[key] == ["-": key], "\(key)")
+        }
+        #expect(strings["Publish a GitHub release when work merges"] == nil)
+    }
+
+    @Test("CF-469 saving tells auto-merge, then lint, what changed, each from its own file")
+    func saveDispatches() throws {
+        let save = try sourceLines("Sources/CherryFlow/AppModel+ProjectRules.swift").joined(separator: "\n")
+        let auto = try #require(save.range(of: "autoMergeRuleChanged(project:"))
+        let lint = try #require(save.range(of: "lintRuleChanged(project:"))
+        #expect(auto.lowerBound < lint.lowerBound)
+        let autoFile = try sourceLines("Sources/CherryFlow/AppModel+AutoMergeRule.swift").joined(separator: "\n")
+        let lintFile = try sourceLines("Sources/CherryFlow/AppModel+LintRule.swift").joined(separator: "\n")
+        #expect(autoFile.contains("func autoMergeRuleChanged(project: String, old: ProjectRules?, new: ProjectRules?)"))
+        #expect(lintFile.contains("func lintRuleChanged(project: String, old: ProjectRules?, new: ProjectRules?)"))
+    }
+
     private static func tableKeys() throws -> Set<String> {
         let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/ProjectRules.xcstrings")
         let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]

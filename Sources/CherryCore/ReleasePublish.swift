@@ -103,11 +103,25 @@ func releaseLockFile(in folder: URL, repo: String, mergeSha: String) -> URL {
     folder.appendingPathComponent("\(repo.lowercased().replacingOccurrences(of: "/", with: "__"))@\(mergeSha.lowercased()).lock")
 }
 
+/// What `gh release create` says about Latest: `--latest` (card jobs), nothing so GitHub decides (the newest merge release),
+/// or `--latest=false` (any older merge release, CF-467).
+enum ReleaseLatest: Sendable {
+    case mark, auto, never
+    var flags: [String] {
+        switch self {
+        case .mark: return ["--latest"]
+        case .auto: return []
+        case .never: return ["--latest=false"]
+        }
+    }
+}
+
 struct PublishStop: Error { var line: ReleaseLine } // internal: ReleaseTrigger.swift (CF-412) calls `publish` too
 
 /// The publishing steps; `decide` gets the commits of the release and gives the decision and floor, or why not. Nothing is
 /// created before `decide` succeeds, so a `decide` that always refuses makes a read-only probe.
-func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFolder: URL,
+/// `latest` says what the create tells GitHub about Latest (CF-467).
+func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFolder: URL, latest marking: ReleaseLatest = .mark,
                      decide: ([ReleaseCommit]) -> Result<(ReleaseDecision, ReleaseLevel?), PublishStop>) -> ReleaseLine {
     func stop(_ why: String) -> PublishStop { PublishStop(line: .notReleased(repo: repo, why: why)) }
     func gh(_ args: [String]) throws -> String {
@@ -166,7 +180,7 @@ func publish(repo: String, mergeSha: String, runner: any CommandRunner, lockFold
         let tag = nextReleaseTag(tags: semver.map(\.name), level: finalReleaseLevel(decision: decision, floor: floor))
         let notes = releaseNotes(decision: decision, floor: floor, range: range)
         _ = try gh(["gh", "release", "create", tag, "--repo", repo, "--target", mergeSha,
-                    "--generate-notes", "--notes", notes, "--latest", "--fail-on-no-commits"])
+                    "--generate-notes", "--notes", notes] + marking.flags + ["--fail-on-no-commits"])
 
         // 4. The url GitHub gives the release. If it cannot be read the line says so; a retry finds the release.
         guard let url = releaseURL(try gh(["gh", "release", "view", tag, "--repo", repo, "--json", "url"])) else {

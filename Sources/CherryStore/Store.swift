@@ -65,11 +65,14 @@ public final class Store {
     private(set) var credentialReads = 0
     /// CF-407: `project-rules.json` (`projectRulesURL(home:)`), read again on every new card. Nil: cards are created as sent.
     private let projectRules: URL?
+    /// CF-473: `lint-repos.json` (`lintBookURL(home:)`), read on every move to Done. Nil, or no rules file: no lint gate.
+    private let lintBook: URL?
 
-    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil, projectRules: URL? = nil) throws {
+    public init(path: String, now: @escaping () -> Date = Date.init, credentialIndex: URL? = nil, projectRules: URL? = nil, lintBook: URL? = nil) throws {
         db = try DB(path: path)
         self.now = now
         self.projectRules = projectRules
+        self.lintBook = lintBook
         credentials = credentialIndex.map(CredentialIndex.init(url:))
         try db.exec("""
         PRAGMA journal_mode = WAL;
@@ -116,12 +119,13 @@ public final class Store {
         var out: [[String: Any]] = []
         for l in lists {
             let id = l[0].text ?? ""
-            let cards = try db.query("SELECT seq, short, name, desc, pos, active FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
+            let cards = try db.query("SELECT seq, short, name, desc, pos, active, created FROM cards WHERE list = ? AND closed = 0 ORDER BY pos, seq", [.text(id)])
             out.append(["id": id, "name": l[1].text ?? "", "closed": false, "pos": l[2].real ?? 0, "idBoard": board, "cards": cards.map { c in
                 let seq = c[0].int ?? 0, cf = "CF-\(seq)", tags = labels[seq] ?? []
                 return ["id": cf, "shortLink": c[1].text ?? cf, "name": showingTitle(c[2].text ?? "", names), "desc": c[3].text ?? "", "idList": id, "pos": c[4].real ?? 0,
                         "shortUrl": "cherryflow://card/\(cf)", "idLabels": tags.map(\.id), "labels": tags.map { ["id": $0.id, "name": $0.name] },
-                        "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0))] as [String: Any]
+                        "idBoard": board, "closed": false, "dateLastActivity": iso(Date(timeIntervalSince1970: c[5].real ?? 0)),
+                        "dateCreated": iso(Date(timeIntervalSince1970: c[6].real ?? 0))] as [String: Any]
             }])
         }
         return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
@@ -189,7 +193,13 @@ public final class Store {
 
     public func move(_ idOrAlias: String, toList list: String, by: Author) throws {
         let c = try need(idOrAlias), name = try needList(list)
-        try db.transaction { try refuseOnDelivered(c, by: by); try checkAccess(c, listName: name); try applyMove(c, toList: list, listName: name, by: by) }
+        var refused: String?
+        try db.transaction {
+            try refuseOnDelivered(c, by: by); try checkAccess(c, listName: name)
+            refused = try lintRefusal(c, listName: name)
+            if refused == nil { try applyMove(c, toList: list, listName: name, by: by) }
+        }
+        try refuseOnLint(c, refused)
     }
 
     public func setName(_ idOrAlias: String, _ name: String, by: Author) throws {
@@ -210,8 +220,10 @@ public final class Store {
     func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
         // SQLite keeps a text only up to its first NUL, so the credential check and the write both take that stored text.
         let desc = desc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
+        var refused: String?, refusedCard: StoredCard?
         try db.transaction {
             let c = try need(idOrAlias)
+            refusedCard = c
             try refuseOnDelivered(c, by: by)
             if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
             if let ifNoNewerThan {
@@ -222,11 +234,14 @@ public final class Store {
             let cleaned = try name.map(checkedName)
             let listName = try list.map(needList)
             if let listName { try checkAccess(c, listName: listName, name: cleaned, desc: desc) }
+            // Before any write, so a refused move leaves name, desc and comment as they were.
+            if let listName { refused = try lintRefusal(c, listName: listName, adding: comment); if refused != nil { return } }
             if let cleaned { try applyName(c, cleaned, by: by) }
             if let desc { try applyDesc(c, desc, by: by) }
             if let list, let listName { try applyMove(c, toList: list, listName: listName, by: by) }
             if let comment { try applyComment(c, comment, by: by, at: stamp()) }
         }
+        if let c = refusedCard { try refuseOnLint(c, refused) }
     }
 
     private func checkedName(_ name: String) throws -> String {
@@ -252,6 +267,32 @@ public final class Store {
     private func applyMove(_ c: StoredCard, toList list: String, listName: String, by: Author) throws {
         try db.run("UPDATE cards SET list = ?, pos = ?, active = ? WHERE seq = ?", [.text(list), .real(try top(of: list)), .real(stamp()), .int(c.seq)])
         try log(c.cf, "move", by, "to \(listName)")
+    }
+
+    /// CF-473: why a move to Done must wait for lint, or nil. Only with the project's lint rule on, for a card created at or
+    /// after `lintSince`, whose `Repo:` is `configured` in the lint book; a `Lint setup:` card passes. `adding` is a comment the
+    /// same request writes, judged as the newest one.
+    private func lintRefusal(_ c: StoredCard, listName: String, adding: String? = nil) throws -> String? {
+        guard ListKind(listName: listName) == .done, let lintBook, projectRules != nil,
+              let row = try db.query("SELECT name, desc, created FROM cards WHERE seq = ?", [.int(c.seq)]).first else { return nil }
+        let desc = row[1].text ?? "", created = Date(timeIntervalSince1970: row[2].real ?? 0)
+        guard lintSetupRepo(desc) == nil, let repo = repoLine(desc),
+              let rules = try projectRulesFor(name: row[0].text ?? "", names: try shownNames())?.rules,
+              rules.lint, ruleActive(since: rules.lintSince, at: created),
+              let entry = LintBook.load(url: lintBook)[repo: repo] else { return nil }
+        var comments = try allComments(c)
+        if let adding { comments.append(TrelloComment(at: Date(timeIntervalSince1970: stamp()), text: adding)) }
+        return lintDoneProblem(repo: repo, lint: entry.lint, comments: comments)
+    }
+
+    /// After the refused request rolled back: comments the reason on the card (once in a row) and throws it.
+    private func refuseOnLint(_ c: StoredCard, _ why: String?) throws {
+        guard let why else { return }
+        try db.transaction {
+            let last = try db.query("SELECT text FROM comments WHERE card = ? ORDER BY at DESC, id DESC LIMIT 1", [.int(c.seq)]).first?[0].text
+            if last != why { try applyComment(c, why, by: .agent(lintGateAgentName), at: stamp()) }
+        }
+        throw StoreError.notAllowed(why)
     }
 
     /// CF-304: refuses a move to Doing (or Building) while the card waits for a credential name. `name` and `desc` are the
@@ -336,9 +377,17 @@ public final class Store {
     /// CF-407: the desc with the project's rules block appended under `## Project rules`. The file is read on every call, so
     /// rules saved after the agent started reach the next card. No file, no free text or a desc that already has a block: as sent.
     private func withProjectRules(_ desc: String, name: String, names: [String: String]) -> String {
-        guard let projectRules, !desc.contains("<project-rules") else { return desc }
+        guard !desc.contains("<project-rules") else { return desc }
+        guard let found = projectRulesFor(name: name, names: names),
+              let block = projectRulesBlock(project: found.project, rules: found.rules) else { return desc }
+        return desc + projectRulesHeading + block
+    }
+
+    /// The project's key in `project-rules.json` and its rules, for a stored card title, or nil.
+    private func projectRulesFor(name: String, names: [String: String]) -> (project: String, rules: ProjectRules)? {
+        guard let projectRules else { return nil }
         let stored = parseTitle(name).project
-        guard !stored.isEmpty else { return desc }
+        guard !stored.isEmpty else { return nil }
         // Names match as the chat and the titles do (`sameName`). The app keeps rules under the name it shows; a renamed
         // business's titles keep the old one.
         let shown = names[stored] ?? names.sorted { $0.key < $1.key }.first { sameName($0.key, stored) }?.value ?? stored
@@ -346,9 +395,8 @@ public final class Store {
         // The shown name first, then the stored one; for each, an exact key wins over one that differs only in case.
         let keys = book.rules.keys.sorted()
         func key(_ name: String) -> String? { book[name] != nil ? name : keys.first { sameName($0, name) } }
-        guard let project = key(shown) ?? key(stored),
-              let block = projectRulesBlock(project: project, rules: book[project]) else { return desc }
-        return desc + projectRulesHeading + block
+        guard let project = key(shown) ?? key(stored), let rules = book[project] else { return nil }
+        return (project, rules)
     }
 
     /// Adds it once. A missing label is created.

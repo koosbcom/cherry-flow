@@ -7,6 +7,8 @@ import Foundation
 // opens.
 // CF-414: a delivery whose prod stage card is in Done adds one job per merged repo to the same queue, once the prod card's
 // comments were read; each line goes to the prod card.
+// CF-467: after the card jobs, every PR merged into a project's repo since release was turned on is released by the local `gh`,
+// one at a time, a second apart; each outcome goes into release-merges.json instead of a card. Card jobs write there too.
 
 /// A line that could not be commented yet, kept for the board its job came from.
 struct ReleasePendingLine: Equatable {
@@ -36,18 +38,95 @@ private enum ReleaseComments { case due, answered, unread }
 
 extension AppModel {
     func runDueReleases() {
-        guard !sample, releaseWorker == nil, trello.value != nil else { return }
+        guard !sample, releaseWorker == nil else { return }
         let board = releaseBoardKey
-        let pending = releasePending.filter { $0.board == board }
-        let jobs = jobsToStart(board: board, pending: pending)
-        let unread = deliveryCardsToRead(board: board)
-        guard !jobs.isEmpty || !pending.isEmpty || !unread.isEmpty else { return }
+        let pending = trello.value == nil ? [] : releasePending.filter { $0.board == board }
+        let jobs = trello.value == nil ? [] : jobsToStart(board: board, pending: pending)
+        let unread = trello.value == nil ? [] : deliveryCardsToRead(board: board)
+        let cards = !jobs.isEmpty || !pending.isEmpty || !unread.isEmpty
+        let scan = mergeReleaseScanDue()
+        guard cards || scan else { return }
+        if scan { mergeReleaseScanAt = Date() }
         releasesInProgress.formUnion(jobs.map(\.key))
         releaseWorker = Task { [weak self] in
-            let more = await self?.releaseBatch(jobs, pending: pending, board: board, unread: unread) ?? []
-            self?.releasesInProgress.subtract(jobs.map(\.key) + more)
+            if cards {
+                let more = await self?.releaseBatch(jobs, pending: pending, board: board, unread: unread) ?? []
+                self?.releasesInProgress.subtract(jobs.map(\.key) + more)
+            }
+            if scan { await self?.runMergeReleases() }
             self?.releaseWorker = nil
         }
+    }
+
+    // MARK: Merge releases (CF-467)
+
+    /// How often the merges are read: each read asks GitHub for every repo's PRs and recent releases.
+    private static let mergeReleaseScanEvery: TimeInterval = 300
+
+    /// A project has release on and the merges were not read in the last few minutes.
+    private func mergeReleaseScanDue() -> Bool {
+        if let at = mergeReleaseScanAt, Date().timeIntervalSince(at) < Self.mergeReleaseScanEvery { return false }
+        return releaseRules().rules.values.contains { ruleActive($0) != nil }
+    }
+
+    /// The repos of each project with release on, with the base its Add repo row names (else GitHub's default branch).
+    private func mergeReleaseRepos(_ rules: ProjectRulesBook) -> [String: [ReleaseRepo]] {
+        var out: [String: [ReleaseRepo]] = [:]
+        for project in rules.rules.keys where ruleActive(rules[project]) != nil {
+            let added = step9ByProject.first { sameName($0.key, project) }?.value.added?.repos ?? [:]
+            let repos = projectRepos(project).map { r in
+                ReleaseRepo(repo: r.repo, base: added.first { $0.key.lowercased() == r.repo.lowercased() }?.value.baseBranch)
+            }
+            if !repos.isEmpty { out[project] = repos }
+        }
+        return out
+    }
+
+    /// Reads the due merges and publishes them one at a time, oldest first, a second apart. A job that ends without an outcome
+    /// stops the later jobs of its repo until the next read, so a newer release never takes an older merge's commits.
+    private func runMergeReleases() async {
+        let rules = releaseRules()
+        let repos = mergeReleaseRepos(rules)
+        guard !repos.isEmpty else { return }
+        let url = releaseMergesURL(home: FileManager.default.homeDirectoryForCurrentUser)
+        let runner = AppModel.toolRunner
+        let jobs = await Task.detached { () -> [MergeReleaseJob] in
+            var ledger = ReleaseMergeLedger.load(url: url)
+            let before = ledger.entries
+            let jobs = dueMergeReleases(rules: rules, repos: repos, ledger: &ledger, runner: runner)
+            let found = ledger.entries.filter { before[$0.key] == nil }
+            if !found.isEmpty {
+                ReleaseMergeLedger.update(url: url) { l in for (k, v) in found where l.entries[k] == nil { l.entries[k] = v } }
+            }
+            return jobs
+        }.value
+        var blocked: Set<String> = []
+        var created = false
+        for job in jobs where !blocked.contains(job.repo.lowercased()) {
+            guard !sample, mergeReleaseStillDue(job) else { continue }
+            var ledger = ReleaseMergeLedger.load(url: url)
+            guard ledger.value(repo: job.repo, sha: job.mergeSha) == nil else { continue }
+            if created { try? await Task.sleep(nanoseconds: UInt64(mergeReleaseGap * 1_000_000_000)) }
+            created = true
+            let thread = ReleaseThread()
+            let value = await publishMergeRelease(job: job, isNewest: mergeReleaseIsNewest(job, in: jobs), runner: runner, ask: { [weak self] prompt in
+                guard let self else { throw CancellationError() }
+                return try await self.askReleaseAgent(prompt, repo: job.repo, project: job.project, link: "\(job.repo)#\(job.number)", thread: thread)
+            }, stillDue: { [weak self] in
+                await self?.mergeReleaseStillDue(job) ?? false
+            }, ledger: &ledger)
+            if let id = thread.id { settleHelper(id) }
+            if let value {
+                ReleaseMergeLedger.update(url: url) { $0.record(repo: job.repo, sha: job.mergeSha, value: value) }
+            } else {
+                blocked.insert(job.repo.lowercased())
+            }
+        }
+    }
+
+    /// The job's project still has release on, since the same date.
+    private func mergeReleaseStillDue(_ job: MergeReleaseJob) -> Bool {
+        ruleActive(releaseRules()[job.project]) == job.releaseSince
     }
 
     /// CF-414: the `Released:` and `Not released:` lines on the delivery's prod stage card, one row per repo.
@@ -156,10 +235,10 @@ extension AppModel {
         let thread = ReleaseThread()
         let line = await runReleaseJob(job, runner: AppModel.toolRunner, ask: { [weak self] prompt in
             guard let self else { throw CancellationError() }
-            return try await self.askReleaseAgent(prompt, job: job, thread: thread)
+            return try await self.askReleaseAgent(prompt, repo: job.repo, project: job.project, link: job.shortLink, thread: thread)
         }, stillDue: { [weak self] in
             await self?.releaseStillDue(job, board: origin.board) ?? false
-        })
+        }, ledgerURL: releaseMergesURL(home: FileManager.default.homeDirectoryForCurrentUser))
         if let id = thread.id { settleHelper(id) }
         guard let line else { return nil } // nothing written: the card stays due for the next refresh
         // The line goes to the board the job came from; if that fails it waits and is sent again on a later refresh.
@@ -180,17 +259,17 @@ extension AppModel {
 
     /// Sends one prompt to the release agent and waits for its reply. The error text ends up in a `Not released:` line on the
     /// card, so it stays English (ReleaseRule.txt).
-    private func askReleaseAgent(_ prompt: String, job: ReleaseJob, thread: ReleaseThread) async throws -> String {
+    private func askReleaseAgent(_ prompt: String, repo: String, project: String, link: String, thread: ReleaseThread) async throws -> String {
         guard let helper else { throw Problem(description: "the dispatcher's settings could not be read") }
-        guard helper.repos[job.repo] != nil else { throw Problem(description: "the dispatcher has no T3 project for \(job.repo)") }
+        guard helper.repos[repo] != nil else { throw Problem(description: "the dispatcher has no T3 project for \(repo)") }
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "the node command was not found") }
         if let id = thread.id {
             thread.turn += 1
             _ = try await node.run(prompt: prompt) { helperSend(helper, thread: id, promptFile: $0) }
             return try await featureAnswer(in: id, turn: thread.turn)
         }
-        let said = try await withAppPick(.question, repo: job.repo, project: job.project) { pick in
-            try await node.run(prompt: prompt) { helperStart(helper, repo: job.repo, link: job.shortLink, promptFile: $0, pick: pick) ?? [] }
+        let said = try await withAppPick(.question, repo: repo, project: project) { pick in
+            try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: link, promptFile: $0, pick: pick) ?? [] }
         }
         guard let id = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
         thread.id = id; thread.turn = 1

@@ -1,0 +1,9 @@
+# CF-320: the auto-merge gate's reasons. They go to risk-log.jsonl, the PR comment row and the approval request the dispatcher reads, so they stay English. Each line: <string> # <reason>. Interpolations are written as \().
+Not for this PR (\()) # auto-merge row reason, written to risk-log.jsonl and the approval request
+Off for this repo # auto-merge row reason, written to risk-log.jsonl and the approval request
+Auto-merge is not allowed for this repo # lock reason when the dispatcher does not allow the repo, written to risk-log.jsonl
+Paused after revert PR #\() # pause reason, written to risk-log.jsonl and the approval request
+PR is a draft # refusal reason, written to risk-log.jsonl and the approval request
+AI judge failed: \() # refusal reason, written to risk-log.jsonl and the approval request
+AI judge saw a partial diff # refusal reason, written to risk-log.jsonl and the approval request
+GitHub is still computing mergeability # waiting reason, written to risk-log.jsonl

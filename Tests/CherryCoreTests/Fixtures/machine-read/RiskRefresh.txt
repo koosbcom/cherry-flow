@@ -1,0 +1,9 @@
+# CF-326: riskRefresh's card text and reasons. The dispatcher reads cardText to post on the card and to fill the approval request, and the reasons go to risk-log.jsonl, so they stay English. Each line: <string> # <reason>. Interpolations are written as \().
+Auto-merged \()#\() at \(): two-way, small, all \() checks green. # cardText of an eligible PR, posted on the card by the dispatcher after it merges
+Not eligible: \() # cardText of a refused PR, posted on the card and in the approval request by the dispatcher
+Waiting: \() # cardText of a PR that waits, read by the dispatcher, which decides again on the next tick
+could not read the PR (\()) # reason when the PR snapshot fails, written to cardText
+could not update the branch: \() # reason when gh pr update-branch fails, written to risk-log.jsonl and cardText
+importers unknown: no worktree on the PR head # blast radius reason in the PR comment
+importers unknown: could not read the worktree HEAD # blast radius reason in the PR comment
+importers unknown: worktree is at \(), not the PR head \() # blast radius reason in the PR comment

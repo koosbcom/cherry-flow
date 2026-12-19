@@ -130,6 +130,85 @@ import Testing
         #expect(projectRulesSummary(ProjectRules(text: "One\nTwo\nThree")) == ["One", "Two", "Three"])
     }
 
+    @Test("D3 summary lists the rules that are on, release, auto-merge, refactor, lint, before the free text") func summaryRules() {
+        let all = ProjectRules(release: true, releaseSince: noon, autoMerge: true, autoMergeSince: noon, refactor: true, refactorSince: noon,
+                               lint: true, lintSince: noon, text: "One\nTwo\nThree\nFour")
+        #expect(projectRulesSummary(all) == ["GitHub release on", "Auto-merge on", "Refactor after each delivery on", "Lint required on",
+                                             "One", "Two", "Three", "+1 more"])
+        #expect(projectRulesSummary(ProjectRules(autoMerge: true, autoMergeSince: noon)) == ["Auto-merge on"])
+        #expect(projectRulesSummary(ProjectRules(refactor: true, refactorSince: noon, text: "Keep PRs small")) == ["Refactor after each delivery on", "Keep PRs small"])
+        #expect(projectRulesSummary(ProjectRules(lint: true, lintSince: noon)) == ["Lint required on"])
+        #expect(projectRulesSummary(ProjectRules(release: true, releaseSince: noon, lint: true, lintSince: noon)) == ["GitHub release on", "Lint required on"])
+        #expect(projectRulesSummary(nil) == [])
+    }
+
+    @Test("D2 an old project-rules.json loads whole, with the three new rules off") func oldFile() throws {
+        let url = try tempFile()
+        let since = noon.timeIntervalSinceReferenceDate
+        try Data(#"{"p":{"release":true,"releaseSince":\#(since),"text":"- a"}}"#.utf8).write(to: url)
+        let book = ProjectRulesBook.load(url: url)
+        let rules = try #require(book["p"])
+        #expect(rules.release && rules.releaseSince == noon)
+        #expect(rules.text == "- a")
+        #expect(!rules.autoMerge && !rules.refactor && !rules.lint)
+        #expect(rules.autoMergeSince == nil && rules.refactorSince == nil && rules.lintSince == nil)
+        try book.save(url: url)
+        #expect(ProjectRulesBook.load(url: url) == book)
+    }
+
+    @Test("D2 a file with an unknown key still loads") func unknownKey() throws {
+        let url = try tempFile()
+        try Data(#"{"p":{"release":false,"text":"- a","later":{"x":1}},"q":{"lint":true,"lintSince":0}}"#.utf8).write(to: url)
+        let book = ProjectRulesBook.load(url: url)
+        #expect(book["p"]?.text == "- a")
+        #expect(book["q"]?.lint == true)
+        #expect(book["q"]?.lintSince == Date(timeIntervalSinceReferenceDate: 0))
+    }
+
+    @Test("D2 a project with only lint on stays in the file; all off drops it") func lintOnly() throws {
+        let url = try tempFile()
+        var rules = ProjectRules()
+        rules.setLint(true, now: noon)
+        #expect(!rules.isEmpty)
+        var book = ProjectRulesBook()
+        book["p"] = rules
+        try book.save(url: url)
+        #expect(ProjectRulesBook.load(url: url)["p"] == rules)
+        var merge = ProjectRules(), refactor = ProjectRules()
+        merge.setAutoMerge(true, now: noon)
+        refactor.setRefactor(true, now: noon)
+        #expect(!merge.isEmpty && !refactor.isEmpty)
+        rules.setLint(false, now: noon)
+        #expect(rules.isEmpty)
+        book["p"] = rules
+        try book.save(url: url)
+        #expect(ProjectRulesBook.load(url: url)["p"] == nil)
+    }
+
+    @Test("D2 turning refactor on stamps refactorSince, again keeps it, off clears it, on again restarts it") func refactorStamp() {
+        var rules = ProjectRules()
+        rules.setRefactor(true, now: noon)
+        #expect(rules.refactor && rules.refactorSince == noon)
+        rules.setRefactor(true, now: noon.addingTimeInterval(3600))
+        #expect(rules.refactorSince == noon)
+        rules.setRefactor(false, now: noon)
+        #expect(!rules.refactor && rules.refactorSince == nil)
+        let t2 = noon.addingTimeInterval(7200)
+        rules.setRefactor(true, now: t2)
+        #expect(rules.refactorSince == t2)
+        rules.setAutoMerge(true, now: noon)
+        #expect(rules.autoMerge && rules.autoMergeSince == noon)
+        rules.setAutoMerge(false, now: noon)
+        #expect(!rules.autoMerge && rules.autoMergeSince == nil)
+    }
+
+    @Test("D2 ruleActive needs a date and a moment at or after it") func active() {
+        #expect(!ruleActive(since: nil, at: noon))
+        #expect(!ruleActive(since: noon, at: noon.addingTimeInterval(-1)))
+        #expect(ruleActive(since: noon, at: noon))
+        #expect(ruleActive(since: noon, at: noon.addingTimeInterval(1)))
+    }
+
     @Test("ProjectRules.swift sentences are machine-read English or go through coreText") func machineRead() throws {
         let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ProjectRules.txt")
         #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])

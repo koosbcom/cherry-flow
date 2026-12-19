@@ -93,7 +93,7 @@ public struct ChatMaterial: Equatable, Sendable {
     public var vault: URL?
     public var claude: URL
     public var support: URL
-    /// The block from `projectRulesBlock`, read fresh for every turn; nil without free text.
+    /// The block from `projectRulesBlock`, read fresh for every turn; nil without free text and without the lint rule.
     public var projectRules: String?
 
     public init(
