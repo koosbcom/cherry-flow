@@ -194,8 +194,12 @@ private func lockedDeliverable(_ o: Obj) throws -> DeliverableDraft {
                                     throw ReplyProblem("`\(o.key("defaulted"))[\(i)]` must be one of \(DeliverableField.allCases.map(\.rawValue).joined(separator: ", ")); it is \"\(s)\".")
                                 }
                                 return f
-                            }))
+                            }),
+                            needsClarification: try o.strings("needsClarification", count: 0...10, max: 600, pattern: /\[NEEDS CLARIFICATION:[\s\S]+\]/,
+                                                              like: "[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio]").nilIfEmpty)
 }
+
+private extension Array { var nilIfEmpty: Self? { isEmpty ? nil : self } }
 
 private func note(_ o: Obj) throws -> ResearchNote { ResearchNote(text: try o.text("text", max: 800), source: try o.optionalText("source", max: 500)) }
 
@@ -424,7 +428,7 @@ func deliverableText(_ d: DeliverableDraft) -> String {
     Out of scope: \(line(.outOfScope, d.outOfScope.map { "\n- \($0)" }.joined()))
     Steps to try it: \(line(.steps, d.steps))
     Link: \(line(.link, d.link))
-    """
+    """ + (d.needsClarification.map { "\nNeeds clarification:" + $0.map { "\n- \($0)" }.joined() } ?? "")
 }
 
 private func hours(_ t: TimeInterval) -> String { String(format: "%.1f h", t / 3_600) }
@@ -501,7 +505,7 @@ func limitRule(_ n: Int) -> String {
 }
 
 /// What to do with points still open when the limit is reached.
-let openAtLimit = "If points are still open when you reach the limit, do not ask about them: propose the lock, write each open point on the line it belongs to as `[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio]`, and list those lines in `defaulted`."
+let openAtLimit = "If points are still open when you reach the limit, do not ask about them: propose the lock, fill their lines with your best default and list those lines in `defaulted`, and add to `deliverable` a list `\"needsClarification\": [\"[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio]\"]` with one entry per open point. Never put the marker in `runsIn`, which takes only its fixed values."
 
 /// The "Project rules" section with the block from `projectRulesBlock` and what it means for this agent, or "" without a
 /// block, so a prompt without rules stays byte for byte as it was.
@@ -537,15 +541,22 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
         parts.append("He answered your question \"\(text)\"\(answer.tookRecommendation ? ", taking your recommendation" : ""):\n\(fenced("His answer", given))")
     }
     if let more {
-        parts.append("Before locking, he added one more thing. It is not an answer to a question:\n\(fenced("His one more thing", more))\nIf it changes the deliverable, ask about it, or propose the lock again with the lines it changes updated, even lines he answered before. Otherwise propose the lock again as it was. \(next)")
+        parts.append("Before locking, he added one more thing. It is not an answer to a question:\n\(fenced("His one more thing", more))\n" + (draft.atQuestionLimit
+            ? "If it changes the deliverable, propose the lock again with the lines it changes updated, even lines he answered before. Otherwise propose the lock again as it was."
+            : "If it changes the deliverable, ask about it, or propose the lock again with the lines it changes updated, even lines he answered before. Otherwise propose the lock again as it was. \(next)"))
     }
-    if let reopen {
+    if let limit, draft.atQuestionLimit {
+        // CF-479: his limit holds even when he reopened a line or added one more thing: the lock comes next, with what is open listed.
+        if let reopen {
+            parts.append("He reopened the \(reopen.rawValue) line, but he allows at most \(limit) questions and you have asked \(asked), so do not ask about it: reply with `proposeLock` now and ask nothing more, with the \(reopen.rawValue) line as an open point. \(openAtLimit)")
+        } else {
+            parts.append("You have asked \(asked) questions and he allows at most \(limit), so you have reached his limit: reply with `proposeLock` now and ask nothing more. \(openAtLimit)")
+        }
+    } else if let reopen {
         // He asked to change a line, so it comes before any budget: the lock can be proposed again once it is settled.
         parts.append("He reopened the \(reopen.rawValue) line of the panel, so it is cleared. Ask about the \(reopen.rawValue) line first, then only what it affects, and keep the rest as it is. \(next)")
     } else if more != nil {
         // Already said above.
-    } else if let limit, asked >= limit {
-        parts.append("You have asked \(asked) questions and he allows at most \(limit), so you have reached his limit: reply with `proposeLock` now and ask nothing more. \(openAtLimit)")
     } else if answer == nil && asked == 0 {
         parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature.\(limit.map { " He allows at most \($0)." } ?? "") \(next)")
     } else if asked >= budget {
@@ -559,6 +570,12 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
     parts.append(turnNote)
     parts.append(replyReminder("one question or a lock proposal"))
     return parts.joined(separator: "\n\n")
+}
+
+/// What the interviewer may send after its first reply: a question or a lock proposal, and only the lock once his question
+/// limit is reached (CF-479), so a question past it is sent back as a wrong reply.
+public func interviewerTurnKinds(_ draft: FeatureDraft) -> Set<String> {
+    draft.atQuestionLimit ? ["proposeLock"] : ["question", "proposeLock"]
 }
 
 // MARK: - Researcher

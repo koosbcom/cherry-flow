@@ -80,6 +80,8 @@ extension FeatureDraft {
         case let .started(feature, size):
             deliverable.feature = feature.trimmingCharacters(in: .whitespacesAndNewlines); self.size = size
         case let .question(q):
+            // CF-479: past his limit only a lock proposal is taken; a question already asked may still be rewritten.
+            if atQuestionLimit && !asked.contains(where: { $0.id == q.id }) { return false }
             open = q
             oneMoreThing = nil
             if let i = asked.firstIndex(where: { $0.id == q.id }) { asked[i] = q } else { asked.append(q) }
@@ -151,6 +153,16 @@ extension FeatureDraft {
     /// "That's enough": every empty line becomes a marked default. Where it runs defaults to production. Refused once locked.
     @discardableResult public mutating func enough(now: Date) -> Bool {
         guard !locked else { return false }
+        // CF-479: at his question limit, what is still open is recorded as needing clarification, not only marked a default.
+        if atQuestionLimit {
+            var points = deliverable.needsClarification ?? []
+            let pending = open.flatMap { q in answers.contains { $0.question == q.id } ? nil : q }
+            if let q = pending { points.append("[NEEDS CLARIFICATION: \(q.text) — default: \(q.recommended.label) — owner: Sergio]") }
+            for field in DeliverableField.allCases where !filled(field) && field != pending?.field {
+                points.append("[NEEDS CLARIFICATION: the \(field.rawValue) line was not settled before the question limit — default: none — owner: Sergio]")
+            }
+            if !points.isEmpty { deliverable.needsClarification = points }
+        }
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
         saidEnough = true
@@ -195,6 +207,8 @@ extension FeatureDraft {
     /// except right after "one more thing" (`afterMore`), when the proposal may change it.
     private mutating func take(_ proposed: DeliverableDraft, afterMore: Bool) {
         if deliverable.feature.isEmpty { deliverable.feature = collapsed(proposed.feature) }
+        // CF-479: the open points are the proposal's own list, kept whole even when a line they name was reopened.
+        deliverable.needsClarification = proposed.needsClarification
         var theirs = self; theirs.deliverable = proposed
         let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {

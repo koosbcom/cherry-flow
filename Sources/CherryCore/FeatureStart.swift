@@ -78,7 +78,7 @@ public func questionCount(_ draft: FeatureDraft) -> (n: Int, of: Int?, about: Bo
     let n = max(1, draft.answers.count + 1)
     let budget = draft.size?.questionBudget
     guard let limit = draft.questionLimit else { return (n, budget, true) }
-    if let budget, budget < limit { return (n, budget, true) }
+    if let budget, budget < limit { return (min(n, limit), budget, true) }
     return (min(n, limit), limit, false)
 }
 

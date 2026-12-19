@@ -1514,6 +1514,16 @@ private struct DeliverablePanel: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
+                // CF-479: what was still open when his question limit was reached; the planner gets the same list.
+                if let open = draft.deliverable.needsClarification, !open.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Needs clarification", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
+                        ForEach(Array(open.enumerated()), id: \.offset) { _, point in
+                            Text(verbatim: point).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                }
                 // CF-276/CF-289: next to the stages; on every unlocked draft, and after the lock only when the field was set.
                 if let on = singlePRToggleState(draft) {
                     Toggle(isOn: Binding(get: { on }, set: { model.setFeatureSinglePR(draft.id, $0) })) {

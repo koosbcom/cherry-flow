@@ -75,6 +75,14 @@ public enum SampleFeature {
         case .interviewer:
             if expecting.contains("started") { return .started(feature: featureName(for: language), size: .small) }
             let qs = questions(for: language)
+            // CF-479: at his question limit the sample proposes the lock, with the questions it did not get to as open points.
+            if !expecting.contains("question") {
+                let answered = Set(draft.answers.map { $0.question.components(separatedBy: "-").first ?? $0.question })
+                var d = deliverable(draft, language: language)
+                let open = qs.filter { !answered.contains($0.id) }.map { "[NEEDS CLARIFICATION: \($0.text) — default: \($0.recommended.label) — owner: Sergio]" }
+                d.needsClarification = open.isEmpty ? nil : open
+                return .proposeLock(d)
+            }
             if let field = reopened, var q = qs.first(where: { $0.field == field }) { q.id += "-again\(draft.revision)"; return .question(q) }
             let answered = Set(draft.answers.map { $0.question.components(separatedBy: "-").first ?? $0.question })
             if let q = qs.first(where: { !answered.contains($0.id) }) { return .question(q) }

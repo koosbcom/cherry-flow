@@ -23,7 +23,7 @@ import Testing
         #expect(p.contains("at most 5 questions"))
         #expect(p.contains("propose the lock by question 5 at the latest; never ask more than 5"))
         #expect(p.contains("Ask the most important questions first"))
-        #expect(p.contains("[NEEDS CLARIFICATION: <what is open>"))
+        #expect(p.contains("[NEEDS CLARIFICATION: <what is open>") && p.contains("\"needsClarification\""))
         #expect(prompt(1).contains("at most 1 question in this interview"))
         // Only the limit line is added.
         #expect(p.replacingOccurrences(of: "\n- " + limitRule(5), with: "") == prompt(nil))
@@ -93,5 +93,87 @@ import Testing
         #expect(c.n == 3 && c.of == 3 && !c.about)
         d.size = nil
         #expect(questionCount(d).of == 3)
+        // F4: a budget under the limit still never counts past the limit.
+        d.size = .small; d.questionLimit = 5
+        let e = questionCount(d)
+        #expect(e.n == 5 && e.of == 4 && e.about)
+    }
+
+    private func q(_ i: Int, _ field: DeliverableField? = nil) -> FeatureQuestion {
+        FeatureQuestion(id: "Q\(i)", text: "q\(i)", why: "", field: field, recommended: .init(label: "a"), alternatives: [])
+    }
+
+    @Test("CF-479 F1 at the limit only a lock is taken, after an answer, a reopen, one more thing or in the sample") func capEverywhere() {
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        #expect(interviewerTurnKinds(d) == ["question", "proposeLock"])
+        let r1 = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        #expect(r1)
+        #expect(interviewerTurnKinds(d) == ["proposeLock"])
+        let r2 = d.answer(FeatureAnswer(question: "Q1", chosen: ["a"], tookRecommendation: true, at: noon), now: noon)
+        #expect(r2)
+        let r3 = d.apply(.question(q(2)), revision: d.revision, now: noon)
+        #expect(!r3 && d.asked.count == 1 && d.open == nil)
+        let r4 = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        #expect(r4) // the same question rewritten is still taken
+        d.open = nil
+        let reopen = interviewerTurn(reopen: .promise, draft: d)
+        #expect(reopen.contains("do not ask about it: reply with `proposeLock` now") && !reopen.contains("Number this question"))
+        let more = interviewerTurn(more: "also pots", draft: d)
+        #expect(more.contains("reached his limit") && !more.contains("ask about it") && !more.contains("Number this question"))
+        // Without a limit both stay as they were.
+        var free = d; free.questionLimit = nil
+        #expect(interviewerTurn(reopen: .promise, draft: free).contains("Ask about the promise line first"))
+        #expect(interviewerTurnKinds(free) == ["question", "proposeLock"])
+        // The sample interviewer proposes the lock, with the questions it skipped as open points.
+        guard case let .proposeLock(p) = SampleFeature.reply(.interviewer, draft: d, expecting: interviewerTurnKinds(d), reopened: .promise, repo: "acme/garden") else {
+            Issue.record("the sample asked past the limit"); return
+        }
+        #expect((p.needsClarification ?? []).allSatisfy { $0.hasPrefix("[NEEDS CLARIFICATION:") } && !(p.needsClarification ?? []).isEmpty)
+    }
+
+    @Test("CF-479 F2/F3 open points are their own list: kept with stages, past a reopened line, and saved") func openPoints() throws {
+        let reply = "=== REPLY ===\n" + #"{"kind":"proposeLock","deliverable":{"feature":"Beds","name":"Beds","promise":"p","scenarios":[{"id":"S1","text":"a"},{"id":"S2","text":"b"}],"runsIn":"stages","outOfScope":[],"defaulted":["link"],"needsClarification":["[NEEDS CLARIFICATION: which beds — default: all — owner: Sergio]"]}}"# + "\n=== END ==="
+        let parsed = parseFeatureReply(reply, expecting: ["proposeLock"])
+        guard case let .success(.proposeLock(p)) = parsed else { Issue.record("not a lock: \(parsed)"); return }
+        #expect(p.needsClarification == ["[NEEDS CLARIFICATION: which beds — default: all — owner: Sergio]"])
+        if case .success = parseFeatureReply(reply.replacingOccurrences(of: "[NEEDS CLARIFICATION: which", with: "which"), expecting: ["proposeLock"]) { Issue.record("a malformed open point was taken") }
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        d.deliverable.stages = [StageChoice(kind: .prod, on: true)]
+        let r5 = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        #expect(r5)
+        let r6 = d.answer(FeatureAnswer(question: "Q1", chosen: ["a"], tookRecommendation: true, at: noon), now: noon)
+        #expect(r6)
+        let r7 = d.reopen(field: .promise, now: noon)
+        #expect(r7 == .promise)
+        let r8 = d.apply(.proposeLock(p), revision: d.revision, now: noon)
+        #expect(r8)
+        #expect(d.deliverable.needsClarification == p.needsClarification)
+        #expect(d.deliverable.stages == [StageChoice(kind: .prod, on: true)])
+        #expect(deliverableText(d.deliverable).hasSuffix("Needs clarification:\n- [NEEDS CLARIFICATION: which beds — default: all — owner: Sergio]"))
+        let back = try JSONDecoder().decode(FeatureDraft.self, from: JSONEncoder().encode(d))
+        #expect(back.deliverable.needsClarification == p.needsClarification)
+        // A deliverable saved before the list existed has none, and its text is as it was.
+        #expect(!deliverableText(DeliverableDraft(name: "n")).contains("Needs clarification"))
+    }
+
+    @Test("CF-479 F3 \"That's enough\" at the limit records the open question and empty lines as needing clarification") func enoughAtLimit() {
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        let r9 = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        #expect(r9)
+        let r10 = d.enough(now: noon)
+        #expect(r10)
+        let points = d.deliverable.needsClarification ?? []
+        #expect(points.first == "[NEEDS CLARIFICATION: q1 — default: a — owner: Sergio]")
+        #expect(points.contains("[NEEDS CLARIFICATION: the scenarios line was not settled before the question limit — default: none — owner: Sergio]"))
+        #expect(!points.contains { $0.contains("the promise line") })
+        // Below the limit, or with none, "That's enough" is as it was.
+        var free = FeatureDraft(id: "y", project: "Garden", description: "d", at: noon)
+        let r11 = free.apply(.question(q(1, .promise)), revision: free.revision, now: noon)
+        #expect(r11)
+        let r12 = free.enough(now: noon)
+        #expect(r12 && free.deliverable.needsClarification == nil)
     }
 }
