@@ -205,7 +205,7 @@ import Testing
         let enough = staged.enough(now: noon)
         #expect(again == .runsIn && enough)
         let points = staged.deliverable.needsClarification ?? []
-        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: none — owner: Sergio]"))
+        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: \(stagesText(staged.deliverable.stages!)) — owner: Sergio]"))
         #expect(points.contains("[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"))
     }
 
@@ -220,5 +220,32 @@ import Testing
         for file in ["Sources/CherryCore/FeatureDrafts.swift", "Sources/CherryCore/SampleFeatureReplies.swift", "Sources/CherryCore/FeatureStart.swift"] {
             #expect(!untranslatedSentences(in: try sourceLines(file), allow: "Feature").contains { $0.contains("limit") || $0.contains("NEEDS CLARIFICATION") }, "\(file)")
         }
+    }
+
+    @Test("CF-479 F6 the point for a reopened line names what the lock keeps: Production for where it runs") func keptDefault() {
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        d.deliverable.runsIn = .production
+        d.deliverable.name = "Raised beds"
+        let asked = d.apply(.question(q(1, .runsIn)), revision: d.revision, now: noon)
+        let answered = d.answer(FeatureAnswer(question: "Q1", chosen: ["production"], tookRecommendation: true, at: noon), now: noon)
+        let reopened = d.reopen(field: .runsIn, now: noon)
+        let renamed = d.reopen(field: .name, now: noon)
+        let enough = d.enough(now: noon)
+        d.lock(now: noon)
+        #expect(asked && answered && reopened == .runsIn && renamed == .name && enough && d.locked)
+        #expect(d.deliverable.runsIn == .production)
+        let points = d.deliverable.needsClarification ?? []
+        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: Production — owner: Sergio]"))
+        #expect(points.contains("[NEEDS CLARIFICATION: the name line was not settled before the question limit — default: none — owner: Sergio]"))
+        // A reopened line the proposal does not fill keeps nothing, so its point says none.
+        var t = FeatureDraft(id: "y", project: "Garden", description: "d", at: noon)
+        t.questionLimit = 1
+        let tAsked = t.apply(.question(q(1, .promise)), revision: t.revision, now: noon)
+        let tAnswered = t.answer(FeatureAnswer(question: "Q1", chosen: ["a"], tookRecommendation: true, at: noon), now: noon)
+        let tReopened = t.reopen(field: .promise, now: noon)
+        let tTook = t.apply(.proposeLock(DeliverableDraft(feature: "Beds", name: "n", runsIn: .test("staging"))), revision: t.revision, now: noon)
+        #expect(tAsked && tAnswered && tReopened == .promise && tTook)
+        #expect(t.deliverable.needsClarification == ["[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"])
     }
 }

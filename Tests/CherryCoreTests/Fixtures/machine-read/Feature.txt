@@ -26,6 +26,6 @@ If it changes the deliverable, propose the lock again with the lines it changes 
  He allows at most \(). # added to the first-question turn when he set a limit; the interviewer reads English
 , and he allows at most \() # added to the progress turn when he set a limit; the interviewer reads English
 [NEEDS CLARIFICATION: \() — default: \() — owner: Sergio] # open point written into the lock by "That's enough" at the limit and by the sample interviewer; the planner and card checks parse it in English
-[NEEDS CLARIFICATION: the \() line was not settled before the question limit — default: none — owner: Sergio] # open point for an empty line written into the lock by "That's enough" at the limit; parsed in English
+[NEEDS CLARIFICATION: the \() line was not settled before the question limit — default: \() — owner: Sergio] # open point for an empty line written into the lock by "That's enough" at the limit; parsed in English
 Needs clarification: # heading of the open points in the deliverable text sent to the interviewer, researcher and planner
 [NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio] # shape named in the reply problem when an open point is malformed; the interviewer reads English
