@@ -106,6 +106,8 @@ private struct ProjectHoverCardHost: ViewModifier {
     let project: String
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // A popover is its own window and does not inherit the text size, so the row hands it on (CF-427).
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var timer = HoverCardTimer()
     @State private var open = false
     @State private var wake: Task<Void, Never>?
@@ -114,17 +116,23 @@ private struct ProjectHoverCardHost: ViewModifier {
         content
             .onHover { send($0 ? .enterRow : .leaveRow) }
             .popover(isPresented: Binding(get: { open }, set: { if !$0, open { send(.clickOutside) } }), arrowEdge: .trailing) {
-                ProjectHoverCardView(card: model.projectCard(project)) { action in
+                ProjectHoverCardView(card: model.projectCard(project), maxHeight: Self.maxCardHeight) { action in
                     send(.actionChosen)
                     // A turn later, so the sheet it may open is not presented while the popover is still closing.
                     let effect = projectCardEffect(action, project: project)
                     Task { @MainActor in model.runProjectCardEffect(effect) }
                 }
+                .environment(\.dynamicTypeSize, typeSize)
                 .onHover { send($0 ? .enterCard : .leaveCard) }
                 .onExitCommand { send(.escape) }
                 // No `keepsOpenAcrossApps()`: a click in another app is a click outside, and this card closes on it at once.
             }
             .onDisappear { wake?.cancel() }
+    }
+
+    /// Two thirds of the screen's usable height: the popover then fits above or below the row wherever it sits.
+    @MainActor private static var maxCardHeight: CGFloat {
+        ((NSScreen.main?.visibleFrame.height ?? 800) * 2 / 3).rounded()
     }
 
     private func send(_ event: HoverCardEvent) {
@@ -157,6 +165,8 @@ private struct ProjectHoverCardHost: ViewModifier {
 private struct ProjectHoverCardView: View {
     let card: HoverCardContent
     let choose: (ProjectCardAction) -> Void
+    /// The tallest the card may be: what the screen leaves, so the actions never fall off it.
+    var maxHeight: CGFloat = .infinity
     @Environment(\.dynamicTypeSize) private var typeSize
 
     static let width: CGFloat = 320
@@ -170,6 +180,41 @@ private struct ProjectHoverCardView: View {
     private var big: Bool { typeSize.isAccessibilitySize }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // The information scrolls when it is taller than the room the screen leaves; the actions stay in view below it.
+            ViewThatFits(in: .vertical) {
+                info
+                ScrollView(.vertical) { info.frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                // One row when it fits; at large text sizes the buttons stack instead of pushing the card wider.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { commonButtons }
+                    VStack(alignment: .leading, spacing: 6) { commonButtons }
+                }
+
+                if let delete = card.destructiveAction {
+                    Divider()
+                    Button(role: .destructive) { choose(delete) } label: {
+                        Label { Text(verbatim: title(delete)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "trash") }
+                            .font(font(13)).padding(.vertical, 4).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .accessibilityLabel(Text(verbatim: title(delete)))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .controlSize(.regular)
+        .padding(16)
+        .frame(width: Self.width, alignment: .leading)
+        .frame(maxHeight: maxHeight)
+    }
+
+    /// The project as a heading, then what helps to decide: repos, active cards, rules.
+    private var info: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: card.project).font(font(14, .semibold)).lineLimit(big ? 3 : 1).truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
@@ -210,28 +255,7 @@ private struct ProjectHoverCardView: View {
                 }
             }
             .accessibilityElement(children: .combine)
-
-            Divider()
-            // One row when it fits; at large text sizes the buttons stack instead of pushing the card wider.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { commonButtons }
-                VStack(alignment: .leading, spacing: 6) { commonButtons }
-            }
-
-            if let delete = card.destructiveAction {
-                Divider()
-                Button(role: .destructive) { choose(delete) } label: {
-                    Label { Text(verbatim: title(delete)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "trash") }
-                        .font(font(13)).padding(.vertical, 4).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.red)
-                .accessibilityLabel(Text(verbatim: title(delete)))
-            }
         }
-        .controlSize(.regular)
-        .padding(16)
-        .frame(width: Self.width, alignment: .leading)
     }
 
     @ViewBuilder private var commonButtons: some View {

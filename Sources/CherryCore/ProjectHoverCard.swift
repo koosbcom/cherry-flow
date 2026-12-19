@@ -77,11 +77,19 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
 /// business, or named by its cards (the dispatcher's repo, else the card's own `Repo:` line, so a new card counts before
 /// the dispatcher picks it up). The plan check's fallback to every served repo is left out, a config.json repo of no
 /// business or of another one included, so a project with none of these shows no repo line.
+/// A card's repo that config.json gives to another business, or that another project added (`addedElsewhere`), is that
+/// project's: an old card naming it does not bring it back. A card's repo nobody registered yet stays.
 /// `configRepos` maps a repo to its business, as `configRepoBusinesses(config:)` reads it.
-public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>, configRepos: [String: String], business: String?) -> [String] {
-    let cards = Set(cardRepos.map { $0.lowercased() })
+public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>, configRepos: [String: String], business: String?,
+                           addedElsewhere: Set<String> = []) -> [String] {
     let biz = business.map(normalizedBusiness)
     let owner = Dictionary(configRepos.map { ($0.key.lowercased(), normalizedBusiness($0.value)) }, uniquingKeysWith: { a, _ in a })
+    let elsewhere = Set(addedElsewhere.map { $0.lowercased() })
+    func claimed(_ k: String) -> Bool {
+        if let o = owner[k] { return o != biz }
+        return elsewhere.contains(k)
+    }
+    let cards = Set(cardRepos.map { $0.lowercased() }.filter { !claimed($0) })
     var out = repos.filter { r in
         let k = r.repo.lowercased()
         switch r.source {
@@ -91,9 +99,8 @@ public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>, confi
         }
     }.map(\.repo)
     // A card's repo the board does not serve yet is still the project's.
-    let listed = Set(out.map { $0.lowercased() })
-    var seen = Set<String>()
-    for repo in cardRepos.sorted(by: { $0.lowercased() < $1.lowercased() }) where !listed.contains(repo.lowercased()) && seen.insert(repo.lowercased()).inserted {
+    var listed = Set(out.map { $0.lowercased() })
+    for repo in cardRepos.sorted(by: { $0.lowercased() < $1.lowercased() }) where cards.contains(repo.lowercased()) && listed.insert(repo.lowercased()).inserted {
         out.append(repo)
     }
     return out

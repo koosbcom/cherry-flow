@@ -268,6 +268,25 @@ import Testing
                                configRepos: [:], business: nil) == ["example-org/garden"])
     }
 
+    @Test("CF-427 F5 an old card does not bring back a repo config.json or Add project… gives to another project") func claimedCardRepo() {
+        // projectRepoSources leaves example-org/shared out for Garden, because config.json gives it to Orchard.
+        let config = ["example-org/shared": "Orchard"]
+        let sources = projectRepoSources(project: "Garden", business: "garden", served: ["example-org/shared", "example-org/garden"],
+                                         configRepos: config, projects: [:], cardRepos: ["example-org/shared"])
+        #expect(!sources.map(\.repo).contains("example-org/shared"))
+        let cards: Set<String> = ["example-org/shared", "example-org/new-site"]
+        let repos = hoverCardRepos(sources, cardRepos: cards, configRepos: config, business: "garden")
+        #expect(!repos.contains("example-org/shared"))
+        // A repo nobody registered yet still counts from the card.
+        #expect(repos.contains("example-org/new-site"))
+        // Garden's own config.json repo named by a card is kept.
+        #expect(hoverCardRepos([], cardRepos: ["example-org/shared"], configRepos: ["example-org/shared": "Garden"], business: "garden")
+                == ["example-org/shared"])
+        // A repo another project is adding is that project's.
+        #expect(hoverCardRepos([], cardRepos: cards, configRepos: [:], business: "garden", addedElsewhere: ["Example-Org/New-Site"])
+                == ["example-org/shared"])
+    }
+
     @Test("CF-427 F3 a read board counts zero; an unread one leaves the line out") func activeCount() {
         let tasks = [task("d1", list: .done), task("b1", project: "Orchard", list: .building), task("k1", list: .backlog)]
         #expect(hoverCardActiveCards(tasks, project: "Garden", boardLoaded: true) == 0)

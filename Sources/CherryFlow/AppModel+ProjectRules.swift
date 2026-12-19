@@ -17,8 +17,12 @@ extension AppModel {
         reconcileRulesKey(project)
         let mine = snapshot.tasks.filter { $0.project == project }
         let config = sample ? [:] : configData.map { CherryCore.configRepoBusinesses(config: $0) } ?? [:]
+        // Repos another project is adding (Add project…) are its own, as `projectRepoSources` counts them.
+        let me = normalizedBusiness(project)
+        let elsewhere = Set(step9ByProject.filter { normalizedBusiness($0.key) != me && $0.value.added?.building == true }
+            .flatMap { $0.value.added?.repos.keys.map { $0 } ?? [] })
         let repos = hoverCardRepos(projectRepos(project), cardRepos: hoverCardCardRepos(mine), configRepos: config,
-                                   business: projectBusiness()(project))
+                                   business: projectBusiness()(project), addedElsewhere: elsewhere)
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
                                 repos: repos, activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
