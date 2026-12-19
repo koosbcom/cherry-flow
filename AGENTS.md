@@ -22,7 +22,7 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 |---|---|---|
 | Install | `swift package resolve` | No package dependencies, so it only checks the manifest. Needs Swift 6.2+ (tools version) and macOS 26 for the app target |
 | Build | `swift build` | About 15 s. Builds every target, the SwiftUI app `CherryFlow` included |
-| Test | `swift test` | About 30 s. Two Swift Testing runs: 46 tests in 8 suites (CherryStoreTests) and 640 tests in 79 suites (CherryCoreTests). Run the whole suite before you push |
+| Test | `swift test` | About 30 s. Two Swift Testing runs: 168 tests in 28 suites (CherryStoreTests) and 1890 tests in 205 suites (CherryCoreTests). Run the whole suite before you push |
 | One suite | `swift test --filter StuckTests` | Use while you work on one area |
 | Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
 | App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications` (`--dest <dir>` builds elsewhere). Only when a card asks for the app; `swift build` is enough to prove a change compiles |
