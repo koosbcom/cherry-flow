@@ -5,22 +5,52 @@ public enum ProjectCardAction: Equatable, Sendable, CaseIterable {
     case rules, credentials, rename, delete
 }
 
-/// The hover card of one project: short rule lines and the actions this board allows.
-public struct HoverCardContent: Equatable, Sendable {
-    public var project: String
-    public var lines: [String]
-    public var actions: [ProjectCardAction]
+/// CF-427: what the card says about the project besides its rules, each shown only when the app knows it.
+public enum HoverCardFactKind: Equatable, Sendable {
+    case repos, activeCards
+}
 
-    public init(project: String, lines: [String], actions: [ProjectCardAction]) {
-        self.project = project
-        self.lines = lines
-        self.actions = actions
+/// One fact line: its kind (the view gives the label and icon), its value, and how many items it counts.
+public struct HoverCardFact: Equatable, Sendable {
+    public var kind: HoverCardFactKind
+    public var value: String
+    public var count: Int
+
+    public init(kind: HoverCardFactKind, value: String, count: Int) {
+        self.kind = kind
+        self.value = value
+        self.count = count
     }
 }
 
+/// The hover card of one project: facts, short rule lines and the actions this board allows.
+public struct HoverCardContent: Equatable, Sendable {
+    public var project: String
+    public var facts: [HoverCardFact]
+    public var lines: [String]
+    public var actions: [ProjectCardAction]
+
+    public init(project: String, facts: [HoverCardFact] = [], lines: [String], actions: [ProjectCardAction]) {
+        self.project = project
+        self.facts = facts
+        self.lines = lines
+        self.actions = actions
+    }
+
+    /// The everyday actions, in one row; Rules… leads it.
+    public var commonActions: [ProjectCardAction] { actions.filter { $0 != .delete } }
+    /// Delete… on its own, away from the common row (HIG: keep a destructive action apart).
+    public var destructiveAction: ProjectCardAction? { actions.contains(.delete) ? .delete : nil }
+}
+
+/// How many repos the card names before "+N more"; the rest would push the card wider or taller.
+public let hoverCardRepoLimit = 2
+
 /// The card for `project`: the rules summary, or "No rules yet", then the actions the board allows.
 /// The sample board has no credentials; a project the owner cannot edit has no rename or delete.
-public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Bool, canCredentials: Bool) -> HoverCardContent {
+/// `repos` and `activeCards` add a fact line each when known: no repo, or a nil count, leaves the line out.
+public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Bool, canCredentials: Bool,
+                             repos: [String] = [], activeCards: Int? = nil) -> HoverCardContent {
     let summary = projectRulesSummary(rules)
     let lines = summary.isEmpty ? [coreText("No rules yet", table: "ProjectRules")] : summary
     let actions = ProjectCardAction.allCases.filter { action in
@@ -30,7 +60,24 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
         case .rename, .delete: return canEdit
         }
     }
-    return HoverCardContent(project: project, lines: lines, actions: actions)
+    var facts: [HoverCardFact] = []
+    let named = repos.filter { !$0.isEmpty }
+    if !named.isEmpty {
+        var value = named.prefix(hoverCardRepoLimit).joined(separator: ", ")
+        if named.count > hoverCardRepoLimit { value += " " + coreText("+%lld more", table: "ProjectRules", named.count - hoverCardRepoLimit) }
+        facts.append(HoverCardFact(kind: .repos, value: value, count: named.count))
+    }
+    if let activeCards, activeCards >= 0 {
+        facts.append(HoverCardFact(kind: .activeCards, value: String(activeCards), count: activeCards))
+    }
+    return HoverCardContent(project: project, facts: facts, lines: lines, actions: actions)
+}
+
+/// The repos the card names: the ones registered for the project (config.json or Add repo…) and the ones its cards use.
+/// The plan check's fallback to every served repo is left out, so a project with neither shows no repo line.
+public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>) -> [String] {
+    let cards = Set(cardRepos.map { $0.lowercased() })
+    return repos.filter { $0.source != .cards || cards.contains($0.repo.lowercased()) }.map(\.repo)
 }
 
 /// What choosing an action does, so the view only carries it out.

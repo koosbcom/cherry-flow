@@ -105,6 +105,7 @@ extension View {
 private struct ProjectHoverCardHost: ViewModifier {
     let project: String
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var timer = HoverCardTimer()
     @State private var open = false
     @State private var wake: Task<Void, Never>?
@@ -133,7 +134,12 @@ private struct ProjectHoverCardHost: ViewModifier {
 
     private func settle() {
         let now = Date()
-        if open != timer.isOpen(at: now) { open = timer.isOpen(at: now) }
+        if open != timer.isOpen(at: now) {
+            // CF-427: with Reduce Motion on, the card appears and goes without the slide.
+            var change = Transaction()
+            change.disablesAnimations = reduceMotion
+            withTransaction(change) { open = timer.isOpen(at: now) }
+        }
         wake?.cancel()
         guard let deadline = timer.nextDeadline else { wake = nil; return }
         wake = Task { @MainActor in
@@ -145,29 +151,82 @@ private struct ProjectHoverCardHost: ViewModifier {
     }
 }
 
-/// The card itself: the project, its rules summary and the actions the board allows.
+/// The card itself (CF-427): the project as a heading, what helps to decide (repos, active cards, rules), then the actions,
+/// with Delete… apart from the everyday row. A fixed width keeps it the same size from project to project; text styles
+/// follow the system's text size.
 private struct ProjectHoverCardView: View {
     let card: HoverCardContent
     let choose: (ProjectCardAction) -> Void
 
+    static let width: CGFloat = 320
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: card.project).font(.system(size: 14, weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: card.project).font(.headline).lineLimit(1).truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+
+            if !card.facts.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                    ForEach(card.facts, id: \.kind) { fact in
+                        GridRow {
+                            Text(verbatim: label(fact)).foregroundStyle(Color.soft).gridColumnAlignment(.leading)
+                            Text(verbatim: fact.value).lineLimit(1).truncationMode(.middle).monospacedDigit()
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .font(.callout)
+            }
+
             VStack(alignment: .leading, spacing: 3) {
+                Text("Rules", tableName: "ProjectRules", bundle: .cherry).font(.caption.weight(.semibold)).foregroundStyle(Color.soft)
                 ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: line).font(.callout).foregroundStyle(Color.soft).lineLimit(2)
+                    Text(verbatim: line).font(.callout).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .accessibilityElement(children: .combine)
+
             Divider()
-            HStack(spacing: 8) {
-                ForEach(card.actions, id: \.self) { action in
-                    Button(role: action == .delete ? .destructive : nil) { choose(action) } label: { Text(verbatim: title(action)) }
-                }
+            // One row when it fits; at large text sizes the buttons stack instead of pushing the card wider.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { commonButtons }
+                VStack(alignment: .leading, spacing: 6) { commonButtons }
             }
-            .controlSize(.small)
+
+            if let delete = card.destructiveAction {
+                Divider()
+                Button(role: .destructive) { choose(delete) } label: {
+                    Label { Text(verbatim: title(delete)) } icon: { Image(systemName: "trash") }
+                        .padding(.vertical, 4).contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.red)
+                .accessibilityLabel(Text(verbatim: title(delete)))
+            }
         }
-        .padding(14)
-        .frame(minWidth: 240, maxWidth: 360, alignment: .leading)
+        .controlSize(.regular)
+        .padding(16)
+        .frame(width: Self.width, alignment: .leading)
+    }
+
+    @ViewBuilder private var commonButtons: some View {
+        ForEach(card.commonActions, id: \.self) { action in
+            if action == .rules {
+                Button { choose(action) } label: { Text(verbatim: title(action)) }
+                    .buttonStyle(.borderedProminent).accessibilityLabel(Text(verbatim: title(action)))
+            } else {
+                Button { choose(action) } label: { Text(verbatim: title(action)) }
+                    .buttonStyle(.bordered).accessibilityLabel(Text(verbatim: title(action)))
+            }
+        }
+    }
+
+    private func label(_ fact: HoverCardFact) -> String {
+        switch fact.kind {
+        case .repos: fact.count == 1 ? String(localized: "Repo", table: "ProjectRules", bundle: .cherry)
+                                     : String(localized: "Repos", table: "ProjectRules", bundle: .cherry)
+        case .activeCards: String(localized: "Active cards", table: "ProjectRules", bundle: .cherry)
+        }
     }
 
     private func title(_ action: ProjectCardAction) -> String {

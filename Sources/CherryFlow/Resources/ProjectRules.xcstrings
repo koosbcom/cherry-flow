@@ -34,6 +34,17 @@
         }
       }
     },
+    "Active cards" : {
+      "comment" : "Hover card: label of how many of the project's cards are on the board and not done.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cards ativos"
+          }
+        }
+      }
+    },
     "Can't save: %@" : {
       "comment" : "Rules… sheet: what blocks saving, such as a GitHub token in the text.",
       "localizations" : {
@@ -151,6 +162,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Renomear…"
+          }
+        }
+      }
+    },
+    "Repo" : {
+      "comment" : "Hover card: label of the project's one repository.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositório"
+          }
+        }
+      }
+    },
+    "Repos" : {
+      "comment" : "Hover card: label of the project's repositories.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repositórios"
+          }
+        }
+      }
+    },
+    "Rules" : {
+      "comment" : "Hover card: heading over the project's rule lines.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regras"
           }
         }
       }

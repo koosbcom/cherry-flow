@@ -190,6 +190,60 @@ import Testing
         #expect(!t.isOpen(at: at(1.3)))
     }
 
+    @Test("CF-427 Delete… sits apart from the common row, which Rules… leads") func destructiveApart() {
+        let card = projectHoverCard(project: "Acme", rules: nil, canEdit: true, canCredentials: true)
+        #expect(card.commonActions == [.rules, .credentials, .rename])
+        #expect(!card.commonActions.contains(.delete))
+        #expect(card.destructiveAction == .delete)
+        #expect(projectCardEffect(card.destructiveAction!, project: "Acme") == .delete("Acme"))
+        // A project the owner cannot edit has no destructive line at all.
+        let readOnly = projectHoverCard(project: "Acme", rules: nil, canEdit: false, canCredentials: false)
+        #expect(readOnly.commonActions == [.rules])
+        #expect(readOnly.destructiveAction == nil)
+    }
+
+    @Test("CF-427 the card shows the repo and the active cards when known") func facts() {
+        let rules = ProjectRules(text: "Keep PRs small")
+        let card = projectHoverCard(project: "Garden", rules: rules, canEdit: true, canCredentials: true,
+                                    repos: ["sprout/garden-web"], activeCards: 3)
+        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/garden-web", count: 1),
+                               HoverCardFact(kind: .activeCards, value: "3", count: 3)])
+        #expect(card.lines == ["Keep PRs small"])
+
+        // No active card is still a known count.
+        let idle = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [], activeCards: 0)
+        #expect(idle.facts == [HoverCardFact(kind: .activeCards, value: "0", count: 0)])
+    }
+
+    @Test("CF-427 without the data the fact lines stay out") func noFacts() {
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true)
+        #expect(card.facts.isEmpty)
+        #expect(projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [""], activeCards: nil).facts.isEmpty)
+    }
+
+    @Test("CF-427 many repos fold into +N more so the card keeps its size") func manyRepos() {
+        let repos = ["sprout/a", "sprout/b", "sprout/c", "sprout/d"]
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
+        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/a, sprout/b +2 more", count: 4)])
+        let two = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: ["sprout/a", "sprout/b"])
+        #expect(two.facts.first?.value == "sprout/a, sprout/b")
+    }
+
+    @Test("CF-427 the card names registered repos and the ones its cards use, not the fallback") func reposShown() {
+        let repos = [ProjectRepo(repo: "sprout/api", source: .config), ProjectRepo(repo: "sprout/app", source: .added),
+                     ProjectRepo(repo: "sprout/site", source: .cards), ProjectRepo(repo: "other/tool", source: .cards)]
+        #expect(hoverCardRepos(repos, cardRepos: ["Sprout/Site"]) == ["sprout/api", "sprout/app", "sprout/site"])
+        // Only the fallback (every served repo, labelled as from cards) and no card of its own: no repo line.
+        #expect(hoverCardRepos([ProjectRepo(repo: "other/tool", source: .cards)], cardRepos: []) == [])
+    }
+
+    @Test("CF-427 the card's own text is in the ProjectRules table") func newKeys() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/ProjectRules.xcstrings")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let keys = Set((root?["strings"] as? [String: Any] ?? [:]).keys)
+        for key in ["Rules", "Repo", "Repos", "Active cards", "+%lld more"] { #expect(keys.contains(key), "\(key)") }
+    }
+
     @Test("ProjectHoverCard.swift sentences go through coreText") func machineRead() throws {
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectHoverCard.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")
