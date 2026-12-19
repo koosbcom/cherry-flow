@@ -158,8 +158,10 @@ extension FeatureDraft {
             var points = deliverable.needsClarification ?? []
             let pending = open.flatMap { q in answers.contains { $0.question == q.id } ? nil : q }
             if let q = pending { points.append("[NEEDS CLARIFICATION: \(q.text) — default: \(q.recommended.label) — owner: Sergio]") }
-            for field in DeliverableField.allCases where !filled(field) && field != pending?.field {
-                points.append("[NEEDS CLARIFICATION: the \(field.rawValue) line was not settled before the question limit — default: none — owner: Sergio]")
+            // A reopened line counts as open even when it still shows a value, such as the stages.
+            for field in DeliverableField.allCases where (!filled(field) || reopened.contains(field)) && field != pending?.field {
+                let point = limitPoint(field)
+                if !points.contains(point) { points.append(point) }
             }
             if !points.isEmpty { deliverable.needsClarification = points }
         }
@@ -200,6 +202,11 @@ extension FeatureDraft {
         bump(now)
     }
 
+    /// CF-479: the open point for a line left open, or reopened, at his question limit.
+    private func limitPoint(_ field: DeliverableField) -> String {
+        "[NEEDS CLARIFICATION: the \(field.rawValue) line was not settled before the question limit — default: none — owner: Sergio]"
+    }
+
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
 
     /// Takes the lines a lock proposal fills. A line is marked a default when the proposal lists it in `defaulted`, or when he said
@@ -209,6 +216,12 @@ extension FeatureDraft {
         if deliverable.feature.isEmpty { deliverable.feature = collapsed(proposed.feature) }
         // CF-479: the open points are the proposal's own list, kept whole even when a line they name was reopened.
         deliverable.needsClarification = proposed.needsClarification
+        // At his limit a reopened line can't be asked again, so it is listed as open whatever the proposal says.
+        if atQuestionLimit {
+            var points = deliverable.needsClarification ?? []
+            for field in DeliverableField.allCases where reopened.contains(field) && !points.contains(limitPoint(field)) { points.append(limitPoint(field)) }
+            deliverable.needsClarification = points.isEmpty ? nil : points
+        }
         var theirs = self; theirs.deliverable = proposed
         let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {

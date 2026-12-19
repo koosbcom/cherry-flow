@@ -149,11 +149,13 @@ import Testing
         #expect(r7 == .promise)
         let r8 = d.apply(.proposeLock(p), revision: d.revision, now: noon)
         #expect(r8)
-        #expect(d.deliverable.needsClarification == p.needsClarification)
+        // His points first, then the reopened line, which the limit keeps from being asked again.
+        let expected = p.needsClarification! + ["[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"]
+        #expect(d.deliverable.needsClarification == expected)
         #expect(d.deliverable.stages == [StageChoice(kind: .prod, on: true)])
-        #expect(deliverableText(d.deliverable).hasSuffix("Needs clarification:\n- [NEEDS CLARIFICATION: which beds — default: all — owner: Sergio]"))
+        #expect(deliverableText(d.deliverable).hasSuffix("Needs clarification:\n- " + expected.joined(separator: "\n- ")))
         let back = try JSONDecoder().decode(FeatureDraft.self, from: JSONEncoder().encode(d))
-        #expect(back.deliverable.needsClarification == p.needsClarification)
+        #expect(back.deliverable.needsClarification == expected)
         // A deliverable saved before the list existed has none, and its text is as it was.
         #expect(!deliverableText(DeliverableDraft(name: "n")).contains("Needs clarification"))
     }
@@ -175,5 +177,48 @@ import Testing
         #expect(r11)
         let r12 = free.enough(now: noon)
         #expect(r12 && free.deliverable.needsClarification == nil)
+    }
+
+    @Test("CF-479 F3 a line reopened at the limit is listed as open, in the lock proposal and with \"That's enough\"") func reopenedAtLimit() {
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        d.deliverable.stages = [StageChoice(kind: .prod, on: true)]
+        let asked = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        let answered = d.answer(FeatureAnswer(question: "Q1", chosen: ["a"], tookRecommendation: true, at: noon), now: noon)
+        let reopened = d.reopen(field: .promise, now: noon)
+        #expect(asked && answered && reopened == .promise)
+        // The sample board, as he would see it: the proposal that follows the reopen lists the promise.
+        guard case let .proposeLock(p) = SampleFeature.reply(.interviewer, draft: d, expecting: interviewerTurnKinds(d), reopened: .promise, repo: "acme/garden") else {
+            Issue.record("the sample asked past the limit"); return
+        }
+        var sampled = d
+        let took = sampled.apply(.proposeLock(p), revision: sampled.revision, now: noon)
+        #expect(took && sampled.deliverable.promise.isEmpty)
+        #expect(sampled.deliverable.needsClarification?.contains("[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]") == true)
+        // A proposal with no open points still gets the reopened line.
+        var plain = d
+        let tookPlain = plain.apply(.proposeLock(DeliverableDraft(feature: "Beds", name: "n")), revision: plain.revision, now: noon)
+        #expect(tookPlain && plain.deliverable.needsClarification == ["[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"])
+        // "That's enough" with the stages reopened: where it runs is listed although the stages still show.
+        var staged = d
+        let again = staged.reopen(field: .runsIn, now: noon)
+        let enough = staged.enough(now: noon)
+        #expect(again == .runsIn && enough)
+        let points = staged.deliverable.needsClarification ?? []
+        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: none — owner: Sergio]"))
+        #expect(points.contains("[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"))
+    }
+
+    @Test("CF-479 F5 the new interviewer text is listed as machine-read, as the Swift literal spells it") func machineRead() throws {
+        let lines = try sourceLines("Sources/CherryCore/FeaturePrompts.swift")
+        // Without the list the instruction is flagged, so the check below really covers it.
+        #expect(untranslatedSentences(in: lines, allow: "None").contains { $0.hasPrefix("If points are still open when you reach the limit") })
+        let flagged = untranslatedSentences(in: lines, allow: "Feature")
+        let ours = ["If points are still open", "Limit: Sergio allows", "He reopened the \\() line, but he allows", "You have asked \\() questions and he allows",
+                    "If it changes the deliverable, propose the lock again", "He allows at most", ", and he allows at most", "Needs clarification:"]
+        #expect(flagged.filter { f in ours.contains { f.hasPrefix($0) } } == [])
+        for file in ["Sources/CherryCore/FeatureDrafts.swift", "Sources/CherryCore/SampleFeatureReplies.swift", "Sources/CherryCore/FeatureStart.swift"] {
+            #expect(!untranslatedSentences(in: try sourceLines(file), allow: "Feature").contains { $0.contains("limit") || $0.contains("NEEDS CLARIFICATION") }, "\(file)")
+        }
     }
 }
