@@ -180,12 +180,21 @@ private struct ProjectHoverCardView: View {
     private var big: Bool { typeSize.isAccessibilitySize }
 
     var body: some View {
+        // As it is when it fits; taller than the room the screen leaves, the whole card scrolls, the title first, so
+        // nothing is squeezed and every action can be reached.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView(.vertical) { content }
+        }
+        .controlSize(.regular)
+        .frame(width: Self.width, alignment: .leading)
+        .frame(maxHeight: maxHeight)
+    }
+
+    /// The information, then the common actions, then Delete… on its own row.
+    private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // The information scrolls when it is taller than the room the screen leaves; the actions stay in view below it.
-            ViewThatFits(in: .vertical) {
-                info
-                ScrollView(.vertical) { info.frame(maxWidth: .infinity, alignment: .leading) }
-            }
+            info
             Divider()
             VStack(alignment: .leading, spacing: 12) {
                 // One row when it fits; at large text sizes the buttons stack instead of pushing the card wider.
@@ -205,12 +214,10 @@ private struct ProjectHoverCardView: View {
                     .accessibilityLabel(Text(verbatim: title(delete)))
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .controlSize(.regular)
         .padding(16)
         .frame(width: Self.width, alignment: .leading)
-        .frame(maxHeight: maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The project as a heading, then what helps to decide: repos, active cards, rules.
