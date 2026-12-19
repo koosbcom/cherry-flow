@@ -190,6 +190,131 @@ import Testing
         #expect(!t.isOpen(at: at(1.3)))
     }
 
+    @Test("CF-427 Delete… sits apart from the common row, which Rules… leads") func destructiveApart() {
+        let card = projectHoverCard(project: "Acme", rules: nil, canEdit: true, canCredentials: true)
+        #expect(card.commonActions == [.rules, .credentials, .rename])
+        #expect(!card.commonActions.contains(.delete))
+        #expect(card.destructiveAction == .delete)
+        #expect(projectCardEffect(card.destructiveAction!, project: "Acme") == .delete("Acme"))
+        // A project the owner cannot edit has no destructive line at all.
+        let readOnly = projectHoverCard(project: "Acme", rules: nil, canEdit: false, canCredentials: false)
+        #expect(readOnly.commonActions == [.rules])
+        #expect(readOnly.destructiveAction == nil)
+    }
+
+    @Test("CF-427 the card shows the repo and the active cards when known") func facts() {
+        let rules = ProjectRules(text: "Keep PRs small")
+        let card = projectHoverCard(project: "Garden", rules: rules, canEdit: true, canCredentials: true,
+                                    repos: ["sprout/garden-web"], activeCards: 3)
+        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/garden-web", count: 1),
+                               HoverCardFact(kind: .activeCards, value: "3", count: 3)])
+        #expect(card.lines == ["Keep PRs small"])
+
+        // No active card is still a known count.
+        let idle = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [], activeCards: 0)
+        #expect(idle.facts == [HoverCardFact(kind: .activeCards, value: "0", count: 0)])
+    }
+
+    @Test("CF-427 without the data the fact lines stay out") func noFacts() {
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true)
+        #expect(card.facts.isEmpty)
+        #expect(projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [""], activeCards: nil).facts.isEmpty)
+    }
+
+    @Test("CF-427 many repos fold into +N more so the card keeps its size") func manyRepos() {
+        let repos = ["sprout/a", "sprout/b", "sprout/c", "sprout/d"]
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
+        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/a, sprout/b +2 more", count: 4)])
+        let two = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: ["sprout/a", "sprout/b"])
+        #expect(two.facts.first?.value == "sprout/a, sprout/b")
+    }
+
+    @Test("CF-427 F1 the card names only repos tied to the project, never the served fallback") func reposShown() {
+        let repos = [ProjectRepo(repo: "sprout/api", source: .config), ProjectRepo(repo: "sprout/app", source: .added),
+                     ProjectRepo(repo: "sprout/site", source: .cards), ProjectRepo(repo: "other/tool", source: .cards)]
+        let config = ["sprout/api": "Sprout"]
+        #expect(hoverCardRepos(repos, cardRepos: ["Sprout/Site"], configRepos: config, business: "sprout")
+                == ["sprout/api", "sprout/app", "sprout/site"])
+        // The fallback: a served repo labelled from cards, and no card of the project names it.
+        #expect(hoverCardRepos([ProjectRepo(repo: "other/tool", source: .cards)], cardRepos: [], configRepos: [:], business: "sprout") == [])
+        // The fallback labelled config.json: a repo in config.json with no business, or another business's.
+        let fallback = [ProjectRepo(repo: "shared/tool", source: .config), ProjectRepo(repo: "orchard/web", source: .config)]
+        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: ["orchard/web": "orchard"], business: "sprout") == [])
+        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: [:], business: nil) == [])
+        // Its own business's config.json repo, or one its cards name, stays.
+        #expect(hoverCardRepos(fallback, cardRepos: ["shared/tool"], configRepos: ["orchard/web": "Orchard"], business: "orchard")
+                == ["shared/tool", "orchard/web"])
+    }
+
+    /// One board task of `project`, on `list`, with the dispatcher's repo and the card's `Repo:` line.
+    private func task(_ id: String, project: String = "Garden", list: ListKind = .building, repo: String? = nil, cardRepo: String? = nil) -> TaskItem {
+        var t = TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: project, title: "A task", topic: nil,
+                         list: list, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: nil)
+        t.cardRepo = cardRepo
+        return t
+    }
+
+    @Test("CF-427 F2 a new card's Repo: line counts before the dispatcher fills the repo") func cardRepoLine() {
+        let tasks = [task("a1", list: .toDo, cardRepo: "example-org/garden"),
+                     task("a2", repo: "example-org/api", cardRepo: "example-org/old")]
+        #expect(hoverCardCardRepos(tasks) == ["example-org/garden", "example-org/api"])
+        // Not served yet, so not among the project's ProjectRepos: the card still names it.
+        let repos = hoverCardRepos([], cardRepos: hoverCardCardRepos(tasks), configRepos: [:], business: nil)
+        #expect(repos == ["example-org/api", "example-org/garden"])
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
+        #expect(card.facts.first?.kind == .repos)
+        // Listed once, whatever the capitals.
+        #expect(hoverCardRepos([ProjectRepo(repo: "example-org/garden", source: .cards)], cardRepos: ["Example-Org/Garden"],
+                               configRepos: [:], business: nil) == ["example-org/garden"])
+    }
+
+    @Test("CF-427 F5 an old card does not bring back a repo config.json or Add project… gives to another project") func claimedCardRepo() {
+        // projectRepoSources leaves example-org/shared out for Garden, because config.json gives it to Orchard.
+        let config = ["example-org/shared": "Orchard"]
+        let sources = projectRepoSources(project: "Garden", business: "garden", served: ["example-org/shared", "example-org/garden"],
+                                         configRepos: config, projects: [:], cardRepos: ["example-org/shared"])
+        #expect(!sources.map(\.repo).contains("example-org/shared"))
+        let cards: Set<String> = ["example-org/shared", "example-org/new-site"]
+        let repos = hoverCardRepos(sources, cardRepos: cards, configRepos: config, business: "garden")
+        #expect(!repos.contains("example-org/shared"))
+        // A repo nobody registered yet still counts from the card.
+        #expect(repos.contains("example-org/new-site"))
+        // Garden's own config.json repo named by a card is kept.
+        #expect(hoverCardRepos([], cardRepos: ["example-org/shared"], configRepos: ["example-org/shared": "Garden"], business: "garden")
+                == ["example-org/shared"])
+        // A repo another project is adding is that project's.
+        #expect(hoverCardRepos([], cardRepos: cards, configRepos: [:], business: "garden", addedElsewhere: ["Example-Org/New-Site"])
+                == ["example-org/shared"])
+    }
+
+    @Test("CF-427 F3 a read board counts zero; an unread one leaves the line out") func activeCount() {
+        let tasks = [task("d1", list: .done), task("b1", project: "Orchard", list: .building), task("k1", list: .backlog)]
+        #expect(hoverCardActiveCards(tasks, project: "Garden", boardLoaded: true) == 0)
+        #expect(hoverCardActiveCards([], project: "Garden", boardLoaded: true) == 0)
+        #expect(hoverCardActiveCards(tasks, project: "Garden", boardLoaded: false) == nil)
+        let live = tasks + [task("r1", list: .ready), task("n1", list: .needsYou), task("x1", list: .discarded)]
+        #expect(hoverCardActiveCards(live, project: "Garden", boardLoaded: true) == 2)
+        let zero = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    activeCards: hoverCardActiveCards(tasks, project: "Garden", boardLoaded: true))
+        #expect(zero.facts == [HoverCardFact(kind: .activeCards, value: "0", count: 0)])
+    }
+
+    @Test("CF-427 F4 the card's text grows with every Dynamic Type step, large being 1") func textScale() {
+        #expect(hoverCardTextScales.count == 12) // xSmall … accessibility5, as SwiftUI's DynamicTypeSize lists them
+        #expect(hoverCardTextScale(step: 3) == 1)
+        #expect(zip(hoverCardTextScales, hoverCardTextScales.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(hoverCardTextScale(step: 11) > 3)
+        #expect(hoverCardTextScale(step: 99) == hoverCardTextScale(step: 11))
+        #expect(hoverCardTextScale(step: -1) == hoverCardTextScale(step: 0))
+    }
+
+    @Test("CF-427 the card's own text is in the ProjectRules table") func newKeys() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/ProjectRules.xcstrings")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let keys = Set((root?["strings"] as? [String: Any] ?? [:]).keys)
+        for key in ["Rules", "Repo", "Repos", "Active cards", "+%lld more"] { #expect(keys.contains(key), "\(key)") }
+    }
+
     @Test("ProjectHoverCard.swift sentences go through coreText") func machineRead() throws {
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectHoverCard.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")
