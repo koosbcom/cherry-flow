@@ -1,8 +1,8 @@
 import CherryCore
 import SwiftUI
 
-/// CF-413: the Rules… sheet of one project, drawn over CherryCore's `ProjectRulesScreen`: the GitHub release rule and the
-/// owner's free text. What may be saved, the counter, the warnings and the write are all decided there.
+/// CF-413: the Rules… sheet of one project, drawn over CherryCore's `ProjectRulesScreen`: four switches (CF-469: release,
+/// auto-merge, refactor, lint; all off until turned on) and the owner's free text. What may be saved, the counter, the warnings and the write are all decided there.
 struct ProjectRulesSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -14,6 +14,15 @@ struct ProjectRulesSheet: View {
     private var release: Binding<Bool> {
         Binding(get: { model.projectRulesScreen?.release ?? false }, set: { model.projectRulesScreen?.release = $0 })
     }
+    private var autoMerge: Binding<Bool> {
+        Binding(get: { model.projectRulesScreen?.autoMerge ?? false }, set: { model.projectRulesScreen?.autoMerge = $0 })
+    }
+    private var refactor: Binding<Bool> {
+        Binding(get: { model.projectRulesScreen?.refactor ?? false }, set: { model.projectRulesScreen?.refactor = $0 })
+    }
+    private var lint: Binding<Bool> {
+        Binding(get: { model.projectRulesScreen?.lint ?? false }, set: { model.projectRulesScreen?.lint = $0 })
+    }
     private var text: Binding<String> {
         Binding(get: { model.projectRulesScreen?.text ?? "" }, set: { model.projectRulesScreen?.text = $0 })
     }
@@ -23,11 +32,35 @@ struct ProjectRulesSheet: View {
             Text("Rules for \(project)", tableName: "ProjectRules", bundle: .cherry)
                 .font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(isOn: release) { Text("Publish a GitHub release when work merges", tableName: "ProjectRules", bundle: .cherry) }
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: release) {
+                        Text("Publish a GitHub release on every merge into the base branch, also merges made outside the app.", tableName: "ProjectRules", bundle: .cherry)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     .toggleStyle(.switch)
-                Text("The release is made with your gh login, so it starts every workflow of the repo that runs on release.", tableName: "ProjectRules", bundle: .cherry)
-                    .font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    // Amber: the release runs as the owner, which is worth a second look before turning it on.
+                    Text("The release is made with your gh login, so it starts every workflow of the repo that runs on release.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: autoMerge) { Text("Auto-merge", tableName: "ProjectRules", bundle: .cherry) }
+                        .toggleStyle(.switch)
+                    Text("Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: refactor) { Text("Refactor after each delivery", tableName: "ProjectRules", bundle: .cherry) }
+                        .toggleStyle(.switch)
+                    Text("When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: lint) { Text("Lint required", tableName: "ProjectRules", bundle: .cherry) }
+                        .toggleStyle(.switch)
+                    Text("A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
