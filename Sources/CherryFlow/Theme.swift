@@ -282,7 +282,7 @@ struct SoftButton: ButtonStyle {
             configuration.label
                 .contentShape(.rect(cornerRadius: radius))
                 .focusRing(radius)
-                .background(Color.white.opacity(over ? base + 0.08 : base), in: .rect(cornerRadius: radius))
+                .background(Color.white.opacity(over ? base + SoftButtonPaint.hoverWash : base), in: .rect(cornerRadius: radius))
                 .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
                 .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
                 .animation(Motion.a(Motion.snap, still), value: over)
