@@ -130,6 +130,18 @@ import Testing
         #expect(projectRulesSummary(ProjectRules(text: "One\nTwo\nThree")) == ["One", "Two", "Three"])
     }
 
+    @Test("D3 summary lists the rules that are on, release, auto-merge, refactor, lint, before the free text") func summaryRules() {
+        let all = ProjectRules(release: true, releaseSince: noon, autoMerge: true, autoMergeSince: noon, refactor: true, refactorSince: noon,
+                               lint: true, lintSince: noon, text: "One\nTwo\nThree\nFour")
+        #expect(projectRulesSummary(all) == ["GitHub release on", "Auto-merge on", "Refactor after each delivery on", "Lint required on",
+                                             "One", "Two", "Three", "+1 more"])
+        #expect(projectRulesSummary(ProjectRules(autoMerge: true, autoMergeSince: noon)) == ["Auto-merge on"])
+        #expect(projectRulesSummary(ProjectRules(refactor: true, refactorSince: noon, text: "Keep PRs small")) == ["Refactor after each delivery on", "Keep PRs small"])
+        #expect(projectRulesSummary(ProjectRules(lint: true, lintSince: noon)) == ["Lint required on"])
+        #expect(projectRulesSummary(ProjectRules(release: true, releaseSince: noon, lint: true, lintSince: noon)) == ["GitHub release on", "Lint required on"])
+        #expect(projectRulesSummary(nil) == [])
+    }
+
     @Test("D2 an old project-rules.json loads whole, with the three new rules off") func oldFile() throws {
         let url = try tempFile()
         let since = noon.timeIntervalSinceReferenceDate

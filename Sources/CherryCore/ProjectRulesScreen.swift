@@ -12,6 +12,9 @@ public struct ProjectRulesScreen: Sendable {
     /// The rules file; in the app `projectRulesURL(home:)`.
     public let url: URL
     public var release = false
+    public var autoMerge = false
+    public var refactor = false
+    public var lint = false
     public var text = ""
     /// What went wrong with the last save, for the screen.
     public private(set) var problem: String?
@@ -23,7 +26,7 @@ public struct ProjectRulesScreen: Sendable {
         self.url = url
     }
 
-    /// Reads the project's rules. A project without rules opens with release off and no text.
+    /// Reads the project's rules. A project without rules opens with all four rules off and no text.
     /// An unreadable file opens empty with a problem; Save then refuses to overwrite it.
     public mutating func load() {
         do {
@@ -33,8 +36,16 @@ public struct ProjectRulesScreen: Sendable {
             saved = nil
             problem = coreText("The rules could not be read: %@", table: "ProjectRules", reason(error))
         }
-        release = saved?.release ?? false
-        text = saved?.text ?? ""
+        show(saved)
+    }
+
+    /// The draft takes what `rules` holds; nil means all four rules off and no text.
+    private mutating func show(_ rules: ProjectRules?) {
+        release = rules?.release ?? false
+        autoMerge = rules?.autoMerge ?? false
+        refactor = rules?.refactor ?? false
+        lint = rules?.lint ?? false
+        text = rules?.text ?? ""
     }
 
     /// "N / 2000", counting the trimmed text as the limit does.
@@ -47,11 +58,13 @@ public struct ProjectRulesScreen: Sendable {
 
     /// Off when something blocks the text or nothing differs from the saved rules.
     public var canSave: Bool {
-        blocking.isEmpty && (release != (saved?.release ?? false) || text != (saved?.text ?? ""))
+        let base = saved ?? ProjectRules()
+        return blocking.isEmpty && (release != base.release || autoMerge != base.autoMerge || refactor != base.refactor
+            || lint != base.lint || text != base.text)
     }
 
-    /// Writes this project's rules only; other projects in the file are read again and kept. Release turned on stamps
-    /// `releaseSince = now`, staying on keeps the old date, turning it off clears it. A failed write becomes `problem`.
+    /// Writes this project's rules only; other projects in the file are read again and kept. A rule turned on stamps its
+    /// `…Since = now`, staying on keeps the old date, turning it off clears it. A failed write becomes `problem`.
     public mutating func save(now: Date) {
         guard canSave else { return }
         var written: ProjectRules?
@@ -59,6 +72,9 @@ public struct ProjectRulesScreen: Sendable {
             try changeProjectRules(url: url, missingFile: .create) { book in
                 var rules = book[project] ?? ProjectRules()
                 rules.setRelease(release, now: now)
+                rules.setAutoMerge(autoMerge, now: now)
+                rules.setRefactor(refactor, now: now)
+                rules.setLint(lint, now: now)
                 rules.text = text
                 book[project] = rules
                 written = book[project]
@@ -69,8 +85,7 @@ public struct ProjectRulesScreen: Sendable {
         }
         // The draft shows what the file now holds: blank text deletes the rules, leaving nothing to save.
         saved = written
-        release = written?.release ?? false
-        text = written?.text ?? ""
+        show(written)
         problem = nil
     }
 }
