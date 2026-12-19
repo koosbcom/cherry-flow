@@ -14,7 +14,7 @@ import CherryCore
 
 extension AppModel {
     private var projectDraftsFile: URL { AppModel.support.appendingPathComponent("project-drafts.json") }
-    private var configData: Data? { try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")) }
+    var configData: Data? { try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")) }
 
     // MARK: Busy
 
@@ -67,7 +67,7 @@ extension AppModel {
     }
 
     /// GUI apps get a short PATH: git, gh, t3 and node live in Homebrew's folders, ~/.local/bin or the dispatcher's node folder.
-    private var setupRunner: ProcessRunner {
+    var setupRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
         let node = Node.find(dispatcher: folder)?.path
@@ -75,7 +75,7 @@ extension AppModel {
         return ProcessRunner(environment: env)
     }
 
-    private var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper?.t3ctl }
+    var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper?.t3ctl }
 
     /// Repos (and their business) config.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
@@ -383,19 +383,32 @@ extension AppModel {
     /// The checklist, in order, with `projectBusy` held by `token`; clears it at the end if this run still owns it.
     private func runSteps(_ token: UUID) async {
         defer { releaseProject(token) }
-        while owns(token), let d = projectDraft, d.locked, let step = d.steps.first(where: { !isFinished($0.state) }) {
+        guard let id = projectDraft?.id else { return }
+        await runChecklist(owns: { self.owns(token) && self.projectDraft?.id == id && self.projectDraft?.locked == true },
+                           steps: { self.projectDraft?.steps },
+                           set: { self.setStep($0, $1, draft: id) },
+                           say: { self.projectSays(String(localized: "Setting up: \(self.stepTitle($0))", table: "AddProject", bundle: .cherry), token) },
+                           run: { try await self.run($0, draft: id, token: token) })
+    }
+
+    /// The setup checklist's runner, shared by Add project… and Add repo… (each with its own draft): runs the waiting steps in
+    /// order and stops at one that needs his approval or failed. `owns` false (cancelled, closed, another draft) stops it and
+    /// keeps the step's result out of the draft.
+    func runChecklist(owns: () -> Bool, steps: () -> [SetupStep]?, set: (String, SetupStepState) -> Void, say: (SetupStepKind) -> Void,
+                      run: (SetupStepKind) async throws -> String) async {
+        while owns(), let step = steps()?.first(where: { !isFinished($0.state) }) {
             guard step.state == .waiting else { break } // needs his approval, or failed: he decides
-            setStep(step.id, .running, draft: d.id)
-            projectSays(String(localized: "Setting up: \(stepTitle(step.kind))", table: "AddProject", bundle: .cherry), token)
+            set(step.id, .running)
+            say(step.kind)
             let state: SetupStepState
             if sample {
                 try? await Task.sleep(for: .seconds(0.6))
                 state = .done(String(localized: "Sample: nothing was written.", table: "AddProject", bundle: .cherry))
             } else {
-                do { state = .done(try await run(step.kind, draft: d.id, token: token)) } catch { state = .failed("\(error)") }
+                do { state = .done(try await run(step.kind)) } catch { state = .failed("\(error)") }
             }
-            guard owns(token), projectDraft?.id == d.id else { break } // cancelled meanwhile
-            setStep(step.id, state, draft: d.id)
+            guard owns() else { break } // cancelled meanwhile
+            set(step.id, state)
         }
     }
 
@@ -557,23 +570,7 @@ extension AppModel {
                 switch s.kind { case .createRemote(let r), .push(let r): isFinished(s.state) ? nil : r; default: nil }
             })
             let cards = onboardingCards(sheet, detected: d.detected, ready: Set(sheet.repos.map(\.github)).subtracting(pending))
-            if cards.isEmpty { return String(localized: "No onboarding cards were needed.", table: "AddProject", bundle: .cherry) }
-            guard onCherry else { throw Problem(description: String(localized: "Cards can be created only on Cherry Flow's own board.", table: "AddProject", bundle: .cherry)) }
-            // A fresh read of the board first, so a Retry creates only the cards not on it yet.
-            let asked = Date()
-            hurryTrello()
-            var waited = 0.0
-            while (trello.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
-            guard (trello.lastGood ?? .distantPast) >= asked, let lists = trello.value else {
-                throw Problem(description: String(localized: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.", table: "AddProject", bundle: .cherry))
-            }
-            let names = Set(lists.flatMap(\.cards).map(\.name))
-            var made = 0
-            for c in cards where !names.contains(c.title) {
-                guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: String(localized: "\"\(c.title)\" could not be created. Retry creates the cards still missing.", table: "AddProject", bundle: .cherry)) }
-                made += 1
-            }
-            return made == cards.count ? addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: $0) } : addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: $0) }
+            return try await createOnboardingCards(cards)
 
         case .starterNote:
             guard let sync = vaultSync else { throw Problem(description: String(localized: "The vaults are not ready yet. Retry in a moment.", table: "AddProject", bundle: .cherry)) }
@@ -584,8 +581,30 @@ extension AppModel {
         }
     }
 
+    /// Creates the onboarding cards not on the board yet (Add project… and Add repo…). A fresh read of the board first, so a Retry
+    /// makes no doubles.
+    func createOnboardingCards(_ cards: [(title: String, desc: String)]) async throws -> String {
+        if cards.isEmpty { return String(localized: "No onboarding cards were needed.", table: "AddProject", bundle: .cherry) }
+        guard onCherry else { throw Problem(description: String(localized: "Cards can be created only on Cherry Flow's own board.", table: "AddProject", bundle: .cherry)) }
+        // A fresh read of the board first, so a Retry creates only the cards not on it yet.
+        let asked = Date()
+        hurryTrello()
+        var waited = 0.0
+        while (trello.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
+        guard (trello.lastGood ?? .distantPast) >= asked, let lists = trello.value else {
+            throw Problem(description: String(localized: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.", table: "AddProject", bundle: .cherry))
+        }
+        let names = Set(lists.flatMap(\.cards).map(\.name))
+        var made = 0
+        for c in cards where !names.contains(c.title) {
+            guard await createTask(title: c.title, desc: c.desc, in: .toDo) else { throw Problem(description: String(localized: "\"\(c.title)\" could not be created. Retry creates the cards still missing.", table: "AddProject", bundle: .cherry)) }
+            made += 1
+        }
+        return made == cards.count ? addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: $0) } : addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: $0) }
+    }
+
     /// What already exists for the name (upgrade in place): the board, the vault and T3 here, worked out by `existingProject`.
-    fileprivate func existingHere(name: String, folders: [String]) async -> ExistingProject {
+    func existingHere(name: String, folders: [String]) async -> ExistingProject {
         let vault = vaultFolder(name)
         var t3: [(id: String, title: String, root: String)] = []
         if let t3ctl = t3ctlPath {

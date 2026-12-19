@@ -70,6 +70,10 @@ final class AppModel {
     var projectProblem: String?                // what failed before Lock (detection, an interviewer turn); retryProjectStep tries again
     var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
+    // CF-422: Add repo… (AppModel+AddRepo.swift), apart from projectDraft so Add project… and Add repo… never share state.
+    var repoDraft: RepoDraft?
+    var repoBusy: String?                      // what Add repo… is doing now
+    var repoProblem: String?                   // why Add repo… did not open or could not read the folders
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     // Step 12: the chat (AppModel+Chat12.swift). Kept here, not in a view, so it lives across screens until New chat.
@@ -1586,17 +1590,26 @@ final class AppModel {
         return projectRulesBlock(project: project, rules: book[project])
     }
 
-    /// The repos a project's cards may name: the chat's rule (CF-421), so a config.json repo with the project's business counts.
-    func featureRepos(_ project: String) -> [String] { featureProjectRepos(project).repos.sorted() }
+    /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
+    func featureRepos(_ project: String) -> [String] {
+        // CF-422: exactly what Settings › Projects › Repos lists: the plan check's rule (its fallback included), with config.json's
+        // owner first and no repo another project owns.
+        projectRepos(project).map(\.repo)
+    }
 
-    /// `featureRepos` with the other projects' repos and the project's business, for the repo problem's how.
+    /// `featureRepos` with the other projects' repos and the project's business, for the repo problem's how (CF-421).
+    /// The repos counted are Settings' list (CF-422); the owners and the business come from the chat's rule.
     func featureProjectRepos(_ project: String) -> ProjectRepos {
         let served = sample ? Set(snapshot.tasks.compactMap(\.repo)) : repos ?? []
         let added = Dictionary(step9ByProject.keys.map { ($0, addedRepoNames($0)) }, uniquingKeysWith: { $0.union($1) })
         // The business a renamed project kept (CF-421 F7), as `projectBusiness()` reads it, when config.json still has it.
         let kept = sample ? [:] : step9ByProject.compactMapValues(\.business).filter { configBusinesses.contains($0.value.lowercased()) }
-        return CherryCore.featureProjectRepos(project: project, tasks: snapshot.tasks, served: served, added: added,
-                                              businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses, kept: kept)
+        var out = CherryCore.featureProjectRepos(project: project, tasks: snapshot.tasks, served: served, added: added,
+                                                 businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses, kept: kept)
+        out.repos = Set(featureRepos(project))
+        out.owners = out.owners.filter { !out.repos.contains($0.key) }
+        out.registered.subtract(out.repos)
+        return out
     }
 
     /// "Register the repo…" (CF-421): Add project… with the project's name filled in and no folders. A draft already there resumes instead.
