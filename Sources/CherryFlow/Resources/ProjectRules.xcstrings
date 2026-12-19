@@ -34,6 +34,23 @@
         }
       }
     },
+    "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up." : {
+      "comment" : "Rules… sheet: the line under the lint switch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um cartão só fica pronto com o lint do repo verde. Um repo sem lint ganha um cartão para configurar um."
+          }
+        }
+      }
+    },
     "Active cards" : {
       "comment" : "Hover card: label of how many of the project's cards are on the board and not done.",
       "localizations" : {
@@ -41,6 +58,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cards ativos"
+          }
+        }
+      }
+    },
+    "Auto-merge" : {
+      "comment" : "Rules… sheet: switch for the auto-merge rule.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-merge"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-merge"
           }
         }
       }
@@ -117,6 +151,23 @@
         }
       }
     },
+    "Lint required" : {
+      "comment" : "Rules… sheet: switch for the lint rule.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lint required"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lint obrigatório"
+          }
+        }
+      }
+    },
     "Lint required on" : {
       "comment" : "Hover card line: the project's rule that lint must pass is turned on.",
       "localizations" : {
@@ -167,13 +218,36 @@
         }
       }
     },
-    "Publish a GitHub release when work merges" : {
-      "comment" : "Rules… sheet: toggle for the ready-made release rule.",
+    "Publish a GitHub release on every merge into the base branch, also merges made outside the app." : {
+      "comment" : "Rules… sheet: switch for the release rule.",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Publish a GitHub release on every merge into the base branch, also merges made outside the app."
+          }
+        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Publicar um release no GitHub quando o trabalho for mesclado"
+            "value" : "Publicar um release no GitHub a cada merge na branch base, também os merges feitos fora do app."
+          }
+        }
+      }
+    },
+    "Refactor after each delivery" : {
+      "comment" : "Rules… sheet: switch for the refactor rule.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refactor after each delivery"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refatorar depois de cada entrega"
           }
         }
       }
@@ -312,6 +386,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível salvar as regras: %@"
+          }
+        }
+      }
+    },
+    "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings." : {
+      "comment" : "Rules… sheet: the line under the auto-merge switch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liga o auto-merge em todos os repos deste projeto, com a regra de hoje (mão dupla, pequeno, todas as checagens verdes) e as travas do dono. Você ainda pode desligar um repo em Ajustes."
+          }
+        }
+      }
+    },
+    "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed." : {
+      "comment" : "Rules… sheet: the line under the refactor switch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando uma entrega termina, um agente cria e despacha um cartão que melhora só o código que essa entrega mudou."
           }
         }
       }

@@ -1142,14 +1142,35 @@
   }
  },
  "ProjectRules": {
+  "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.": {
+   "-": "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."
+  },
+  "Auto-merge": {
+   "-": "Auto-merge"
+  },
   "Auto-merge on": {
    "-": "Auto-merge on"
+  },
+  "Lint required": {
+   "-": "Lint required"
   },
   "Lint required on": {
    "-": "Lint required on"
   },
+  "Publish a GitHub release on every merge into the base branch, also merges made outside the app.": {
+   "-": "Publish a GitHub release on every merge into the base branch, also merges made outside the app."
+  },
+  "Refactor after each delivery": {
+   "-": "Refactor after each delivery"
+  },
   "Refactor after each delivery on": {
    "-": "Refactor after each delivery on"
+  },
+  "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings.": {
+   "-": "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings."
+  },
+  "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed.": {
+   "-": "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed."
   },
   "probe": {
    "-": "English"

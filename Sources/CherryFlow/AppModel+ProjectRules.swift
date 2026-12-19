@@ -48,11 +48,19 @@ extension AppModel {
     func closeProjectRules() { projectRulesScreen = nil }
 
     /// Saves and keeps the sheet open on a problem; closes it once the file holds the draft.
+    /// CF-469: after a good save, each rule that reacts to a save is told the project's rules before and after, auto-merge
+    /// first, then lint. Each lives in its own file, so their cards change only that file.
     func saveProjectRules() {
         guard var screen = projectRulesScreen else { return }
+        let project = screen.project
+        let old = ProjectRulesBook.load(url: projectRulesFile)[project]
         screen.save(now: Date())
         projectRulesScreen = screen
-        if screen.problem == nil { closeProjectRules() }
+        guard screen.problem == nil else { return }
+        let new = ProjectRulesBook.load(url: projectRulesFile)[project]
+        closeProjectRules()
+        autoMergeRuleChanged(project: project, old: old, new: new)
+        lintRuleChanged(project: project, old: old, new: new)
     }
 
     /// After a rename, also on the sample board (its own file). A file that cannot be read stays as it is and the failure is
