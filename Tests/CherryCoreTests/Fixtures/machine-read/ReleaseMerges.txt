@@ -1,2 +1,15 @@
 # CF-467: English text in Sources/CherryCore/ReleaseMerges.swift. It goes to `gh`, the release agent or the ledger, so it stays English.
 # One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+
+# releaseMergesURL: a file path, never shown as text.
+Library/Application Support/Cherry Flow/release-merges.json # path of the merge ledger file
+# mergeReleasePrompt: the prompt sent to the release agent for a merge.
+This release is for pull request #\() of \(), merged into \(): \() # first line of the merge release prompt, sent to the release agent
+The pull request's description: # line before the PR body in the merge release prompt, sent to the release agent
+# publishMergeRelease: outcomes written to release-merges.json.
+not released: # prefix of a merge's ledger value when no release was made
+no commits since \() # ledger reason: nothing to release
+the latest release kept changing while the agent chose the level # ledger reason
+the agent's level could not be read # ledger reason
+the agent could not be asked: \() # ledger reason
+not decided yet # internal stop of the read-only pass, never written

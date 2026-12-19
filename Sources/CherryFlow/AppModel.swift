@@ -160,6 +160,8 @@ final class AppModel {
     @ObservationIgnored var releaseMergedBefore: Set<String> = []
     /// Lines whose comment could not be sent yet, by board and card, sent again on later refreshes.
     @ObservationIgnored var releasePending: [ReleasePendingLine] = []
+    /// CF-467: when the merges of projects with release on were last read for jobs.
+    @ObservationIgnored var mergeReleaseScanAt: Date?
     @ObservationIgnored private var access: (reader: TrelloReader, writer: TrelloWriter)?
     @ObservationIgnored private var schedule = PollSchedule()
     @ObservationIgnored private var lastTrello = Date.distantPast
