@@ -66,7 +66,7 @@ jobs:
                 run: |
                   swiftlint --strict
         """
-        let lint = detectLint(paths: [".github/workflows/q.yaml"], packageJSON: nil, makefile: nil, workflows: [wf], pyproject: nil)
+        let lint = detectLint(paths: [".github/workflows/q.yml"], packageJSON: nil, makefile: nil, workflows: [wf], pyproject: nil)
         #expect(lint == .configured(command: "swiftlint --strict", check: "Quality gate"))
     }
 
@@ -221,5 +221,133 @@ jobs:
             ["gh", "api", "repos/acme/garden/git/trees/feature%2Fx?recursive=1"],
             ["gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/acme/garden/contents/Makefile?ref=feature%2Fx"],
         ])
+    }
+}
+
+@Suite struct LintDetectRoundOneTests {
+    private func wf(_ text: String) -> RepoLint {
+        detectLint(paths: [".github/workflows/ci.yml"], packageJSON: nil, makefile: nil, workflows: [text], pyproject: nil)
+    }
+
+    @Test("S4 a matrix list named Lint is not a step")
+    func matrixIsNotSteps() {
+        let text = """
+        jobs:
+          checks:
+            strategy:
+              matrix:
+                include:
+                  - name: Lint
+            runs-on: ubuntu-latest
+            steps:
+              - run: scripts/check-private.sh
+        """
+        #expect(wf(text) == .missing)
+    }
+
+    @Test("S4 a quoted jobs key and a flow-mapping step are read")
+    func quotedKeyAndFlowStep() {
+        let text = """
+        "jobs":
+          checks:
+            steps:
+              - {name: Lint, run: npm run lint}
+        """
+        #expect(wf(text) == .configured(command: "npm run lint", check: "checks"))
+    }
+
+    @Test("S4 a step item with extra spaces after the dash keeps its run")
+    func wideDash() {
+        let text = "jobs:\n  checks:\n    steps:\n      -  name: Lint\n         run: npm run lint\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "checks"))
+    }
+
+    @Test("S4 steps written at the same indent as the steps key are read")
+    func sequenceAtKeyIndent() {
+        let text = "jobs:\n  checks:\n    steps:\n    - name: Lint\n      run: npm run lint\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "checks"))
+    }
+
+    @Test("S4 a single-quoted name with an escaped quote stays whole")
+    func singleQuotedName() {
+        let text = "jobs:\n  style:\n    name: 'Team''s Lint'\n    steps:\n      - run: npm run lint\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "Team's Lint"))
+    }
+
+    @Test("S4 a name: holding only a comment is no name")
+    func commentOnlyName() {
+        let text = "jobs:\n  lint:\n    name: # set later\n    steps:\n      - run: npm run lint\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "lint"))
+    }
+
+    @Test("S4 a folded run keeps its paragraphs on separate lines")
+    func foldedParagraphs() {
+        let text = "jobs:\n  lint:\n    steps:\n      - run: >\n          npm ci\n\n          npm run lint\n          --max-warnings 0\n"
+        #expect(wf(text) == .configured(command: "npm ci\nnpm run lint --max-warnings 0", check: "lint"))
+    }
+
+    @Test("S4 a lint job whose only step runs make style gives that run")
+    func lintJobOnlyRun() {
+        let text = "jobs:\n  lint:\n    steps:\n      - uses: actions/checkout@v4\n      - run: make style\n"
+        #expect(wf(text) == .configured(command: "make style", check: "lint"))
+    }
+
+    @Test("S4 a uses step named lint before a run of npm run lint gives that run")
+    func usesStepThenRun() {
+        let text = "jobs:\n  checks:\n    steps:\n      - name: Set up lint tools\n        uses: actions/setup-node@v4\n      - run: npm run lint\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "checks"))
+    }
+
+    @Test("S4 CRLF line endings read the same as LF")
+    func crlf() {
+        let text = "jobs:\r\n  lint:\r\n    steps:\r\n      - run: npm run lint\r\n"
+        #expect(wf(text) == .configured(command: "npm run lint", check: "lint"))
+        #expect(detectLint(paths: ["Makefile"], packageJSON: nil, makefile: "lint:\r\n\tgolint ./...\r\n", workflows: [], pyproject: nil)
+                == .configured(command: "make lint", check: nil))
+        #expect(detectLint(paths: ["pyproject.toml"], packageJSON: nil, makefile: nil, workflows: [], pyproject: "[tool.ruff]\r\nline-length = 100\r\n")
+                == .configured(command: "ruff check .", check: nil))
+    }
+
+    @Test("S4 scripts.lint that is null or empty does not count", arguments: [#"{"scripts":{"lint":null}}"#, #"{"scripts":{"lint":"  "}}"#,
+                                                                             #"{"scripts":{"lint":1}}"#])
+    func emptyLintScript(json: String) {
+        #expect(detectLint(paths: ["package.json"], packageJSON: json, makefile: nil, workflows: [], pyproject: nil) == .missing)
+    }
+
+    @Test("S4 Makefile: an indented rule counts, assignments do not",
+          arguments: [("  lint:\n\tgolint ./...\n", true), ("FLAGS = lint:value\n", false), ("lint: MODE = yes\n", false),
+                      ("lint::\n\tgolint\n", true), ("lint ::= x\n", false)])
+    func makefileRules(text: String, isRule: Bool) {
+        let lint = detectLint(paths: ["Makefile"], packageJSON: nil, makefile: text, workflows: [], pyproject: nil)
+        #expect(lint == (isRule ? .configured(command: "make lint", check: nil) : .missing))
+    }
+
+    @Test("S4 pyproject: only a real tool.ruff table counts",
+          arguments: [("[tool.ruffle]\nx = 1\n", false), ("[project]\ndescription = \"\"\"\n[tool.ruff]\n\"\"\"\n", false),
+                      ("[tool.ruff.lint]\nselect = [\"E\"]\n", true), ("[ tool.ruff ] # style\n", true)])
+    func ruffTable(text: String, counts: Bool) {
+        let lint = detectLint(paths: ["pyproject.toml"], packageJSON: nil, makefile: nil, workflows: [], pyproject: text)
+        #expect(lint == (counts ? .configured(command: "ruff check .", check: nil) : .missing))
+    }
+
+    @Test("S4 only the config names the card lists count", arguments: [".golangci.notes", ".golangci.toml", ".swiftlint.yaml", "biome.jsonc", ".ruff.toml"])
+    func onlyListedNames(file: String) {
+        #expect(detectLint(paths: [file], packageJSON: nil, makefile: nil, workflows: [], pyproject: nil) == .missing)
+    }
+
+    @Test("S4 readRepoLint reads only .github/workflows/*.yml")
+    func onlyYmlWorkflows() {
+        let r = FakeRunner([(["gh", "api", "repos/acme/garden/git/trees/main?recursive=1"],
+                             ok(#"{"truncated":false,"tree":[{"path":".github/workflows/ci.yaml","type":"blob"}]}"#))])
+        #expect(readRepoLint(repo: "acme/garden", base: "main", runner: r) == .missing)
+        #expect(r.commands.count == 1)
+    }
+
+    @Test("S4 a truncated tree gives nil")
+    func truncatedTree() {
+        let r = FakeRunner([(["gh", "api", "repos/acme/garden/git/trees/main?recursive=1"],
+                             ok(#"{"truncated":true,"tree":[{"path":"README.md","type":"blob"}]}"#))])
+        #expect(readRepoLint(repo: "acme/garden", base: "main", runner: r) == nil)
+        #expect(r.commands.count == 1)
     }
 }
