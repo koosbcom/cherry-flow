@@ -70,6 +70,10 @@ final class AppModel {
     var projectProblem: String?                // what failed before Lock (detection, an interviewer turn); retryProjectStep tries again
     var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
+    // CF-422: Add repo… (AppModel+AddRepo.swift), apart from projectDraft so Add project… and Add repo… never share state.
+    var repoDraft: RepoDraft?
+    var repoBusy: String?                      // what Add repo… is doing now
+    var repoProblem: String?                   // why Add repo… did not open or could not read the folders
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
     // Step 12: the chat (AppModel+Chat12.swift). Kept here, not in a view, so it lives across screens until New chat.
@@ -1588,9 +1592,9 @@ final class AppModel {
 
     /// The repos a project's cards use, or every repo the dispatcher serves when none does yet.
     func featureRepos(_ project: String) -> [String] {
-        let all = sample ? Array(Set(snapshot.tasks.compactMap(\.repo))).sorted() : taskRepos
-        let own = all.filter { r in snapshot.tasks.contains { $0.repo == r && $0.project == project } || addedRepoNames(project).contains(r) }
-        return own.isEmpty ? all : own
+        // CF-422: exactly what Settings › Projects › Repos lists: the plan check's rule (its fallback included), with config.json's
+        // owner first and no repo another project owns.
+        projectRepos(project).map(\.repo)
     }
 
     func openFeatureFlow(_ id: String? = nil, fromHero: Bool = false) {

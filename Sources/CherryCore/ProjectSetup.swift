@@ -92,7 +92,7 @@ private func strictGitHubRepo(_ url: String) -> String? {
 /// validated and pushed with an explicit refspec. Never forces.
 public func pushBase(folder: String, repo: String, branch: String, hasPrivacyCheck: Bool, runner: any CommandRunner) throws -> String {
     let dir = URL(fileURLWithPath: folder, isDirectory: true)
-    guard !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
+    guard isPushableBranch(branch), !branch.isEmpty, !branch.hasPrefix("+"), !branch.hasPrefix("-"), !branch.contains(":"),
           runner.run(["git", "check-ref-format", "--branch", branch], in: dir).status == 0 else {
         throw SetupFailure(coreText("\"%@\" is not a branch name Cherry Flow will push. Set the base branch on the sheet, then Retry.", table: "AddProject", branch))
     }
@@ -287,7 +287,7 @@ private func businessProblems(_ n: String, wip: Int, config: [String], earlier: 
 }
 
 /// Why the kit would refuse an added repo; empty when it takes it. `others`: other added repo names (any case clash refuses both).
-private func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
+func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, configTaken: Set<String>, others: [String]) -> [String] {
     var out: [String] = []
     if !isRepoName(repo) { out.append(coreText("%@ is not an owner/name repo", table: "AddProject", repo)) }
     if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append(coreText("config.json already has %@, and keeps it", table: "AddProject", repo)) }
