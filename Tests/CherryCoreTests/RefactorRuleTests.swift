@@ -182,12 +182,13 @@ private func dispatcher(prodDone: Date?) -> DispatcherData {
 
     @Test("S3 the card desc has Refactor of, the repo's Repo line and only the given files") func desc() {
         let files = ["Sources/A.swift", "Sources/B.swift"]
-        let desc = refactorCardDesc(project: "Garden", repo: repoA, deliverable: "D1", files: files, feature: "Alerts")
+        let desc = refactorCardDesc(project: "Garden", repo: repoA, deliverable: "D1", files: files)
         #expect(refactorOfLine(desc) == "D1")
         #expect(isRefactorCard(desc: desc))
         #expect(repoLine(desc) == repoA)
         #expect(pathFiles(desc) == files)
-        #expect(desc.contains("Topic: Alerts"))
+        #expect(!desc.contains("Topic:"))
+        #expect(isStandaloneCard(desc: desc))
         #expect(desc.contains("any change outside the list is refused"))
         let title = refactorCardTitle(project: "Garden", feature: "Alerts", repo: repoA)
         #expect(title.hasPrefix("[Garden] "))

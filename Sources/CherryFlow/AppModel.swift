@@ -154,6 +154,7 @@ final class AppModel {
     // CF-412: the standalone release jobs of this session (AppModel+ReleaseRule.swift). Nothing about them is stored on disk.
     @ObservationIgnored var releasesInProgress: Set<String> = []
     @ObservationIgnored var releaseWorker: Task<Void, Never>?
+    @ObservationIgnored var refactorWorker: Task<Void, Never>? // CF-470
     /// Cards whose comments were read fresh for the release check, by board (`releaseBoardKey`).
     @ObservationIgnored var releaseCommentsRead: Set<String> = []
     /// Jobs whose PR GitHub says was merged before `releaseSince`: never a release, so not read again this session.
@@ -471,6 +472,7 @@ final class AppModel {
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         runDueReleases() // CF-412
+        runDueRefactors() // CF-470
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
         if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }

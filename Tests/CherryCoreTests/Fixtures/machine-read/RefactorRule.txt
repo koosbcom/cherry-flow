@@ -1,0 +1,20 @@
+# CF-470: English text in Sources/CherryCore/RefactorRule.swift. It is the refactor card's title and contract, read by the
+# dispatcher and the builder agent, so it stays English. One `<string> # <reason>` per line; `\()` stands for an interpolation.
+
+# refactorCardTitle and refactorCardDesc: the card CherryAgent creates in To Do.
+[\()] Refactor \() in \() # title of the refactor card, read by the dispatcher
+Refactor the code that delivery \() of \() changed in \(), with no change in behaviour. # Goal of the refactor card, read by the builder agent
+Only these files, no behaviour change, every test green, small diff; any change outside the list is refused. # Scope of the refactor card, read by the builder agent
+The list is the Path line above: the files the delivery's merged PRs changed. # Scope of the refactor card, read by the builder agent
+- The diff changes only files on the Path line. # acceptance criterion of the refactor card, read by the builder and the verifier
+- No behaviour change: every test that passed before still passes, and no test is edited to make it pass. # acceptance criterion of the refactor card, read by the builder and the verifier
+- The diff is small: one kind of cleanup at a time, no new features and no new dependencies. # acceptance criterion of the refactor card, read by the builder and the verifier
+- Required checks green; PR merged. # acceptance criterion of the refactor card, read by the dispatcher
+The repo's own build, test and lint commands, as its AGENTS.md lists them, all green. # Verify section of the refactor card, read by the builder agent
+Repo: \() · Path: \() # contract line of the refactor card the dispatcher parses: repo and the files in scope
+Refactor of: \() # marker line read by isRefactorCard: the delivery this card refactors
+Depends on: none # contract line the dispatcher parses
+Needs access: none # contract line the dispatcher parses
+
+# CF-468: file path of the ledger, not shown to people.
+Library/Application Support/Cherry Flow/refactor-cards.json # file path of the per-user refactor ledger, not shown to people

@@ -18,7 +18,7 @@ import CherryCore
         let board = #"{"id":"board1","lists":[{"id":"l-todo","name":"To Do","pos":1},{"id":"l-backlog","name":"Backlog","pos":2}],"cards":[]}"#
         _ = try store.importBoard(Data(board.utf8), actions: Data("[]".utf8))
 
-        let desc = refactorCardDesc(project: "Garden", repo: "acme/garden-app", deliverable: "D1", files: ["Sources/A.swift", "Sources/B.swift"], feature: "Alerts")
+        let desc = refactorCardDesc(project: "Garden", repo: "acme/garden-app", deliverable: "D1", files: ["Sources/A.swift", "Sources/B.swift"])
         let id = try store.createTask(.toDo, title: refactorCardTitle(project: "Garden", feature: "Alerts", repo: "acme/garden-app"), desc: desc, agent: refactorAgentName)
 
         let c = try #require(try store.resolve(id))
