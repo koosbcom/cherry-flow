@@ -603,7 +603,15 @@ private struct CardEditor: View {
                 Text("\(text.utf16.count) of 8,000", tableName: "Feature", bundle: .cherry).font(.system(size: 12)).monospacedDigit().foregroundStyle(text.utf16.count > 8000 ? Color.amber : Color.secondary)
                 Spacer()
             }
-            ForEach(Array(live.enumerated()), id: \.offset) { _, p in Text(p.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            ForEach(Array(live.enumerated()), id: \.offset) { _, p in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(p.message).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    if let fix = p.fix {
+                        Text(fix.how).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        PlanFixButton(draft: draft, fix: fix, request: fix.request, held: text != card.desc) // CF-421
+                    }
+                }
+            }
             HStack {
                 PaneButton(String(localized: "Close", table: "Common", bundle: .cherry), action: close)
                 Spacer()
@@ -620,6 +628,7 @@ private struct CardEditor: View {
             isPresented: { ui.editing == card.ref && model.featureOpen },
             kind: .overlay,
             zOrder: PanelLayer.inspector,
+            canDismiss: { !ui.overCreate }, // a click on Create opens its explanation instead (CF-421 F4)
             dismiss: close
         )
         .onAppear { text = card.desc }

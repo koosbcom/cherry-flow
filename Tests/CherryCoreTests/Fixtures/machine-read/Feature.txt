@@ -14,3 +14,6 @@ The card you draft follows the project's rules below: write its scope, acceptanc
 plan each card so that what it builds and how it checks the work keep to them. # CF-408: what the project rules mean for the planner, in its first prompt and in every revision
 The project's rules as they are now, in place of any earlier version. # CF-408 F1/F2: lead-in of the project rules re-sent with every interviewer turn and planner revision
 What you ask, recommend and propose follows them. # CF-408 F1: note on the project rules in every interviewer turn
+# CF-421: what "Ask the planner to fix this" sends, built in FeaturePlanChecks.swift; %@ is the card's ref, then the problem in English.
+In %@, fix what the plan check found: %@ # planner request; the planner reads English
+In the plan, fix what the plan check found: %@ # planner request for a problem of the whole plan; the planner reads English

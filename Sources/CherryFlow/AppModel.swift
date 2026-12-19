@@ -1597,6 +1597,28 @@ final class AppModel {
         projectRepos(project).map(\.repo)
     }
 
+    /// `featureRepos` with the other projects' repos and the project's business, for the repo problem's how (CF-421).
+    /// The repos counted are Settings' list (CF-422); the owners and the business come from the chat's rule.
+    func featureProjectRepos(_ project: String) -> ProjectRepos {
+        let served = sample ? Set(snapshot.tasks.compactMap(\.repo)) : repos ?? []
+        let added = Dictionary(step9ByProject.keys.map { ($0, addedRepoNames($0)) }, uniquingKeysWith: { $0.union($1) })
+        // The business a renamed project kept (CF-421 F7), as `projectBusiness()` reads it, when config.json still has it.
+        let kept = sample ? [:] : step9ByProject.compactMapValues(\.business).filter { configBusinesses.contains($0.value.lowercased()) }
+        var out = CherryCore.featureProjectRepos(project: project, tasks: snapshot.tasks, served: served, added: added,
+                                                 businesses: sample ? [:] : repoBusinesses, configBusinesses: sample ? [] : configBusinesses, kept: kept)
+        out.repos = Set(featureRepos(project))
+        out.owners = out.owners.filter { !out.repos.contains($0.key) }
+        out.registered.subtract(out.repos)
+        return out
+    }
+
+    /// "Register the repo…" (CF-421): Add project… with the project's name filled in and no folders. A draft already there resumes instead.
+    func registerRepo(for project: String) {
+        loadProjectDraft()
+        if projectDraft == nil { projectStartForm = (project, []) }
+        openAddProject(self)
+    }
+
     func openFeatureFlow(_ id: String? = nil, fromHero: Bool = false) {
         guard canPlanFeatures else { return }
         featureFromHero = fromHero
@@ -2180,7 +2202,7 @@ final class AppModel {
         FlyProbe.tally("planProblems")
         guard let plan = plan ?? d.plan else { return [] }
         let existing = Set(snapshot.tasks.flatMap { [$0.id, $0.shortLink] })
-        return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: Set(featureRepos(d.project)), existing: existing)
+        return checkPlan(plan, deliverable: d.deliverable, project: d.project, repos: featureProjectRepos(d.project), existing: existing)
     }
 
     // Creating

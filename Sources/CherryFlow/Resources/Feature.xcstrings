@@ -2775,6 +2775,226 @@
           }
         }
       }
+    },
+    "%lld cards: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld cards: %@"
+          }
+        }
+      }
+    },
+    "Ask the planner to fix this" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pedir ao planner que corrija"
+          }
+        }
+      }
+    },
+    "The planner revises the plan for this problem; the check runs again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O planner revisa o plano para este problema; a checagem roda de novo."
+          }
+        }
+      }
+    },
+    "Register the repo…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registrar o repositório…"
+          }
+        }
+      }
+    },
+    "Opens Add project… for this project; choose the repo's folder there. The draft is kept." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre Adicionar projeto… para este projeto; escolha lá a pasta do repositório. O rascunho é mantido."
+          }
+        }
+      }
+    },
+    "Nothing was created" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada foi criado"
+          }
+        }
+      }
+    },
+    "Shows what stops the feature from being created (⌘↩)." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra o que impede a criação da feature (⌘↩)."
+          }
+        }
+      }
+    },
+    "Create feature, blocked: %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Criar feature, bloqueado: %@"
+          }
+        }
+      }
+    },
+    "Shows what stops it and how to fix it" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra o que impede e como corrigir"
+          }
+        }
+      }
+    },
+    "Open the card and rewrite that line so a test, a log, a PR state or a diff proves it, then save. Nobody signs it off for the agent." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra o card e reescreva essa linha para que um teste, um log, o estado de um PR ou um diff a comprove, depois salve. Ninguém aprova no lugar do agente."
+          }
+        }
+      }
+    },
+    "Ask the planner to fix the card's text, or edit it here and save." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que corrija o texto do card, ou edite aqui e salve."
+          }
+        }
+      }
+    },
+    "Ask the planner to shorten the card or split it in two." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que encurte o card ou o divida em dois."
+          }
+        }
+      }
+    },
+    "Ask the planner to fix what the card waits for and its Depends on: line." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que corrija do que o card depende e a linha Depends on:."
+          }
+        }
+      }
+    },
+    "Ask the planner to break the cycle, so one of the cards no longer waits for the other." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que quebre o ciclo, para que um dos cards deixe de esperar pelo outro."
+          }
+        }
+      }
+    },
+    "Ask the planner to fix the plan's shape: the scenarios each card serves, the end-to-end card and the last card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que corrija a forma do plano: os cenários de cada card, o card de ponta a ponta e o último card."
+          }
+        }
+      }
+    },
+    "%@ and %lld more" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ e mais %lld"
+          }
+        }
+      }
+    },
+    "%@ has no repo yet, so register one." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ainda não tem repositório; registre um."
+          }
+        }
+      }
+    },
+    "Or ask the planner to use one of %@'s repos: %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ou peça ao planner que use um dos repositórios de %@: %@."
+          }
+        }
+      }
+    },
+    "Register it with Add project… → %1$@ → the repo's folder, or add it to repos in the dispatcher's config.json with \"business\": \"%2$@\"." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registre-o com Adicionar projeto… → %1$@ → a pasta do repositório, ou adicione-o em repos no config.json do dispatcher com \"business\": \"%2$@\"."
+          }
+        }
+      }
+    },
+    "Ask the planner to change the card's title or ref; the editor here changes only the card's text." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peça ao planner que mude o título ou o ref do card; o editor aqui muda só o texto do card."
+          }
+        }
+      }
+    },
+    "%1$@ belongs to %2$@, so it can't be registered for %3$@. If this card is %2$@'s work, plan it as a %2$@ feature." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ pertence a %2$@, então não pode ser registrado para %3$@. Se este card é trabalho de %2$@, planeje-o como uma feature de %2$@."
+          }
+        }
+      }
+    },
+    "%1$@ is used by %2$@'s cards. Register it for %3$@ with Add project… → %3$@ → the repo's folder if both projects work in it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ é usado pelos cards de %2$@. Registre-o para %3$@ com Adicionar projeto… → %3$@ → a pasta do repositório, se os dois projetos trabalham nele."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
