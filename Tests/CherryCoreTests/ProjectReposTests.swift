@@ -22,4 +22,10 @@ private func added(_ business: String) -> AddedRepo {
         #expect(projectRepos(project: "Shop", added: nil, configRepos: config, businessOf: { _ in "shop" }) == ["acme/shop-app"])
         #expect(projectRepos(project: "Nobody", added: nil, configRepos: config, businessOf: { _ in nil }).isEmpty)
     }
+
+    @Test("S2 projectRepos matches the business whatever its spacing and case")
+    func businessSpacing() {
+        let config = ["acme/garden-web": "Urban  Garden", "acme/shop-app": "shop"]
+        #expect(projectRepos(project: "Garden", added: nil, configRepos: config, businessOf: { _ in "urban garden" }) == ["acme/garden-web"])
+    }
 }

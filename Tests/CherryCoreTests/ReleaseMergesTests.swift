@@ -74,6 +74,38 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
         #expect(ledger.entries["acme/garden-app@\(shaA)"] == "v1.0.0")
     }
 
+    @Test("S2 a release made from the branch whose tag sits on the merge sha makes no job and goes into the ledger")
+    func releaseFromBranchOnSha() {
+        let r = FakeRunner([(prList, list(pr(7, shaA, ago(10)))),
+                            (["gh", "release", "list"], ok(#"[{"tagName":"v1.1.0"}]"#)),
+                            (["gh", "release", "view", "v1.1.0"], ok(#"{"targetCommitish":"main"}"#)),
+                            (["gh", "api", "repos/acme/garden-app/commits/v1.1.0"], ok(shaA + "\n"))])
+        var ledger = ReleaseMergeLedger()
+        #expect(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: r).isEmpty)
+        #expect(ledger.value(repo: "acme/garden-app", sha: shaA) == "v1.1.0")
+    }
+
+    @Test("S2 two PRs with one merge sha make one job")
+    func oneJobPerSha() {
+        let r = FakeRunner([(prList, list(pr(7, shaA, ago(10)), pr(8, shaA, ago(10)))), noReleases])
+        var ledger = ReleaseMergeLedger()
+        #expect(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: r).map(\.key) == ["acme/garden-app@\(shaA)"])
+    }
+
+    @Test("S2 a repo in two projects is read with each project's releaseSince")
+    func repoInTwoProjects() {
+        // Apple turned release on after the merge, Garden before it: Garden's rule still makes the job, once.
+        let late = ago(5)
+        let rules = ProjectRulesBook(rules: ["Apple": ProjectRules(release: true, releaseSince: late), "Garden": ProjectRules(release: true, releaseSince: since)])
+        let lateList = ["gh", "pr", "list", "--repo", "acme/garden-app", "--base", "main", "--state", "merged", "--search", "merged:>=\(isoText(late))"]
+        let r = FakeRunner([(lateList, list()), (prList, list(pr(7, shaA, ago(10)))), noReleases])
+        var ledger = ReleaseMergeLedger()
+        let repos = ["Apple": [ReleaseRepo(repo: "Acme/Garden-App", base: "main")], "Garden": [ReleaseRepo(repo: "acme/garden-app", base: "main")]]
+        let jobs = dueMergeReleases(rules: rules, repos: repos, ledger: &ledger, runner: r)
+        #expect(jobs.map(\.mergeSha) == [shaA])
+        #expect(jobs.first?.project == "Garden")
+    }
+
     @Test("S2 a project with release off runs no gh")
     func releaseOff() {
         let r = FakeRunner([(prList, list(pr(7, shaA, ago(10)))), noReleases])
