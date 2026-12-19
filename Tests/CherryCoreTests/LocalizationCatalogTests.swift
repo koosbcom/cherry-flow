@@ -335,6 +335,13 @@ private func isSentence(_ text: String) -> Bool {
         }
     }
 
+    @Test("CF-325 the expected tables are all there") func expectedTables() {
+        let names = Set(catalogFiles().map { $0.deletingPathExtension().lastPathComponent })
+        let expected: Set<String> = ["AddProject", "Alerts", "AppMessages", "AutoMerge", "Common", "Decisions", "Deliverables", "Feature",
+                                     "SendBack", "Settings", "Shell", "SinglePR", "SinglePRRollout", "SinglePRSync"]
+        #expect(expected.subtracting(names).isEmpty, "missing tables: \(expected.subtracting(names).sorted())")
+    }
+
     @Test("CF-218 every table carries the probe key") func everyTableHasProbe() throws {
         for file in catalogFiles() {
             let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]

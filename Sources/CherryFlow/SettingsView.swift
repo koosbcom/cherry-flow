@@ -1101,6 +1101,49 @@ private struct RepoSection: View {
                     return model.saveRepo(repo, \.models, m)
                 }
             }
+            AutoMergeRows(repo: repo)
+        }
+    }
+}
+
+// MARK: - Auto-merge (CF-325)
+
+/// Risk comment, auto-merge, where a merge deploys, the comment's language and the pause after a revert.
+private struct AutoMergeRows: View {
+    let repo: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let state = model.autoMergeState(repo)
+        let on = String(localized: "Default (On)", table: "AutoMerge", bundle: .cherry)
+        let off = String(localized: "Default (Off)", table: "AutoMerge", bundle: .cherry)
+        TriState(title: String(localized: "Risk comment on PRs", table: "AutoMerge", bundle: .cherry), value: model.repoSetting(repo, \.riskComment), unset: on)
+        TriState(title: String(localized: "Auto-merge low-risk PRs", table: "AutoMerge", bundle: .cherry), value: model.repoSetting(repo, \.autoMerge),
+                 unset: state.configDefault ? on : off)
+            .disabled(state.lock != nil)
+        if let lock = state.lock {
+            Caption(Text(verbatim: lock))
+        } else if !state.locksPublished {
+            Caption(Text("The dispatcher has not published its lock list yet.", tableName: "AutoMerge", bundle: .cherry))
+        }
+        Picker(String(localized: "A merge to the base branch deploys to", table: "AutoMerge", bundle: .cherry), selection: model.repoSetting(repo, \.mergeReaches)) {
+            Text("Default (Prod)", tableName: "AutoMerge", bundle: .cherry).tag(MergeReach?.none)
+            Text("Nothing", tableName: "AutoMerge", bundle: .cherry).tag(MergeReach?.some(.nothing))
+            Text("Dev", tableName: "AutoMerge", bundle: .cherry).tag(MergeReach?.some(.dev))
+            Text("Prod", tableName: "AutoMerge", bundle: .cherry).tag(MergeReach?.some(.prod))
+        }
+        Picker(String(localized: "Risk comment language", table: "AutoMerge", bundle: .cherry), selection: model.repoSetting(repo, \.riskLanguage)) {
+            Text("Default (English)", tableName: "AutoMerge", bundle: .cherry).tag(RiskLanguage?.none)
+            Text("English", tableName: "AutoMerge", bundle: .cherry).tag(RiskLanguage?.some(.en))
+            Text("Português (Brasil)", tableName: "AutoMerge", bundle: .cherry).tag(RiskLanguage?.some(.ptBR))
+        }
+        Caption(Text("Merges only two-way, small PRs with every check green, at the commit Cherry Flow rated. Workflows, auth, secrets, dependencies, infra and migrations always come to you. The single PR of a deliverable is never auto-merged.", tableName: "AutoMerge", bundle: .cherry))
+        if let pause = state.pause {
+            HStack {
+                Text(verbatim: model.autoMergePauseLine(pause)).foregroundStyle(Color.amber)
+                Spacer()
+                Button(String(localized: "Resume", table: "AutoMerge", bundle: .cherry)) { model.resumeAutoMerge(repo) }
+            }
         }
     }
 }

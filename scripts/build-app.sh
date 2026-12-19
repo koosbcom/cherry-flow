@@ -21,7 +21,7 @@ mkdir -p .build
 echo "Building. The first time takes a few minutes."
 # The cherry-flow CLI too: it ships inside the app, and the app links it at a fixed path for agents (CF-302).
 # And cherry-agent, which `cherry-agent install` (scripts/install-agent.sh) copies out of the app (CF-370).
-if ! { swift build -c release --product CherryFlow && swift build -c release --product cherry-flow && swift build -c release --product cherry-agent; } > "$LOG" 2>&1; then
+if ! { swift build -c release --product CherryFlow && swift build -c release --product cherry-flow && swift build -c release --product cherry-agent && swift build -c release --product cherry-risk; } > "$LOG" 2>&1; then
   grep -E '^/.*error:' "$LOG" | sort -u | head -20 || true
   echo "Build failed. Full log: $LOG"
   exit 1
@@ -34,6 +34,8 @@ BIN="$(swift build -c release --show-bin-path)"
 cp "$BIN/CherryFlow" "$APP/Contents/MacOS/CherryFlow"
 cp "$BIN/cherry-flow" "$APP/Contents/MacOS/cherry-flow"
 cp "$BIN/cherry-agent" "$APP/Contents/MacOS/cherry-agent"
+# The risk CLI the dispatcher calls, next to the app binary so the one ad hoc signature covers it.
+cp "$BIN/cherry-risk" "$APP/Contents/MacOS/cherry-risk"
 # The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
