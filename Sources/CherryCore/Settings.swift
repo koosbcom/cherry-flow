@@ -100,10 +100,13 @@ public struct RepoSettings: Codable, Equatable, Sendable {
     public var riskLanguage: RiskLanguage?
     /// When Sergio lifted the last auto-merge pause; a pause that started before it no longer holds.
     public var autoMergeResumedAt: Date?
+    /// True when the project's auto-merge rule turned `autoMerge` on, so turning the rule off can undo only that. Nil reads as false.
+    public var autoMergeByRule: Bool?
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case requireCi, converge, maxReverifies, maxRulings, models, riskComment, autoMerge, mergeReaches, riskLanguage, autoMergeResumedAt
+        case autoMergeByRule
     }
 
     // Old files lack the risk keys; every one of them is optional.
@@ -119,6 +122,7 @@ public struct RepoSettings: Codable, Equatable, Sendable {
         mergeReaches = try c.decodeIfPresent(MergeReach.self, forKey: .mergeReaches)
         riskLanguage = try c.decodeIfPresent(RiskLanguage.self, forKey: .riskLanguage)
         autoMergeResumedAt = try decodeWholeSecondDate(c, .autoMergeResumedAt)
+        autoMergeByRule = try c.decodeIfPresent(Bool.self, forKey: .autoMergeByRule)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -133,6 +137,7 @@ public struct RepoSettings: Codable, Equatable, Sendable {
         try c.encodeIfPresent(mergeReaches, forKey: .mergeReaches)
         try c.encodeIfPresent(riskLanguage, forKey: .riskLanguage)
         try c.encodeIfPresent(autoMergeResumedAt.map(wholeSecondISO), forKey: .autoMergeResumedAt)
+        try c.encodeIfPresent(autoMergeByRule, forKey: .autoMergeByRule)
     }
 }
 
