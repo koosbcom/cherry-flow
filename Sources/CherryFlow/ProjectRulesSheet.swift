@@ -157,31 +157,56 @@ private struct ProjectHoverCardHost: ViewModifier {
 private struct ProjectHoverCardView: View {
     let card: HoverCardContent
     let choose: (ProjectCardAction) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     static let width: CGFloat = 320
 
+    /// macOS text styles keep one size, so the card follows the Dynamic Type setting itself.
+    private var scale: CGFloat {
+        CGFloat(hoverCardTextScale(step: DynamicTypeSize.allCases.firstIndex(of: typeSize) ?? 3))
+    }
+    private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: (size * scale).rounded(), weight: weight) }
+    /// At the accessibility sizes long text wraps instead of being cut.
+    private var big: Bool { typeSize.isAccessibilitySize }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: card.project).font(.headline).lineLimit(1).truncationMode(.middle)
-                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: card.project).font(font(14, .semibold)).lineLimit(big ? 3 : 1).truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
 
             if !card.facts.isEmpty {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
-                    ForEach(card.facts, id: \.kind) { fact in
-                        GridRow {
-                            Text(verbatim: label(fact)).foregroundStyle(Color.soft).gridColumnAlignment(.leading)
-                            Text(verbatim: fact.value).lineLimit(1).truncationMode(.middle).monospacedDigit()
+                // Label and value side by side; at the accessibility sizes the value goes under its label.
+                Group {
+                    if big {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(card.facts, id: \.kind) { fact in
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(verbatim: label(fact)).foregroundStyle(Color.soft)
+                                    Text(verbatim: fact.value).lineLimit(3).monospacedDigit()
+                                }
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityElement(children: .combine)
+                            }
                         }
-                        .accessibilityElement(children: .combine)
+                    } else {
+                        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                            ForEach(card.facts, id: \.kind) { fact in
+                                GridRow {
+                                    Text(verbatim: label(fact)).foregroundStyle(Color.soft).gridColumnAlignment(.leading).fixedSize()
+                                    Text(verbatim: fact.value).lineLimit(1).truncationMode(.middle).monospacedDigit()
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
                     }
                 }
-                .font(.callout)
+                .font(font(13))
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Rules", tableName: "ProjectRules", bundle: .cherry).font(.caption.weight(.semibold)).foregroundStyle(Color.soft)
+                Text("Rules", tableName: "ProjectRules", bundle: .cherry).font(font(11, .semibold)).foregroundStyle(Color.soft)
                 ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
-                    Text(verbatim: line).font(.callout).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: line).font(font(13)).lineLimit(big ? 4 : 2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)
@@ -196,10 +221,10 @@ private struct ProjectHoverCardView: View {
             if let delete = card.destructiveAction {
                 Divider()
                 Button(role: .destructive) { choose(delete) } label: {
-                    Label { Text(verbatim: title(delete)) } icon: { Image(systemName: "trash") }
-                        .padding(.vertical, 4).contentShape(.rect)
+                    Label { Text(verbatim: title(delete)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "trash") }
+                        .font(font(13)).padding(.vertical, 4).contentShape(.rect)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .foregroundStyle(.red)
                 .accessibilityLabel(Text(verbatim: title(delete)))
             }
@@ -212,13 +237,18 @@ private struct ProjectHoverCardView: View {
     @ViewBuilder private var commonButtons: some View {
         ForEach(card.commonActions, id: \.self) { action in
             if action == .rules {
-                Button { choose(action) } label: { Text(verbatim: title(action)) }
+                Button { choose(action) } label: { buttonText(action) }
                     .buttonStyle(.borderedProminent).accessibilityLabel(Text(verbatim: title(action)))
             } else {
-                Button { choose(action) } label: { Text(verbatim: title(action)) }
+                Button { choose(action) } label: { buttonText(action) }
                     .buttonStyle(.bordered).accessibilityLabel(Text(verbatim: title(action)))
             }
         }
+    }
+
+    private func buttonText(_ action: ProjectCardAction) -> some View {
+        Text(verbatim: title(action)).font(font(13)).lineLimit(2).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true).padding(.vertical, big ? 4 : 0)
     }
 
     private func label(_ fact: HoverCardFact) -> String {

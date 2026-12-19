@@ -16,12 +16,12 @@ extension AppModel {
     func projectCard(_ project: String) -> HoverCardContent {
         reconcileRulesKey(project)
         let mine = snapshot.tasks.filter { $0.project == project }
-        // CF-427: an empty board has not been read yet, so the count is unknown and its line stays out.
-        let active = snapshot.tasks.isEmpty ? nil : mine.filter { ListKind.columns.contains($0.list) && $0.list != .done }.count
+        let config = sample ? [:] : configData.map { CherryCore.configRepoBusinesses(config: $0) } ?? [:]
+        let repos = hoverCardRepos(projectRepos(project), cardRepos: hoverCardCardRepos(mine), configRepos: config,
+                                   business: projectBusiness()(project))
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
-                                repos: hoverCardRepos(projectRepos(project), cardRepos: Set(mine.compactMap(\.repo))),
-                                activeCards: active)
+                                repos: repos, activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
     }
 
     /// Carries out what the card's action decided.

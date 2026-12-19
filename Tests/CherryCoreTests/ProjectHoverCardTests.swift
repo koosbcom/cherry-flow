@@ -229,12 +229,64 @@ import Testing
         #expect(two.facts.first?.value == "sprout/a, sprout/b")
     }
 
-    @Test("CF-427 the card names registered repos and the ones its cards use, not the fallback") func reposShown() {
+    @Test("CF-427 F1 the card names only repos tied to the project, never the served fallback") func reposShown() {
         let repos = [ProjectRepo(repo: "sprout/api", source: .config), ProjectRepo(repo: "sprout/app", source: .added),
                      ProjectRepo(repo: "sprout/site", source: .cards), ProjectRepo(repo: "other/tool", source: .cards)]
-        #expect(hoverCardRepos(repos, cardRepos: ["Sprout/Site"]) == ["sprout/api", "sprout/app", "sprout/site"])
-        // Only the fallback (every served repo, labelled as from cards) and no card of its own: no repo line.
-        #expect(hoverCardRepos([ProjectRepo(repo: "other/tool", source: .cards)], cardRepos: []) == [])
+        let config = ["sprout/api": "Sprout"]
+        #expect(hoverCardRepos(repos, cardRepos: ["Sprout/Site"], configRepos: config, business: "sprout")
+                == ["sprout/api", "sprout/app", "sprout/site"])
+        // The fallback: a served repo labelled from cards, and no card of the project names it.
+        #expect(hoverCardRepos([ProjectRepo(repo: "other/tool", source: .cards)], cardRepos: [], configRepos: [:], business: "sprout") == [])
+        // The fallback labelled config.json: a repo in config.json with no business, or another business's.
+        let fallback = [ProjectRepo(repo: "shared/tool", source: .config), ProjectRepo(repo: "orchard/web", source: .config)]
+        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: ["orchard/web": "orchard"], business: "sprout") == [])
+        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: [:], business: nil) == [])
+        // Its own business's config.json repo, or one its cards name, stays.
+        #expect(hoverCardRepos(fallback, cardRepos: ["shared/tool"], configRepos: ["orchard/web": "Orchard"], business: "orchard")
+                == ["shared/tool", "orchard/web"])
+    }
+
+    /// One board task of `project`, on `list`, with the dispatcher's repo and the card's `Repo:` line.
+    private func task(_ id: String, project: String = "Garden", list: ListKind = .building, repo: String? = nil, cardRepo: String? = nil) -> TaskItem {
+        var t = TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: project, title: "A task", topic: nil,
+                         list: list, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: nil)
+        t.cardRepo = cardRepo
+        return t
+    }
+
+    @Test("CF-427 F2 a new card's Repo: line counts before the dispatcher fills the repo") func cardRepoLine() {
+        let tasks = [task("a1", list: .toDo, cardRepo: "example-org/garden"),
+                     task("a2", repo: "example-org/api", cardRepo: "example-org/old")]
+        #expect(hoverCardCardRepos(tasks) == ["example-org/garden", "example-org/api"])
+        // Not served yet, so not among the project's ProjectRepos: the card still names it.
+        let repos = hoverCardRepos([], cardRepos: hoverCardCardRepos(tasks), configRepos: [:], business: nil)
+        #expect(repos == ["example-org/api", "example-org/garden"])
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
+        #expect(card.facts.first?.kind == .repos)
+        // Listed once, whatever the capitals.
+        #expect(hoverCardRepos([ProjectRepo(repo: "example-org/garden", source: .cards)], cardRepos: ["Example-Org/Garden"],
+                               configRepos: [:], business: nil) == ["example-org/garden"])
+    }
+
+    @Test("CF-427 F3 a read board counts zero; an unread one leaves the line out") func activeCount() {
+        let tasks = [task("d1", list: .done), task("b1", project: "Orchard", list: .building), task("k1", list: .backlog)]
+        #expect(hoverCardActiveCards(tasks, project: "Garden", boardLoaded: true) == 0)
+        #expect(hoverCardActiveCards([], project: "Garden", boardLoaded: true) == 0)
+        #expect(hoverCardActiveCards(tasks, project: "Garden", boardLoaded: false) == nil)
+        let live = tasks + [task("r1", list: .ready), task("n1", list: .needsYou), task("x1", list: .discarded)]
+        #expect(hoverCardActiveCards(live, project: "Garden", boardLoaded: true) == 2)
+        let zero = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    activeCards: hoverCardActiveCards(tasks, project: "Garden", boardLoaded: true))
+        #expect(zero.facts == [HoverCardFact(kind: .activeCards, value: "0", count: 0)])
+    }
+
+    @Test("CF-427 F4 the card's text grows with every Dynamic Type step, large being 1") func textScale() {
+        #expect(hoverCardTextScales.count == 12) // xSmall … accessibility5, as SwiftUI's DynamicTypeSize lists them
+        #expect(hoverCardTextScale(step: 3) == 1)
+        #expect(zip(hoverCardTextScales, hoverCardTextScales.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(hoverCardTextScale(step: 11) > 3)
+        #expect(hoverCardTextScale(step: 99) == hoverCardTextScale(step: 11))
+        #expect(hoverCardTextScale(step: -1) == hoverCardTextScale(step: 0))
     }
 
     @Test("CF-427 the card's own text is in the ProjectRules table") func newKeys() throws {

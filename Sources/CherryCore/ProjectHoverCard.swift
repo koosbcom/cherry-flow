@@ -73,11 +73,48 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
     return HoverCardContent(project: project, facts: facts, lines: lines, actions: actions)
 }
 
-/// The repos the card names: the ones registered for the project (config.json or Add repo…) and the ones its cards use.
-/// The plan check's fallback to every served repo is left out, so a project with neither shows no repo line.
-public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>) -> [String] {
+/// The repos the card names, only those tied to the project: added for it (Add repo…), owned in config.json by its
+/// business, or named by its cards (the dispatcher's repo, else the card's own `Repo:` line, so a new card counts before
+/// the dispatcher picks it up). The plan check's fallback to every served repo is left out, a config.json repo of no
+/// business or of another one included, so a project with none of these shows no repo line.
+/// `configRepos` maps a repo to its business, as `configRepoBusinesses(config:)` reads it.
+public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>, configRepos: [String: String], business: String?) -> [String] {
     let cards = Set(cardRepos.map { $0.lowercased() })
-    return repos.filter { $0.source != .cards || cards.contains($0.repo.lowercased()) }.map(\.repo)
+    let biz = business.map(normalizedBusiness)
+    let owner = Dictionary(configRepos.map { ($0.key.lowercased(), normalizedBusiness($0.value)) }, uniquingKeysWith: { a, _ in a })
+    var out = repos.filter { r in
+        let k = r.repo.lowercased()
+        switch r.source {
+        case .added: return true
+        case .config: return cards.contains(k) || (biz != nil && owner[k] == biz)
+        case .cards: return cards.contains(k)
+        }
+    }.map(\.repo)
+    // A card's repo the board does not serve yet is still the project's.
+    let listed = Set(out.map { $0.lowercased() })
+    var seen = Set<String>()
+    for repo in cardRepos.sorted(by: { $0.lowercased() < $1.lowercased() }) where !listed.contains(repo.lowercased()) && seen.insert(repo.lowercased()).inserted {
+        out.append(repo)
+    }
+    return out
+}
+
+/// The repos a project's cards name: the dispatcher's, else the card's `Repo:` line.
+public func hoverCardCardRepos(_ tasks: [TaskItem]) -> Set<String> { Set(tasks.compactMap { $0.repo ?? $0.cardRepo }) }
+
+/// How many of the project's cards are on the board and not done, or nil while the board has not been read.
+/// Once it has, a project whose cards are all done or gone counts zero.
+public func hoverCardActiveCards(_ tasks: [TaskItem], project: String, boardLoaded: Bool) -> Int? {
+    guard boardLoaded else { return nil }
+    return tasks.filter { $0.project == project && ListKind.columns.contains($0.list) && $0.list != .done }.count
+}
+
+/// The text size of the card for each Dynamic Type step, from xSmall to accessibility5, relative to the default (large).
+/// macOS text styles keep their size whatever the setting, so the card scales its fonts itself (body 17 pt ratios).
+public let hoverCardTextScales: [Double] = [14, 15, 16, 17, 19, 21, 23, 28, 33, 40, 47, 53].map { $0 / 17 }
+
+public func hoverCardTextScale(step: Int) -> Double {
+    hoverCardTextScales[min(max(step, 0), hoverCardTextScales.count - 1)]
 }
 
 /// What choosing an action does, so the view only carries it out.
