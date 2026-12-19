@@ -29,6 +29,48 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(screen.problem == nil)
     }
 
+    @Test("D3 a project without rules opens with all four rules off; auto-merge alone enables Save and stamps its date") func fourRulesOff() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        var screen = opened("Storefront", url)
+        #expect(screen.release == false)
+        #expect(screen.autoMerge == false)
+        #expect(screen.refactor == false)
+        #expect(screen.lint == false)
+        #expect(screen.canSave == false)
+        screen.autoMerge = true
+        #expect(screen.canSave)
+        screen.save(now: noon)
+        #expect(screen.problem == nil)
+        #expect(screen.canSave == false)
+        let saved = ProjectRulesBook.load(url: url)["Storefront"]
+        #expect(saved?.autoMerge == true)
+        #expect(saved?.autoMergeSince == noon)
+        #expect(saved?.release == false && saved?.refactor == false && saved?.lint == false)
+        let again = opened("Storefront", url)
+        #expect(again.autoMerge == true && again.refactor == false && again.lint == false)
+    }
+
+    @Test("D3 refactor and lint each enable Save and are written with their dates; turning one off clears it") func refactorAndLint() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        var screen = opened("Storefront", url)
+        screen.refactor = true
+        #expect(screen.canSave)
+        screen.lint = true
+        screen.save(now: ago(30))
+        var saved = ProjectRulesBook.load(url: url)["Storefront"]
+        #expect(saved?.refactorSince == ago(30))
+        #expect(saved?.lintSince == ago(30))
+
+        var again = opened("Storefront", url)
+        #expect(again.refactor && again.lint)
+        again.lint = false
+        #expect(again.canSave)
+        again.save(now: noon)
+        saved = ProjectRulesBook.load(url: url)["Storefront"]
+        #expect(saved?.refactorSince == ago(30))
+        #expect(saved?.lint == false && saved?.lintSince == nil)
+    }
+
     @Test("S2 turning release on and saving stamps releaseSince and survives a reload") func releaseOn() throws {
         let url = rulesFile(); defer { cleanUp(url) }
         var screen = opened("Storefront", url)
