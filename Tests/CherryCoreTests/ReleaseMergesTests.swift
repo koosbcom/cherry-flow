@@ -19,10 +19,10 @@ private func ok(_ out: String) -> CommandResult { CommandResult(status: 0, out: 
 private let shaA = String(repeating: "a", count: 40)
 private let shaB = String(repeating: "b", count: 40)
 private let since = ago(60)
-private let iso = ISO8601DateFormatter()
+private func isoText(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
 
 private func pr(_ n: Int, _ sha: String, _ at: Date, title: String = "A change") -> String {
-    #"{"number":\#(n),"title":"\#(title)","body":"","mergeCommit":{"oid":"\#(sha)"},"mergedAt":"\#(iso.string(from: at))"}"#
+    #"{"number":\#(n),"title":"\#(title)","body":"","mergeCommit":{"oid":"\#(sha)"},"mergedAt":"\#(isoText(at))"}"#
 }
 private func list(_ prs: String...) -> CommandResult { ok("[" + prs.joined(separator: ",") + "]") }
 private let rulesOn = ProjectRulesBook(rules: ["Garden": ProjectRules(release: true, releaseSince: since)])
@@ -42,7 +42,7 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
         #expect(jobs.first?.number == 7)
         #expect(jobs.first?.project == "Garden")
         let search = r.commands.first { $0.starts(with: prList) } ?? []
-        #expect(search.contains("merged:>=\(iso.string(from: since))"))
+        #expect(search.contains("merged:>=\(isoText(since))"))
         #expect(search.contains("number,title,body,mergeCommit,mergedAt"))
     }
 
