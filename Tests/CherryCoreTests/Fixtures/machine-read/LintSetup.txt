@@ -1,0 +1,2 @@
+# CF-472: English text in Sources/CherryCore/LintSetup.swift. It is the lint setup card's title and contract, read by the
+# dispatcher and the builder agent, so it stays English. One `<string> # <reason>` per line; `\\()` stands for an interpolation.
