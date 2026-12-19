@@ -5,7 +5,7 @@ import Testing
 // Text written to cards, threads, prompts, logs or the dispatcher stays English and is listed in
 // Fixtures/machine-read/AppMessages.txt with its reason.
 @Suite struct AppMessagesLocalizationTests {
-    static let files = ["Sources/CherryFlow/AppModel.swift", "Sources/CherryFlow/Services.swift"]
+    static let files = ["Sources/CherryFlow/AppModel.swift", "Sources/CherryFlow/Services.swift", "Sources/CherryFlow/AppModel+RiskSinglePR16.swift"]
 
     @Test("CF-226 no SwiftUI literal in AppModel.swift or Services.swift misses its bundle", arguments: files)
     func noUnlocalizedLiterals(_ file: String) throws {

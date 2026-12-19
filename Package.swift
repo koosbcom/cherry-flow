@@ -7,6 +7,8 @@ var targets: [Target] = [
     .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
     .target(name: "CherryStore", dependencies: ["CherryCore", .target(name: "CSQLite", condition: .when(platforms: [.linux]))]),
     .executableTarget(name: "cherry-inspect", dependencies: ["CherryCore"]),
+    // The risk CLI the dispatcher calls; the app bundle carries it in Contents/MacOS.
+    .executableTarget(name: "cherry-risk", dependencies: ["CherryCore"]),
     .executableTarget(name: "cherry-agent", dependencies: ["CherryCore", "CherryStore"]),
     // Not "cherryflow": macOS file names ignore case, so it would share the app's folder and binary name.
     .executableTarget(name: "cherry-flow", dependencies: ["CherryStore"]),

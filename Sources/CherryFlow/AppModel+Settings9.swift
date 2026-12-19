@@ -105,8 +105,10 @@ extension AppModel {
         var settings = appSettings
         if !served.isEmpty { settings.repos = settings.repos.filter { served[$0.key] != nil } } // repos config.json no longer serves stay in settings.json only
         let configData = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-        let o = dispatcherOverrides(settings: settings, projects: step9ByProject, vaultFolders: folders, configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
-                                    configRepos: Set(served.keys), configTaken: configTaken(configData)) { businessOf($0) }
+        let o = dispatcherOverridesReadingLocks(settings: settings, projects: step9ByProject, vaultFolders: folders,
+                                                configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
+                                                configRepos: Set(served.keys), configTaken: configTaken(configData),
+                                                dispatcherDir: URL(fileURLWithPath: folder)) { businessOf($0) }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(o) else { return }
         // Every change of this file restarts the dispatcher: write only when the bytes differ.

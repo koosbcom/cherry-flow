@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// A stand-in for GitHub's `gh`, for the step-14 kit's end-to-end test. Put it first on PATH under the name `gh`.
+// It reads and writes a JSON state ($FAKE_GH_STATE) and appends each call's argv as one JSON line to $FAKE_GH_LOG.
+// It answers only the calls cherry-risk and the test's engine adapter make; anything else exits 1.
+// State: {"login": "...", "pageSize": 30, "nextId": 1, "prs": {"<pr url>": {"repo", "number", "head", "base",
+//   "files": [...], "checks": [{"name","bucket"}], "required": [...], "comments": [{"id","login","body"}],
+//   "mergeStatus": 0 | 409, "merged": "<sha>"}}}
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+
+const argv = process.argv.slice(2);
+if (process.env.FAKE_GH_LOG) appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify(argv) + "\n");
+const STATE = process.env.FAKE_GH_STATE;
+if (!STATE) { process.stderr.write("fake-gh: FAKE_GH_STATE is not set\n"); process.exit(1); }
+const state = JSON.parse(readFileSync(STATE, "utf8"));
+const save = () => writeFileSync(STATE, JSON.stringify(state, null, 2) + "\n");
+const out = (s) => { process.stdout.write(s); process.exit(0); };
+const fail = (msg, code = 1) => { process.stderr.write(msg + "\n"); process.exit(code); };
+const prOf = (url) => state.prs[url] || fail(`HTTP 404: Not Found (${url})`);
+const urlOf = (repo, n) => `https://github.com/${repo}/pull/${n}`;
+const diffOf = (pr) => pr.files.map((f) =>
+  `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -1 +1,2 @@\n // context\n+// changed at ${pr.head.slice(0, 7)}\n`).join("");
+const allComments = () => Object.values(state.prs).flatMap((p) => p.comments || []);
+
+const [group, verb] = argv;
+if (group === "pr") {
+  const pr = prOf(argv[2]);
+  switch (verb) {
+    case "view":
+      out(JSON.stringify({ number: pr.number, title: "Date helper", headRefOid: pr.head, baseRefName: pr.base || "main",
+                           isDraft: false, state: "OPEN", mergeable: "MERGEABLE" }) + "\n");
+    case "diff": out(diffOf(pr));
+    case "checks":
+      if (argv.includes("--required")) out(JSON.stringify((pr.required || []).map((name) => ({ name }))) + "\n");
+      out(JSON.stringify(pr.checks || []) + "\n");
+    case "merge": {
+      const pinned = argv.find((a) => a.startsWith("--match-head-commit="))?.split("=")[1];
+      if (pr.mergeStatus === 409 || (pinned && pinned !== pr.head)) {
+        fail("GraphQL: Head branch was modified. Review and try the merge again. (HTTP 409)");
+      }
+      pr.merged = pr.head;
+      save();
+      out("");
+    }
+    case "update-branch": out("");
+    default: fail(`fake-gh: unexpected ${argv.join(" ")}`);
+  }
+}
+
+if (group !== "api") fail(`fake-gh: unexpected ${argv.join(" ")}`);
+if (argv.includes("user")) out(`${state.login}\n`);
+const path = argv.find((a) => a.startsWith("repos/")) || fail(`fake-gh: unexpected ${argv.join(" ")}`);
+const parts = path.split("/");
+const repo = `${parts[1]}/${parts[2]}`;
+
+if (argv.includes("--include")) {
+  const field = argv.find((a) => a.startsWith("body=@"));
+  const body = field ? readFileSync(field.slice(6), "utf8") : "";
+  if (argv.includes("PATCH")) {
+    const c = allComments().find((x) => x.id === Number(parts[5]));
+    if (!c) { process.stdout.write("HTTP/2.0 404 Not Found\n\n{}"); process.exit(1); }
+    c.body = body;
+    save();
+    out(`HTTP/2.0 200 OK\n\n${JSON.stringify({ id: c.id })}`);
+  }
+  if (argv.includes("POST")) {
+    const pr = prOf(urlOf(repo, parts[4]));
+    const id = state.nextId++;
+    (pr.comments ||= []).push({ id, login: state.login, body });
+    save();
+    out(`HTTP/2.0 201 Created\n\n${JSON.stringify({ id })}`);
+  }
+  fail(`fake-gh: unexpected ${argv.join(" ")}`);
+}
+
+// repos/R/issues/comments/ID
+if (parts[3] === "issues" && parts[4] === "comments") {
+  const c = allComments().find((x) => x.id === Number(parts[5])) || fail("HTTP 404: Not Found");
+  out(JSON.stringify({ id: c.id, body: c.body }) + "\n");
+}
+// repos/R/issues/N/comments, every page (--paginate --slurp)
+if (parts[3] === "issues" && parts[5] === "comments") {
+  const all = (prOf(urlOf(repo, parts[4])).comments || []).map((c) => ({ id: c.id, user: { login: c.login }, body: c.body }));
+  const size = state.pageSize || 30;
+  const pages = [];
+  for (let i = 0; i < Math.max(all.length, 1); i += size) pages.push(all.slice(i, i + size));
+  out(JSON.stringify(pages) + "\n");
+}
+// repos/R/pulls/N/files
+if (parts[3] === "pulls" && parts[5] === "files") out(prOf(urlOf(repo, parts[4])).files.join("\n") + "\n");
+// repos/R/compare/base...head
+if (parts[3] === "compare") out("0\n");
+fail(`fake-gh: unexpected ${argv.join(" ")}`);

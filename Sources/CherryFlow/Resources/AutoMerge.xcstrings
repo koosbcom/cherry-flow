@@ -1,0 +1,210 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "A merge to the base branch deploys to" : {
+      "comment" : "Settings ▸ repo: picker for how far a merge to the base branch reaches.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um merge na branch base faz deploy em"
+          }
+        }
+      }
+    },
+    "Auto-merge low-risk PRs" : {
+      "comment" : "Settings ▸ repo: row that turns auto-merge of low-risk PRs on or off.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-merge de PRs de baixo risco"
+          }
+        }
+      }
+    },
+    "Default (English)" : {
+      "comment" : "Settings ▸ repo: language picker left unset; the default is English.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padrão (inglês)"
+          }
+        }
+      }
+    },
+    "Default (Off)" : {
+      "comment" : "Settings ▸ repo: the auto-merge row left unset; config.json's default is off.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padrão (desligado)"
+          }
+        }
+      }
+    },
+    "Default (On)" : {
+      "comment" : "Settings ▸ repo: the risk or auto-merge row left unset; the default is on.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padrão (ligado)"
+          }
+        }
+      }
+    },
+    "Default (Prod)" : {
+      "comment" : "Settings ▸ repo: deploy picker left unset; the default is prod.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Padrão (Prod)"
+          }
+        }
+      }
+    },
+    "Dev" : {
+      "comment" : "Settings ▸ repo: a merge to the base branch deploys to the dev environment.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dev"
+          }
+        }
+      }
+    },
+    "English" : {
+      "comment" : "Settings ▸ repo: the risk comment is written in English.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inglês"
+          }
+        }
+      }
+    },
+    "Merges only two-way, small PRs with every check green, at the commit Cherry Flow rated. Workflows, auth, secrets, dependencies, infra and migrations always come to you. The single PR of a deliverable is never auto-merged." : {
+      "comment" : "Settings ▸ repo: what auto-merge merges and what it never merges.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faz merge só de PRs pequenos e reversíveis, com todos os checks verdes, no commit que o Cherry Flow avaliou. Workflows, autenticação, segredos, dependências, infra e migrações sempre vêm para você. O PR único de um entregável nunca recebe auto-merge."
+          }
+        }
+      }
+    },
+    "Nothing" : {
+      "comment" : "Settings ▸ repo: a merge to the base branch deploys nothing.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada"
+          }
+        }
+      }
+    },
+    "Paused: #%lld reverted #%lld on %@" : {
+      "comment" : "Settings ▸ repo: auto-merge is paused because a PR was reverted. Revert PR number, reverted PR number, date.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausado: #%lld reverteu #%lld em %@"
+          }
+        }
+      }
+    },
+    "Português (Brasil)" : {
+      "comment" : "Settings ▸ repo: the risk comment is written in Brazilian Portuguese. Language name, shown in that language.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "Prod" : {
+      "comment" : "Settings ▸ repo: a merge to the base branch deploys to production.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prod"
+          }
+        }
+      }
+    },
+    "Resume" : {
+      "comment" : "Settings ▸ repo: button that lifts the auto-merge pause.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retomar"
+          }
+        }
+      }
+    },
+    "Risk comment language" : {
+      "comment" : "Settings ▸ repo: picker for the language of the risk comment.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Idioma do comentário de risco"
+          }
+        }
+      }
+    },
+    "Risk comment on PRs" : {
+      "comment" : "Settings ▸ repo: row that turns the risk comment on PRs on or off.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comentário de risco nos PRs"
+          }
+        }
+      }
+    },
+    "The dispatcher has not published its lock list yet." : {
+      "comment" : "Settings ▸ repo: auto-merge-locks.json does not exist yet, so no repo is known to be locked.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O dispatcher ainda não publicou a lista de travas."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
