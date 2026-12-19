@@ -32,6 +32,24 @@ public func addedRepoSettings(repo: String, settings: AppSettings, ruleOn: Bool)
     autoMergeRuleSettings(repos: [repo], settings: settings, old: false, new: ruleOn)
 }
 
+/// What `projectRepos(project:added:configRepos:businessOf:)` needs to list a project's repos.
+public struct ProjectRepoInputs {
+    public var added: AddedProject?
+    /// config.json's "owner/name" to its business; a repo with no business is not in it.
+    public var configRepos: [String: String]
+    public var businessOf: (String) -> String?
+    public init(added: AddedProject?, configRepos: [String: String], businessOf: @escaping (String) -> String?) {
+        self.added = added; self.configRepos = configRepos; self.businessOf = businessOf
+    }
+}
+
+/// CF-471: Settings after Save of Rules… takes `project`'s auto-merge from `old` to `new` (nil: no rules, so off), for the
+/// repos `projectRepos` lists and no others, so a config.json repo with no business keeps its row as it is.
+public func autoMergeRuleApply(project: String, old: ProjectRules?, new: ProjectRules?, settings: AppSettings, repos: ProjectRepoInputs) -> AppSettings {
+    let list = projectRepos(project: project, added: repos.added, configRepos: repos.configRepos, businessOf: repos.businessOf)
+    return autoMergeRuleSettings(repos: list, settings: settings, old: old?.autoMerge ?? false, new: new?.autoMerge ?? false)
+}
+
 /// The key Settings already uses for `repo` in any spelling, else `repo` itself, so one repo never gets two entries.
 private func settingsKey(_ repo: String, in s: AppSettings) -> String {
     if s.repos[repo] != nil { return repo }

@@ -275,6 +275,9 @@ extension AppModel {
             s.added = merged
             let refused = setStep9(d.project, s) // also rewrites the overrides file
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
+            // CF-471: with the project's auto-merge rule on, the new repos start with auto-merge on.
+            let ruleRefused = autoMergeRuleForAddedRepos(project: d.project, repos: rows.map(\.github))
+            if !ruleRefused.isEmpty { throw Problem(description: ruleRefused.joined(separator: " ")) }
             readServedRepos()
             let list = rows.map(\.github).sorted().joined(separator: ", ")
             let counted = Set(featureRepos(d.project))

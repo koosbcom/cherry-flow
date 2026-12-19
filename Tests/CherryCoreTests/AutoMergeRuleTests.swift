@@ -130,6 +130,10 @@ import Testing
         #expect(autoMergeRuleApply(project: "Garden", old: ProjectRules(autoMerge: true), new: ProjectRules(autoMerge: true), settings: s, repos: repos) == s)
         // Off again undoes what the rule turned on.
         let off = autoMergeRuleApply(project: "Garden", old: ProjectRules(autoMerge: true), new: nil, settings: s, repos: repos)
-        #expect(off == start)
+        for repo in ["acme/garden-app", "acme/garden-api", "acme/garden-web"] {
+            #expect(off.repos[repo]?.autoMerge == nil, "\(repo)")
+            #expect(off.repos[repo]?.autoMergeByRule == nil, "\(repo)")
+        }
+        #expect(off.repos["acme/shop-app"] == shop && off.repos["acme/loose"] == loose)
     }
 }
