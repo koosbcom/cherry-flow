@@ -1,0 +1,2 @@
+# CF-467: English text in Sources/CherryCore/ReleaseMerges.swift. It goes to `gh`, the release agent or the ledger, so it stays English.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
