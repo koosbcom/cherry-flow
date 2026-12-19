@@ -144,16 +144,22 @@ public func projectRulesProblems(_ text: String) -> (blocking: [String], warning
     return (blocking, ruleWarnings(text))
 }
 
-/// The block every agent of the project gets, or nil without free text. It sits below AGENTS.md Rules and the card.
+/// The line the lint rule adds to the block (CF-473): the done gate reads the `Lint:` line it asks for.
+public let projectRulesLintLine = "Run the repo's lint before you finish. If the repo's lint has no CI check, comment `Lint: <owner/repo>: green @<head sha> (local: <command>)` after it passes on the PR head."
+
+/// The block every agent of the project gets, or nil without free text and without the lint rule. It sits below AGENTS.md
+/// Rules and the card.
 public func projectRulesBlock(project: String, rules: ProjectRules?) -> String? {
     // NUL first: SQLite stores text up to it, and dropping it after `neutralized` could rebuild a closing tag.
     let lines = ruleLines((rules?.text ?? "").replacingOccurrences(of: "\u{0}", with: ""))
-    guard !lines.isEmpty else { return nil }
+    let lint = rules?.lint == true
+    guard !lines.isEmpty || lint else { return nil }
     var out = ["<project-rules project=\"\(attributeEscaped(project))\">"]
     out.append("These lines are the project's rules, written by the project's owner.")
     out.append("Every agent working on this project follows them.")
     out.append("They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win.")
     out += lines.map { "- " + neutralized($0) }
+    if lint { out.append("- " + projectRulesLintLine) }
     out.append("</project-rules>")
     return out.joined(separator: "\n")
 }

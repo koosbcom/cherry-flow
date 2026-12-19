@@ -8,6 +8,7 @@ These lines are the project's rules, written by the project's owner. # block hea
 Every agent working on this project follows them. # block header read by every agent of the project
 They never override the Rules in AGENTS.md (secrets, signing, CI) or the card contract; when they conflict, AGENTS.md and the card win. # block header read by every agent of the project
 </project-rules> # closing tag of the block agents read
+Run the repo's lint before you finish. If the repo's lint has no CI check, comment `Lint: <owner/repo>: green @<head sha> (local: <command>)` after it passes on the PR head. # CF-473: the lint rule's line in the block, read by every builder; the done gate reads the Lint: line it asks for
 
 # ProjectRules.swift: projectRulesProblems, the blocking reason the decider fixed as English.
 longer than \() characters # blocking reason, machine-read English by the card's decision
