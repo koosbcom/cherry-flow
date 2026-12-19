@@ -147,4 +147,90 @@ private func dispatcher(prodDone: Date?) -> DispatcherData {
         #expect(RefactorLedger.load(url: url) == ledger)
         #expect(refactorLedgerURL(home: URL(fileURLWithPath: "/Users/x")).path == "/Users/x/Library/Application Support/Cherry Flow/refactor-cards.json")
     }
+
+    @Test("S3 a skipped entry in the ledger means no job") func skipped() {
+        var ledger = RefactorLedger()
+        ledger[project: "Garden", deliverable: "D1"] = RefactorLedger.Entry(skipped: "no files")
+        #expect(dueRefactors(deliverables: [delivery()], tasks: board, dispatcher: dispatcher(prodDone: ago(10)), rules: rules, ledger: &ledger, now: noon).isEmpty)
+    }
+
+    // CF-470: the refactor card itself.
+
+    @Test("S3 refactorFiles joins the files of every PR without repeating, one gh call per PR") func files() {
+        let runner = GhRunner(["7": filesJSON(["Sources/A.swift", "Sources/B.swift"]), "8": filesJSON(["Sources/B.swift", "Tests/ATests.swift"])])
+        let files = refactorFiles(repo: repoA, prs: [7, 8, 9], runner: runner)
+        #expect(files == ["Sources/A.swift", "Sources/B.swift", "Tests/ATests.swift"])
+        #expect(runner.commands == [7, 8, 9].map { ["gh", "pr", "view", "\($0)", "--repo", repoA, "--json", "files"] })
+    }
+
+    @Test("S3 refactorFiles is empty when no PR could be read") func noFiles() {
+        let runner = GhRunner(["7": CommandResult(status: 0, out: "not json", err: ""), "8": filesJSON([])])
+        #expect(refactorFiles(repo: repoA, prs: [7, 8, 9], runner: runner).isEmpty)
+        #expect(refactorFiles(repo: repoA, prs: [], runner: runner).isEmpty)
+    }
+
+    @Test("S3 refactorPRs lists the delivery's merged PRs in the job's repo, Merged: lines included") func prs() {
+        var d = delivery(); d.cards["c2"] = seen("c2"); d.cards["c3"] = seen("c3")
+        let tasks = board + [task("c2", repo: repoB, pr: pr(repoB, 3)), task("c3", repo: "ACME/Garden-App", pr: pr("ACME/Garden-App", 8))]
+        let job = RefactorJob(project: "Garden", deliverable: "D1", feature: "Alerts", repo: repoA, finishedAt: ago(10))
+        #expect(refactorPRs(job: job, deliverable: d, tasks: tasks, dispatcher: dispatcher(prodDone: ago(10))) == [7, 8])
+        var single = delivery(); single.singlePR = true
+        var prod = Stage(kind: .prod, card: "prod"); prod.note = "Merged: \(repoA)#12@\(String(repeating: "a", count: 40))"
+        single.stages = [prod]
+        #expect(refactorPRs(job: job, deliverable: single, tasks: board, dispatcher: dispatcher(prodDone: ago(10))) == [7, 12])
+    }
+
+    @Test("S3 the card desc has Refactor of, the repo's Repo line and only the given files") func desc() {
+        let files = ["Sources/A.swift", "Sources/B.swift"]
+        let desc = refactorCardDesc(project: "Garden", repo: repoA, deliverable: "D1", files: files, feature: "Alerts")
+        #expect(refactorOfLine(desc) == "D1")
+        #expect(isRefactorCard(desc: desc))
+        #expect(repoLine(desc) == repoA)
+        #expect(pathFiles(desc) == files)
+        #expect(desc.contains("Topic: Alerts"))
+        #expect(desc.contains("any change outside the list is refused"))
+        let title = refactorCardTitle(project: "Garden", feature: "Alerts", repo: repoA)
+        #expect(title.hasPrefix("[Garden] "))
+        #expect(toDoProblems(title: title, desc: desc, new: true) { _ in true } == nil)
+    }
+
+    @Test("S3 with 500 files the desc fits in 8,000 characters and says how many were cut") func manyFiles() {
+        let files = (1...500).map { "Sources/Module\($0)/Feature\($0)/File\($0).swift" }
+        let desc = refactorCardDesc(project: "Garden", repo: repoA, deliverable: "D1", files: files)
+        #expect(desc.utf16.count <= 8_000)
+        let listed = pathFiles(desc)
+        let cut = files.count - listed.count
+        #expect(cut > 0 && listed == Array(files.prefix(listed.count)))
+        #expect(desc.contains("+\(cut) files"))
+        #expect(toDoProblems(title: "[Garden] Refactor", desc: desc, new: true) { _ in true } == nil)
+    }
+
+    @Test("every English sentence in RefactorRule.swift is in RefactorRule.txt with a reason") func machineRead() throws {
+        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/RefactorRule.txt")
+        #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
+        let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/RefactorRule.swift"), allow: "RefactorRule")
+        #expect(bare == [], "\(bare)")
+    }
+}
+
+/// The files on the desc's `Path:` line, the `+N files` note left out.
+private func pathFiles(_ desc: String) -> [String] {
+    guard let line = desc.firstMatch(of: /(?m)Path:[ \t]*(.+)$/)?.1 else { return [] }
+    return line.components(separatedBy: ", ").filter { !$0.hasPrefix("+") }
+}
+
+private func filesJSON(_ paths: [String]) -> CommandResult {
+    let files = paths.map { #"{"path":"\#($0)","additions":1,"deletions":0}"# }.joined(separator: ",")
+    return CommandResult(status: 0, out: #"{"files":[\#(files)]}"#, err: "")
+}
+
+/// Answers `gh pr view <n>` from a table; any other PR fails as gh does.
+private final class GhRunner: CommandRunner, @unchecked Sendable {
+    var commands: [[String]] = []
+    let answers: [String: CommandResult]
+    init(_ answers: [String: CommandResult]) { self.answers = answers }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        return answers[args.count > 3 ? args[3] : ""] ?? CommandResult(status: 1, out: "", err: "GraphQL: Could not resolve to a PullRequest")
+    }
 }
