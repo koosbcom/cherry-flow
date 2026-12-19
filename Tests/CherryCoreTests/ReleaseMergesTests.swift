@@ -3,6 +3,7 @@ import Testing
 @testable import CherryCore
 
 // CF-463: every PR merged into a repo's base after `releaseSince` is due a release, whatever card (or none) it came from.
+// CF-467: each job is published by the local `gh`, once, with Latest only on the newest merge.
 
 private final class FakeRunner: CommandRunner, @unchecked Sendable {
     var rules: [([String], CommandResult)]
@@ -161,4 +162,234 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
         #expect(ReleaseMergeLedger.load(url: url).entries.isEmpty)
         #expect(releaseMergesURL(home: URL(fileURLWithPath: "/h")).path == "/h/Library/Application Support/Cherry Flow/release-merges.json")
     }
+
+    // MARK: - CF-467: publishing the jobs
+
+    @Test("S2 one job makes exactly one gh release create on its merge sha; a second pass with the ledger makes none")
+    func oneJobOneRelease() async throws {
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(10))
+        var ledger = ReleaseMergeLedger()
+        let jobs = dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh)
+        let job = try #require(jobs.first)
+        #expect(jobs.count == 1)
+        let value = await publishMergeRelease(job: job, isNewest: mergeReleaseIsNewest(job, in: jobs), runner: gh, ask: agentCiting(shaA),
+                                              sleep: { _ in }, ledger: &ledger, lockFolder: mergeLocks)
+        #expect(value == "v1.1.0")
+        #expect(gh.creates.count == 1)
+        let create = try #require(gh.creates.first)
+        #expect(create.starts(with: ["gh", "release", "create", "v1.1.0", "--repo", "acme/garden-app", "--target", shaA]))
+        #expect(!create.contains { $0.hasPrefix("--latest") })
+        #expect(ledger.value(repo: "acme/garden-app", sha: shaA) == "v1.1.0")
+        // The next refresh reads the ledger: no job, no second create.
+        #expect(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).isEmpty)
+        #expect(gh.creates.count == 1)
+    }
+
+    @Test("S2 two jobs in one batch: only the newest merge goes without --latest=false")
+    func onlyNewestIsLatest() async throws {
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(20))
+        gh.merge(8, shaB, ago(10))
+        var ledger = ReleaseMergeLedger()
+        let jobs = dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh)
+        #expect(jobs.map(\.mergeSha) == [shaA, shaB])
+        #expect(jobs.map { mergeReleaseIsNewest($0, in: jobs) } == [false, true])
+        for job in jobs {
+            _ = await publishMergeRelease(job: job, isNewest: mergeReleaseIsNewest(job, in: jobs), runner: gh, ask: agentCiting(job.mergeSha),
+                                          sleep: { _ in }, ledger: &ledger, lockFolder: mergeLocks)
+        }
+        #expect(gh.creates.count == 2)
+        #expect(gh.creates.first?.contains("--latest=false") == true)
+        #expect(gh.creates.first?.contains(shaA) == true)
+        #expect(gh.creates.last?.contains { $0.hasPrefix("--latest") } == false)
+        #expect(gh.creates.last?.contains(shaB) == true)
+    }
+
+    @Test("S2 a batch of merges older than the newest one the ledger records as released never becomes Latest")
+    func reprocessedNeverLatest() async throws {
+        let shaC = String(repeating: "c", count: 40)
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(20))
+        gh.merge(8, shaB, ago(15))
+        gh.merge(9, shaC, ago(5))
+        var ledger = ReleaseMergeLedger()
+        ledger.record(repo: "acme/garden-app", sha: shaC, value: "v1.4.0") // released earlier, by a card job or a merge job
+        let jobs = dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh)
+        #expect(jobs.map(\.mergeSha) == [shaA, shaB])
+        #expect(jobs.map { mergeReleaseIsNewest($0, in: jobs) } == [false, false])
+        for job in jobs {
+            _ = await publishMergeRelease(job: job, isNewest: mergeReleaseIsNewest(job, in: jobs), runner: gh, ask: agentCiting(job.mergeSha),
+                                          sleep: { _ in }, ledger: &ledger, lockFolder: mergeLocks)
+        }
+        #expect(gh.creates.count == 2)
+        #expect(gh.creates.allSatisfy { $0.contains("--latest=false") })
+    }
+
+    @Test("S2 a 429 on create waits and tries again")
+    func rateLimitedThenReleased() async throws {
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(10))
+        gh.createFailures = ["HTTP 429: API rate limit exceeded"]
+        var ledger = ReleaseMergeLedger()
+        let job = try #require(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).first)
+        let waits = Waits()
+        let value = await publishMergeRelease(job: job, isNewest: true, runner: gh, ask: agentCiting(shaA), sleep: waits.sleep,
+                                              ledger: &ledger, lockFolder: mergeLocks)
+        #expect(waits.seconds == [1])
+        #expect(gh.creates.count == 2)
+        #expect(value == "v1.1.0")
+        #expect(ledger.value(repo: "acme/garden-app", sha: shaA) == "v1.1.0")
+    }
+
+    @Test("S2 a 403 or 429 that keeps failing after the waits of 1 s, 2 s and 4 s goes into the ledger as not released")
+    func rateLimitedThreeTimes() async throws {
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(10))
+        gh.createFailures = ["HTTP 429: API rate limit exceeded", "HTTP 403: secondary rate limit", "HTTP 429: API rate limit exceeded",
+                             "HTTP 429: API rate limit exceeded"]
+        var ledger = ReleaseMergeLedger()
+        let job = try #require(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).first)
+        let waits = Waits()
+        let value = await publishMergeRelease(job: job, isNewest: true, runner: gh, ask: agentCiting(shaA), sleep: waits.sleep,
+                                              ledger: &ledger, lockFolder: mergeLocks)
+        #expect(waits.seconds == [1, 2, 4])
+        #expect(gh.creates.count == 4)
+        let stored = try #require(ledger.value(repo: "acme/garden-app", sha: shaA))
+        #expect(stored.hasPrefix("not released: "))
+        #expect(value == stored)
+        // Settled: the next pass makes no job.
+        #expect(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).isEmpty)
+    }
+
+    @Test("S2 the agent gets the PR's title and body, not a card")
+    func agentReadsThePR() async throws {
+        let gh = MergeGitHub()
+        gh.merge(7, shaA, ago(10), title: "Add the planter", body: "Planters hold three pots.")
+        var ledger = ReleaseMergeLedger()
+        let job = try #require(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).first)
+        let prompts = Prompts()
+        _ = await publishMergeRelease(job: job, isNewest: true, runner: gh, ask: prompts.ask(replyCiting(shaA)), sleep: { _ in },
+                                      ledger: &ledger, lockFolder: mergeLocks)
+        let prompt = try #require(prompts.all.first)
+        #expect(prompt.contains("#7"))
+        #expect(prompt.contains("Add the planter"))
+        #expect(prompt.contains("Planters hold three pots."))
+        #expect(prompt.contains(releaseLevelPrompt(repo: "acme/garden-app", previousTag: "v1.0.0", commits: [gh.commit(shaA)])))
+        #expect(!prompt.contains("trello"))
+    }
+
+    @Test("S2 a release published by a card job records its sha, and dueMergeReleases does not return that merge")
+    func cardJobRecordsTheSha() async throws {
+        let gh = MergeGitHub()
+        let prURL = URL(string: "https://github.com/acme/garden-app/pull/7")!
+        gh.merge(7, shaA, ago(10))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("release-merges.json")
+        let job = ReleaseJob(card: "c1", shortLink: "s-c1", project: "Garden", repo: "acme/garden-app", pr: prURL, releaseSince: since)
+        let line = await runReleaseJob(job, runner: gh, ask: agentCiting(shaA), lockFolder: mergeLocks, ledgerURL: url)
+        #expect(line?.hasPrefix("Released: acme/garden-app@v1.1.0 ") == true)
+        var ledger = ReleaseMergeLedger.load(url: url)
+        #expect(ledger.value(repo: "acme/garden-app", sha: shaA) == "v1.1.0")
+        #expect(dueMergeReleases(rules: rulesOn, repos: gardenRepos, ledger: &ledger, runner: gh).isEmpty)
+        #expect(gh.creates.count == 1)
+    }
+
+    @Test("S2 every English sentence in ReleaseMerges.swift is in ReleaseMerges.txt with a reason") func machineRead() throws {
+        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ReleaseMerges.txt")
+        #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
+        let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ReleaseMerges.swift"), allow: "ReleaseMerges")
+        #expect(bare == [], "\(bare)")
+    }
+}
+
+// MARK: - CF-467 fakes
+
+private let mergeLocks = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-flow-release-merges-tests")
+
+/// GitHub for acme/garden-app: v1.0.0 on the first commit, then one commit per merged PR, oldest first. `gh release create`
+/// adds the tag and the release; the first answers of `createFailures` are failures instead.
+private final class MergeGitHub: CommandRunner, @unchecked Sendable {
+    private let repo = "acme/garden-app"
+    private let start = String(repeating: "0", count: 40)
+    private var history: [ReleaseCommit]
+    private var prs: [(number: Int, title: String, body: String, sha: String, at: Date)] = []
+    private var tags: [(name: String, sha: String)]
+    private var releases: [String]
+    var createFailures: [String] = []
+    private(set) var commands: [[String]] = []
+    private let lock = NSLock()
+    init() {
+        history = [ReleaseCommit(sha: start, subject: "chore: start", body: "")]
+        tags = [("v1.0.0", start)]
+        releases = ["v1.0.0"]
+    }
+    func merge(_ number: Int, _ sha: String, _ at: Date, title: String = "A change", body: String = "") {
+        lock.withLock {
+            history.append(ReleaseCommit(sha: sha, subject: "feat: \(title.lowercased())", body: ""))
+            prs.append((number, title, body, sha, at))
+        }
+    }
+    func commit(_ sha: String) -> ReleaseCommit { lock.withLock { history.first { $0.sha == sha }! } }
+    var creates: [[String]] { lock.withLock { commands.filter { $0.starts(with: ["gh", "release", "create"]) } } }
+    func run(_ args: [String], in dir: URL) -> CommandResult { lock.withLock { answer(args) } }
+    private func answer(_ args: [String]) -> CommandResult {
+        commands.append(args)
+        func json(_ value: Any) -> CommandResult {
+            ok(String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!)
+        }
+        if args.starts(with: ["gh", "pr", "list", "--repo", repo]) {
+            return json(prs.map { ["number": $0.number, "title": $0.title, "body": $0.body, "mergeCommit": ["oid": $0.sha],
+                                   "mergedAt": isoText($0.at)] as [String: Any] })
+        }
+        if args.starts(with: ["gh", "pr", "view"]), let n = Int(args[3].split(separator: "/").last ?? ""),
+           let pr = prs.first(where: { $0.number == n }) {
+            return json(["state": "MERGED", "mergeCommit": ["oid": pr.sha], "mergedAt": isoText(pr.at)] as [String: Any])
+        }
+        if args.starts(with: ["gh", "release", "list", "--repo", repo]) {
+            return json(releases.reversed().map { ["tagName": $0] })
+        }
+        if args.starts(with: ["gh", "release", "view"]) {
+            let tag = args[3]
+            guard releases.contains(tag) else { return CommandResult(status: 1, out: "", err: "release not found") }
+            if args.last == "targetCommitish" { return json(["targetCommitish": tags.first { $0.name == tag }!.sha]) }
+            return json(["url": "https://github.com/\(repo)/releases/tag/\(tag)"])
+        }
+        if args.starts(with: ["gh", "api", "repos/\(repo)/tags"]) { return ok(tags.map { "\($0.name) \($0.sha)\n" }.joined()) }
+        if args.starts(with: ["gh", "api", "repos/\(repo)/releases/latest"]) { return json(["tag_name": releases.last!]) }
+        if args.count > 2, args[0...1] == ["gh", "api"], args[2].hasPrefix("repos/\(repo)/compare/") {
+            let refs = args[2].dropFirst("repos/\(repo)/compare/".count).split(separator: "?")[0].components(separatedBy: "...")
+            let baseSha = tags.first { $0.name == refs[0] }?.sha ?? refs[0]
+            guard let b = history.firstIndex(where: { $0.sha == baseSha }), let h = history.firstIndex(where: { $0.sha == refs[1] }) else {
+                return CommandResult(status: 1, out: "", err: "no such ref")
+            }
+            let commits = h > b ? Array(history[(b + 1)...h]) : []
+            return json([["commits": commits.map { ["sha": $0.sha, "commit": ["message": $0.subject]] }]])
+        }
+        if args.starts(with: ["gh", "release", "create"]) {
+            if !createFailures.isEmpty { return CommandResult(status: 1, out: "", err: createFailures.removeFirst()) }
+            let target = args[args.firstIndex(of: "--target")! + 1]
+            tags.append((args[3], target)); releases.append(args[3])
+            return ok("")
+        }
+        return CommandResult(status: 1, out: "", err: "unexpected: \(args.joined(separator: " "))")
+    }
+}
+
+private func replyCiting(_ sha: String) -> String { #"{"level":"minor","why":"Adds a feature.","commits":["\#(sha.prefix(7))"]}"# }
+private func agentCiting(_ sha: String) -> @Sendable (String) async throws -> String { { _ in replyCiting(sha) } }
+
+private final class Prompts: @unchecked Sendable {
+    private(set) var all: [String] = []
+    private let lock = NSLock()
+    func ask(_ reply: String) -> @Sendable (String) async throws -> String {
+        { [self] prompt in lock.withLock { all.append(prompt) }; return reply }
+    }
+}
+
+private final class Waits: @unchecked Sendable {
+    private(set) var seconds: [Double] = []
+    private let lock = NSLock()
+    var sleep: @Sendable (Double) async -> Void { { [self] s in lock.withLock { seconds.append(s) } } }
 }

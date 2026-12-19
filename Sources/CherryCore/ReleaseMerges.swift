@@ -5,6 +5,8 @@ import Foundation
 // card, so the jobs of CF-412 and CF-414 and this one never release the same merge twice: the ledger remembers each merge,
 // and a release GitHub already has on the sha is written to the ledger instead of making a job. Direct pushes to the base
 // and merges into any other branch make no job. Every line goes to `gh` or the ledger, so it stays English.
+// CF-467: each job becomes one release, created by the local `gh` with the user's login (so `on: release` workflows run), one
+// at a time. Only the newest merge of a repo may become Latest; an older one gets `--latest=false`.
 
 /// A repo of a project and the branch its releases follow: `AddedRepo.baseBranch`, or nil to ask GitHub for the default.
 public struct ReleaseRepo: Equatable, Hashable, Sendable {
@@ -36,6 +38,8 @@ public struct MergeReleaseJob: Equatable, Sendable {
     public var mergeSha: String
     public var mergedAt: Date
     public var releaseSince: Date
+    /// When the newest merge of this repo that the ledger records as released (with a tag) was merged; nil when none is.
+    public var newestReleasedAt: Date?
     public init(project: String, repo: String, base: String, pr: BaseMergedPR, releaseSince: Date) {
         self.project = project; self.repo = repo; self.base = base; self.number = pr.number; self.title = pr.title; self.body = pr.body
         self.mergeSha = pr.mergeSha; self.mergedAt = pr.mergedAt; self.releaseSince = releaseSince
@@ -64,6 +68,19 @@ public struct ReleaseMergeLedger: Equatable, Sendable {
         }
         return ReleaseMergeLedger(entries: entries)
     }
+
+    /// Reads the file, changes it and writes it back. A ledger that cannot be written stays as it was: the merge is due again.
+    public static func update(url: URL, _ change: (inout ReleaseMergeLedger) -> Void) {
+        var ledger = load(url: url)
+        change(&ledger)
+        try? ledger.save(url: url)
+    }
+
+    /// True when `value` names a release's tag rather than `not released: <why>`.
+    public static func isReleased(_ value: String) -> Bool { !value.hasPrefix(notReleasedPrefix) }
+
+    /// How a merge that was not released is written.
+    public static let notReleasedPrefix = "not released: "
 
     /// Writes the whole ledger atomically, creating the folder if needed.
     public func save(url: URL) throws {
@@ -152,6 +169,7 @@ public func dueMergeReleases(rules: ProjectRulesBook, repos: [String: [ReleaseRe
     var jobs: [MergeReleaseJob] = []
     var keys: Set<String> = []
     var bases: [String: String?] = [:]
+    var releasedAt: [String: Date] = [:]
     for project in repos.keys.sorted() {
         guard let since = ruleActive(rules[project]) else { continue }
         for r in repos[project] ?? [] {
@@ -175,11 +193,154 @@ public func dueMergeReleases(rules: ProjectRulesBook, repos: [String: [ReleaseRe
                     jobs.append(job)
                 }
             }
+            for pr in prs {
+                guard let value = ledger.value(repo: r.repo, sha: pr.mergeSha), ReleaseMergeLedger.isReleased(value) else { continue }
+                releasedAt[id] = max(releasedAt[id] ?? pr.mergedAt, pr.mergedAt)
+            }
         }
     }
+    for i in jobs.indices { jobs[i].newestReleasedAt = releasedAt[jobs[i].repo.lowercased()] }
     return jobs.enumerated().sorted { a, b in
         a.element.mergedAt != b.element.mergedAt ? a.element.mergedAt < b.element.mergedAt : a.offset < b.offset
     }.map(\.element)
+}
+
+// MARK: - Publishing (CF-467)
+
+/// True when `job` may become Latest: it is the newest merge of its repo in `batch`, and newer than every merge of that repo
+/// the ledger records as released. A reprocessed older merge never becomes Latest (decider, 2026-12-19).
+public func mergeReleaseIsNewest(_ job: MergeReleaseJob, in batch: [MergeReleaseJob]) -> Bool {
+    let id = job.repo.lowercased()
+    let later = batch.contains { other in
+        other.repo.lowercased() == id && other.key != job.key && other.mergedAt > job.mergedAt
+    }
+    if later { return false }
+    if let released = job.newestReleasedAt, released >= job.mergedAt { return false }
+    return true
+}
+
+/// The waits, in seconds, before each new try when GitHub answers 403 or 429; when they run out the merge is not released.
+public let mergeReleaseWaits: [TimeInterval] = [1, 2, 4]
+
+/// The waits between two merge releases the app creates, in seconds.
+public let mergeReleaseGap: TimeInterval = 1
+
+/// How much of the PR's description the agent is shown.
+public let mergeReleaseBodyLimit = 2000
+
+/// What the release agent is asked for a merge: the PR's number, title and description, then the commits and the rules.
+public func mergeReleasePrompt(job: MergeReleaseJob, previousTag: String?, commits: [ReleaseCommit]) -> String {
+    var head = "This release is for pull request #\(job.number) of \(job.repo), merged into \(job.base): \(singleLine(job.title))"
+    let body = String(job.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(mergeReleaseBodyLimit))
+    if !body.isEmpty { head += "\n\nThe pull request's description:\n" + body }
+    return head + "\n\n" + releaseLevelPrompt(repo: job.repo, previousTag: previousTag, commits: commits)
+}
+
+/// Publishes the release of one merge and writes its outcome in `ledger`: the tag, or `not released: <why>`. Returns that
+/// value, or nil when nothing was decided yet (a read failed, or the job is no longer due), so the merge stays due.
+/// The agent chooses the level from the PR's title and description and the commits. The release is created with
+/// `--target <merge sha>`, and with `--latest=false` unless `isNewest` (`mergeReleaseIsNewest`). A 403 or 429 from GitHub is
+/// tried again after each of `mergeReleaseWaits`; a release already on the sha is reused, never made twice.
+public func publishMergeRelease(job: MergeReleaseJob, isNewest: Bool, runner: any CommandRunner,
+                                ask: @Sendable (String) async throws -> String,
+                                sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+                                stillDue: @Sendable () async -> Bool = { true },
+                                ledger: inout ReleaseMergeLedger, lockFolder: URL = releaseLockFolder()) async -> String? {
+    let repo = job.repo, sha = job.mergeSha
+    let latest: ReleaseLatest = isNewest ? .auto : .never
+    let notYet = PublishStop(line: .notReleased(repo: repo, why: "not decided yet"))
+    var waits = mergeReleaseWaits[...]
+    var decided: (range: [ReleaseCommit], decision: ReleaseDecision)?
+    var asked = 0
+    while true {
+        // 1. Read-only: the steps stop where they would decide. A release already on the sha settles the merge.
+        var shipping: [ReleaseCommit]?
+        let probe = publish(repo: repo, mergeSha: sha, runner: runner, lockFolder: lockFolder, latest: latest) { range in
+            shipping = range
+            return .failure(notYet)
+        }
+        guard let range = shipping else {
+            switch probe {
+            case let .released(_, tag, _):
+                ledger.record(repo: repo, sha: sha, value: tag)
+                return tag
+            case let .notReleased(_, why) where why.hasPrefix("tag ") && why.hasSuffix(" without a release"):
+                return settle(&ledger, job, why)
+            case let .notReleased(_, why) where isRateLimited(why) && !waits.isEmpty:
+                await sleep(waits.removeFirst())
+                continue
+            case .notReleased:
+                return nil
+            }
+        }
+
+        // 2. The agent's level for exactly these commits, asked again only when the commits changed.
+        let decision: ReleaseDecision
+        if let d = decided, d.range.map(\.sha) == range.map(\.sha) {
+            decision = d.decision
+        } else {
+            guard let base = latestReleaseTag(repo: repo, runner: runner) else { return nil }
+            guard !range.isEmpty else { return settle(&ledger, job, "no commits since \(base ?? "the start")") }
+            guard asked < releaseRangeRounds else {
+                return settle(&ledger, job, "the latest release kept changing while the agent chose the level")
+            }
+            asked += 1
+            do {
+                switch parseReleaseDecision(try await ask(mergeReleasePrompt(job: job, previousTag: base, commits: range)), range: range) {
+                case .success(let d): decision = d
+                case .failure(let problem):
+                    guard case .success(let d) = parseReleaseDecision(try await ask(retryPrompt(problem)), range: range) else {
+                        return settle(&ledger, job, "the agent's level could not be read")
+                    }
+                    decision = d
+                }
+            } catch is CancellationError {
+                return nil
+            } catch {
+                return settle(&ledger, job, "the agent could not be asked: \(error)")
+            }
+            decided = (range, decision)
+            guard await stillDue() else { return nil }
+        }
+
+        // 3. Create, but only on the commits the agent saw; if another release came out meanwhile, ask about the new ones.
+        var tried = false, moved = false
+        let line = publish(repo: repo, mergeSha: sha, runner: runner, lockFolder: lockFolder, latest: latest) { now in
+            guard now.map(\.sha) == range.map(\.sha) else { moved = true; return .failure(notYet) }
+            tried = true
+            return .success((decision, releaseFloor(now)))
+        }
+        if moved { continue }
+        switch line {
+        case let .released(_, tag, _):
+            ledger.record(repo: repo, sha: sha, value: tag)
+            return tag
+        case let .notReleased(_, why):
+            if isRateLimited(why), !waits.isEmpty {
+                await sleep(waits.removeFirst())
+                continue
+            }
+            // Created but its url not read: the next pass finds the release on the sha.
+            if !tried || why.hasPrefix("the url of release ") { return nil }
+            return settle(&ledger, job, why)
+        }
+    }
+}
+
+/// Writes `not released: <why>` for the job's merge and returns it.
+private func settle(_ ledger: inout ReleaseMergeLedger, _ job: MergeReleaseJob, _ why: String) -> String {
+    let value = ReleaseMergeLedger.notReleasedPrefix + singleLine(why)
+    ledger.record(repo: job.repo, sha: job.mergeSha, value: value)
+    return value
+}
+
+/// GitHub's answer when it limits how fast releases are made: HTTP 403 or 429.
+private func isRateLimited(_ why: String) -> Bool {
+    why.contains("HTTP 429") || why.contains("HTTP 403") || why.lowercased().contains("rate limit")
+}
+
+private func singleLine(_ text: String) -> String {
+    text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
 }
 
 private func isoDate(_ date: Date) -> String {
