@@ -258,6 +258,9 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     /// The language its helpers write in, set when the feature starts from the app's language then, and kept, so a later
     /// language switch does not change a feature midway. Nil for drafts saved before it existed: English.
     public var language: OutputLanguage?
+    /// The most questions he allows the interviewer, chosen on the start form (CF-479). Nil: no limit, the interviewer asks
+    /// as many as it needs.
+    public var questionLimit: Int?
     /// The language to pass to its prompts.
     public var outputLanguage: OutputLanguage { language ?? .en }
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date, language: OutputLanguage? = nil) {
@@ -265,6 +268,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
         self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
         self.oneMoreThing = nil; self.saidEnough = false; self.created = [:]; self.deliverableID = nil; self.language = language
+        self.questionLimit = nil
     }
     /// As synthesized, except that drafts saved before `reopened`, `oneMoreThing`, `saidEnough`, `created` or `files` existed load without them.
     public init(from decoder: Decoder) throws {
@@ -285,6 +289,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         deliverableID = try c.decodeIfPresent(String.self, forKey: .deliverableID)
         files = try c.decodeIfPresent([FeatureFile].self, forKey: .files) ?? []
         language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
+        questionLimit = try c.decodeIfPresent(Int.self, forKey: .questionLimit)
     }
 }
 

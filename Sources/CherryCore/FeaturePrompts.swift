@@ -451,8 +451,10 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 
 /// The first message of the interviewer's thread.
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
+/// `questionLimit` is his hard limit for this feature (CF-479); nil leaves the prompt as it was without it.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
-                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil) -> String {
+                              stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil,
+                              questionLimit: Int? = nil) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
@@ -470,7 +472,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     - Ask only about the deliverable, the lines of the panel he sees: the promise (what he will be able to do), 2 to 5 acceptance scenarios written "I open X, do Y, I see Z", \(whereItRuns), what is out of scope, the steps to try it, and the link where he tries it. Name the line each question fills in `field`. Leave the tech stack and the task breakdown to the planner: they follow from the code.
     - \(whereRule)
     - Ask the highest impact question first: the one whose answer changes the most of the rest.
-    - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.
+    - Budget: \(budget.map { "aim for about \($0) questions, whatever the size." } ?? "aim for about \(FeatureSize.small.questionBudget) questions for a small feature, about \(FeatureSize.medium.questionBudget) for a medium one and about \(FeatureSize.large.questionBudget) for a large one.") Past the budget, propose the lock; he can still keep going.\(questionLimit.map { "\n- \(limitRule($0))" } ?? "")
     - Propose the lock with `proposeLock` as soon as nothing material is open, giving the whole deliverable as you understand it. The panel shows your proposal and the lock saves it, so write every line in full: a line he answered keeps exactly what he decided, in complete sentences (his answer may be a short option label; spell out what it means, adding nothing he did not choose). Fill lines he did not answer with your best default and list every line you filled with a default in `defaulted`, so the panel marks them for him to check. He then locks it or adds one more thing.
     - Write in plain \(language.promptName) and keep it short.
 
@@ -492,6 +494,14 @@ public func interviewerPrompt(project: String, description: String, attachments:
     """
     return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
 }
+
+/// His hard limit on questions (CF-479), in the first prompt.
+func limitRule(_ n: Int) -> String {
+    "Limit: Sergio allows at most \(n) question\(n == 1 ? "" : "s") in this interview, and this limit wins over the budget. Ask the most important questions first and propose the lock by question \(n) at the latest; never ask more than \(n). \(openAtLimit)"
+}
+
+/// What to do with points still open when the limit is reached.
+let openAtLimit = "If points are still open when you reach the limit, do not ask about them: propose the lock, write each open point on the line it belongs to as `[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio]`, and list those lines in `defaulted`."
 
 /// The "Project rules" section with the block from `projectRulesBlock` and what it means for this agent, or "" without a
 /// block, so a prompt without rules stays byte for byte as it was.
@@ -516,7 +526,9 @@ let runsInLabels = "the option labels of a `runsIn` question: \"production\", en
 /// `budget` is Settings' question budget (step 9); nil keeps the budget by size.
 public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableField? = nil, more: String? = nil, newFiles: [FeatureFile] = [], draft: FeatureDraft, budget: Int? = nil,
                             projectRules: String? = nil) -> String {
-    let asked = draft.asked.count, budget = budget ?? (draft.size ?? .medium).questionBudget
+    let asked = draft.asked.count, sized = budget ?? (draft.size ?? .medium).questionBudget
+    // His limit (CF-479) caps the budget; without one the turn is as it was.
+    let limit = draft.questionLimit, budget = min(sized, limit ?? sized)
     let next = "Number this question Q\(asked + 1)."
     var parts: [String] = []
     if let answer {
@@ -532,12 +544,14 @@ public func interviewerTurn(answer: FeatureAnswer? = nil, reopen: DeliverableFie
         parts.append("He reopened the \(reopen.rawValue) line of the panel, so it is cleared. Ask about the \(reopen.rawValue) line first, then only what it affects, and keep the rest as it is. \(next)")
     } else if more != nil {
         // Already said above.
+    } else if let limit, asked >= limit {
+        parts.append("You have asked \(asked) questions and he allows at most \(limit), so you have reached his limit: reply with `proposeLock` now and ask nothing more. \(openAtLimit)")
     } else if answer == nil && asked == 0 {
-        parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature. \(next)")
+        parts.append("Ask your first question. It is the first question of about \(budget) for a \(draft.size?.rawValue ?? "medium") feature.\(limit.map { " He allows at most \($0)." } ?? "") \(next)")
     } else if asked >= budget {
         parts.append("So far you have asked \(asked) of about \(budget) questions, so you have reached the budget: reply with `proposeLock` now, unless his last answer raised something material. If you do ask, \(next.prefix(1).lowercased() + next.dropFirst())")
     } else {
-        parts.append("So far you have asked \(asked) of about \(budget) questions. Ask the next one, or propose the lock if nothing material is open. \(next)")
+        parts.append("So far you have asked \(asked) of about \(budget) questions\(limit.map { ", and he allows at most \($0)" } ?? ""). Ask the next one, or propose the lock if nothing material is open. \(next)")
     }
     if let new = newFilesSection(newFiles) { parts.append(new) }
     parts.append(fenced("The deliverable panel now", deliverableText(draft.deliverable)))

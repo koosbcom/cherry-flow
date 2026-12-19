@@ -995,6 +995,16 @@
         }
       }
     },
+    "Fix the question limit first" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija o limite de perguntas primeiro"
+          }
+        }
+      }
+    },
     "from %lld past cards" : {
       "localizations" : {
         "pt-BR" : {
@@ -1107,6 +1117,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "agora mesmo"
+          }
+        }
+      }
+    },
+    "Leave it empty to let the interviewer ask as many questions as it needs." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deixe vazio para o entrevistador fazer quantas perguntas precisar."
           }
         }
       }
@@ -1357,6 +1377,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nenhum ajudante está trabalhando neste rascunho agora."
+          }
+        }
+      }
+    },
+    "No limit" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem limite"
           }
         }
       }
@@ -1614,6 +1644,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pergunta %lld de cerca de %lld"
+          }
+        }
+      }
+    },
+    "Question %lld of at most %lld" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta %lld de no máximo %lld"
+          }
+        }
+      }
+    },
+    "Question limit" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limite de perguntas"
           }
         }
       }
@@ -2430,6 +2480,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "Type a whole number from 1 up, or leave it empty for no limit." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite um número inteiro a partir de 1, ou deixe vazio para não ter limite."
           }
         }
       }
