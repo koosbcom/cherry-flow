@@ -139,7 +139,10 @@ private struct Dispatcher {
         overrides = dispatcherOverridesReadingLocks(settings: settings, projects: [:], vaultFolders: [:], dispatcherDir: dir) { _ in nil }
         overridesURL = root.appendingPathComponent("dispatcher-overrides.json")
         try JSONEncoder().encode(overrides).write(to: overridesURL)
-        try fm.copyItem(at: riskFixtures.appendingPathComponent("repo"), to: worktree)
+        // `cp -R`, not FileManager.copyItem: on Linux, copyItem also copies the folder's attributes and fails with EPERM
+        // while another suite copies the same fixture at the same time.
+        let copy = ProcessRunner().run(["cp", "-R", riskFixtures.appendingPathComponent("repo").path, worktree.path], in: root)
+        try #require(copy.status == 0, "\(copy.err)")
         claude = root.appendingPathComponent("claude")
         try "#!/bin/sh\nexit 1\n".write(to: claude, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
