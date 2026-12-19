@@ -157,7 +157,7 @@ jobs:
     }
 }
 
-@Suite struct ReadRepoLintTests {
+@Suite struct ReadRepoLintDetectTests {
     private let tree = """
     {"sha":"abc","truncated":false,"tree":[
       {"path":".github","type":"tree"},
