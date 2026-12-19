@@ -100,4 +100,40 @@ import Testing
         #expect(on.repos["acme/new"]?.autoMergeByRule == true)
         #expect(addedRepoSettings(repo: "acme/new", settings: AppSettings(), ruleOn: false) == AppSettings())
     }
+
+    // CF-471: the app hands Save of Rules… to autoMergeRuleApply, which takes the project's repos from projectRepos only.
+    @Test("S1 autoMergeRuleApply turns on the project's added and same-business repos, and no other repo")
+    func applyTurnsOnTheProjectsRepos() {
+        let pick = ResolvedPick(provider: "claude", model: "opus", effort: nil)
+        func row(_ business: String) -> AddedRepo {
+            AddedRepo(business: business, t3Project: "t3", localPath: "/w", baseBranch: "main", requireCi: false, builder: pick, verifier: pick)
+        }
+        let added = AddedProject(business: "garden", wip: 1, repos: ["acme/garden-app": row("garden"), "acme/garden-api": row("garden")])
+        // config.json: one repo of the project's business, one of another; acme/loose has no business, so it is not in this map.
+        let config = ["acme/garden-web": "garden", "acme/shop-app": "shop"]
+        var start = AppSettings()
+        var shop = RepoSettings(); shop.autoMerge = false
+        var loose = RepoSettings(); loose.requireCi = true
+        start.repos["acme/shop-app"] = shop
+        start.repos["acme/loose"] = loose
+        let repos = ProjectRepoInputs(added: added, configRepos: config, businessOf: { $0 == "Garden" ? "garden" : nil })
+        let s = autoMergeRuleApply(project: "Garden", old: ProjectRules(), new: ProjectRules(autoMerge: true), settings: start, repos: repos)
+        for repo in ["acme/garden-app", "acme/garden-api", "acme/garden-web"] {
+            #expect(s.repos[repo]?.autoMerge == true, "\(repo)")
+            #expect(s.repos[repo]?.autoMergeByRule == true, "\(repo)")
+        }
+        #expect(s.repos["acme/shop-app"] == shop)
+        #expect(s.repos["acme/loose"] == loose)
+        #expect(s.repos.count == 5)
+        // No rules before (nil) reads as off; the same rule again changes nothing.
+        #expect(autoMergeRuleApply(project: "Garden", old: nil, new: ProjectRules(autoMerge: true), settings: start, repos: repos) == s)
+        #expect(autoMergeRuleApply(project: "Garden", old: ProjectRules(autoMerge: true), new: ProjectRules(autoMerge: true), settings: s, repos: repos) == s)
+        // Off again undoes what the rule turned on.
+        let off = autoMergeRuleApply(project: "Garden", old: ProjectRules(autoMerge: true), new: nil, settings: s, repos: repos)
+        for repo in ["acme/garden-app", "acme/garden-api", "acme/garden-web"] {
+            #expect(off.repos[repo]?.autoMerge == nil, "\(repo)")
+            #expect(off.repos[repo]?.autoMergeByRule == nil, "\(repo)")
+        }
+        #expect(off.repos["acme/shop-app"] == shop && off.repos["acme/loose"] == loose)
+    }
 }
