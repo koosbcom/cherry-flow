@@ -207,7 +207,7 @@ extension FeatureDraft {
         "[NEEDS CLARIFICATION: the \(field.rawValue) line was not settled before the question limit — default: \(keptValue(field)) — owner: Sergio]"
     }
 
-    /// What the line holds now, in one line: for where it runs, the stages he selected, else Production or the test name.
+    /// What the line holds now, in one line. Where it runs: from the stages when the draft has them, else Production or the test name.
     private func keptValue(_ field: DeliverableField) -> String {
         let d = deliverable
         let value: String
@@ -219,9 +219,14 @@ extension FeatureDraft {
         case .outOfScope: value = d.outOfScope.joined(separator: "; ")
         case .scenarios: value = d.scenarios.map { "\($0.id): \($0.text)" }.joined(separator: "; ")
         case .runsIn:
-            // The stages, when the draft has them, are what the panel and the planner read for where it runs.
-            if let stages = d.stages, stages.contains(where: \.on) { value = stagesText(stages) }
-            else {
+            // With stages, they alone say where it runs: the furthest stage on, and none when every stage is off.
+            if let stages = d.stages {
+                func on(_ kind: StageKind) -> StageChoice? { stages.first { $0.kind == kind && $0.on } }
+                if on(.prod) != nil { value = "Production" }
+                else if let dev = on(.dev) { value = dev.environment ?? "dev" }
+                else if on(.local) != nil { value = "local" }
+                else { value = "" }
+            } else {
                 switch d.runsIn {
                 case .production: value = "Production"
                 case .test(let name): value = name

@@ -205,7 +205,7 @@ import Testing
         let enough = staged.enough(now: noon)
         #expect(again == .runsIn && enough)
         let points = staged.deliverable.needsClarification ?? []
-        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: \(stagesText(staged.deliverable.stages!)) — owner: Sergio]"))
+        #expect(points.contains("[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: Production — owner: Sergio]"))
         #expect(points.contains("[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"))
     }
 
@@ -247,5 +247,44 @@ import Testing
         let tTook = t.apply(.proposeLock(DeliverableDraft(feature: "Beds", name: "n", runsIn: .test("staging"))), revision: t.revision, now: noon)
         #expect(tAsked && tAnswered && tReopened == .promise && tTook)
         #expect(t.deliverable.needsClarification == ["[NEEDS CLARIFICATION: the promise line was not settled before the question limit — default: none — owner: Sergio]"])
+    }
+
+    /// Limit 1, the first question answered, then «Onde roda» reopened: the draft as the stage cases below need it.
+    private func reopenedRunsIn(_ stages: [StageChoice], runsIn: RunsIn? = nil) -> FeatureDraft {
+        var d = FeatureDraft(id: "x", project: "Garden", description: "d", at: noon)
+        d.questionLimit = 1
+        d.deliverable.stages = stages
+        d.deliverable.runsIn = runsIn
+        let asked = d.apply(.question(q(1, .promise)), revision: d.revision, now: noon)
+        let answered = d.answer(FeatureAnswer(question: "Q1", chosen: ["a"], tookRecommendation: true, at: noon), now: noon)
+        let reopened = d.reopen(field: .runsIn, now: noon)
+        #expect(asked && answered && reopened == .runsIn)
+        return d
+    }
+
+    private func runsInPoints(_ d: FeatureDraft) -> [String] { (d.deliverable.needsClarification ?? []).filter { $0.contains("the runsIn line") } }
+
+    @Test("CF-479 F6 with stages, the runsIn point's default comes from the stages alone") func stageDefaults() {
+        let point = { (v: String) in "[NEEDS CLARIFICATION: the runsIn line was not settled before the question limit — default: \(v) — owner: Sergio]" }
+        // 1. The app's default stages, prod on.
+        let defaults = defaultStageChoices(nil)
+        #expect(defaults.contains { $0.kind == .prod && $0.on })
+        var one = reopenedRunsIn(defaults)
+        let enoughOne = one.enough(now: noon)
+        #expect(enoughOne && runsInPoints(one) == [point("Production")])
+        // 2. Only dev on, in staging.
+        var two = reopenedRunsIn([StageChoice(kind: .local, on: false, reason: "r"), StageChoice(kind: .dev, on: true, environment: "staging"),
+                                  StageChoice(kind: .prod, on: false, reason: "r")])
+        let tookTwo = two.apply(.proposeLock(DeliverableDraft(feature: "Beds", name: "n")), revision: two.revision, now: noon)
+        #expect(tookTwo && runsInPoints(two) == [point("staging")])
+        // 3. Every stage off while runsIn says production: none, by the proposal and by "That's enough".
+        let off = StageKind.allCases.map { StageChoice(kind: $0, on: false, reason: "r") }
+        var proposed = reopenedRunsIn(off, runsIn: .production)
+        proposed.deliverable.runsIn = .production // reopening cleared it; the stages alone must decide
+        let tookThree = proposed.apply(.proposeLock(DeliverableDraft(feature: "Beds", name: "n")), revision: proposed.revision, now: noon)
+        #expect(tookThree && proposed.deliverable.runsIn == .production && runsInPoints(proposed) == [point("none")])
+        var enough = reopenedRunsIn(off, runsIn: .production)
+        let saidEnough = enough.enough(now: noon)
+        #expect(saidEnough && enough.deliverable.runsIn == .production && runsInPoints(enough) == [point("none")])
     }
 }
