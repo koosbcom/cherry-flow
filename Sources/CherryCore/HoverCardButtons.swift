@@ -51,8 +51,8 @@ public enum SoftButtonPaint {
     public static let white = RGB(white: 1)
 
     /// What the button's background looks like over `card`: the card itself at rest, the white plate under the pointer.
-    /// A press keeps the pointer's plate, so it looks like hover.
-    public static func background(on card: RGB, hovered: Bool) -> RGB {
+    /// Pressing never changes the fill or the text's opacity, only the scale, so a press shows what is under the pointer.
+    public static func background(on card: RGB, hovered: Bool, pressed: Bool = false) -> RGB {
         hovered ? white.over(card, opacity: hoverWash) : card
     }
 }

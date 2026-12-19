@@ -27,13 +27,13 @@ import Testing
 
     /// The dark popover's material sits somewhere from near black to a mid grey; the text must hold AA on all of it,
     /// at rest and under the pointer (a press keeps the pointer's plate).
-    @Test("CF-480 button text keeps WCAG AA at rest and on hover", arguments: HoverCardButtonRole.allCases)
+    @Test("CF-480 button text keeps WCAG AA at rest, on hover and pressed", arguments: HoverCardButtonRole.allCases)
     func contrast(_ role: HoverCardButtonRole) {
         let paint = HoverCardButtonPaint.of(role)
         for grey in stride(from: 0.0, through: 0.30, by: 0.02) {
-            for hovered in [false, true] {
-                let ratio = contrastRatio(paint.text, SoftButtonPaint.background(on: RGB(white: grey), hovered: hovered))
-                #expect(ratio >= 4.5, "\(role) on grey \(grey) hovered \(hovered): \(ratio)")
+            for (hovered, pressed) in [(false, false), (true, false), (true, true), (false, true)] {
+                let ratio = contrastRatio(paint.text, SoftButtonPaint.background(on: RGB(white: grey), hovered: hovered, pressed: pressed))
+                #expect(ratio >= 4.5, "\(role) on grey \(grey) hovered \(hovered) pressed \(pressed): \(ratio)")
             }
         }
     }
@@ -62,6 +62,10 @@ import Testing
         #expect(style.contains { $0.contains(".focusRing(") })
         #expect(style.contains { $0.contains(".onHover") })
         #expect(style.contains { $0.contains("isPressed && !still") })
+        // Pressing never fades the label, so the text keeps the contrast checked above: the press only scales.
+        #expect(!style.contains { $0.trimmingCharacters(in: .whitespaces).hasPrefix(".opacity(") })
+        #expect(!style.contains { $0.contains(".opacity(") && $0.contains("isPressed") })
+        #expect(style.filter { $0.contains("isPressed") }.allSatisfy { $0.contains(".scaleEffect(") || $0.contains(".animation(") })
         // At the accessibility sizes the buttons always stack.
         let stack = try #require(card.firstIndex { $0.contains("at the accessibility sizes the buttons always stack") })
         #expect(card[stack + 1].contains("if big {") && card[stack + 2].contains("VStack") && card[stack + 2].contains("commonButtons"))
