@@ -16,26 +16,28 @@ import Testing
         #expect(HoverCardButtonRole.of(.credentials) == .secondary)
         #expect(HoverCardButtonRole.of(.rename) == .secondary)
         #expect(HoverCardButtonRole.of(.delete) == .destructive)
-        #expect(HoverCardButtonPaint.of(.primary).fill == HoverCardButtonPaint.cherry)
+        #expect(HoverCardButtonPaint.of(.primary).fill == Palette.cherry)
+        #expect(HoverCardButtonPaint.of(.destructive).text == Palette.cherryLight)
     }
 
     /// The dark popover's material sits somewhere from near black to a mid grey; the text must hold AA on all of it,
     /// at rest and under the pointer.
-    @Test("CF-478 button text keeps WCAG AA at rest and on hover", arguments: HoverCardButtonRole.allCases)
+    @Test("CF-478 button text keeps WCAG AA at rest, on hover and pressed", arguments: HoverCardButtonRole.allCases)
     func contrast(_ role: HoverCardButtonRole) {
         let paint = HoverCardButtonPaint.of(role)
         for grey in stride(from: 0.0, through: 0.30, by: 0.02) {
-            for hovered in [false, true] {
-                let ratio = contrastRatio(paint.text, paint.background(on: RGB(white: grey), hovered: hovered))
-                #expect(ratio >= 4.5, "\(role) on grey \(grey) hovered \(hovered): \(ratio)")
+            for (hovered, pressed) in [(false, false), (true, false), (true, true), (false, true)] {
+                let ratio = contrastRatio(paint.text, paint.background(on: RGB(white: grey), hovered: hovered, pressed: pressed))
+                #expect(ratio >= 4.5, "\(role) on grey \(grey) hovered \(hovered) pressed \(pressed): \(ratio)")
             }
         }
     }
 
-    @Test("CF-478 hover changes every button's background") func hover() {
+    @Test("CF-478 hover and press change every button's background") func hover() {
         for role in HoverCardButtonRole.allCases {
             let paint = HoverCardButtonPaint.of(role), card = RGB(white: 0.18)
             #expect(paint.background(on: card, hovered: true) != paint.background(on: card, hovered: false))
+            #expect(paint.background(on: card, hovered: true, pressed: true) != paint.background(on: card, hovered: false))
         }
     }
 
@@ -50,5 +52,12 @@ import Testing
         #expect(style.contains { $0.contains(".focusRing(") })
         #expect(style.contains { $0.contains(".onHover") })
         #expect(style.contains { $0.contains("isPressed && !still") })
+        // Pressing never fades the text (F2), and at the accessibility sizes the buttons always stack (F1).
+        #expect(!style.contains { $0.contains("isPressed ? 0.85") })
+        let stack = try #require(card.firstIndex { $0.contains("at the accessibility sizes the buttons always stack") })
+        #expect(card[stack + 1].contains("if big {") && card[stack + 2].contains("VStack") && card[stack + 2].contains("commonButtons"))
+        // The theme and the buttons read one cherry (F3).
+        let theme = try sourceLines("Sources/CherryFlow/Theme.swift")
+        #expect(theme.contains { $0.contains("static let cherry = Color(Palette.cherry)") })
     }
 }

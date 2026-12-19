@@ -2,8 +2,10 @@ import CherryCore
 import SwiftUI
 
 extension Color {
-    static let cherry = Color(red: 0.80, green: 0.06, blue: 0.16)
-    static let cherryLight = Color(red: 1.00, green: 0.73, blue: 0.76)
+    static let cherry = Color(Palette.cherry)
+    static let cherryLight = Color(Palette.cherryLight)
+
+    init(_ rgb: RGB) { self.init(red: rgb.r, green: rgb.g, blue: rgb.b) }
     static let live = Color(red: 1.00, green: 0.38, blue: 0.45)
     static let amber = Color(red: 1.00, green: 0.72, blue: 0.30)
     static let soft = Color(red: 0.85, green: 0.82, blue: 0.83)

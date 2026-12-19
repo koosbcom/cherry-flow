@@ -197,10 +197,14 @@ private struct ProjectHoverCardView: View {
             info
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                // One row when it fits; at large text sizes the buttons stack instead of pushing the card wider.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { commonButtons }
+                // One row when it fits; at the accessibility sizes the buttons always stack, even when two would fit.
+                if big {
                     VStack(alignment: .leading, spacing: 6) { commonButtons }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { commonButtons }
+                        VStack(alignment: .leading, spacing: 6) { commonButtons }
+                    }
                 }
 
                 if let delete = card.destructiveAction {
@@ -312,6 +316,8 @@ private struct HoverCardButton: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var still
         @Environment(\.isEnabled) private var enabled
 
+        private var pressed: Bool { configuration.isPressed }
+
         var body: some View {
             let paint = HoverCardButtonPaint.of(role)
             configuration.label
@@ -320,20 +326,17 @@ private struct HoverCardButton: ButtonStyle {
                 .frame(minHeight: 28)
                 .background {
                     RoundedRectangle(cornerRadius: HoverCardButton.radius)
-                        .fill(Color(paint.fill).opacity(over ? paint.hoverFillOpacity : paint.fillOpacity))
-                        .overlay { RoundedRectangle(cornerRadius: HoverCardButton.radius).fill(Color.white.opacity(over ? paint.hoverWash : 0)) }
+                        .fill(Color(paint.fill).opacity(pressed ? paint.pressedFillOpacity : over ? paint.hoverFillOpacity : paint.fillOpacity))
+                        .overlay { RoundedRectangle(cornerRadius: HoverCardButton.radius).fill(Color.white.opacity(over && !pressed ? paint.hoverWash : 0)) }
                 }
                 .contentShape(.rect(cornerRadius: HoverCardButton.radius))
                 .focusRing(HoverCardButton.radius)
-                .opacity(!enabled ? 0.45 : configuration.isPressed ? 0.85 : 1)
+                // Press shows in the fill, not as opacity, so the text keeps its contrast (CF-478 F2).
+                .opacity(enabled ? 1 : 0.45)
                 .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
                 .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
                 .animation(Motion.a(Motion.snap, still), value: over)
                 .onHover { over = $0 }
         }
     }
-}
-
-private extension Color {
-    init(_ rgb: RGB) { self.init(red: rgb.r, green: rgb.g, blue: rgb.b) }
 }
