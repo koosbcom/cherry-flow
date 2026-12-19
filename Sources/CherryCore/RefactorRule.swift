@@ -173,7 +173,7 @@ private func mergedPRs(_ d: Deliverable, _ byId: [String: TaskItem], _ dispatche
 }
 
 /// The number in a GitHub PR link, or nil.
-private func pullRequestNumber(_ url: URL) -> Int? {
+func pullRequestNumber(_ url: URL) -> Int? {
     let parts = url.path.split(separator: "/")
     guard parts.count >= 4, parts[2] == "pull" else { return nil }
     return Int(parts[3])

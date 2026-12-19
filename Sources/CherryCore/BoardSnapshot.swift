@@ -47,6 +47,9 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var dependsOn: [String] = []
     /// CF-468: the delivery on the card's `Refactor of:` line; set only on refactor cards.
     public var refactorOf: String? = nil
+    /// CF-474: when the card was made, if the board says, and true when it is a lint rule's `Lint setup:` card.
+    public var created: Date? = nil
+    public var lintSetup: Bool = false
 }
 
 public struct Column: Equatable, Sendable {
@@ -118,7 +121,8 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
-                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc), refactorOf: refactorOfLine(card.desc)))
+                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc), refactorOf: refactorOfLine(card.desc),
+                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil))
         }
     }
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.

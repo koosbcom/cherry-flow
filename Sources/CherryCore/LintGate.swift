@@ -108,3 +108,58 @@ public func lintDoneProblem(repo: String, lint: RepoLint, comments: [TrelloComme
 
 /// The name CherryAgent records as the author of a refusal comment.
 public let lintGateAgentName = "lint gate"
+
+// MARK: CF-474: the app reads the PR head and writes the line
+
+/// One open card whose PR the app reads on a refresh.
+public struct LintReadJob: Equatable, Sendable {
+    public var card: String
+    public var repo: String
+    public var pr: Int
+    public var lint: RepoLint
+    public init(card: String, repo: String, pr: Int, lint: RepoLint) { self.card = card; self.repo = repo; self.pr = pr; self.lint = lint }
+}
+
+private let lintReadDir = FileManager.default.temporaryDirectory
+
+/// The PR's current head (`headRefOid`) and the lint verdict on it, from one `gh pr view`. Nil, with no `gh` call, when the
+/// repo's lint has no CI check; nil when `gh` fails or answers something unreadable, so the next refresh tries again.
+public func readLintVerdict(repo: String, pr: Int, lint: RepoLint, runner: any CommandRunner) -> (head: String, verdict: LintVerdict)? {
+    guard case .configured(_, let check?) = lint, !check.isEmpty else { return nil }
+    struct View: Decodable { var headRefOid: String; var statusCheckRollup: [TaskPRCheck]? }
+    let r = runner.run(["gh", "pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,statusCheckRollup"], in: lintReadDir)
+    guard r.status == 0, let view = try? JSONDecoder().decode(View.self, from: Data(r.out.utf8)) else { return nil }
+    let head = view.headRefOid.trimmingCharacters(in: .whitespaces)
+    guard !head.isEmpty else { return nil }
+    return (head, lintGate(lint: lint, checks: view.statusCheckRollup ?? []))
+}
+
+/// The `Lint:` line to comment, or nil when the repo's latest line already says this verdict for this head. A new head always
+/// gets a line, even with the same verdict, because the line is how CherryAgent learns the head. A local line never counts.
+public func lintLineToWrite(comments: [TrelloComment], repo: String, head: String, verdict: LintVerdict) -> String? {
+    let line = lintLine(repo: repo, head: head, verdict: verdict)
+    if let latest = latestLint(comments: comments, repo: repo), !latest.local, latest.sha == head,
+       lintLine(repo: repo, head: latest.sha, verdict: latest.verdict) == line { return nil }
+    return line
+}
+
+/// The cards a refresh reads, in board order: outside Done and Discarded, with a PR in the card's own repo, of a project with
+/// lint on, created at or after `lintSince`, whose repo is `configured` with a CI `check`. A `Lint setup:` card is skipped,
+/// as CherryAgent's gate skips it; so is a card whose creation is not known.
+public func lintReadJobs(tasks: [TaskItem], rules: ProjectRulesBook, book: LintBook) -> [LintReadJob] {
+    var seen: Set<String> = []
+    return tasks.compactMap { t in
+        guard t.list != .done, t.list != .discarded, !t.lintSetup, let pr = t.pr, let prRepo = pullRequestRepo(pr),
+              let number = pullRequestNumber(pr), let repo = t.cardRepo, repo.lowercased() == prRepo.lowercased(),
+              let rule = rules[t.project], rule.lint, let created = t.created, ruleActive(since: rule.lintSince, at: created),
+              let lint = book[repo: repo]?.lint, case .configured(_, let check?) = lint, !check.isEmpty,
+              seen.insert(t.id).inserted else { return nil }
+        return LintReadJob(card: t.id, repo: repo, pr: number, lint: lint)
+    }
+}
+
+/// One job: reads the PR and returns the line to comment after `comments`, or nil.
+public func lintReadLine(job: LintReadJob, comments: [TrelloComment], runner: any CommandRunner) -> String? {
+    guard let read = readLintVerdict(repo: job.repo, pr: job.pr, lint: job.lint, runner: runner) else { return nil }
+    return lintLineToWrite(comments: comments, repo: job.repo, head: read.head, verdict: read.verdict)
+}
