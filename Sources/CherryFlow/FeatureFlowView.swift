@@ -702,9 +702,11 @@ func problemList(_ problems: [PlanProblem]) -> String {
 }
 
 /// "Question 3 of about 7 → Scenarios": how far the interview is and which line of the deliverable this question fills (decision 26).
+/// With his question limit (CF-479) it never counts past the limit: "Question 3 of at most 5".
 func questionProgress(_ draft: FeatureDraft, _ question: FeatureQuestion) -> String {
-    let n = max(1, draft.answers.count + 1)
-    let count = draft.size.map { String(localized: "Question \(n) of about \($0.questionBudget)", table: "Feature", bundle: .cherry) } ?? String(localized: "Question \(n)", table: "Feature", bundle: .cherry)
+    let (n, of, about) = questionCount(draft)
+    let count = of.map { about ? String(localized: "Question \(n) of about \($0)", table: "Feature", bundle: .cherry) : String(localized: "Question \(n) of at most \($0)", table: "Feature", bundle: .cherry) }
+        ?? String(localized: "Question \(n)", table: "Feature", bundle: .cherry)
     return question.field.map { "\(count) → \(fieldName($0))" } ?? count
 }
 
@@ -764,7 +766,9 @@ private struct ActionBar: View {
         let form = model.featureStartForm
         AttachButton { withAccess($0, model.addToStartForm) }.controlSize(.large)
         Spacer(minLength: 12)
-        if !form.ready { missing(form.project.isEmpty ? String(localized: "Pick a project first", table: "Feature", bundle: .cherry) : String(localized: "Describe the feature first", table: "Feature", bundle: .cherry)) }
+        if !form.ready { missing(form.project.isEmpty ? String(localized: "Pick a project first", table: "Feature", bundle: .cherry)
+                                : form.limit == .invalid ? String(localized: "Fix the question limit first", table: "Feature", bundle: .cherry)
+                                : String(localized: "Describe the feature first", table: "Feature", bundle: .cherry)) }
         primary(String(localized: "Start the interview", table: "Feature", bundle: .cherry), enabled: form.ready) { model.startFeatureFromForm() }
             .help(String(localized: "Start the interview (⌘↩)", table: "Feature", bundle: .cherry))
     }
@@ -1008,6 +1012,31 @@ private struct StartFiles: View {
     }
 }
 
+/// The question limit on the start form (CF-479): empty shows "No limit", the default; a whole number from 1 up caps the
+/// interview; anything else is refused, and Start waits until it is fixed.
+private struct QuestionLimitField: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        @Bindable var model = model
+        let invalid = model.featureStartForm.limit == .invalid
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text("Question limit", tableName: "Feature", bundle: .cherry).font(.system(size: 13))
+                TextField(String(localized: "Question limit", table: "Feature", bundle: .cherry), text: $model.featureStartForm.limitText,
+                          prompt: Text("No limit", tableName: "Feature", bundle: .cherry))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 110)
+                    .help(String(localized: "Leave it empty to let the interviewer ask as many questions as it needs.", table: "Feature", bundle: .cherry))
+            }
+            if invalid {
+                Text("Type a whole number from 1 up, or leave it empty for no limit.", tableName: "Feature", bundle: .cherry)
+                    .font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// Like a quick entry: the project, one text with the focus, the files and links under it (decision 21, UI3 C5). Drafts beside it
 /// when there are some. Everything here lives in the model, so Esc keeps it.
 private struct FeatureStart: View {
@@ -1042,6 +1071,7 @@ private struct FeatureStart: View {
                     .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.white.opacity(writing ? 0.5 : 0.25), lineWidth: 1) }
                     .accessibilityLabel(String(localized: "What the feature should do", table: "Feature", bundle: .cherry))
                 StartFiles()
+                QuestionLimitField()
                 Text("Links in the text go to the interviewer. ⌘↩ starts.", tableName: "Feature", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
             }
             .padding(24)
@@ -1484,6 +1514,16 @@ private struct DeliverablePanel: View {
                 }
                 .padding(.horizontal, 10).padding(.bottom, 8)
                 ForEach(DeliverableField.allCases, id: \.self) { line($0) }
+                // CF-479: what was still open when his question limit was reached; the planner gets the same list.
+                if let open = draft.deliverable.needsClarification, !open.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Needs clarification", tableName: "Feature", bundle: .cherry).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.amber)
+                        ForEach(Array(open.enumerated()), id: \.offset) { _, point in
+                            Text(verbatim: point).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                }
                 // CF-276/CF-289: next to the stages; on every unlocked draft, and after the lock only when the field was set.
                 if let on = singlePRToggleState(draft) {
                     Toggle(isOn: Binding(get: { on }, set: { model.setFeatureSinglePR(draft.id, $0) })) {

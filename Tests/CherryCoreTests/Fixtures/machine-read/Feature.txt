@@ -17,3 +17,15 @@ What you ask, recommend and propose follows them. # CF-408 F1: note on the proje
 # CF-421: what "Ask the planner to fix this" sends, built in FeaturePlanChecks.swift; %@ is the card's ref, then the problem in English.
 In %@, fix what the plan check found: %@ # planner request; the planner reads English
 In the plan, fix what the plan check found: %@ # planner request for a problem of the whole plan; the planner reads English
+# CF-479: the question limit, sent to the interviewer in its first prompt and its turns, and the open points written into the lock.
+Limit: Sergio allows at most \() question\() in this interview, and this limit wins over the budget. Ask the most important questions first and propose the lock by question \() at the latest; never ask more than \(). \() # interviewer prompt rule for his question limit; the interviewer reads English
+If points are still open when you reach the limit, do not ask about them: propose the lock, fill their lines with your best default and list those lines in `defaulted`, and add to `deliverable` a list `\"needsClarification\": [\"[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio]\"]` with one entry per open point. Never put the marker in `runsIn`, which takes only its fixed values. # interviewer rule for open points at the limit; the key and the marker are parsed in English
+He reopened the \() line, but he allows at most \() questions and you have asked \(), so do not ask about it: reply with `proposeLock` now and ask nothing more, with the \() line as an open point. \() # interviewer turn after a reopen at the limit; the interviewer reads English
+You have asked \() questions and he allows at most \(), so you have reached his limit: reply with `proposeLock` now and ask nothing more. \() # interviewer turn at the limit; the interviewer reads English
+If it changes the deliverable, propose the lock again with the lines it changes updated, even lines he answered before. Otherwise propose the lock again as it was. # interviewer turn for one more thing at the limit; the interviewer reads English
+ He allows at most \(). # added to the first-question turn when he set a limit; the interviewer reads English
+, and he allows at most \() # added to the progress turn when he set a limit; the interviewer reads English
+[NEEDS CLARIFICATION: \() — default: \() — owner: Sergio] # open point written into the lock by "That's enough" at the limit and by the sample interviewer; the planner and card checks parse it in English
+[NEEDS CLARIFICATION: the \() line was not settled before the question limit — default: \() — owner: Sergio] # open point for an empty line written into the lock by "That's enough" at the limit; parsed in English
+Needs clarification: # heading of the open points in the deliverable text sent to the interviewer, researcher and planner
+[NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio] # shape named in the reply problem when an open point is malformed; the interviewer reads English

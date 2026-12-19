@@ -1963,23 +1963,24 @@ final class AppModel {
     func startFeatureFromForm() {
         let form = featureStartForm
         guard form.ready else { return }
-        startFeature(id: form.id, project: form.project, description: form.text, attachments: form.links, files: form.files)
+        startFeature(id: form.id, project: form.project, description: form.text, attachments: form.links, files: form.files, questionLimit: form.limit.value)
         featureStartForm = FeatureStartForm(project: form.project)
     }
 
     /// Picks the project and describes the feature. The interviewer answers with a name and a size, then the first question.
     /// `id` is the one the start screen made, so the files it copied are already in this draft's folder.
-    func startFeature(id: String = UUID().uuidString, project: String, description: String, attachments: [String], files: [FeatureFile] = []) {
+    func startFeature(id: String = UUID().uuidString, project: String, description: String, attachments: [String], files: [FeatureFile] = [], questionLimit: Int? = nil) {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canPlanFeatures, !text.isEmpty, !project.isEmpty else { return }
         // The app's language now, kept with the draft: its helpers write in it even if he switches the language midway.
         var d = FeatureDraft(id: id, project: project, description: text, attachments: attachments, at: Date(), language: .app)
         d.files = files
+        d.questionLimit = questionLimit // saved with the draft, so a restart keeps it (CF-479)
         d.deliverable.stages = defaultStageChoices(projectBook.projects[project])
         applySinglePRDefault(&d)
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(project))
+        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(project), questionLimit: d.questionLimit)
         interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
@@ -2002,7 +2003,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -2014,7 +2015,7 @@ final class AppModel {
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -2026,7 +2027,7 @@ final class AppModel {
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: turnKinds, files: new)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
     }
 
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
@@ -2036,7 +2037,7 @@ final class AppModel {
             let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
-            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(d.project)), expecting: self.turnKinds, files: new)
+            let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(d.project)), expecting: interviewerTurnKinds(d), files: new)
             self.take(first, for: id)
         }
     }
@@ -2422,14 +2423,14 @@ final class AppModel {
                 }
                 // An iPad idea may come with no text: its title is then what the interviewer starts from.
                 let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
-                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(d.project)),
+                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(d.project), questionLimit: d.questionLimit),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)
                 let budget = appSettings.upkeep.interviewBudget
                 let rules = projectRulesText(d.project)
                 let turn = d.oneMoreThing.map { interviewerTurn(more: $0, newFiles: new, draft: d, budget: budget, projectRules: rules) } ?? interviewerTurn(answer: d.answers.last, newFiles: new, draft: d, budget: budget, projectRules: rules)
-                interview(id, prompt: turn, expecting: turnKinds, files: new)
+                interview(id, prompt: turn, expecting: interviewerTurnKinds(d), files: new)
             }
         case .research: planFeature(id)
         case .cards, .check:

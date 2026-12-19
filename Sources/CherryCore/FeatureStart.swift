@@ -42,13 +42,44 @@ public struct FeatureStartForm: Equatable, Sendable {
     public var project: String
     public var text: String
     public var files: [FeatureFile]
-    public init(id: String = UUID().uuidString, project: String = "", text: String = "", files: [FeatureFile] = []) {
-        self.id = id; self.project = project; self.text = text; self.files = files
+    /// What he typed in the question limit field (CF-479). Empty means no limit.
+    public var limitText: String
+    public init(id: String = UUID().uuidString, project: String = "", text: String = "", files: [FeatureFile] = [], limitText: String = "") {
+        self.id = id; self.project = project; self.text = text; self.files = files; self.limitText = limitText
     }
+    /// The limit he typed: nil for no limit, `.invalid` for zero, a negative number or text.
+    public var limit: QuestionLimitInput { parseQuestionLimit(limitText) }
     /// The links go to the interviewer as attachments; they are the ones in the text.
     public var links: [String] { linksIn(text) }
-    public var ready: Bool { !project.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    public var ready: Bool { !project.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && limit != .invalid }
     public var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty }
+}
+
+/// What the question limit field holds.
+public enum QuestionLimitInput: Equatable, Sendable {
+    case none
+    case limit(Int)
+    case invalid
+    /// The limit to keep in the draft; nil for none, and for an invalid one, which the form refuses before it gets here.
+    public var value: Int? { if case .limit(let n) = self { n } else { nil } }
+}
+
+/// Empty, or "No limit" / "Sem limite" in any case, is no limit; a whole number from 1 up is a limit; anything else is refused.
+public func parseQuestionLimit(_ text: String) -> QuestionLimitInput {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if t.isEmpty || ["no limit", "sem limite"].contains(t.lowercased()) { return .none }
+    guard t.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(t), n >= 1 else { return .invalid }
+    return .limit(n)
+}
+
+/// The progress line's numbers (CF-479): this question's number and how many to expect, never more than his limit.
+/// `about` is false when the limit is what caps the count, so the screen says "at most" instead of "about".
+public func questionCount(_ draft: FeatureDraft) -> (n: Int, of: Int?, about: Bool) {
+    let n = max(1, draft.answers.count + 1)
+    let budget = draft.size?.questionBudget
+    guard let limit = draft.questionLimit else { return (n, budget, true) }
+    if let budget, budget < limit { return (min(n, limit), budget, true) }
+    return (min(n, limit), limit, false)
 }
 
 /// A draft's row in the drafts menu: "Answering questions · 3h ago", "Planning", "Ready to review", "Created".

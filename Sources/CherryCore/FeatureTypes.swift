@@ -54,12 +54,15 @@ public struct DeliverableDraft: Codable, Equatable, Sendable {
     /// One PR per repo for the whole feature instead of one per task. Nil for drafts saved before this mode existed: they keep
     /// one PR per task. New drafts start at `singlePRByDefault`.
     public var singlePR: Bool?
+    /// CF-479: points still open when his question limit was reached, each `[NEEDS CLARIFICATION: … — default: … — owner: Sergio]`.
+    /// Their own list, so a line with fixed values (where it runs, the stages) never has to hold one. Nil when there are none.
+    public var needsClarification: [String]?
     public init(feature: String = "", name: String = "", promise: String = "", scenarios: [AcceptanceScenario] = [], runsIn: RunsIn? = nil,
                 outOfScope: [String] = [], steps: String = "", link: String = "", defaulted: Set<DeliverableField> = [], stages: [StageChoice]? = nil,
-                singlePR: Bool? = nil) {
+                singlePR: Bool? = nil, needsClarification: [String]? = nil) {
         self.feature = feature; self.name = name; self.promise = promise; self.scenarios = scenarios; self.runsIn = runsIn
         self.outOfScope = outOfScope; self.steps = steps; self.link = link; self.defaulted = defaulted; self.stages = stages
-        self.singlePR = singlePR
+        self.singlePR = singlePR; self.needsClarification = needsClarification
     }
 }
 
@@ -258,6 +261,11 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     /// The language its helpers write in, set when the feature starts from the app's language then, and kept, so a later
     /// language switch does not change a feature midway. Nil for drafts saved before it existed: English.
     public var language: OutputLanguage?
+    /// The most questions he allows the interviewer, chosen on the start form (CF-479). Nil: no limit, the interviewer asks
+    /// as many as it needs.
+    public var questionLimit: Int?
+    /// CF-479: he set a limit and the interviewer has asked that many questions, so only a lock proposal may come next.
+    public var atQuestionLimit: Bool { questionLimit.map { asked.count >= $0 } ?? false }
     /// The language to pass to its prompts.
     public var outputLanguage: OutputLanguage { language ?? .en }
     public init(id: String = UUID().uuidString, project: String, description: String, attachments: [String] = [], at: Date, language: OutputLanguage? = nil) {
@@ -265,6 +273,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         self.size = nil; self.phase = .deliverable; self.threads = [:]; self.deliverable = DeliverableDraft(); self.asked = []; self.answers = []
         self.open = nil; self.locked = false; self.plan = nil; self.estimate = nil; self.revision = 0; self.createdAt = at; self.touchedAt = at; self.archivedAt = nil; self.reopened = []
         self.oneMoreThing = nil; self.saidEnough = false; self.created = [:]; self.deliverableID = nil; self.language = language
+        self.questionLimit = nil
     }
     /// As synthesized, except that drafts saved before `reopened`, `oneMoreThing`, `saidEnough`, `created` or `files` existed load without them.
     public init(from decoder: Decoder) throws {
@@ -285,6 +294,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         deliverableID = try c.decodeIfPresent(String.self, forKey: .deliverableID)
         files = try c.decodeIfPresent([FeatureFile].self, forKey: .files) ?? []
         language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
+        questionLimit = try c.decodeIfPresent(Int.self, forKey: .questionLimit)
     }
 }
 

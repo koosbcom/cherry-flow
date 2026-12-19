@@ -80,6 +80,8 @@ extension FeatureDraft {
         case let .started(feature, size):
             deliverable.feature = feature.trimmingCharacters(in: .whitespacesAndNewlines); self.size = size
         case let .question(q):
+            // CF-479: past his limit only a lock proposal is taken; a question already asked may still be rewritten.
+            if atQuestionLimit && !asked.contains(where: { $0.id == q.id }) { return false }
             open = q
             oneMoreThing = nil
             if let i = asked.firstIndex(where: { $0.id == q.id }) { asked[i] = q } else { asked.append(q) }
@@ -151,8 +153,19 @@ extension FeatureDraft {
     /// "That's enough": every empty line becomes a marked default. Where it runs defaults to production. Refused once locked.
     @discardableResult public mutating func enough(now: Date) -> Bool {
         guard !locked else { return false }
+        // CF-479: at his question limit, what is still open is recorded as needing clarification, not only marked a default.
+        // A reopened line counts as open even when it still shows a value, such as the stages.
+        let pending = open.flatMap { q in answers.contains { $0.question == q.id } ? nil : q }
+        let openFields = DeliverableField.allCases.filter { (!filled($0) || reopened.contains($0)) && $0 != pending?.field }
         for field in DeliverableField.allCases where !filled(field) { deliverable.defaulted.insert(field) }
         if deliverable.runsIn == nil { deliverable.runsIn = .production }
+        if atQuestionLimit {
+            // After the defaults above, so each point names what the lock keeps for its line.
+            var points = deliverable.needsClarification ?? []
+            if let q = pending { points.append("[NEEDS CLARIFICATION: \(q.text) — default: \(q.recommended.label) — owner: Sergio]") }
+            for field in openFields where !points.contains(limitPoint(field)) { points.append(limitPoint(field)) }
+            if !points.isEmpty { deliverable.needsClarification = points }
+        }
         saidEnough = true
         reopened = []
         open = nil
@@ -188,6 +201,43 @@ extension FeatureDraft {
         bump(now)
     }
 
+    /// CF-479: the open point for a line left open, or reopened, at his question limit.
+    /// Its default is what the lock keeps on that line, or "none".
+    private func limitPoint(_ field: DeliverableField) -> String {
+        "[NEEDS CLARIFICATION: the \(field.rawValue) line was not settled before the question limit — default: \(keptValue(field)) — owner: Sergio]"
+    }
+
+    /// What the line holds now, in one line. Where it runs: from the stages when the draft has them, else Production or the test name.
+    private func keptValue(_ field: DeliverableField) -> String {
+        let d = deliverable
+        let value: String
+        switch field {
+        case .name: value = d.name
+        case .promise: value = d.promise
+        case .steps: value = d.steps
+        case .link: value = d.link
+        case .outOfScope: value = d.outOfScope.joined(separator: "; ")
+        case .scenarios: value = d.scenarios.map { "\($0.id): \($0.text)" }.joined(separator: "; ")
+        case .runsIn:
+            // With stages, they alone say where it runs: the furthest stage on, and none when every stage is off.
+            if let stages = d.stages {
+                func on(_ kind: StageKind) -> StageChoice? { stages.first { $0.kind == kind && $0.on } }
+                if on(.prod) != nil { value = "Production" }
+                else if let dev = on(.dev) { value = dev.environment ?? "dev" }
+                else if on(.local) != nil { value = "local" }
+                else { value = "" }
+            } else {
+                switch d.runsIn {
+                case .production: value = "Production"
+                case .test(let name): value = name
+                case nil: value = ""
+                }
+            }
+        }
+        let flat = value.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+        return flat.isEmpty ? "none" : flat
+    }
+
     private mutating func bump(_ now: Date) { revision += 1; touchedAt = now }
 
     /// Takes the lines a lock proposal fills. A line is marked a default when the proposal lists it in `defaulted`, or when he said
@@ -195,6 +245,14 @@ extension FeatureDraft {
     /// except right after "one more thing" (`afterMore`), when the proposal may change it.
     private mutating func take(_ proposed: DeliverableDraft, afterMore: Bool) {
         if deliverable.feature.isEmpty { deliverable.feature = collapsed(proposed.feature) }
+        // CF-479: the open points are the proposal's own list, kept whole even when a line they name was reopened.
+        deliverable.needsClarification = proposed.needsClarification
+        // At his limit a reopened line can't be asked again, so it is listed as open whatever the proposal says.
+        if atQuestionLimit {
+            var points = deliverable.needsClarification ?? []
+            for field in DeliverableField.allCases where reopened.contains(field) && !points.contains(limitPoint(field)) { points.append(limitPoint(field)) }
+            deliverable.needsClarification = points.isEmpty ? nil : points
+        }
         var theirs = self; theirs.deliverable = proposed
         let answered = Set(answers.compactMap { a in asked.first { $0.id == a.question }?.field })
         for field in DeliverableField.allCases where theirs.filled(field) {
