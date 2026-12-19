@@ -211,9 +211,9 @@ private struct ProjectHoverCardView: View {
                     Divider()
                     Button(role: .destructive) { choose(delete) } label: {
                         Label { Text(verbatim: title(delete)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "trash") }
-                            .font(font(13))
+                            .font(font(13)).hoverCardButtonLabel(.of(delete), big: big)
                     }
-                    .buttonStyle(HoverCardButton(role: .of(delete), big: big))
+                    .buttonStyle(SoftButton(radius: CGFloat(SoftButtonPaint.radius)))
                     .accessibilityLabel(Text(verbatim: title(delete)))
                 }
             }
@@ -269,10 +269,10 @@ private struct ProjectHoverCardView: View {
     }
 
     @ViewBuilder private var commonButtons: some View {
-        // Rules… is the primary action (cherry), the others secondary (CF-478).
+        // The sidebar's buttons (CF-480); Rules… is the primary action (semibold), the others secondary.
         ForEach(card.commonActions, id: \.self) { action in
-            Button { choose(action) } label: { buttonText(action) }
-                .buttonStyle(HoverCardButton(role: .of(action), big: big)).accessibilityLabel(Text(verbatim: title(action)))
+            Button { choose(action) } label: { buttonText(action).hoverCardButtonLabel(.of(action), big: big) }
+                .buttonStyle(SoftButton(radius: CGFloat(SoftButtonPaint.radius))).accessibilityLabel(Text(verbatim: title(action)))
         }
     }
 
@@ -299,44 +299,14 @@ private struct ProjectHoverCardView: View {
     }
 }
 
-/// The hover card's buttons (CF-478): SoftButton's radius, hover fill, focus ring and press, in the card's three roles
-/// with the colours `HoverCardButtonPaint` checks for contrast. Reduce Motion drops the press scale.
-private struct HoverCardButton: ButtonStyle {
-    let role: HoverCardButtonRole
-    var big = false
-    static let radius: CGFloat = 8
-
-    func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration, role: role, big: big) }
-
-    private struct Inner: View {
-        let configuration: ButtonStyleConfiguration
-        let role: HoverCardButtonRole
-        let big: Bool
-        @State private var over = false
-        @Environment(\.accessibilityReduceMotion) private var still
-        @Environment(\.isEnabled) private var enabled
-
-        private var pressed: Bool { configuration.isPressed }
-
-        var body: some View {
-            let paint = HoverCardButtonPaint.of(role)
-            configuration.label
-                .foregroundStyle(Color(paint.text))
-                .padding(.horizontal, 10).padding(.vertical, big ? 7 : 5)
-                .frame(minHeight: 28)
-                .background {
-                    RoundedRectangle(cornerRadius: HoverCardButton.radius)
-                        .fill(Color(paint.fill).opacity(pressed ? paint.pressedFillOpacity : over ? paint.hoverFillOpacity : paint.fillOpacity))
-                        .overlay { RoundedRectangle(cornerRadius: HoverCardButton.radius).fill(Color.white.opacity(over && !pressed ? paint.hoverWash : 0)) }
-                }
-                .contentShape(.rect(cornerRadius: HoverCardButton.radius))
-                .focusRing(HoverCardButton.radius)
-                // Press shows in the fill, not as opacity, so the text keeps its contrast (CF-478 F2).
-                .opacity(enabled ? 1 : 0.45)
-                .scaleEffect(configuration.isPressed && !still ? 0.97 : 1)
-                .animation(Motion.a(Motion.snap, still), value: configuration.isPressed)
-                .animation(Motion.a(Motion.snap, still), value: over)
-                .onHover { over = $0 }
-        }
+extension View {
+    /// The inside of a hover card button (CF-480): the sidebar rows' padding, at least 28 pt tall, and the role's text.
+    /// The shape, hover, press and focus ring come from `SoftButton`, the style of Overview, Decisions and the projects.
+    func hoverCardButtonLabel(_ role: HoverCardButtonRole, big: Bool) -> some View {
+        let paint = HoverCardButtonPaint.of(role)
+        return fontWeight(paint.semibold ? .semibold : nil)
+            .foregroundStyle(Color(paint.text))
+            .padding(.horizontal, 10).padding(.vertical, big ? 7 : 5)
+            .frame(minHeight: 28)
     }
 }

@@ -30,7 +30,7 @@ public func contrastRatio(_ a: RGB, _ b: RGB) -> Double {
     return (hi + 0.05) / (lo + 0.05)
 }
 
-/// The project hover card's buttons (CF-478): one primary (Rules…), the rest secondary, Delete… apart in red.
+/// The project hover card's buttons: one primary (Rules…), the rest secondary, Delete… apart in red.
 public enum HoverCardButtonRole: CaseIterable, Sendable {
     case primary, secondary, destructive
 
@@ -43,38 +43,36 @@ public enum HoverCardButtonRole: CaseIterable, Sendable {
     }
 }
 
-/// Colours for one role: a fill at an opacity over the card (stronger under the pointer, stronger still when pressed), a
-/// white wash on hover, and the text colour. Pressing changes the fill, never the text's opacity, so contrast holds.
-/// The app draws these; the tests prove the text keeps WCAG AA (4.5:1) on them.
-public struct HoverCardButtonPaint: Equatable, Sendable {
-    public var fill: RGB
-    public var fillOpacity: Double
-    public var hoverFillOpacity: Double
-    public var pressedFillOpacity: Double
-    public var hoverWash: Double
-    public var text: RGB
-
-    public static let cherry = Palette.cherry
-    public static let cherryLight = Palette.cherryLight
+/// The sidebar's button look (`SoftButton` in the app, as on Overview, Decisions and the project rows): no fill at rest,
+/// a white plate at `hoverWash` under the pointer, a 10 pt radius, and a press that only scales (none with Reduce Motion).
+public enum SoftButtonPaint {
+    public static let radius: Double = 10
+    public static let hoverWash: Double = 0.08
     public static let white = RGB(white: 1)
+
+    /// What the button's background looks like over `card`: the card itself at rest, the white plate under the pointer.
+    /// Pressing never changes the fill or the text's opacity, only the scale, so a press shows what is under the pointer.
+    public static func background(on card: RGB, hovered: Bool, pressed: Bool = false) -> RGB {
+        hovered ? white.over(card, opacity: hoverWash) : card
+    }
+}
+
+/// CF-480: the hover card's buttons draw `SoftButton` like the sidebar; a role changes only the text. Rules… is white and
+/// semibold, the others white, Delete… light pink so it still reads as danger. The tests prove the text keeps WCAG AA
+/// (4.5:1) on the card at rest and on hover.
+public struct HoverCardButtonPaint: Equatable, Sendable {
+    public var text: RGB
+    public var semibold: Bool
+
+    /// Delete…'s text: a touch lighter than `Palette.cherryLight`, which falls to 4.25:1 on the lightest card under the
+    /// hover plate, since SoftButton has no cherry tint behind it.
+    public static let danger = RGB(1.00, 0.78, 0.80)
 
     public static func of(_ role: HoverCardButtonRole) -> HoverCardButtonPaint {
         switch role {
-        // Only white text on a cherry fill, as everywhere else in the app.
-        case .primary: HoverCardButtonPaint(fill: cherry, fillOpacity: 1, hoverFillOpacity: 1, pressedFillOpacity: 0.85, hoverWash: 0.08, text: white)
-        // SoftButton's look: a faint white plate that brightens on hover.
-        case .secondary: HoverCardButtonPaint(fill: white, fillOpacity: 0.08, hoverFillOpacity: 0.16, pressedFillOpacity: 0.22, hoverWash: 0, text: white)
-        // Red, but light text on a cherry tint so it stays readable on the dark card; hover deepens the tint, since a
-        // white wash would lift the background towards the text.
-        case .destructive: HoverCardButtonPaint(fill: cherry, fillOpacity: 0.16, hoverFillOpacity: 0.30, pressedFillOpacity: 0.38, hoverWash: 0, text: cherryLight)
+        case .primary: HoverCardButtonPaint(text: SoftButtonPaint.white, semibold: true)
+        case .secondary: HoverCardButtonPaint(text: SoftButtonPaint.white, semibold: false)
+        case .destructive: HoverCardButtonPaint(text: danger, semibold: false)
         }
-    }
-
-    /// What the button's background looks like over `card`: at rest, under the pointer, or pressed. Pressed, the
-    /// hover wash goes and the fill changes, so the press shows even with Reduce Motion (no scale).
-    public func background(on card: RGB, hovered: Bool, pressed: Bool = false) -> RGB {
-        if pressed { return fill.over(card, opacity: pressedFillOpacity) }
-        guard hovered else { return fill.over(card, opacity: fillOpacity) }
-        return HoverCardButtonPaint.white.over(fill.over(card, opacity: hoverFillOpacity), opacity: hoverWash)
     }
 }
