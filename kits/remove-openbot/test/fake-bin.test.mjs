@@ -135,3 +135,56 @@ test("fake-bin/stat returns a different device for FAKE_OTHER_VOLUME including r
   `);
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
+
+test("mock-lib cleanup_tree confirms process identity and does not signal an unrelated process after stand-in exits (F7)", () => {
+  const r = runBash(`
+    new_tree
+    start_old_job
+    old_pid="$(cat "$FAKE_LAUNCHCTL_DIR/meta/$OLD_LABEL.pid")"
+    # Stand-in exits on its own while its PID file remains behind.
+    kill -KILL "$old_pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 20 ] && kill -0 "$old_pid" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+
+    # Simulate PID reuse by pointing the stale PID file at an unrelated live process.
+    sleep 30 </dev/null >/dev/null 2>&1 &
+    unrelated=$!
+    trap 'kill -KILL "$unrelated" 2>/dev/null || true; cleanup_tree' EXIT
+    printf '%s\\n' "$unrelated" > "$FAKE_LAUNCHCTL_DIR/meta/$OLD_LABEL.pid"
+
+    cleanup_tree
+    if ! kill -0 "$unrelated" 2>/dev/null; then
+      echo "FAIL: cleanup_tree signalled unrelated process $unrelated" >&2
+      exit 1
+    fi
+    kill -KILL "$unrelated" 2>/dev/null || true
+  `);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test("fake-bin/launchctl appends complete JSON lines atomically under 48 concurrent calls (F13)", () => {
+  const r = runBash(`
+    new_tree
+    uid="$(id -u)"
+    for n in $(seq 1 48); do
+      "$LAUNCHCTL" print "gui/$uid" >/dev/null 2>&1 &
+    done
+    wait
+
+    node -e '
+      const fs = require("fs");
+      const [logPath, uid] = process.argv.slice(1);
+      const lines = fs.readFileSync(logPath, "utf8").trim().split("\\n");
+      if (lines.length !== 48) { console.error("expected 48 lines, got", lines.length); process.exit(1); }
+      for (let i = 0; i < lines.length; i++) {
+        let row;
+        try { row = JSON.parse(lines[i]); } catch (e) { console.error("invalid JSON on line", i + 1, lines[i]); process.exit(1); }
+        if (!Array.isArray(row) || row.length !== 2 || row[0] !== "print" || row[1] !== "gui/" + uid) {
+          console.error("unexpected row on line", i + 1, row);
+          process.exit(1);
+        }
+      }
+    ' "$FAKE_LAUNCHCTL_LOG" "$uid"
+  `);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});

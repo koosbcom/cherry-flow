@@ -9,21 +9,59 @@ ORIG_PATH="${ORIG_PATH:-$PATH}"
 _MOCK_OWNED_ROOT=""
 _MOCK_OWNED_LC_DIR=""
 
+_pid_file_matches_owned() {
+  local pf="$1" pid want_lstart want_token cur_lstart cur_cmd
+  [ -f "$pf" ] || return 1
+  pid="$(cat "$pf" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  cur_lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//;s/ *$//' || true)"
+  [ -n "$cur_lstart" ] || return 1
+  if [ -f "$pf.lstart" ]; then
+    want_lstart="$(cat "$pf.lstart" 2>/dev/null || true)"
+    [ -n "$want_lstart" ] && [ "$cur_lstart" = "$want_lstart" ] || return 1
+  else
+    return 1
+  fi
+  cur_cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+  case "$cur_cmd" in
+    *"$_MOCK_OWNED_ROOT"*) ;;
+    *) return 1 ;;
+  esac
+  if [ -f "$pf.token" ]; then
+    want_token="$(cat "$pf.token" 2>/dev/null || true)"
+    case "$cur_cmd" in
+      *"$want_token"*) ;;
+      *) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
 cleanup_tree() {
   if [ -n "$_MOCK_OWNED_LC_DIR" ] && [ -d "$_MOCK_OWNED_LC_DIR/meta" ]; then
-    local pf pid
+    local pf pid any_sent=0
     for pf in "$_MOCK_OWNED_LC_DIR"/meta/*.pid; do
       [ -f "$pf" ] || continue
-      pid="$(cat "$pf" 2>/dev/null || true)"
-      [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
+      if _pid_file_matches_owned "$pf"; then
+        pid="$(cat "$pf" 2>/dev/null || true)"
+        kill -TERM "$pid" 2>/dev/null || true
+        any_sent=1
+      else
+        rm -f "$pf" "$pf.lstart" "$pf.token"
+      fi
     done
-    sleep 0.1
-    for pf in "$_MOCK_OWNED_LC_DIR"/meta/*.pid; do
-      [ -f "$pf" ] || continue
-      pid="$(cat "$pf" 2>/dev/null || true)"
-      [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
-      rm -f "$pf"
-    done
+    if [ "$any_sent" -eq 1 ]; then
+      sleep 0.1
+      for pf in "$_MOCK_OWNED_LC_DIR"/meta/*.pid; do
+        [ -f "$pf" ] || continue
+        if _pid_file_matches_owned "$pf"; then
+          pid="$(cat "$pf" 2>/dev/null || true)"
+          kill -KILL "$pid" 2>/dev/null || true
+        fi
+        rm -f "$pf" "$pf.lstart" "$pf.token"
+      done
+    fi
   fi
   if [ -n "$_MOCK_OWNED_ROOT" ] && [ -d "$_MOCK_OWNED_ROOT" ]; then
     rm -rf "$_MOCK_OWNED_ROOT"

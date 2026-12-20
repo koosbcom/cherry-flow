@@ -71,7 +71,8 @@ if [ -d "$OLDD" ] && [ ! -L "$OLDD" ] && [ -n "$cf_dir" ]; then
   fi
 fi
 
-# 4. Slots must be all free and queue empty, checked without creating any directories (R4.e).
+# 4. Slots must be all free and queue empty, inspected read-only without executing slot-run.sh
+# (slot-run.sh runs `mkdir -p "$BASE" "$BASE/queue"` even on --status). (R4.e)
 if [ -f "$OPENBOT_SCRIPTS/slot-run.sh" ]; then
   slot_base="$HOME/.openbot-slots"
   if grep -qE '^BASE="\$\{?HOME\}?/Library/Application Support/Cherry Flow/slots"' "$OPENBOT_SCRIPTS/slot-run.sh" 2>/dev/null; then
@@ -79,45 +80,10 @@ if [ -f "$OPENBOT_SCRIPTS/slot-run.sh" ]; then
   fi
 
   if [ ! -e "$slot_base" ] && [ ! -L "$slot_base" ]; then
-    : # Legacy slot dir does not exist yet -> no slots taken or queued; do not create it.
+    : # Slot dir does not exist yet -> no slots taken or queued; do not create it.
   elif [ ! -d "$slot_base" ]; then
     check_fail "slot directory is not a directory: $slot_base"
-  elif [ -d "$slot_base/queue" ]; then
-    # Both $slot_base and $slot_base/queue already exist, so slot-run.sh --status creates nothing.
-    slot_rc=0
-    slot_out="$(bash "$OPENBOT_SCRIPTS/slot-run.sh" --status 2>&1)" || slot_rc=$?
-    if [ "$slot_rc" -ne 0 ]; then
-      check_fail "slot-run.sh --status failed (exit $slot_rc)"
-    else
-      slot_busy=""
-      slot_saw_slot=0
-      slot_saw_waiting=0
-      while IFS= read -r sline; do
-        if [[ "$sline" =~ ^slot\ [1-9][0-9]*:\ free$ ]]; then
-          slot_saw_slot=1
-        elif [[ "$sline" =~ ^slot\ [1-9][0-9]*: ]]; then
-          slot_saw_slot=1
-          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
-        elif [[ "$sline" =~ ^waiting:\ 0$ ]]; then
-          slot_saw_waiting=1
-        elif [[ "$sline" =~ ^waiting:\ [1-9][0-9]*$ ]]; then
-          slot_saw_waiting=1
-          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
-        elif [[ "$sline" == waiting:* ]]; then
-          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
-        fi
-      done <<< "$slot_out"
-      if [ "$slot_saw_slot" -eq 0 ] || [ "$slot_saw_waiting" -eq 0 ]; then
-        check_fail "unexpected slot-run.sh --status output"
-      elif [ -n "$slot_busy" ]; then
-        check_fail "slots busy (wait until slot-run.sh --status shows all free): $slot_busy"
-      fi
-    fi
   else
-    # $slot_base exists without queue/: inspect read-only without calling slot-run.sh (which runs mkdir -p).
-    if [ -e "$slot_base/queue" ] || [ -L "$slot_base/queue" ]; then
-      check_fail "slot queue path is not a directory: $slot_base/queue"
-    fi
     slot_busy=""
     for sdir in "$slot_base"/slot-*; do
       [ -e "$sdir" ] || [ -L "$sdir" ] || continue
@@ -126,6 +92,14 @@ if [ -f "$OPENBOT_SCRIPTS/slot-run.sh" ]; then
       [ -f "$sdir/info" ] && sinfo="$(cat "$sdir/info" 2>/dev/null || true)"
       slot_busy="${slot_busy:+${slot_busy}; }${sname}${sinfo:+: $sinfo}"
     done
+    if [ -d "$slot_base/queue" ]; then
+      qcount="$(ls -A "$slot_base/queue" 2>/dev/null | wc -l | tr -d ' ')"
+      if [ "${qcount:-0}" -gt 0 ]; then
+        slot_busy="${slot_busy:+${slot_busy}; }waiting: $qcount"
+      fi
+    elif [ -e "$slot_base/queue" ] || [ -L "$slot_base/queue" ]; then
+      check_fail "slot queue path is not a directory: $slot_base/queue"
+    fi
     if [ -n "$slot_busy" ]; then
       check_fail "slots busy (wait until slot-run.sh --status shows all free): $slot_busy"
     fi

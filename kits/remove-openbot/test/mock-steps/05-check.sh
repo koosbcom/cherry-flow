@@ -147,6 +147,24 @@ run_check
 assert_contains "$CHECK_OUT" "graphify-card.sh" "patch-helpers anchor drift reason"
 same_as_snapshot
 
+# 4b2. Altered BASE in slot-run.sh must refuse without creating alternate-slots/queue (F1).
+new_tree
+mkdir -p "$HOME/.openbot-slots/queue"
+node -e '
+  const fs = require("fs");
+  const p = process.argv[1];
+  fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace("BASE=\"${HOME}/.openbot-slots\"", "BASE=\"${HOME}/alternate-slots\""));
+' "$OPENBOT_SCRIPTS/slot-run.sh"
+snapshot
+run_check
+[ "$CHECK_RC" -ne 0 ] || { echo "FAIL: check should refuse altered BASE in slot-run.sh" >&2; exit 1; }
+assert_contains "$CHECK_OUT" "slot-run.sh" "altered BASE anchor drift reason"
+if [ -e "$HOME/alternate-slots" ]; then
+  echo "FAIL: check created $HOME/alternate-slots" >&2
+  exit 1
+fi
+same_as_snapshot
+
 # 4c. Anchor drift in patch-install.mjs.
 new_tree
 node -e '

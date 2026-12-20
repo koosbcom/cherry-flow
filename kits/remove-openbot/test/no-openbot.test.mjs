@@ -159,3 +159,48 @@ test("B1 scans card-tokens.mjs and bin/** when present", (t) => {
   assert.notEqual(r.status, 0, r.stdout);
   assert.match(r.stdout + r.stderr, /card-tokens\.mjs:1/);
 });
+
+test("B1 rejects security calls after done or before for on the same line (F5)", (t) => {
+  const { dir, scripts } = makeFixture(t);
+  applyAllPatchers(dir, scripts);
+
+  const installPath = join(dir, "install.sh");
+  const original = readFileSync(installPath, "utf8");
+
+  // 1. security call placed AFTER done on the same line.
+  writeFileSync(
+    installPath,
+    original.replace(
+      '|| echo "  $a MISSING"; done',
+      '|| echo "  $a MISSING"; done; security find-generic-password -s openbot-dispatcher -a "$a" >/dev/null 2>&1 || true',
+    ),
+  );
+  const rAfterDone = runB1(dir);
+  assert.notEqual(rAfterDone.status, 0, rAfterDone.stdout);
+  assert.match(rAfterDone.stdout + rAfterDone.stderr, /install\.sh:\d+/);
+
+  // 2. security call placed BEFORE the Trello for loop on the same line.
+  writeFileSync(
+    installPath,
+    original.replace(
+      'echo "== keychain:"; for a in trello-key trello-token; do',
+      'security find-generic-password -s openbot-dispatcher -a x >/dev/null 2>&1; for a in trello-key trello-token; do',
+    ),
+  );
+  const rBeforeFor = runB1(dir);
+  assert.notEqual(rBeforeFor.status, 0, rBeforeFor.stdout);
+  assert.match(rBeforeFor.stdout + rBeforeFor.stderr, /install\.sh:\d+/);
+});
+
+test("B1 requires the exact plist derived from install.sh LABEL (F6)", (t) => {
+  const { dir, scripts } = makeFixture(t);
+  applyAllPatchers(dir, scripts);
+  const plistPath = join(dir, `${NEW_LABEL}.plist`);
+  const wrongUserPlist = join(dir, "com.otheruser.cherry-flow-dispatcher.plist");
+  writeFileSync(wrongUserPlist, readFileSync(plistPath, "utf8"));
+  rmSync(plistPath);
+
+  const r = runB1(dir);
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stdout + r.stderr, new RegExp(`missing expected plist template \\(${NEW_LABEL}\\.plist\\)`));
+});

@@ -12,7 +12,7 @@ const SINGLE_FILES = ["dispatcher.mjs", "card-tokens.mjs", "install.sh", "README
 const SUBDIRS = ["lib", "prompts", "bin"];
 const NEW_PLIST_RE = /^com\.[^/]+\.cherry-flow-dispatcher\.plist$/;
 const KEYCHAIN_LOOP_START = /\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(?:trello-key\s+trello-token|trello-token\s+trello-key)\s*;\s*do\b/;
-const KEYCHAIN_LOOP_END = /(?:^|[;\s])done(?:\s|$|;|#)/;
+const KEYCHAIN_LOOP_END = /(?:^|[;\s])done(?=\s|$|;|#)/;
 const SECURITY_EXACT_SERVICE = /\bsecurity\s+find-generic-password\b[^#\n]*\s-s\s+(?:"openbot-dispatcher"|'openbot-dispatcher'|openbot-dispatcher)(?=\s|$|;|&|\|)/;
 
 function walkDir(dir, out, errors) {
@@ -81,30 +81,58 @@ function configHasKeychain() {
   }
 }
 
+// Extracts the expected plist filename from install.sh's LABEL="..." declaration when present.
+function expectedPlistFromInstall() {
+  const installPath = join(ROOT, "install.sh");
+  if (!existsSync(installPath)) return null;
+  const text = readFileSync(installPath, "utf8");
+  const m = text.match(/^LABEL="([^"]+)"$/m);
+  return m ? `${m[1]}.plist` : null;
+}
+
 // Returns the set of 0-based line indices in install.sh that are allowed Trello keychain security calls.
+// Only the portion strictly inside `for <var> in trello-key trello-token; do ... done` is allowed.
 function allowedInstallSecurityLines(lines) {
   const allowed = new Set();
   let loopVar = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-    if (!trimmed.startsWith("#")) {
+    if (trimmed.startsWith("#")) continue;
+
+    let beforeLoop = "";
+    let loopPart = "";
+    if (loopVar === null) {
       const m = line.match(KEYCHAIN_LOOP_START);
-      if (m) loopVar = m[1];
+      if (!m) continue;
+      loopVar = m[1];
+      beforeLoop = line.slice(0, m.index);
+      loopPart = line.slice(m.index + m[0].length);
+    } else {
+      loopPart = line;
     }
-    if (loopVar !== null) {
-      if (!trimmed.startsWith("#") && SECURITY_EXACT_SERVICE.test(line)) {
-        const varRef = new RegExp(`-a\\s+(?:"\\$${loopVar}"|"\\$\\{${loopVar}\\}"|\\$${loopVar}|\\$\\{${loopVar}\\})(?=\\s|$|;|&|\\|)`);
-        const withoutService = line.replace(
-          /(\s-s\s+)(?:"openbot-dispatcher"|'openbot-dispatcher'|openbot-dispatcher)(?=\s|$|;|&|\|)/,
-          "$1",
-        );
-        if (varRef.test(line) && !/openbot/i.test(withoutService)) {
-          allowed.add(i);
-        }
-      }
-      if (!trimmed.startsWith("#") && KEYCHAIN_LOOP_END.test(line)) {
-        loopVar = null;
+
+    const varName = loopVar;
+    let inLoop = loopPart;
+    let afterLoop = "";
+    const endM = loopPart.match(KEYCHAIN_LOOP_END);
+    if (endM) {
+      inLoop = loopPart.slice(0, endM.index);
+      afterLoop = loopPart.slice(endM.index + endM[0].length);
+      loopVar = null;
+    }
+
+    if (/openbot/i.test(beforeLoop) || /openbot/i.test(afterLoop)) continue;
+    if (!/openbot/i.test(inLoop)) continue;
+    if (!varName) continue;
+    const varRef = new RegExp(`-a\\s+(?:"\\$${varName}"|"\\$\\{${varName}\\}"|\\$${varName}|\\$\\{${varName}\\})(?=\\s|$|;|&|\\|)`);
+    if (SECURITY_EXACT_SERVICE.test(inLoop) && varRef.test(inLoop)) {
+      const withoutService = inLoop.replace(
+        /(\s-s\s+)(?:"openbot-dispatcher"|'openbot-dispatcher'|openbot-dispatcher)(?=\s|$|;|&|\|)/,
+        "$1",
+      );
+      if (!/openbot/i.test(withoutService)) {
+        allowed.add(i);
       }
     }
   }
@@ -137,7 +165,12 @@ test("B1 live dispatcher files name no OpenBot path", () => {
     }
   }
 
-  if (!plists.some((name) => NEW_PLIST_RE.test(name))) {
+  const expectedPlist = expectedPlistFromInstall();
+  if (expectedPlist) {
+    if (!plists.includes(expectedPlist)) {
+      hits.push(`missing expected plist template (${expectedPlist})`);
+    }
+  } else if (!plists.some((name) => NEW_PLIST_RE.test(name))) {
     hits.push("missing expected plist template (com.<user>.cherry-flow-dispatcher.plist)");
   }
 
