@@ -13,6 +13,17 @@ These rules win over a card. If one blocks the work, stop and say so.
 - Leave signing alone: never read or export signing certificates, provisioning profiles or Keychain items, and never change signing or team settings.
 - Publish a build (App Store, TestFlight, notarization, release tags) only when the card asks for it.
 - Build and test with `swift build` and `swift test`. Add a package dependency only when the card asks for it.
+- Before declaring a PR ready, fetch and integrate the latest base branch, resolve any merge conflicts locally preserving both sides' intent, validate locally with lint and tests, push, and confirm GitHub reports `MERGEABLE` on the published head SHA; only ask the user for help when a product decision is needed or you cannot resolve it.
+
+## Pull requests and merge conflicts
+
+Every PR must be conflict-free against its base branch before you declare it ready or hand it to the user.
+
+- **Integrate and resolve locally.** Fetch the latest base branch (`git fetch origin <base>`), integrate it into the PR branch (`git merge origin/<base>`), and resolve any conflicts yourself keeping the intent of both sides. Never discard one side's changes just to make the conflict disappear.
+- **No unnecessary force push.** Prefer merging the base branch into the PR branch and pushing normally. Never use `--force` or `--force-with-lease` unless strictly necessary.
+- **Validate locally before pushing.** Confirm there are no unresolved conflict markers or unmerged files (`git status`, `git diff --check`), then run the repo's lint (`scripts/lint.sh`), privacy check (`scripts/check-private.sh`), build (`swift build`), and full test suite (`swift test`).
+- **Publish and confirm `MERGEABLE` on the published SHA.** Push the updated branch, then confirm with `gh pr view --json mergeable,mergeStateStatus,headRefOid` that `headRefOid` matches the published commit (`git rev-parse HEAD`) and GitHub reports `mergeable == MERGEABLE` (and `mergeStateStatus` is neither `DIRTY` nor `UNKNOWN`; wait and re-check if GitHub is still computing `UNKNOWN`) before declaring the PR ready or handing it to the user.
+- **When to ask the user for help.** Only ask the user when the resolution depends on a product decision or you cannot resolve the conflict safely yourself. Your help request must list every conflicting file and explain what each side (the base branch and the PR branch) intended. Never hand a PR to the user in a conflicting state without that explanation.
 
 ## Commands
 
