@@ -66,6 +66,6 @@ test("the verifier prompt carries the graphify line and the slot-run line", asyn
   w.files.add(`${w.state.cards.c1.worktree}/graphify-out/.cherry-graphify.json`);
   w.reply("T1", `RESULT: PR ${PR}`); await w.eng.tick(); await w.eng.tick();
   const v = w.starts.find((t) => t.title === "DSP c1 verify").prompt;
-  assert.match(v, /graphify-card\.sh \/work\/widgets-verify-c1`/);
+  assert.match(v, /graphify-card\.sh'? \/work\/widgets-verify-c1`/);
   assert.match(v, /slot-run\.sh/);
 });
