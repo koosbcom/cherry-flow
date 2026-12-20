@@ -6,19 +6,21 @@ source "$KIT/test/mock-lib.sh"
 
 DOMAIN="gui/$(id -u)"
 
-# Records each launchctl call with its exit code, so the order of print 113 and bootstrap can be checked.
+# Records each launchctl call with its exit code and whether the new plist is in LaunchAgents at that moment.
 make_trace_bin() {
   local bin="$1"
   mkdir -p "$bin"
   cat <<'WRAP' > "$bin/launchctl"
 #!/usr/bin/env bash
+plist_before=0
+[ -e "$LAUNCH_AGENTS/$NEW_LABEL.plist" ] && plist_before=1
 rc=0
 "$MOCK_FAKE_BIN/launchctl" "$@" || rc=$?
 node -e '
   const fs = require("fs");
-  const [traceFile, rcStr, ...argv] = process.argv.slice(1);
-  fs.appendFileSync(traceFile, JSON.stringify({ argv, rc: Number(rcStr) }) + "\n");
-' "$UNDO_TRACE" "$rc" "$@"
+  const [traceFile, rcStr, plistStr, ...argv] = process.argv.slice(1);
+  fs.appendFileSync(traceFile, JSON.stringify({ argv, rc: Number(rcStr), newPlist: plistStr === "1" }) + "\n");
+' "$UNDO_TRACE" "$rc" "$plist_before" "$@"
 exit "$rc"
 WRAP
   chmod 755 "$bin/launchctl"
@@ -85,6 +87,13 @@ node -e '
   if (boots[0][1] < gone) { console.error("FAIL: B11a old job bootstrapped before the new one was gone", rows); process.exit(1); }
   const newBoots = rows.filter((r) => r.argv[0] === "bootstrap" && String(r.argv[2] || "").endsWith(`/${newLabel}.plist`));
   if (newBoots.length) { console.error("FAIL: B11a undo bootstrapped the new job", newBoots); process.exit(1); }
+  // The new label is disabled only after print says 113 and its plist is out of LaunchAgents.
+  const disables = rows.map((r, i) => [r, i]).filter(([r]) => r.argv[0] === "disable" && r.argv[1] === `${domain}/${newLabel}`);
+  if (!disables.length) { console.error("FAIL: B11a undo never disabled the new label", rows); process.exit(1); }
+  for (const [r, i] of disables) {
+    if (i < gone) { console.error("FAIL: B11a new label disabled before print returned 113", rows); process.exit(1); }
+    if (r.newPlist) { console.error("FAIL: B11a new label disabled while its plist was still in LaunchAgents", rows); process.exit(1); }
+  }
 ' "$UNDO_TRACE" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL"
 
 # A second undo refuses: status is OFF again.
@@ -111,6 +120,29 @@ assert_contains "$nb_err" "backup" "B11b undo names the missing backup"
 assert_eq "$(status_line)" "ON" "B11b status unchanged after refused undo"
 mv "$MOCK_ROOT/backups-aside" "$CF_SUPPORT/backups"
 
+backup_dir="$(find "$CF_SUPPORT/backups" -maxdepth 1 -mindepth 1 -type d -name 'remove-openbot-*' | sort | tail -n 1)"
+
+# An empty hash list makes undo refuse, even after a hand edit (F1).
+cp "$backup_dir/written-hashes.sha256" "$MOCK_ROOT/hashes-aside"
+: > "$backup_dir/written-hashes.sha256"
+printf '\n// edited before the hash check\n' >> "$NEWD/lib/engine.mjs"
+eh_rc=0
+eh_err="$(bash "$KIT/apply.sh" undo 2>&1)" || eh_rc=$?
+assert_eq "$eh_rc" "1" "B11b undo refuses an empty hash list: $eh_err"
+assert_contains "$eh_err" "written-hashes.sha256" "B11b undo names the hash list"
+assert_eq "$(status_line)" "ON" "B11b status unchanged after an empty hash list"
+grep -q 'edited before the hash check' "$NEWD/lib/engine.mjs" || { echo "FAIL: B11b hand edit lost" >&2; exit 1; }
+cp "$MOCK_ROOT/hashes-aside" "$backup_dir/written-hashes.sha256"
+
+# A backup that lost a file undo needs makes it refuse before stopping the new job (F2).
+mv "$backup_dir/scripts/slots.conf" "$MOCK_ROOT/slots-aside"
+ms_rc=0
+ms_err="$(bash "$KIT/apply.sh" undo --force 2>&1)" || ms_rc=$?
+assert_eq "$ms_rc" "1" "B11b undo refuses a backup without scripts/slots.conf: $ms_err"
+assert_contains "$ms_err" "scripts/slots.conf" "B11b undo names the missing backup file"
+assert_eq "$(status_line)" "ON" "B11b status unchanged after a backup with a missing file"
+mv "$MOCK_ROOT/slots-aside" "$backup_dir/scripts/slots.conf"
+
 # A hand edit to a kit-written file makes undo refuse and name the file.
 printf '\n// edited by hand\n' >> "$NEWD/lib/engine.mjs"
 he_rc=0
@@ -133,5 +165,23 @@ assert_eq "$(status_line)" "OFF" "B11b status after undo --force"
 if grep -q 'edited by hand' "$OLDD/lib/engine.mjs"; then
   echo "FAIL: B11b engine.mjs was not restored from the backup" >&2; exit 1
 fi
+
+step_ok "B11b --force needed after a hand edit; live data kept"
+
+# --- B11c: status UNKNOWN makes undo refuse and change nothing ---
+new_tree
+snapshot unknown
+u_status="$(status_line)"
+case "$u_status" in
+  "UNKNOWN "?*) ;;
+  *) echo "FAIL: B11c expected 'UNKNOWN <reason>' without the old job, got: $u_status" >&2; exit 1 ;;
+esac
+u_rc=0
+u_err="$(bash "$KIT/apply.sh" undo --force 2>&1)" || u_rc=$?
+assert_eq "$u_rc" "1" "B11c undo refuses while status is UNKNOWN: $u_err"
+assert_contains "$u_err" "UNKNOWN" "B11c undo names the status"
+same_as_snapshot unknown
+[ ! -s "$FAKE_LAUNCHCTL_LOG" ] || ! grep -qE '"(bootout|bootstrap|disable|enable)"' "$FAKE_LAUNCHCTL_LOG" || {
+  echo "FAIL: B11c undo changed launchd state while UNKNOWN" >&2; exit 1; }
 
 step_ok "B11 undo restores; --force needed after a hand edit; status reads each state"

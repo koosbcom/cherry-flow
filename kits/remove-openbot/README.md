@@ -28,9 +28,9 @@ bash kits/remove-openbot/apply.sh retire-trello
 
 ## Undo
 
-`undo` works only when `status` is `ON` and a backup exists in `~/Library/Application Support/Cherry Flow/backups/remove-openbot-<stamp>/`; otherwise it exits 1 and changes nothing. It checks the hash of each file the kit wrote; if one changed since `apply`, it names each one and exits 1. `undo --force` goes on and puts the backed-up file back over the edit.
+`undo` works only when `status` is `ON` and a complete backup exists in `~/Library/Application Support/Cherry Flow/backups/remove-openbot-<stamp>/`: every file it restores, plus a `written-hashes.sha256` that lists each file the kit wrote. Otherwise it exits 1 and changes nothing, even with `--force`. It checks the hash of each file the kit wrote; if one changed since `apply`, it names each one and exits 1. `undo --force` goes on and puts the backed-up file back over the edit.
 
-Then it boots out the new job and waits until `launchctl print` says it is gone, removes the new plist from `LaunchAgents` and disables the new label, moves the folder back to `~/OpenBot/scripts/dispatcher`, puts the patched files, the three helpers and the old plist back from the backup, and enables and bootstraps the old job. It prints `OFF` and exits 0 once the old job is running, or exits 2 if that fails.
+Then it boots out the new job and waits until `launchctl print` says it is gone, removes the new plist from `LaunchAgents`, then disables the new label, moves the folder back to `~/OpenBot/scripts/dispatcher`, puts the patched files, the three helpers and the old plist back from the backup, and enables and bootstraps the old job. It prints `OFF` and exits 0 once the old job is running, or exits 2 if that fails.
 
 Live data stays: `events.jsonl`, `state.json`, `risk-*`, `auto-merge-locks.json` and `dispatcher.lock` move back with the folder unchanged. The backup and `Cherry Flow/slots` are kept.
 

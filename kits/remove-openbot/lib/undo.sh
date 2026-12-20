@@ -18,6 +18,55 @@ undo_refuse() {
   exit 1
 }
 
+# The entries apply_record_written_hashes writes for an apply that reached ON, one per line.
+undo_expected_hash_entries() {
+  local f tf
+  for f in lib/engine.mjs prompts/builder.md prompts/verifier.md prompts/verifierRecheck.md \
+    config.json test/stages.test.mjs install.sh README.md dispatcher.mjs "${NEW_LABEL}.plist" \
+    bin/slot-run.sh bin/graphify-card.sh bin/slots.conf; do
+    printf '%s\n' "$f"
+  done
+  for tf in "$KIT"/dispatcher-test/*.test.mjs; do
+    [ -f "$tf" ] && printf 'test/%s\n' "$(basename "$tf")"
+  done
+  printf '%s\n' "$LAUNCH_AGENTS/$NEW_LABEL.plist"
+}
+
+# Refuses unless the hash list is well formed and names every file the kit writes (F1).
+undo_check_hash_list() {
+  node -e '
+    const fs = require("fs");
+    const [list, ...expected] = process.argv.slice(1);
+    const seen = new Set();
+    const bad = [];
+    for (const line of fs.readFileSync(list, "utf8").split("\n")) {
+      if (line === "") continue;
+      const m = line.match(/^([0-9a-f]{64})  (.+)$/);
+      if (!m) { bad.push(`malformed line: ${line}`); continue; }
+      seen.add(m[2]);
+    }
+    for (const e of expected) if (!seen.has(e)) bad.push(`no hash for ${e}`);
+    if (bad.length) { process.stderr.write(bad.join("\n") + "\n"); process.exit(1); }
+  ' "$1" "${@:2}"
+}
+
+# Refuses unless every file rollback restores or reads is in the backup (F2).
+undo_check_backup_files() {
+  local backup="$1" rel missing=0
+  for rel in "${APPLY_PATCHED_DISPATCHER_FILES[@]}"; do
+    rel="dispatcher/$rel"
+    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
+  done
+  for rel in "${APPLY_HELPER_FILES[@]}"; do
+    rel="scripts/$rel"
+    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
+  done
+  for rel in "launch-agents/$OLD_LABEL.plist" added-files.txt preexisting-files.json; do
+    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
+  done
+  return "$missing"
+}
+
 # Lists each kit-written file whose hash no longer matches the backup, one per line.
 undo_changed_files() {
   node -e '
@@ -34,6 +83,26 @@ undo_changed_files() {
       if (now !== m[1]) process.stdout.write(`${full}\n`);
     }
   ' "$1" "$NEWD"
+}
+
+# Stops the new job, then takes its plist out of LaunchAgents, then disables it (F3).
+# rollback finds it already gone and does not need to touch it again.
+undo_stop_new_job() {
+  local wait_s rc=0
+  wait_s="$(apply_wait_seconds)"
+  apply_launchctl_stop_wait "rollback-new" "$NEW_LABEL" "$NEWD/dispatcher.lock" "$wait_s" "1" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 10 ]; then
+    echo "undo error: $NEW_LABEL did not stop; nothing else was changed; backup at $1" >&2
+    return 2
+  fi
+  if ! rm -f "$LAUNCH_AGENTS/$NEW_LABEL.plist"; then
+    echo "undo error: could not remove $LAUNCH_AGENTS/$NEW_LABEL.plist; backup at $1" >&2
+    return 2
+  fi
+  if ! "$LAUNCHCTL" disable "$DOMAIN/$NEW_LABEL" >/dev/null 2>&1; then
+    echo "undo error: launchctl disable $NEW_LABEL failed; backup at $1" >&2
+    return 2
+  fi
 }
 
 undo_main() {
@@ -56,6 +125,11 @@ undo_main() {
   [ -n "$backup" ] || undo_refuse "no backup in $CF_SUPPORT/backups"
   [ -f "$backup/.backup-complete" ] || undo_refuse "backup $backup is incomplete"
   [ -f "$backup/written-hashes.sha256" ] || undo_refuse "backup $backup has no written-hashes.sha256"
+  local expected=()
+  while IFS= read -r e; do expected+=("$e"); done < <(undo_expected_hash_entries)
+  undo_check_hash_list "$backup/written-hashes.sha256" "${expected[@]}" \
+    || undo_refuse "backup $backup has an incomplete written-hashes.sha256"
+  undo_check_backup_files "$backup" || undo_refuse "backup $backup is missing files needed to restore"
 
   changed="$(undo_changed_files "$backup/written-hashes.sha256")" || undo_refuse "could not hash the files the kit wrote"
   if [ -n "$changed" ]; then
@@ -74,6 +148,7 @@ undo_main() {
     echo "warning: undo window ended $until; undoing anyway" >&2
   fi
 
+  undo_stop_new_job "$backup" || exit 2
   if rollback "$backup"; then
     echo "OFF"
     exit 0
