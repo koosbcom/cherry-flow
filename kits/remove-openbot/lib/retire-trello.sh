@@ -308,7 +308,7 @@ rt_rollback_fail() {
     if ! cmp -s "$rt_backup/$name" "$NEWD/$name"; then
       tmp="$NEWD/.$name.retire-trello-restore-$$"
       mode="$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o7777).toString(8))' "$rt_backup/$name" 2>/dev/null || true)"
-      if cp "$rt_backup/$name" "$tmp" 2>/dev/null && [ -n "$mode" ] && chmod "$mode" "$tmp" 2>/dev/null; then
+      if cp -p "$rt_backup/$name" "$tmp" 2>/dev/null && [ -n "$mode" ] && chmod "$mode" "$tmp" 2>/dev/null; then
         mv -f "$tmp" "$NEWD/$name" 2>/dev/null || true
       fi
       rm -f "$tmp" 2>/dev/null || true
@@ -342,8 +342,13 @@ fi
 # 8. Restart the new job so it reads the new config.json. If that fails, put the files back so the
 # next run starts over; if they cannot all be put back, RT_PENDING stays and the next run restarts.
 umask "$rt_old_umask"
-"$LAUNCHCTL" kickstart -k "$DOMAIN/$NEW_LABEL" \
-  || rt_rollback_fail "'launchctl kickstart -k $DOMAIN/$NEW_LABEL' failed; check the job with 'launchctl print $DOMAIN/$NEW_LABEL'"
+# A failed kickstart -k may have stopped the job: try once to start it (exit code ignored), then put
+# the files back. Every message on this path says how to recover.
+rt_kickstart_failed() {
+  "$LAUNCHCTL" kickstart "$DOMAIN/$NEW_LABEL" >/dev/null 2>&1 || true
+  rt_rollback_fail "'launchctl kickstart -k $DOMAIN/$NEW_LABEL' failed; if the job is not running, start it with 'launchctl kickstart $DOMAIN/$NEW_LABEL' (status must be ON), then run retire-trello again"
+}
+"$LAUNCHCTL" kickstart -k "$DOMAIN/$NEW_LABEL" || rt_kickstart_failed
 
 rm -f "$RT_PENDING" || rt_fail "restarted $NEW_LABEL, but could not remove $RT_PENDING; the next run only restarts again"
 echo "retire-trello: removed keychain from config.json and the Keychain loop from install.sh; restarted $NEW_LABEL"

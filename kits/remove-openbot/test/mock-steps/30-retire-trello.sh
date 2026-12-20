@@ -143,6 +143,7 @@ f2_rc=0
 f2_out="$(TODAY=2026-12-23 MOCK_FAKE_BIN="$MOCK_FAKE_BIN" LAUNCHCTL="$fail_bin/launchctl" bash "$KIT/apply.sh" retire-trello 2>&1)" || f2_rc=$?
 [ "$f2_rc" -ne 0 ] || { echo "FAIL: F2 retire-trello exited 0 with a failing kickstart: $f2_out" >&2; exit 1; }
 assert_contains "$f2_out" "put back config.json install.sh" "F2 message"
+assert_contains "$f2_out" "start it with 'launchctl kickstart $DOMAIN/$NEW_LABEL' (status must be ON), then run retire-trello again" "F2 message names the recovery command"
 cmp -s "$NEWD/config.json" "$MOCK_ROOT/config.before.json" || { echo "FAIL: F2 config.json not put back" >&2; exit 1; }
 cmp -s "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh" || { echo "FAIL: F2 install.sh not put back" >&2; exit 1; }
 f2_kicks="$(kickstarts)"
@@ -159,6 +160,7 @@ f4_out="$(TODAY=2026-12-23 MOCK_FAKE_BIN="$MOCK_FAKE_BIN" FAIL_KICK_LOCK="$NEWD"
 chmod 755 "$NEWD"
 [ "$f4_rc" -ne 0 ] || { echo "FAIL: F4 retire-trello exited 0: $f4_out" >&2; exit 1; }
 assert_contains "$f4_out" "could NOT put back config.json install.sh" "F4 message names both files"
+assert_contains "$f4_out" "start it with 'launchctl kickstart $DOMAIN/$NEW_LABEL'" "F4 message names the recovery command"
 case "$f4_out" in *"so the dispatcher files are as before"*) echo "FAIL: F4 claimed a restore: $f4_out" >&2; exit 1 ;; esac
 [ -e "$CF_SUPPORT/retire-trello-restart-pending" ] || { echo "FAIL: F2 no pending restart recorded" >&2; exit 1; }
 step_ok "F4 a failed restore names the files still to recover"
