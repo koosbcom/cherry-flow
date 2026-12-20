@@ -818,6 +818,16 @@
         }
       }
     },
+    "Cards by list": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartões por lista"
+          }
+        }
+      }
+    },
     "Changed since. Here is the new before and after.": {
       "localizations": {
         "pt-BR": {
@@ -1144,6 +1154,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Concluídas, 7 dias"
+          }
+        }
+      }
+    },
+    "Done, last 7 days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluídas nos últimos 7 dias"
           }
         }
       }
@@ -1542,12 +1562,32 @@
         }
       }
     },
+    "No cards on the board yet.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum cartão no board ainda."
+          }
+        }
+      }
+    },
     "No finished tasks in the last 30 days": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Nenhuma tarefa concluída nos últimos 30 dias"
+          }
+        }
+      }
+    },
+    "No finished tasks in the last 7 days.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma tarefa concluída nos últimos 7 dias."
           }
         }
       }
@@ -1678,6 +1718,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nada precisa de você agora"
+          }
+        }
+      }
+    },
+    "On the board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No board"
           }
         }
       }
@@ -2170,6 +2220,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Os agentes têm o que precisam. Novas decisões vão aparecer aqui."
+          }
+        }
+      }
+    },
+    "The backlog is empty. Ideas and work waiting on someone else show up here.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O backlog está vazio. Ideias e trabalho que dependem de outra pessoa aparecem aqui."
           }
         }
       }

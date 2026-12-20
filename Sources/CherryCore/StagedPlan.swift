@@ -6,7 +6,7 @@ import Foundation
 
 /// The plan with its stage and promote cards, added after the planner's cards. Cards added before are replaced, so calling it
 /// again gives the same plan. A draft from before step 8 (no stages) comes back unchanged.
-public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, project: String, settings: ProjectSettings?) -> FeaturePlan {
+public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, project: String, settings: ProjectSettings?, language: OutputLanguage = .en) -> FeaturePlan {
     guard let choices = d.stages else { return plan }
     let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature)
     var out = plan
@@ -25,7 +25,7 @@ public func withStages(_ plan: FeaturePlan, deliverable d: DeliverableDraft, pro
     } ?? ""
     let e2e = planner.first(where: \.isEndToEnd).map { [$0.ref] } ?? planner.map(\.ref)
     out.cards += stageAndPromoteCards(d, project: project, settings: settings, repos: repos, main: main, after: e2e,
-                                      firstRef: (planner.compactMap { Int($0.ref.dropFirst()) }.max() ?? 0) + 1)
+                                      firstRef: (planner.compactMap { Int($0.ref.dropFirst()) }.max() ?? 0) + 1, language: language)
     return out
 }
 
@@ -35,11 +35,11 @@ public func restartCards(_ d: Deliverable, fix: String?, project: String, settin
     let draft = DeliverableDraft(feature: d.feature, name: d.name, promise: d.promise, scenarios: d.scenarios,
                                  stages: d.stages.map { StageChoice(kind: $0.kind, on: $0.decided != .skipped, reason: $0.reason, environment: $0.environment) },
                                  singlePR: d.singlePR)
-    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: fix.map { [$0] } ?? [], firstRef: 1)
+    return stageAndPromoteCards(draft, project: project, settings: settings, repos: repos.sorted(), main: main, after: fix.map { [$0] } ?? [], firstRef: 1, language: d.outputLanguage)
 }
 
 /// The stage and promote cards for the chosen stages, in order, the first waiting for `after` (planned refs or existing ids).
-func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int) -> [CardDraft] {
+func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: ProjectSettings?, repos: [String], main: String, after: [String], firstRef: Int, language: OutputLanguage = .en) -> [CardDraft] {
     guard let choices = d.stages else { return [] }
     let on = Set(choices.filter(\.on).map(\.kind)), branch = featureBranch(d.feature), single = d.singlePR == true
     var out: [CardDraft] = []
@@ -51,7 +51,7 @@ func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: Proj
     var before = e2e
 
     if on.contains(.local) {
-        let local = stageCard(.local, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: branch, environment: nil, url: nil)
+        let local = stageCard(.local, ref: ref(), deps: before, d: d, project: project, main: main, repos: repos, branch: branch, environment: nil, url: nil, language: language)
         out.append(local)
         // CF-275: no promote in single PR mode; the prod stage merges the one PR per repo itself.
         if single {
@@ -67,7 +67,7 @@ func stageAndPromoteCards(_ d: DeliverableDraft, project: String, settings: Proj
     for kind in [StageKind.dev, .prod] where on.contains(kind) {
         let url = kind == .dev ? settings?.devURL : settings?.prodURL
         let card = stageCard(kind, ref: ref(), deps: single && kind == .prod ? prodAfter : before, d: d, project: project, main: main, repos: repos, branch: nil, environment: names[kind] ?? nil, url: url,
-                             singlePR: single && kind == .prod ? branch : nil)
+                             singlePR: single && kind == .prod ? branch : nil, language: language)
         out.append(card)
         before = [card.ref]
     }
@@ -89,7 +89,7 @@ private func dependsLine(_ deps: [String]) -> String {
 }
 
 private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: DeliverableDraft, project: String, main: String, repos: [String],
-                       branch: String?, environment: String?, url: String?, singlePR: String? = nil) -> CardDraft {
+                       branch: String?, environment: String?, url: String?, singlePR: String? = nil, language: OutputLanguage = .en) -> CardDraft {
     let scenarios = d.scenarios.map { "- \($0.id): \($0.text)" }.joined(separator: "\n")
     let place: String, goal: String, rules: String
     switch kind {
@@ -145,7 +145,7 @@ private func stageCard(_ kind: StageKind, ref: String, deps: [String], d: Delive
     ## How
     \(rules)
     \(singlePR != nil ? "- Only after the deploy, write a `CARD NOTE:` block with the lines below, end `RESULT: STAGE READY`." : "- Before your RESULT line, write a `CARD NOTE:` block with the lines below, then end with `RESULT: STAGE READY`. The dispatcher asks for approval from that note.")
-    - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.
+    - Write each `Expect:` line before running anything. Proof is what you captured, never a paraphrase.\(language == .en ? "" : "\n- Write all steps and human-readable text in `Needs:`, `Steps:`, `Try:`, `Expect:` and `Evidence:` in \(language.promptName), including any parenthetical notes about expected results or output. Keep the field labels, shell commands inside backticks, paths, commit SHAs and proper names verbatim.")
 
     ## Acceptance criteria
     - [ ] AC1 The note has a `Link:` line, then one `Needs:` line for each thing to have or do before trying (the line left out when nothing is needed), then numbered `Steps:` to try the feature \(place).

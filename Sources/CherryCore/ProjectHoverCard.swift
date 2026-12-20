@@ -43,6 +43,16 @@ public struct HoverCardContent: Equatable, Sendable {
     public var destructiveAction: ProjectCardAction? { actions.contains(.delete) ? .delete : nil }
 }
 
+/// CF-497: the hover card's width and button spacing, shared with `ProjectHoverCardView` so tests check
+/// the exact room the common actions get on one row.
+public enum HoverCardLayout {
+    public static let width: Double = 360
+    public static let padding: Double = 16
+    public static let buttonHorizontalPadding: Double = 10
+    public static let buttonSpacing: Double = 8
+    public static var innerWidth: Double { width - 2 * padding }
+}
+
 /// How many repos the card names before "+N more"; the rest would push the card wider or taller.
 public let hoverCardRepoLimit = 2
 

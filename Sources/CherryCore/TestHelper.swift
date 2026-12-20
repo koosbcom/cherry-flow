@@ -97,7 +97,7 @@ public func testWordingPrompt(_ d: Deliverable, note: StageNote?, cards: [Helper
     - Write no links, no web addresses and no commit ids. The app shows those itself.
     - Never say whether it works. You have not seen it run, and he is the one who checks.
     - Use only what the material supports. If it does not say what he needs, send "needs": [].
-    - Plain words and short sentences, in the language of the scenarios. No dashes between clauses, no emoji.
+    - Plain words and short sentences, in \(d.outputLanguage == .en ? "the language of the scenarios" : d.outputLanguage.promptName). No dashes between clauses, no emoji.
 
     Reply with one JSON object between a line `\(replyStart)` and a line `\(replyEnd)`, in this shape:
     \(wordingShape)
