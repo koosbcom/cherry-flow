@@ -438,13 +438,193 @@ private let commandPrepositions: Set<String> = ["com", "via", "pelo", "pela", "w
 /// Punctuation that ends the words before a command, so the command needs its own verb.
 private let stepPunctuation = [":", ",", ";", ".", "—", "–", "-", "(", "["]
 
+/// Common English phrases agents occasionally write in steps, longest first so fuller phrases win over prefixes.
+private func stepPhraseTranslations() -> [(english: String, localized: String)] {
+    [
+        ("Open Cherry Flow, then Settings, and check the dispatcher folder and the board",
+         coreText("Open Cherry Flow, then Settings, and check the dispatcher folder and the board", table: "Deliverables")),
+        ("and wait until every slot is free", coreText("and wait until every slot is free", table: "Deliverables")),
+        ("it must end with all steps passed", coreText("it must end with all steps passed", table: "Deliverables")),
+        ("wait until every slot is free", coreText("wait until every slot is free", table: "Deliverables")),
+        ("it must print Ready to apply", coreText("it must print Ready to apply", table: "Deliverables")),
+        ("Reopen Cherry Flow", coreText("Reopen Cherry Flow", table: "Deliverables")),
+        ("If something fails", coreText("If something fails", table: "Deliverables")),
+        ("Close Cherry Flow", coreText("Close Cherry Flow", table: "Deliverables")),
+        ("Open Cherry Flow", coreText("Open Cherry Flow", table: "Deliverables")),
+        ("Quit Cherry Flow", coreText("Quit Cherry Flow", table: "Deliverables")),
+        ("it must end with", coreText("it must end with", table: "Deliverables")),
+        ("it must print ON", coreText("it must print ON", table: "Deliverables")),
+        ("and wait until", coreText("and wait until", table: "Deliverables")),
+        ("it must return", coreText("it must return", table: "Deliverables")),
+        ("it must print", coreText("it must print", table: "Deliverables")),
+        ("it must show", coreText("it must show", table: "Deliverables")),
+        ("wait until", coreText("wait until", table: "Deliverables")),
+    ]
+}
+
+private func isStepWordChar(_ ch: Character) -> Bool { ch.isLetter || ch.isNumber }
+
+private func matchFirstCase(_ replacement: String, to matched: Substring) -> String {
+    guard let firstMatched = matched.first, let firstReplacement = replacement.first else { return replacement }
+    let head = firstMatched.isUppercase ? String(firstReplacement).uppercased()
+        : firstMatched.isLowercase ? String(firstReplacement).lowercased()
+        : String(firstReplacement)
+    return head + replacement.dropFirst()
+}
+
+/// Replaces whole-phrase case-insensitive matches of `phrase`, keeping the matched text's leading case.
+private func replaceStepPhrase(_ phrase: String, with replacement: String, in text: String) -> String {
+    guard !phrase.isEmpty, !text.isEmpty else { return text }
+    var out = ""
+    var cursor = text.startIndex
+    while cursor < text.endIndex,
+          let match = text.range(of: phrase, options: .caseInsensitive, range: cursor..<text.endIndex) {
+        let beforeOK = match.lowerBound == text.startIndex || !isStepWordChar(text[text.index(before: match.lowerBound)])
+        let afterOK = match.upperBound == text.endIndex || !isStepWordChar(text[match.upperBound])
+        if beforeOK && afterOK {
+            out += text[cursor..<match.lowerBound]
+            out += matchFirstCase(replacement, to: text[match])
+            cursor = match.upperBound
+        } else {
+            out += text[cursor...match.lowerBound]
+            cursor = text.index(after: match.lowerBound)
+        }
+    }
+    out += text[cursor...]
+    return out
+}
+
+/// Replaces `needle` with `replacement` only outside single- and double-quoted segments, so quoted paths stay literal.
+private func replaceOutsideQuotes(_ needle: String, with replacement: String, in text: String) -> String {
+    guard !needle.isEmpty, needle != replacement else { return text }
+    var out = ""
+    var quote: Character?
+    var i = text.startIndex
+    while i < text.endIndex {
+        let ch = text[i]
+        if let q = quote {
+            if ch == "\\", let next = text.index(i, offsetBy: 1, limitedBy: text.endIndex), next < text.endIndex {
+                out.append(ch)
+                out.append(text[next])
+                i = text.index(after: next)
+                continue
+            }
+            out.append(ch)
+            if ch == q { quote = nil }
+            i = text.index(after: i)
+            continue
+        }
+        if ch == "\"" || ch == "'" {
+            quote = ch
+            out.append(ch)
+            i = text.index(after: i)
+            continue
+        }
+        if text[i...].hasPrefix(needle) {
+            out += replacement
+            i = text.index(i, offsetBy: needle.count)
+        } else {
+            out.append(ch)
+            i = text.index(after: i)
+        }
+    }
+    return out
+}
+
+/// Replaces parameterized English step clauses when a non-English translation is active.
+private func localizeStepPatterns(_ text: String) -> String {
+    var out = text
+    out = out.replacing(/\bWhen the next Ready card is dispatched, open its builder thread and look for the quoted (.+?) paths\b/.ignoresCase()) { m in
+        let rawItems = String(m.1)
+        let sep = coreText(" and ", table: "Deliverables")
+        let items = replaceOutsideQuotes(" and ", with: sep, in: rawItems)
+        let localized = coreText("When the next Ready card is dispatched, open its builder thread and look for the quoted %@ paths", table: "Deliverables", items)
+        let english = "When the next Ready card is dispatched, open its builder thread and look for the quoted \(rawItems) paths"
+        return localized == english ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    out = out.replacing(/\bIf something fails within (\d+) days\b/.ignoresCase()) { m in
+        let days = String(m.1)
+        let localized = coreText("If something fails within %@ days", table: "Deliverables", days)
+        return localized == "If something fails within \(days) days" ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    out = out.replacing(/\bAfter (\d{4}-\d{2}-\d{2}), delete the ([^,]+?) item from the Keychain, then\b/.ignoresCase()) { m in
+        let date = String(m.1), item = String(m.2)
+        let localized = coreText("After %@, delete the %@ item from the Keychain, then", table: "Deliverables", date, item)
+        return localized == "After \(date), delete the \(item) item from the Keychain, then" ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    return out
+}
+
+/// Translates English step clauses and fixed phrases in step prose. In English every translation equals its key, so the text stays unchanged.
+private func localizeStepProse(_ text: String) -> String {
+    var out = localizeStepPatterns(text)
+    for (english, localized) in stepPhraseTranslations() where localized != english {
+        out = replaceStepPhrase(english, with: localized, in: out)
+    }
+    return out
+}
+
+private func matchBacktickedExpectedOutput(
+    prose: String,
+    literal: String,
+    table: [(prefix: String, output: String, localized: String)]
+) -> (prefixStart: String.Index, replacement: String)? {
+    let trimmedOutput = literal.trimmingCharacters(in: .whitespaces)
+    let proseEnd = prose.lastIndex { !$0.isWhitespace }.map { prose.index(after: $0) } ?? prose.startIndex
+    guard proseEnd < prose.endIndex else { return nil }
+    let proseBody = prose[..<proseEnd]
+    for entry in table {
+        let english = "\(entry.prefix) \(entry.output)"
+        guard entry.localized != english,
+              trimmedOutput.caseInsensitiveCompare(entry.output) == .orderedSame,
+              proseBody.count >= entry.prefix.count else { continue }
+        let start = proseBody.index(proseBody.endIndex, offsetBy: -entry.prefix.count)
+        let candidate = proseBody[start..<proseBody.endIndex]
+        let beforeOK = start == proseBody.startIndex || !isStepWordChar(proseBody[proseBody.index(before: start)])
+        if beforeOK && candidate.caseInsensitiveCompare(entry.prefix) == .orderedSame {
+            return (start, matchFirstCase(entry.localized, to: candidate))
+        }
+    }
+    return nil
+}
+
+/// Localizes only prose pieces (even indices) while keeping backticked pieces (odd indices) verbatim,
+/// except for the known `it must end with/print \`<expected>\`` pairs where the expected output is described in PT-BR.
+private func localizeStepPieces(_ pieces: [String], in range: Range<Int>) -> String {
+    let expectedOutputs: [(prefix: String, output: String, localized: String)] = [
+        ("it must end with", "all steps passed", coreText("it must end with all steps passed", table: "Deliverables")),
+        ("it must print", "Ready to apply", coreText("it must print Ready to apply", table: "Deliverables")),
+        ("it must print", "ON", coreText("it must print ON", table: "Deliverables")),
+    ]
+    var out = ""
+    var i = range.lowerBound
+    while i < range.upperBound {
+        if i % 2 == 0 {
+            let prose = pieces[i]
+            if i + 1 < range.upperBound,
+               let match = matchBacktickedExpectedOutput(prose: prose, literal: pieces[i + 1], table: expectedOutputs) {
+                out += localizeStepProse(String(prose[..<match.prefixStart])) + match.replacement
+                i += 2
+                continue
+            }
+            out += localizeStepProse(prose)
+        } else {
+            // Backticked content (including commands `isCommand` did not extract) is always preserved verbatim.
+            out += pieces[i]
+        }
+        i += 1
+    }
+    return out
+}
+
 /// Splits a step on its backticks. An unclosed backtick leaves the step as it is. The words keep what comes before the first
 /// command and after the last, with "run the command below" where they were.
 public func stepParts(_ step: String) -> StepParts {
     let pieces = step.split(separator: "`", omittingEmptySubsequences: false).map(String.init)
-    guard pieces.count > 1, pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
+    guard pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
+    guard pieces.count > 1 else { return StepParts(words: localizeStepProse(step), commands: []) }
     let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
-    guard let first = found.first, let last = found.last else { return StepParts(words: pieces.joined(), commands: []) }
+    guard let first = found.first, let last = found.last else { return StepParts(words: localizeStepPieces(pieces, in: pieces.indices), commands: []) }
     // "Execute (novamente) `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
     // The verb counts when it sits in the clause that leads into the command, after the last punctuation.
     let before = pieces[..<first].joined().trimmingCharacters(in: .whitespaces)
@@ -457,7 +637,7 @@ public func stepParts(_ step: String) -> StepParts {
     let here = hasVerb
         ? (found.count == 1 ? coreText("the command below", table: "Deliverables") : coreText("the commands below", table: "Deliverables"))
         : (found.count == 1 ? coreText("run the command below", table: "Deliverables") : coreText("run the commands below", table: "Deliverables"))
-    let words = (pieces[..<first].joined() + here + pieces[(last + 1)...].joined()).trimmingCharacters(in: .whitespaces)
+    let words = (localizeStepPieces(pieces, in: 0..<first) + here + localizeStepPieces(pieces, in: (last + 1)..<pieces.count)).trimmingCharacters(in: .whitespaces)
     return StepParts(words: words == here || words == here + "." ? "" : words,
                      commands: found.map { pieces[$0].trimmingCharacters(in: .whitespaces) })
 }

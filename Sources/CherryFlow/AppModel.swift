@@ -2790,7 +2790,7 @@ extension AppModel {
         let settings = featureDraft(id).flatMap { projectBook.projects[$0.project] }
         changeFeature(id) { d in
             guard let p = d.plan, d.deliverable.stages != nil else { return }
-            d.plan = withStages(p, deliverable: d.deliverable, project: d.project, settings: settings)
+            d.plan = withStages(p, deliverable: d.deliverable, project: d.project, settings: settings, language: d.outputLanguage)
         }
     }
 

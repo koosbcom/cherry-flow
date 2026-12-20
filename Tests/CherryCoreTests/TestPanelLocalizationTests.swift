@@ -316,4 +316,92 @@ import Testing
         #expect(enReport.contains("Works: S2. Not tried: S3 (couldn't try: Sem segunda conta)."))
         #expect(enLine.contains("S1 doesn't work (Ficou vazio), S2 works, S3 couldn't try (Sem segunda conta). Approved without S3: Testo depois."))
     }
+
+    @Test("CF-496: stepParts localizes mixed and English-only steps in PT-BR while keeping commands and English mode intact")
+    func stepPartsCommonEnglishPhrases() throws {
+        let pt = try catalogHook("pt-BR")
+        let en = try catalogHook("en")
+
+        // Mixed step (like step 1): command + English parenthetical expected output described in PT-BR with literal for checking.
+        let step1 = "`bash scripts/test-mock.sh` (it must end with `all steps passed`)"
+        let step1Plain = "`bash scripts/test-mock.sh` (it must end with all steps passed)"
+        let ptStep1 = withCoreText(pt) { stepParts(step1) }
+        #expect(ptStep1.words == #"execute o comando abaixo (deve terminar indicando que todos os passos passaram: "all steps passed")"#)
+        #expect(ptStep1.commands == ["bash scripts/test-mock.sh"])
+        let ptStep1Plain = withCoreText(pt) { stepParts(step1Plain) }
+        #expect(ptStep1Plain.words == #"execute o comando abaixo (deve terminar indicando que todos os passos passaram: "all steps passed")"#)
+        #expect(ptStep1Plain.commands == ["bash scripts/test-mock.sh"])
+
+        // Step 2: status command followed by "and wait until every slot is free".
+        let step2 = #"`"$HOME/scripts/slot-run.sh" --status` and wait until every slot is free"#
+        let ptStep2 = withCoreText(pt) { stepParts(step2) }
+        #expect(ptStep2.words == #""$HOME/scripts/slot-run.sh" --status e aguarde até todas as vagas ficarem livres"#)
+        #expect(ptStep2.commands.isEmpty)
+        #expect(withCoreText(pt) { stepParts("Wait until every slot is free") } == StepParts(words: "Aguarde até todas as vagas ficarem livres", commands: []))
+
+        // Fully English step (like step 3): Close Cherry Flow.
+        let step3 = "Close Cherry Flow"
+        #expect(withCoreText(pt) { stepParts(step3) } == StepParts(words: "Feche o Cherry Flow", commands: []))
+        #expect(withCoreText(pt) { stepParts("close Cherry Flow") } == StepParts(words: "feche o Cherry Flow", commands: []))
+
+        // Steps 4 and 5: expected terminal outputs described in PT-BR with literal values kept for checking.
+        let step4 = "`bash scripts/apply.sh check` (it must print `Ready to apply`)"
+        let step5 = "`bash scripts/apply.sh apply` (it must print `ON`)"
+        let ptStep4 = withCoreText(pt) { stepParts(step4) }
+        #expect(ptStep4.words == #"execute o comando abaixo (deve exibir que está pronto para aplicar: "Ready to apply")"#)
+        #expect(ptStep4.commands == ["bash scripts/apply.sh check"])
+        let ptStep5 = withCoreText(pt) { stepParts(step5) }
+        #expect(ptStep5.words == #"execute o comando abaixo (deve exibir ligado: "ON")"#)
+        #expect(ptStep5.commands == ["bash scripts/apply.sh apply"])
+
+        // Steps 8–11: full PT-BR prose with commands and quoted paths preserved verbatim.
+        let step8 = "Open Cherry Flow, then Settings, and check the dispatcher folder and the board"
+        let ptStep8 = withCoreText(pt) { stepParts(step8) }
+        #expect(ptStep8 == StepParts(words: "Abra o Cherry Flow, depois Configurações, e confira a pasta do despachante e o quadro", commands: []))
+
+        let step9 = "When the next Ready card is dispatched, open its builder thread and look for the quoted slot-run.sh and graphify-card.sh paths"
+        let ptStep9 = withCoreText(pt) { stepParts(step9) }
+        #expect(ptStep9 == StepParts(words: "Quando o próximo cartão em Prontas for despachado, abra a conversa do construtor dele e confira os caminhos entre aspas de slot-run.sh e graphify-card.sh", commands: []))
+
+        // Quoted paths containing " and " stay verbatim; only the conjunction between paths is translated.
+        let step9Quoted = #"When the next Ready card is dispatched, open its builder thread and look for the quoted "Research and Development"/slot-run.sh and graphify-card.sh paths"#
+        let ptStep9Quoted = withCoreText(pt) { stepParts(step9Quoted) }
+        #expect(ptStep9Quoted == StepParts(words: #"Quando o próximo cartão em Prontas for despachado, abra a conversa do construtor dele e confira os caminhos entre aspas de "Research and Development"/slot-run.sh e graphify-card.sh"#, commands: []))
+
+        let step10 = "If something fails within 7 days: `bash scripts/apply.sh undo`"
+        let ptStep10 = withCoreText(pt) { stepParts(step10) }
+        #expect(ptStep10 == StepParts(words: "Se algo falhar em até 7 dias: execute o comando abaixo", commands: ["bash scripts/apply.sh undo"]))
+
+        let step11 = "After 2026-12-23, delete the Trello item from the Keychain, then `bash scripts/apply.sh retire-trello`"
+        let ptStep11 = withCoreText(pt) { stepParts(step11) }
+        #expect(ptStep11 == StepParts(words: "Depois de 2026-12-23, apague o item do Trello das Chaves e execute o comando abaixo", commands: ["bash scripts/apply.sh retire-trello"]))
+
+        // Generic fallbacks and word-boundary protection.
+        #expect(withCoreText(pt) { stepParts("Wait until the build finishes") }.words == "Aguarde até the build finishes")
+        #expect(withCoreText(pt) { stepParts("Await untilled soil") }.words == "Await untilled soil")
+
+        // Commands inside backticks are never altered, both when extracted and when `isCommand` does not recognize them.
+        let tricky = "`bash -c 'echo Close Cherry Flow && echo it must print ON'` (it must print `ON`)"
+        let ptTricky = withCoreText(pt) { stepParts(tricky) }
+        #expect(ptTricky.commands == ["bash -c 'echo Close Cherry Flow && echo it must print ON'"])
+        #expect(ptTricky.words == #"execute o comando abaixo (deve exibir ligado: "ON")"#)
+
+        let envPrefixed = "`LC_ALL=C bash -c 'echo Close Cherry Flow'` and wait until every slot is free"
+        let ptEnvPrefixed = withCoreText(pt) { stepParts(envPrefixed) }
+        #expect(ptEnvPrefixed == StepParts(words: "LC_ALL=C bash -c 'echo Close Cherry Flow' e aguarde até todas as vagas ficarem livres", commands: []))
+
+        // In English (both default and explicit EN hook), every step stays identical to before.
+        for hook in [nil as CoreTextHook?, en] {
+            let run: (String) -> StepParts = { step in hook.map { withCoreText($0) { stepParts(step) } } ?? stepParts(step) }
+            #expect(run(step1) == StepParts(words: "run the command below (it must end with all steps passed)", commands: ["bash scripts/test-mock.sh"]))
+            #expect(run(step2) == StepParts(words: #""$HOME/scripts/slot-run.sh" --status and wait until every slot is free"#, commands: []))
+            #expect(run(step3) == StepParts(words: "Close Cherry Flow", commands: []))
+            #expect(run(step4) == StepParts(words: "run the command below (it must print Ready to apply)", commands: ["bash scripts/apply.sh check"]))
+            #expect(run(step5) == StepParts(words: "run the command below (it must print ON)", commands: ["bash scripts/apply.sh apply"]))
+            #expect(run(step8) == StepParts(words: step8, commands: []))
+            #expect(run(step9) == StepParts(words: step9, commands: []))
+            #expect(run(step10) == StepParts(words: "If something fails within 7 days: run the command below", commands: ["bash scripts/apply.sh undo"]))
+            #expect(run(step11) == StepParts(words: "After 2026-12-23, delete the Trello item from the Keychain, then run the command below", commands: ["bash scripts/apply.sh retire-trello"]))
+        }
+    }
 }

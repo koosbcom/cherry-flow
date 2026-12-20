@@ -240,4 +240,27 @@ private func single(_ on: Set<StageKind>, _ flag: Bool? = true) -> DeliverableDr
         #expect(cards[0].dependsOn == ["CF-20"] && cards[0].desc.contains("\nDepends on: X1 CF-20\n"))
         #expect(cards[3].dependsOn == ["D2", "D3"] && cards[3].desc.contains("staging"))
     }
+
+    @Test("CF-496 stage cards in PT-BR tell the agent to write steps and expected notes in Brazilian Portuguese while keeping English unchanged")
+    func stageCardLanguageInstruction() throws {
+        let draftPT = DeliverableDraft(feature: "Carrinho salvo", name: "Carrinho salvo",
+                                       scenarios: [AcceptanceScenario(id: "S1", text: "Vejo o carrinho")],
+                                       stages: defaultStageChoices(ProjectSettings(stages: [.local, .dev, .prod], devName: "staging")))
+        let enPlan = withStages(planner, deliverable: draftPT, project: "Loja", settings: settings)
+        let ptPlan = withStages(planner, deliverable: draftPT, project: "Loja", settings: settings, language: .ptBR)
+        for c in enPlan.cards where c.stage != nil {
+            #expect(!c.desc.contains("Brazilian Portuguese"))
+        }
+        for c in ptPlan.cards where c.stage != nil {
+            #expect(c.desc.contains("Brazilian Portuguese"))
+            #expect(c.desc.contains("parenthetical notes about expected results"))
+            #expect(c.desc.contains("shell commands inside backticks"))
+        }
+        let dPT = Deliverable(draft: draftPT, project: "Loja", rollout: nil, estimate: nil, at: noon,
+                              stageCards: [.local: "CF-10", .prod: "CF-13"], settings: nil, language: .ptBR)
+        let restarted = restartCards(dPT, fix: "CF-20", project: "Loja", settings: nil, repos: ["acme/web"], main: "acme/web")
+        for c in restarted where c.stage != nil {
+            #expect(c.desc.contains("Brazilian Portuguese"))
+        }
+    }
 }

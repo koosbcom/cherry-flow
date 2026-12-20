@@ -17,7 +17,7 @@ func material(_ cards: [HelperCard]) -> String {
 }
 
 private func prompt(_ task: String, project: String, feature: String, answer: String, _ blocks: [String], _ cards: [HelperCard], testEnv: String? = nil,
-                    language: OutputLanguage) -> String {
+                    language: OutputLanguage, extra: String? = nil) -> String {
     let text = """
     \(task)
 
@@ -34,7 +34,7 @@ private func prompt(_ task: String, project: String, feature: String, answer: St
 
     \((blocks + [material(cards)]).joined(separator: "\n\n"))
     """
-    return inLanguage(text, language, alsoVerbatim: ["the reply labels `NAME:`, `PROMISE:`, `LINK:`, `ROLLOUT:`, `STEPS:` and `CARD:`", "the `[\(project)] ` title prefix"])
+    return inLanguage(text, language, alsoVerbatim: ["the reply labels `NAME:`, `PROMISE:`, `LINK:`, `ROLLOUT:`, `STEPS:` and `CARD:`", "the `[\(project)] ` title prefix"], extra: extra)
 }
 
 private let stepsFormat = "STEPS:\n1. <what to do, and what you should see>"
@@ -48,7 +48,7 @@ public func draftPrompt(project: String, feature: String, cards: [HelperCard], l
     ROLLOUT: <the 8-character id of the card that brings it to production, or none>
     \(stepsFormat)
     Give three or four steps. If there is nothing to open, the steps say how to see the effect.
-    """, [], cards, language: language)
+    """, [], cards, language: language, extra: "Write every step in \(language.promptName), including any parenthetical notes about expected results; keep shell commands inside backticks verbatim.")
 }
 
 /// Told where it runs: production, or the test environment the feature was planned for.
@@ -61,7 +61,7 @@ public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [Trell
     LINK: <the full address in \(place) where it can be used, or none>
     \(stepsFormat)
     Give three or four steps. If there is nothing to open, the steps say how to see the effect, such as a report or a log.
-    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)"] + (said.isEmpty ? [] : ["=== Comments on the rollout card ===\n\(said)"]), cards, testEnv: testEnv, language: language)
+    """, ["=== What was promised ===\n\(d.name)\n\(d.promise)"] + (said.isEmpty ? [] : ["=== Comments on the rollout card ===\n\(said)"]), cards, testEnv: testEnv, language: language, extra: "Write every step in \(language.promptName), including any parenthetical notes about expected results; keep shell commands inside backticks verbatim.")
 }
 
 public func fixPrompt(_ d: Deliverable, problem: String, cards: [HelperCard], language: OutputLanguage = .en) -> String {
