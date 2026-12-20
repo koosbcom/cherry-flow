@@ -28,10 +28,16 @@ b8_out="$(FAKE_SLOW_BOOTOUT=3 APPLY_WAIT=15 bash "$KIT/apply.sh" apply 2>&1)" ||
 b8_elapsed_ms="$(node -e 'process.stdout.write(String(Date.now() - Number(process.argv[1])))' "$b8_start_ms")"
 
 assert_eq "$b8_rc" "0" "B8 apply exit code: $b8_out"
+cp "$FAKE_LAUNCHCTL_LOG" "$MOCK_ROOT/b8-apply.log"
 if [ "$b8_elapsed_ms" -lt 2500 ]; then
   echo "FAIL: B8 apply finished too fast (${b8_elapsed_ms}ms) for FAKE_SLOW_BOOTOUT=3" >&2
   exit 1
 fi
+
+# Old job is unloaded (print exits 113) and new job is running.
+b8_old_prc=0
+"$LAUNCHCTL" print "$DOMAIN/$OLD_LABEL" >/dev/null 2>&1 || b8_old_prc=$?
+assert_eq "$b8_old_prc" "113" "B8 old job print exit code after apply"
 
 # Status reports ON (first line) and a 7-day undo deadline.
 status_out="$(bash "$KIT/apply.sh" status)"
@@ -84,7 +90,9 @@ plutil -lint "$LAUNCH_AGENTS/$NEW_LABEL.plist" >/dev/null
 new_plist_xml="$(cat "$LAUNCH_AGENTS/$NEW_LABEL.plist")"
 assert_contains "$new_plist_xml" "<string>$NEWD/dispatcher.mjs</string>" "B8 plist ProgramArguments[1]"
 assert_contains "$new_plist_xml" "<key>WorkingDirectory</key><string>$NEWD</string>" "B8 plist WorkingDirectory"
-case "$new_plist_xml" in
+# Strip NEWD before scanning for openbot because MOCK_ROOT itself is named "cf remove-openbot mock.*".
+new_plist_no_newd="${new_plist_xml//"$NEWD"/__NEWD__}"
+case "$new_plist_no_newd" in
   *__DIR__*|*OpenBot*|*openbot*)
     echo "FAIL: rendered new plist still contains __DIR__ or OpenBot" >&2
     exit 1
@@ -128,7 +136,7 @@ node -e '
     console.error("FAIL: wrong launchctl order", { idxBootoutOld, idxLastPrintOld, idxDisableOld, idxEnableNew, idxBootstrapNew });
     process.exit(1);
   }
-' "$FAKE_LAUNCHCTL_LOG" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
+' "$MOCK_ROOT/b8-apply.log" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
 
 # Backup exists with ls-lR.txt, saved originals, and written-hashes.sha256 matching NEWD.
 backup_dir="$(find "$CF_SUPPORT/backups" -maxdepth 1 -mindepth 1 -type d -name 'remove-openbot-*' | sort | tail -n 1)"
