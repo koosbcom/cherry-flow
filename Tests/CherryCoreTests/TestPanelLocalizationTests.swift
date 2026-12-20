@@ -316,4 +316,58 @@ import Testing
         #expect(enReport.contains("Works: S2. Not tried: S3 (couldn't try: Sem segunda conta)."))
         #expect(enLine.contains("S1 doesn't work (Ficou vazio), S2 works, S3 couldn't try (Sem segunda conta). Approved without S3: Testo depois."))
     }
+
+    @Test("CF-496: stepParts localizes mixed and English-only steps in PT-BR while keeping commands and English mode intact")
+    func stepPartsCommonEnglishPhrases() throws {
+        let pt = try catalogHook("pt-BR")
+        let en = try catalogHook("en")
+
+        // Mixed step (like step 1): command + English parenthetical expected output.
+        let step1 = "`bash scripts/test-mock.sh` (it must end with `all steps passed`)"
+        let step1Plain = "`bash scripts/test-mock.sh` (it must end with all steps passed)"
+        let ptStep1 = withCoreText(pt) { stepParts(step1) }
+        #expect(ptStep1.words == "execute o comando abaixo (deve terminar com all steps passed)")
+        #expect(ptStep1.commands == ["bash scripts/test-mock.sh"])
+        let ptStep1Plain = withCoreText(pt) { stepParts(step1Plain) }
+        #expect(ptStep1Plain.words == "execute o comando abaixo (deve terminar com all steps passed)")
+        #expect(ptStep1Plain.commands == ["bash scripts/test-mock.sh"])
+
+        // Fully English steps (like steps 2 and 3): wait until every slot is free, Close Cherry Flow.
+        let step2 = "Wait until every slot is free"
+        let step3 = "Close Cherry Flow"
+        #expect(withCoreText(pt) { stepParts(step2) } == StepParts(words: "Aguarde até todos os slots ficarem livres", commands: []))
+        #expect(withCoreText(pt) { stepParts("wait until every slot is free") } == StepParts(words: "aguarde até todos os slots ficarem livres", commands: []))
+        #expect(withCoreText(pt) { stepParts(step3) } == StepParts(words: "Feche o Cherry Flow", commands: []))
+        #expect(withCoreText(pt) { stepParts("close Cherry Flow") } == StepParts(words: "feche o Cherry Flow", commands: []))
+
+        // Other common step phrases: it must print, generic wait until.
+        let step4 = "`bash scripts/apply.sh check` (it must print `Ready to apply`)"
+        let step5 = "`bash scripts/apply.sh apply` (it must print `ON`)"
+        let ptStep4 = withCoreText(pt) { stepParts(step4) }
+        #expect(ptStep4.words == "execute o comando abaixo (deve exibir Ready to apply)")
+        #expect(ptStep4.commands == ["bash scripts/apply.sh check"])
+        let ptStep5 = withCoreText(pt) { stepParts(step5) }
+        #expect(ptStep5.words == "execute o comando abaixo (deve exibir ON)")
+        #expect(ptStep5.commands == ["bash scripts/apply.sh apply"])
+        #expect(withCoreText(pt) { stepParts("Wait until the build finishes") }.words == "Aguarde até the build finishes")
+
+        // Commands inside backticks are never altered, even if they contain matching English phrases.
+        let tricky = "`bash -c 'echo Close Cherry Flow && echo it must print ON'` (it must print `ON`)"
+        let ptTricky = withCoreText(pt) { stepParts(tricky) }
+        #expect(ptTricky.commands == ["bash -c 'echo Close Cherry Flow && echo it must print ON'"])
+        #expect(ptTricky.words == "execute o comando abaixo (deve exibir ON)")
+
+        // Word boundaries prevent partial-word replacements.
+        #expect(withCoreText(pt) { stepParts("Await untilled soil") }.words == "Await untilled soil")
+
+        // In English (both default and explicit EN hook), every step stays identical to before.
+        for hook in [nil as CoreTextHook?, en] {
+            let run: (String) -> StepParts = { step in hook.map { withCoreText($0) { stepParts(step) } } ?? stepParts(step) }
+            #expect(run(step1) == StepParts(words: "run the command below (it must end with all steps passed)", commands: ["bash scripts/test-mock.sh"]))
+            #expect(run(step2) == StepParts(words: "Wait until every slot is free", commands: []))
+            #expect(run(step3) == StepParts(words: "Close Cherry Flow", commands: []))
+            #expect(run(step4) == StepParts(words: "run the command below (it must print Ready to apply)", commands: ["bash scripts/apply.sh check"]))
+            #expect(run(step5) == StepParts(words: "run the command below (it must print ON)", commands: ["bash scripts/apply.sh apply"]))
+        }
+    }
 }
