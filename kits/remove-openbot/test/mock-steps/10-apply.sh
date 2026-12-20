@@ -318,9 +318,13 @@ start_old_job
 snapshot
 FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f3.out" 2>&1 &
 f3_pid=$!
-# Wait until bootout has been logged, then send SIGTERM.
+# Wait until a post-bootout print of OLD_LABEL appears in FAKE_LAUNCHCTL_LOG (confirming
+# fake-bin/launchctl finished scheduling the slow bootout) before sending SIGTERM.
 i=0
-while [ "$i" -lt 40 ] && ! grep -q '"bootout"' "$FAKE_LAUNCHCTL_LOG"; do
+while [ "$i" -lt 80 ]; do
+  if awk '/"bootout"/{b=1; next} b && /"print"/ && index($0, lbl){found=1; exit 0} END{exit(found?0:1)}' lbl="$OLD_LABEL" "$FAKE_LAUNCHCTL_LOG" 2>/dev/null; then
+    break
+  fi
   sleep 0.05
   i=$((i + 1))
 done
@@ -571,10 +575,9 @@ chmod 755 "$f2b_bin/launchctl"
 f2b_rc=0
 f2b_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F2B_STATE="$f2b_state" APPLY_WAIT=1 LAUNCHCTL="$f2b_bin/launchctl" PATH="$f2b_bin:$PATH" \
   bash "$KIT/apply.sh" apply 2>&1)" || f2b_rc=$?
-assert_eq "$f2b_rc" "1" "F2 (R2) confirmation timeout triggers recovery and exits 1: $f2b_out"
-assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F2 (R2) old job recovered to OFF (not UNKNOWN)"
-same_as_snapshot
-step_ok "F2 (R2) confirmation print timeout after bootout error triggers rollback"
+assert_eq "$f2b_rc" "2" "F2 (R2) non-zero bootout + stalled recovery print exits 2 (not 1/UNKNOWN): $f2b_out"
+assert_contains "$f2b_out" "rollback failed: old job ${OLD_LABEL} is not running; nothing else was changed; backup at none" "F2 (R2) exact rollback failure message"
+step_ok "F2 (R2) non-zero bootout forwards to rollback and exits 2 on stalled print"
 
 # --- F3 (Round 2): SIGTERM during bootout kills and reaps child launchctl before rollback ---
 new_tree
@@ -723,3 +726,179 @@ assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F12 rolls back to 
 [ -f "$OLDD/bin/slot-run.sh.tmp-99999" ] || { echo "FAIL: F12 pre-existing temp file was deleted by rollback" >&2; exit 1; }
 same_as_snapshot
 step_ok "F12 pre-existing bin temp file preserved across rollback"
+
+# --- F1 (R3): pre-existing dead-PID lock with two concurrent apply calls serializes recovery ---
+new_tree
+start_old_job
+f1c_lock_key="$(node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const crypto = require("crypto");
+  const canonParent = (p) => {
+    const abs = path.resolve(p);
+    const dir = path.dirname(abs);
+    const base = path.basename(abs);
+    let realDir = dir;
+    try { realDir = fs.realpathSync(dir); } catch {}
+    return path.join(realDir, base);
+  };
+  const [oldd, cfSupport, domain] = process.argv.slice(1);
+  const id = [canonParent(oldd), canonParent(cfSupport), domain].join("\0");
+  process.stdout.write(crypto.createHash("sha256").update(id).digest("hex").slice(0, 24));
+' "$OLDD" "$CF_SUPPORT" "gui/$(id -u)")"
+f1c_lock_dir="/tmp/remove-openbot-apply-${f1c_lock_key}.lock"
+rm -rf "$f1c_lock_dir" "${f1c_lock_dir}.recover"
+mkdir -p "$f1c_lock_dir"
+# Produce a guaranteed dead PID by spawning a short-lived subshell and waiting for it.
+f1c_dead_pid="$(bash -c 'echo $$')"
+printf '%s\n' "$f1c_dead_pid" > "$f1c_lock_dir/pid"
+FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f1c-a.out" 2>&1 &
+f1c_pid_a=$!
+FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f1c-b.out" 2>&1 &
+f1c_pid_b=$!
+f1c_rc_a=0; wait "$f1c_pid_a" || f1c_rc_a=$?
+f1c_rc_b=0; wait "$f1c_pid_b" || f1c_rc_b=$?
+f1c_ok=0
+[ "$f1c_rc_a" -eq 0 ] && f1c_ok=$((f1c_ok + 1))
+[ "$f1c_rc_b" -eq 0 ] && f1c_ok=$((f1c_ok + 1))
+assert_eq "$f1c_ok" "1" "F1 (R3) exactly one concurrent apply recovers dead-PID lock (rc_a=$f1c_rc_a rc_b=$f1c_rc_b)"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "ON" "F1 (R3) status reaches ON"
+[ ! -d "$f1c_lock_dir" ] || { echo "FAIL: F1 (R3) lock dir left behind" >&2; exit 1; }
+[ ! -d "${f1c_lock_dir}.recover" ] || { echo "FAIL: F1 (R3) recover mutex dir left behind" >&2; exit 1; }
+step_ok "F1 (R3) dead-PID stale lock recovery is serialized between concurrent applies"
+
+# --- F2 (R3): bootout schedules delayed stop and exits 5; apply waits for label + PID exit and recovers to OFF ---
+new_tree
+start_old_job
+snapshot
+f2c_old_pid="$(tr -d '[:space:]' < "$OLDD/dispatcher.lock")"
+f2c_bin="$MOCK_ROOT/f2c-bin"
+f2c_state="$MOCK_ROOT/f2c-state"
+mkdir -p "$f2c_bin" "$f2c_state"
+cat <<'WRAP' > "$f2c_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootout" ] && [ "${2:-}" = "gui/$(id -u)/$OLD_LABEL" ] && [ ! -f "$F2C_STATE/booted" ]; then
+  FAKE_SLOW_BOOTOUT=1 "$MOCK_FAKE_BIN/launchctl" "$@" >/dev/null 2>&1 || true
+  : > "$F2C_STATE/booted"
+  exit 5
+fi
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$OLD_LABEL.plist" ]; then
+  if kill -0 "$F2C_OLD_PID" 2>/dev/null; then
+    echo "alive" > "$F2C_STATE/old-pid-at-bootstrap"
+  else
+    echo "gone" > "$F2C_STATE/old-pid-at-bootstrap"
+  fi
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f2c_bin/launchctl"
+f2c_rc=0
+f2c_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F2C_STATE="$f2c_state" F2C_OLD_PID="$f2c_old_pid" APPLY_WAIT=5 \
+  LAUNCHCTL="$f2c_bin/launchctl" PATH="$f2c_bin:$PATH" bash "$KIT/apply.sh" apply 2>&1)" || f2c_rc=$?
+assert_eq "$f2c_rc" "1" "F2 (R3) delayed stop + exit 5 recovers and exits 1: $f2c_out"
+assert_eq "$(cat "$f2c_state/old-pid-at-bootstrap" 2>/dev/null || true)" "gone" "F2 (R3) old PID exited before rollback bootstrap"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F2 (R3) old job recovered to OFF"
+same_as_snapshot
+step_ok "F2 (R3) delayed stop with exit 5 waits for label+PID exit and recovers to OFF"
+
+# --- F3 (R3a): SIGTERM during enable in install.sh live kills process group, skips new bootstrap, rolls back to OFF ---
+new_tree
+start_old_job
+snapshot
+: > "$FAKE_LAUNCHCTL_LOG"
+f3c_bin="$MOCK_ROOT/f3c-bin"
+f3c_state="$MOCK_ROOT/f3c-state"
+mkdir -p "$f3c_bin" "$f3c_state"
+cat <<'WRAP' > "$f3c_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "enable" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ]; then
+  : > "$F3C_STATE/in-enable"
+  sleep 5
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f3c_bin/launchctl"
+MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F3C_STATE="$f3c_state" APPLY_WAIT=5 LAUNCHCTL="$f3c_bin/launchctl" PATH="$f3c_bin:$PATH" \
+  bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f3c.out" 2>&1 &
+f3c_pid=$!
+i=0
+while [ "$i" -lt 80 ] && [ ! -f "$f3c_state/in-enable" ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+[ -f "$f3c_state/in-enable" ] || { echo "FAIL: F3 (R3a) never reached enable in install.sh live" >&2; exit 1; }
+kill -TERM "$f3c_pid"
+f3c_rc=0
+wait "$f3c_pid" || f3c_rc=$?
+assert_eq "$f3c_rc" "1" "F3 (R3a) SIGTERM during enable rolls back and exits 1: $(cat "$MOCK_ROOT/f3c.out")"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F3 (R3a) status is OFF"
+if grep -q "\"bootstrap\".*\"$LAUNCH_AGENTS/$NEW_LABEL.plist\"" "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F3 (R3a) new job bootstrap was called despite SIGTERM during enable" >&2
+  exit 1
+fi
+same_as_snapshot
+step_ok "F3 (R3a) SIGTERM during enable in install.sh live aborts before bootstrap and rolls back to OFF"
+
+# --- F3/F13 (R3b): stalled bootout inside install.sh live is killed/reaped so next apply stays ON ---
+new_tree
+start_old_job
+snapshot
+f13_bin="$MOCK_ROOT/f13-bin"
+f13_state="$MOCK_ROOT/f13-state"
+mkdir -p "$f13_bin" "$f13_state"
+cat <<'WRAP' > "$f13_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootout" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ ! -f "$F13_STATE/stalled" ]; then
+  : > "$F13_STATE/stalled"
+  # If this child were not killed+reaped when install.sh live fails at APPLY_WAIT=1,
+  # it would wake up 3s later and boot out the NEW_LABEL started by the second apply.
+  sleep 3
+  exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f13_bin/launchctl"
+f13_rc1=0
+f13_out1="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F13_STATE="$f13_state" APPLY_WAIT=1 LAUNCHCTL="$f13_bin/launchctl" PATH="$f13_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f13_rc1=$?
+assert_eq "$f13_rc1" "1" "F13 first apply rolls back after stalled install.sh live bootout: $f13_out1"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F13 first apply rolled back to OFF"
+f13_rc2=0
+f13_out2="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F13_STATE="$f13_state" APPLY_WAIT=10 LAUNCHCTL="$f13_bin/launchctl" PATH="$f13_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f13_rc2=$?
+assert_eq "$f13_rc2" "0" "F13 second apply reaches ON: $f13_out2"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "ON" "F13 status is ON immediately after second apply"
+# Sleep past the 3s stalled delay to prove no surviving bootout descendant tore down the new job.
+sleep 3.5
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "ON" "F13 status remains ON past stalled bootout delay"
+step_ok "F13 stalled bootout in install.sh live is killed/reaped and second apply stays ON"
+
+# --- F5 (R3): 3s-delayed old-job bootstrap during rollback times out under APPLY_WAIT=1 and exits 2 ---
+new_tree
+start_old_job
+f5c_bin="$MOCK_ROOT/f5c-bin"
+mkdir -p "$f5c_bin"
+cat <<'WRAP' > "$f5c_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$OLD_LABEL.plist" ]; then
+  sleep 3
+  exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f5c_bin/launchctl"
+f5c_rc=0
+f5c_err="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f5c_bin/launchctl" PATH="$f5c_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f5c_rc=$?
+assert_eq "$f5c_rc" "2" "F5 (R3) 3s-delayed old-job bootstrap during rollback exits 2: $f5c_err"
+assert_contains "$f5c_err" "rollback failed: old job ${OLD_LABEL} is not running; nothing else was changed; backup at " "F5 (R3) exact rollback failure message"
+# Sleep past the 3s delay to verify the killed old-job bootstrap did not linger and start OLD_LABEL later.
+sleep 3.5
+if "$MOCK_FAKE_BIN/launchctl" print "gui/$(id -u)/$OLD_LABEL" >/dev/null 2>&1; then
+  echo "FAIL: F5 (R3) killed rollback bootstrap lingered and loaded OLD_LABEL after exit 2" >&2
+  exit 1
+fi
+step_ok "F5 (R3) rollback old-job bootstrap shares wait_s deadline and exits 2 on timeout"

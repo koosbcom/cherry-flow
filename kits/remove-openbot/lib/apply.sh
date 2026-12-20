@@ -120,6 +120,7 @@ apply_launchctl_stop_wait() {
     let activeTimer = null;
     let activeSleep = null;
     let aborted = false;
+    let reaping = false;
 
     const killGroup = (child) => {
       if (!child || !child.pid) return;
@@ -127,13 +128,32 @@ apply_launchctl_stop_wait() {
       try { child.kill("SIGKILL"); } catch {}
     };
 
+    const killAndReapGroup = (pgid) => new Promise((resolve) => {
+      if (!pgid) return resolve();
+      const sendKill = () => {
+        try { process.kill(-pgid, "SIGKILL"); } catch {}
+        try { process.kill(pgid, "SIGKILL"); } catch {}
+      };
+      sendKill();
+      const check = () => {
+        try {
+          process.kill(-pgid, 0);
+          sendKill();
+          setTimeout(check, 20);
+        } catch {
+          return resolve();
+        }
+      };
+      setTimeout(check, 10);
+    });
+
     const onAbort = () => {
       aborted = true;
       if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
       if (activeSleep) { clearTimeout(activeSleep.t); activeSleep.resolve(); activeSleep = null; }
       if (activeChild) {
         killGroup(activeChild);
-      } else {
+      } else if (!reaping) {
         process.exit(143);
       }
     };
@@ -155,10 +175,16 @@ apply_launchctl_stop_wait() {
         killGroup(child);
       }, ms);
 
-      const finish = (status, signal) => {
+      const finish = async (status, signal) => {
         if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+        const pgid = child.pid;
         activeChild = null;
         const late = timedOut || signal === "SIGKILL" || leftMs() <= 0;
+        if (timedOut || aborted || signal === "SIGKILL") {
+          reaping = true;
+          await killAndReapGroup(pgid);
+          reaping = false;
+        }
         resolve({ timedOut: late, aborted, status });
       };
 
@@ -211,22 +237,9 @@ apply_launchctl_stop_wait() {
           process.exit(1);
         }
         if (b.status !== 0) {
-          const p = await runLc(["print", target]);
-          if (aborted) process.exit(143);
-          if (p.timedOut) {
-            // Confirmation timed out after bootout ran: state is uncertain, trigger recovery (F2).
-            process.stderr.write(`apply failed: bootout ${target} returned ${b.status} and confirmation print timed out after ${waitSStr}s\n`);
-            process.exit(1);
-          }
-          if (p.status === 0) {
-            // Confirmed within deadline that the service is still loaded: bootout was rejected.
-            process.stderr.write(`apply failed: bootout ${target} failed (exit ${b.status}) and service is still loaded\n`);
-            process.exit(2);
-          }
-          if (p.status !== 113) {
-            process.stderr.write(`apply failed: bootout ${target} returned ${b.status} and print returned ${p.status}\n`);
-            process.exit(1);
-          }
+          // Treat any non-zero bootout as an uncertain stop and forward to single rollback (F2).
+          process.stderr.write(`apply failed: bootout ${target} returned exit ${b.status}; attempting single rollback\n`);
+          process.exit(1);
         }
       } else if (mode === "rollback-new") {
         const p0 = await runLc(["print", target]);
@@ -315,6 +328,7 @@ apply_wait_job_running() {
     let activeTimer = null;
     let activeSleep = null;
     let aborted = false;
+    let reaping = false;
 
     const killGroup = (child) => {
       if (!child || !child.pid) return;
@@ -322,13 +336,32 @@ apply_wait_job_running() {
       try { child.kill("SIGKILL"); } catch {}
     };
 
+    const killAndReapGroup = (pgid) => new Promise((resolve) => {
+      if (!pgid) return resolve();
+      const sendKill = () => {
+        try { process.kill(-pgid, "SIGKILL"); } catch {}
+        try { process.kill(pgid, "SIGKILL"); } catch {}
+      };
+      sendKill();
+      const check = () => {
+        try {
+          process.kill(-pgid, 0);
+          sendKill();
+          setTimeout(check, 20);
+        } catch {
+          return resolve();
+        }
+      };
+      setTimeout(check, 10);
+    });
+
     const onAbort = () => {
       aborted = true;
       if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
       if (activeSleep) { clearTimeout(activeSleep.t); activeSleep.resolve(); activeSleep = null; }
       if (activeChild) {
         killGroup(activeChild);
-      } else {
+      } else if (!reaping) {
         process.exit(143);
       }
     };
@@ -352,10 +385,16 @@ apply_wait_job_running() {
         killGroup(child);
       }, ms);
 
-      const finish = (status, signal) => {
+      const finish = async (status, signal) => {
         if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+        const pgid = child.pid;
         activeChild = null;
         const late = timedOut || signal === "SIGKILL" || leftMs() <= 0;
+        if (timedOut || aborted || signal === "SIGKILL") {
+          reaping = true;
+          await killAndReapGroup(pgid);
+          reaping = false;
+        }
         resolve({ timedOut: late, status, stdout });
       };
 
@@ -884,7 +923,7 @@ rollback() {
     return 2
   fi
 
-  # 8. Re-enable and bootstrap the old job once, then wait for state = running.
+  # 8. Re-enable and bootstrap the old job once, sharing one monotonic wait_s deadline through readiness (F5).
   if [ ! -f "$LAUNCH_AGENTS/$OLD_LABEL.plist" ]; then
     apply_rollback_fail "$backup_dir" "rollback error: old plist missing at $LAUNCH_AGENTS/$OLD_LABEL.plist"
     return 2
@@ -893,15 +932,105 @@ rollback() {
     apply_rollback_fail "$backup_dir" "rollback error: launchctl enable $OLD_LABEL failed"
     return 2
   fi
-  if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$LAUNCH_AGENTS/$OLD_LABEL.plist" >/dev/null 2>&1; then
-    apply_rollback_fail "$backup_dir" "rollback error: launchctl bootstrap $OLD_LABEL failed"
-    return 2
-  fi
-  if ! apply_wait_job_running "$OLD_LABEL" "" "" "$wait_s" ""; then
+  if ! apply_bootstrap_and_wait_running "$OLD_LABEL" "$LAUNCH_AGENTS/$OLD_LABEL.plist" "$wait_s"; then
     apply_rollback_fail "$backup_dir"
     return 2
   fi
   return 0
+}
+
+# Bootstraps <plist> for <label> and polls launchctl print until state = running under one shared wait_s
+# monotonic deadline, killing and reaping the launchctl process group to ESRCH on timeout (F5).
+apply_bootstrap_and_wait_running() {
+  local label="$1" plist="$2" wait_s="$3"
+  node -e '
+    const { spawn } = require("child_process");
+
+    const [launchctl, domain, target, plist, waitSStr] = process.argv.slice(1);
+    const endNs = process.hrtime.bigint() + BigInt(waitSStr) * 1_000_000_000n;
+    const leftMs = () => Number(endNs - process.hrtime.bigint()) / 1e6;
+
+    const killAndReapGroup = (pgid) => new Promise((resolve) => {
+      if (!pgid) return resolve();
+      const sendKill = () => {
+        try { process.kill(-pgid, "SIGKILL"); } catch {}
+        try { process.kill(pgid, "SIGKILL"); } catch {}
+      };
+      sendKill();
+      const check = () => {
+        try {
+          process.kill(-pgid, 0);
+          sendKill();
+          setTimeout(check, 20);
+        } catch {
+          return resolve();
+        }
+      };
+      setTimeout(check, 10);
+    });
+
+    const runLc = (args, captureOut) => new Promise((resolve) => {
+      const ms = Math.floor(leftMs());
+      if (ms <= 0) return resolve({ timedOut: true, status: null, stdout: "" });
+
+      let timedOut = false;
+      let stdout = "";
+      const child = spawn(launchctl, args, {
+        detached: true,
+        stdio: captureOut ? ["ignore", "pipe", "ignore"] : "ignore",
+      });
+      if (captureOut && child.stdout) {
+        child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+      }
+      const timer = setTimeout(() => {
+        timedOut = true;
+        if (child.pid) {
+          try { process.kill(-child.pid, "SIGKILL"); } catch {}
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      }, ms);
+
+      const finish = async (status, signal) => {
+        clearTimeout(timer);
+        const late = timedOut || signal === "SIGKILL" || leftMs() <= 0;
+        if (timedOut || signal === "SIGKILL") {
+          await killAndReapGroup(child.pid);
+        }
+        resolve({ timedOut: late, status, stdout });
+      };
+
+      child.on("error", () => finish(null, null));
+      child.on("close", (code, signal) => finish(code, signal));
+    });
+
+    const sleep = (ms) => new Promise((resolve) => (ms <= 0 ? resolve() : setTimeout(resolve, ms)));
+
+    async function main() {
+      const b = await runLc(["bootstrap", domain, plist], false);
+      if (b.timedOut) {
+        process.stderr.write(`rollback error: launchctl bootstrap ${target} timed out after ${waitSStr}s\n`);
+        process.exit(1);
+      }
+      if (b.status !== 0) {
+        process.stderr.write(`rollback error: launchctl bootstrap ${target} failed (exit ${b.status})\n`);
+        process.exit(1);
+      }
+      for (;;) {
+        if (leftMs() <= 0) break;
+        const r = await runLc(["print", target], true);
+        if (!r.timedOut && r.status === 0 && /state = running/.test(r.stdout || "") && leftMs() > 0) {
+          process.exit(0);
+        }
+        const rem = leftMs();
+        if (rem <= 50) break;
+        await sleep(Math.min(1000, Math.floor(rem - 50)));
+      }
+      process.stderr.write(`rollback error: ${target} did not reach state = running within ${waitSStr}s\n`);
+      process.exit(1);
+    }
+
+    main();
+  ' "$LAUNCHCTL" "$DOMAIN" "$DOMAIN/$label" "$plist" "$wait_s"
 }
 
 apply_post_bootout_steps() {
@@ -957,20 +1086,23 @@ apply_post_bootout_steps() {
   # 10. Remove old plist from LaunchAgents (preserved in backup).
   rm -f "$LAUNCH_AGENTS/$OLD_LABEL.plist" || return 1
 
-  # 11. Run install.sh live through a single-process Node launchctl shim that:
-  #     - starts the shared monotonic readiness deadline at bootstrap (F5)
-  #     - records pre/post-bootstrap filesystem timestamps and state/lock mtimes (F6)
-  #     - bounds bootstrap itself with SIGKILL on timeout or signal (F3, F5)
+  # 11. Run install.sh live inside one supervised detached process group (F3, F13):
+  #     - $wrap_dir/launchctl execs $APPLY_REAL_LAUNCHCTL directly for all non-bootstrap subcommands
+  #     - for bootstrap, delegates to a small Node wrapper that spawns realLaunchctl WITHOUT detached:true
+  #       so every descendant stays in install.sh's process group, records bootMonoNs (F5) and pre/post
+  #       timestamps (F6), and bounds bootstrap with wait_s
+  #     - on any non-zero exit or SIGTERM/SIGINT/SIGHUP, the supervisor SIGKILLs -child.pid and polls
+  #       process.kill(-child.pid, 0) until ESRCH before returning so no stalled child outlives the call
   APPLY_NEW_JOB_TOUCHED=1
   real_launchctl="$(command -v "$LAUNCHCTL")" || return 1
   wrap_dir="$APPLY_WORK_DIR/lc-wrap"
   boot_meta_file="$APPLY_WORK_DIR/bootstrap-meta.json"
   mkdir -p "$wrap_dir" || return 1
   rm -f "$boot_meta_file" || return 1
-  cat <<'WRAP' > "$wrap_dir/launchctl" || return 1
-#!/usr/bin/env node
-const fs = require("fs");
-const { spawn } = require("child_process");
+
+  cat <<'HELPER' > "$wrap_dir/bootstrap-helper.mjs" || return 1
+import fs from "node:fs";
+import { spawn } from "node:child_process";
 
 const realLaunchctl = process.env.APPLY_REAL_LAUNCHCTL;
 const metaFile = process.env.APPLY_BOOT_META_FILE;
@@ -991,40 +1123,34 @@ const fsNowNs = (marker) => {
   return ns;
 };
 
-const isBootstrap = args[0] === "bootstrap" && Boolean(metaFile);
-let bootMonoNs = 0n;
-let markBeforeNs = 0n;
-let preStateNs = 0n;
-let preLockNs = 0n;
+const bootMonoNs = process.hrtime.bigint();
+const preStateNs = statNs(stateFile);
+const preLockNs = statNs(lockFile);
+const markBeforeNs = fsNowNs(`${metaFile}.pre.${process.pid}`);
 
-if (isBootstrap) {
-  bootMonoNs = process.hrtime.bigint();
-  preStateNs = statNs(stateFile);
-  preLockNs = statNs(lockFile);
-  markBeforeNs = fsNowNs(`${metaFile}.pre.${process.pid}`);
-}
-
-const child = spawn(realLaunchctl, args, { detached: true, stdio: "inherit" });
-let timer = null;
-const killGroup = () => {
-  try { process.kill(-child.pid, "SIGKILL"); } catch {}
+// Keep realLaunchctl in install.sh's process group (no detached: true) so supervision kills all descendants.
+const child = spawn(realLaunchctl, args, { stdio: "inherit" });
+let timedOut = false;
+const timer = setTimeout(() => {
+  timedOut = true;
   try { child.kill("SIGKILL"); } catch {}
-};
+}, waitMs);
 
 for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
   process.on(sig, () => {
-    if (timer) clearTimeout(timer);
-    killGroup();
+    clearTimeout(timer);
+    try { child.kill("SIGKILL"); } catch {}
   });
 }
 
-if (isBootstrap) {
-  timer = setTimeout(killGroup, waitMs);
-}
+child.on("error", () => {
+  clearTimeout(timer);
+  process.exit(1);
+});
 
 child.on("close", (code, signal) => {
-  if (timer) clearTimeout(timer);
-  if (isBootstrap && code === 0) {
+  clearTimeout(timer);
+  if (!timedOut && code === 0) {
     const markAfterNs = fsNowNs(`${metaFile}.post.${process.pid}`);
     const payload = {
       bootMonoNs: String(bootMonoNs),
@@ -1035,20 +1161,74 @@ child.on("close", (code, signal) => {
     };
     fs.writeFileSync(metaFile, JSON.stringify(payload));
   }
-  if (signal) process.exit(128);
+  if (timedOut || signal) process.exit(128);
   process.exit(code == null ? 1 : code);
 });
+HELPER
+
+  cat <<'WRAP' > "$wrap_dir/launchctl" || return 1
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ -n "${APPLY_BOOT_META_FILE:-}" ]; then
+  exec node "$APPLY_BOOT_HELPER" "$@"
+fi
+exec "$APPLY_REAL_LAUNCHCTL" "$@"
 WRAP
   chmod 755 "$wrap_dir/launchctl" || return 1
 
   CF_DISPATCHER_WAIT_S="$wait_s" \
     APPLY_REAL_LAUNCHCTL="$real_launchctl" \
+    APPLY_BOOT_HELPER="$wrap_dir/bootstrap-helper.mjs" \
     APPLY_BOOT_META_FILE="$boot_meta_file" \
     APPLY_STATE_FILE="$NEWD/state.json" \
     APPLY_LOCK_FILE="$NEWD/dispatcher.lock" \
     APPLY_WAIT_S="$wait_s" \
     PATH="$wrap_dir:$PATH" \
-    bash "$NEWD/install.sh" live || return 1
+    apply_run_interruptible node -e '
+      const { spawn } = require("child_process");
+      const [installSh] = process.argv.slice(1);
+      let aborted = false;
+
+      const child = spawn("bash", [installSh, "live"], { detached: true, stdio: "inherit" });
+
+      const killAndReapGroup = (pgid) => new Promise((resolve) => {
+        if (!pgid) return resolve();
+        const sendKill = () => {
+          try { process.kill(-pgid, "SIGKILL"); } catch {}
+          try { process.kill(pgid, "SIGKILL"); } catch {}
+        };
+        sendKill();
+        const check = () => {
+          try {
+            process.kill(-pgid, 0);
+            sendKill();
+            setTimeout(check, 20);
+          } catch {
+            return resolve();
+          }
+        };
+        setTimeout(check, 10);
+      });
+
+      const onAbort = () => {
+        aborted = true;
+        if (child.pid) {
+          try { process.kill(-child.pid, "SIGKILL"); } catch {}
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      };
+      process.on("SIGTERM", onAbort);
+      process.on("SIGINT", onAbort);
+      process.on("SIGHUP", onAbort);
+
+      child.on("error", () => process.exit(1));
+      child.on("close", async (code, signal) => {
+        if (aborted || signal || code !== 0) {
+          await killAndReapGroup(child.pid);
+          process.exit(aborted ? 143 : (signal ? 128 : (code == null ? 1 : code)));
+        }
+        process.exit(0);
+      });
+    ' "$NEWD/install.sh" || return 1
 
   if [ ! -s "$boot_meta_file" ]; then
     echo "apply failed: install.sh live did not complete launchctl bootstrap" >&2
@@ -1063,9 +1243,19 @@ WRAP
   apply_wait_job_running "$NEW_LABEL" "$NEWD/state.json" "$boot_meta_file" "$wait_s" "$NEWD/dispatcher.lock" || return 1
 }
 
+apply_write_lock_pid() {
+  local lock_dir="$1"
+  local tmp="$lock_dir/.pid.$$"
+  if printf '%s\n' "$$" > "$tmp" && mv "$tmp" "$lock_dir/pid"; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
 # Serializes concurrent apply invocations for the same dispatcher regardless of TMPDIR (F1).
 apply_acquire_lock() {
-  local key lock_dir holder_pid="" tries=0
+  local key lock_dir recover_dir holder_pid="" acquired=0
   key="$(node -e '
     const fs = require("fs");
     const path = require("path");
@@ -1083,29 +1273,39 @@ apply_acquire_lock() {
     process.stdout.write(crypto.createHash("sha256").update(id).digest("hex").slice(0, 24));
   ' "$OLDD" "$CF_SUPPORT" "$DOMAIN")" || return 1
   lock_dir="/tmp/remove-openbot-apply-${key}.lock"
+  recover_dir="${lock_dir}.recover"
 
-  while [ "$tries" -lt 2 ]; do
-    if mkdir "$lock_dir" 2>/dev/null; then
-      printf '%s\n' "$$" > "$lock_dir/pid" || { rmdir "$lock_dir" 2>/dev/null || true; return 1; }
+  if mkdir "$lock_dir" 2>/dev/null; then
+    if apply_write_lock_pid "$lock_dir"; then
       APPLY_LOCK_DIR="$lock_dir"
       return 0
     fi
-    # Brief wait in case the holder just created the lock directory and is writing its PID.
+    rm -rf "$lock_dir" 2>/dev/null || true
+    return 1
+  fi
+
+  # Serialize stale-lock recovery with an atomic .recover mutex.
+  if mkdir "$recover_dir" 2>/dev/null; then
     if [ ! -f "$lock_dir/pid" ]; then
       sleep 0.1
     fi
     holder_pid="$(tr -d '[:space:]' < "$lock_dir/pid" 2>/dev/null || true)"
     if [[ "$holder_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder_pid" 2>/dev/null; then
-      local stale="${lock_dir}.stale.$$"
-      if mv "$lock_dir" "$stale" 2>/dev/null; then
-        rm -rf "$stale" 2>/dev/null || true
+      rm -rf "$lock_dir" 2>/dev/null || true
+      if mkdir "$lock_dir" 2>/dev/null; then
+        if apply_write_lock_pid "$lock_dir"; then
+          APPLY_LOCK_DIR="$lock_dir"
+          acquired=1
+        else
+          rm -rf "$lock_dir" 2>/dev/null || true
+        fi
       fi
-      tries=$((tries + 1))
-      continue
     fi
-    echo "apply failed: another remove-openbot apply is already running (lock: $lock_dir)" >&2
-    return 1
-  done
+    rmdir "$recover_dir" 2>/dev/null || true
+    if [ "$acquired" -eq 1 ]; then
+      return 0
+    fi
+  fi
 
   echo "apply failed: another remove-openbot apply is already running (lock: $lock_dir)" >&2
   return 1
@@ -1118,7 +1318,7 @@ apply_cleanup() {
   if [ -n "${APPLY_LOCK_DIR:-}" ] && [ -d "$APPLY_LOCK_DIR" ]; then
     local holder=""
     holder="$(tr -d '[:space:]' < "$APPLY_LOCK_DIR/pid" 2>/dev/null || true)"
-    if [ "$holder" = "$$" ] || [ -z "$holder" ]; then
+    if [ "$holder" = "$$" ]; then
       rm -rf "$APPLY_LOCK_DIR" 2>/dev/null || true
     fi
   fi
@@ -1148,7 +1348,7 @@ apply_on_signal() {
 }
 
 apply_main() {
-  local wait_s stop_rc=0
+  local wait_s
   wait_s="$(apply_wait_seconds)"
 
   APPLY_LOCK_DIR=""
@@ -1171,13 +1371,8 @@ apply_main() {
 
   # Boot out old label and wait until launchctl print returns 113 AND dispatcher.lock PID is gone.
   APPLY_PAST_BOOTOUT=1
-  apply_launchctl_stop_wait "bootout-wait" "$OLD_LABEL" "$OLDD/dispatcher.lock" "$wait_s" "1" || stop_rc=$?
-  if [ "$stop_rc" -eq 2 ]; then
-    # Bootout was rejected and old job is confirmed still loaded: nothing was changed.
-    APPLY_PAST_BOOTOUT=0
-    exit 1
-  elif [ "$stop_rc" -ne 0 ]; then
-    # Bootout was accepted or confirmation timed out: run single-attempt recovery (F2).
+  if ! apply_launchctl_stop_wait "bootout-wait" "$OLD_LABEL" "$OLDD/dispatcher.lock" "$wait_s" "1"; then
+    # Any non-zero bootout or timeout enters the single rollback attempt (F2).
     APPLY_IN_ROLLBACK=1
     if rollback ""; then
       exit 1
