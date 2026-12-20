@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,8 @@ const NEWD_SHELL = `"$HOME/Library/Application Support/Cherry Flow/dispatcher`;
 const UID = process.getuid();
 
 // A temp HOME holding the fixture at Cherry Flow's dispatcher folder, a fake launchctl on PATH and its state folder.
-function home() {
-  const h = mkdtempSync(join(tmpdir(), "cf486-kit-"));
+function home(name = "cf486-kit-") {
+  const h = mkdtempSync(join(tmpdir(), name));
   const dir = join(h, "Library", "Application Support", "Cherry Flow", "dispatcher");
   mkdirSync(dirname(dir), { recursive: true });
   cpSync(FIXTURE, dir, { recursive: true });
@@ -39,8 +39,8 @@ function home() {
 const patch = (verb, dir, extra = []) =>
   spawnSync(process.execPath, [PATCH, verb, dir, "--label", NEW, "--old-label", OLD, ...extra], { encoding: "utf8" });
 
-function patched() {
-  const t = home();
+function patched(name) {
+  const t = home(name);
   const r = patch("apply", t.dir);
   assert.equal(r.status, 0, r.stderr);
   return t;
@@ -68,7 +68,6 @@ function snapshot(dir) {
   return out;
 }
 
-const hasPlutil = spawnSync("plutil", ["-help"]).error === undefined;
 const plist = (file) => JSON.parse(spawnSync("plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8" }).stdout);
 
 test("install live waits for the old label before bootstrap", () => {
@@ -99,7 +98,7 @@ test("install live on a first install, with no job loaded, still bootstraps", ()
   assert.ok(lcLog(t).some((l) => l.startsWith("bootstrap ") && l.endsWith("-> 0")), lcLog(t).join("\n"));
 });
 
-test("the rendered plist keeps every key and moves the paths", { skip: !hasPlutil && "plutil is macOS only" }, () => {
+test("the rendered plist keeps every key and moves the paths", () => {
   const t = patched();
   assert.ok(!existsSync(join(t.dir, `${OLD}.plist`)), "apply leaves the old template");
   const template = readFileSync(join(t.dir, `${NEW}.plist`), "utf8");
@@ -169,8 +168,7 @@ test("install.sh names no OpenBot outside the Keychain loop", () => {
   // check and dry stay as they were.
   const old = readFileSync(join(FIXTURE, "install.sh"), "utf8");
   const block = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
-  const checkFn = (text) => text.slice(text.indexOf("check() {"), text.indexOf("\n}\n", text.indexOf("check() {")) + 3);
-  assert.equal(checkFn(lines.join("\n")), checkFn(old));
+  assert.equal(block(lines.join("\n"), "check() {", "case \"$step\""), block(old, "check() {", "case \"$step\""));
   assert.equal(block(lines.join("\n"), "  check) check ;;", "  live)"), block(old, "  check) check ;;", "  live)"));
 });
 
@@ -207,6 +205,8 @@ test("remove-t3 specs point at the new folder", () => {
   assert.ok(b.includes(`\`cp -R ${NEWD_SHELL}" "$TMPDIR/dsp"`), b);
   assert.ok(b.includes(`${NEWD_SHELL}/bin/slot-run.sh" <command>`), b);
   assert.ok(c.includes(`${NEWD_SHELL}/bin/slot-run.sh" --status`), c);
+  assert.ok(c.includes("`~/Library/Application Support/Cherry Flow/dispatcher/bin/slot-run.sh` (the run cap)"), c);
+  assert.ok(!/(^|[^\w/])scripts\/slot-run\.sh/m.test(c.split("\n").filter((l) => !l.startsWith("> history:")).join("\n")), c);
   const step = (n) => c.split("\n").find((l) => l.startsWith(`${n}. `));
   assert.ok(step(7).includes(`\`bash ${NEWD_SHELL}/install.sh" stop\``), step(7));
   assert.ok(step(13).includes(`\`bash ${NEWD_SHELL}/install.sh" live\``), step(13));
@@ -219,9 +219,10 @@ test("remove-t3 specs point at the new folder", () => {
 });
 
 test("the dispatcher stand-in ticks and reads the Keychain only for Trello", () => {
-  for (const kind of ["cherry", "trello"]) {
+  for (const kind of ["cherry", "trello", undefined]) {
     const t = home();
-    writeFileSync(join(t.dir, "config.json"), JSON.stringify({ store: { kind }, keychain: { service: "example-service" } }));
+    // dryRun on: the stand-in still writes state.json on every tick.
+    writeFileSync(join(t.dir, "config.json"), JSON.stringify({ dryRun: true, ...(kind ? { store: { kind } } : {}), keychain: { service: "example-service" } }));
     writeFileSync(join(t.bin, "security"), `#!/usr/bin/env bash\necho "$*" >> "${t.lc}/security"\nexit 44\n`, { mode: 0o755 });
     const r = spawnSync(process.execPath, [join(t.dir, "dispatcher.mjs"), "--once"], { encoding: "utf8",
       env: { ...process.env, HOME: t.h, PATH: `${t.bin}:${process.env.PATH}` } });
@@ -234,4 +235,58 @@ test("the dispatcher stand-in ticks and reads the Keychain only for Trello", () 
     assert.match(readFileSync(join(t.dir, "dispatcher.lock"), "utf8"), /^\d+$/);
     assert.equal(existsSync(join(t.lc, "security")), kind === "trello", kind);
   }
+});
+
+test("a folder with & and # in its path reaches the plist exactly", () => {
+  const t = patched("cf486 a&b #c ");
+  const r = install(t, "live");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const rendered = join(t.h, "Library", "LaunchAgents", `${NEW}.plist`);
+  assert.equal(spawnSync("plutil", ["-lint", rendered]).status, 0, readFileSync(rendered, "utf8"));
+  const now = plist(rendered);
+  assert.equal(now.ProgramArguments[1], `${t.dir}/dispatcher.mjs`);
+  assert.equal(now.WorkingDirectory, t.dir);
+  assert.equal(now.StandardErrorPath, `${t.dir}/dispatcher.err.log`);
+});
+
+test("live stops before enable when the job does not go, even without errexit", () => {
+  const t = home();
+  const file = join(t.dir, "install.sh");
+  writeFileSync(file, readFileSync(file, "utf8").replace("set -euo pipefail", "set -uo pipefail"));
+  assert.equal(patch("apply", t.dir).status, 0);
+  loadNew(t);
+  const r = install(t, "live", { FAKE_LC_BOOTOUT_RC: "5" });
+  assert.notEqual(r.status, 0, r.stdout);
+  const log = lcLog(t);
+  assert.ok(!log.some((l) => /^(enable|bootstrap) /.test(l)), log.join("\n"));
+  assert.ok(!r.stdout.includes("dispatcher running"), r.stdout);
+});
+
+test("the wait counts elapsed time, print included, and the script caps it at 90 s", () => {
+  const t = patched();
+  loadNew(t);
+  const started = Date.now();
+  const r = install(t, "stop", { FAKE_LC_LINGER: "60", FAKE_LC_PRINT_DELAY: "1", CF_DISPATCHER_WAIT_S: "3" });
+  assert.notEqual(r.status, 0);
+  assert.ok(Date.now() - started < 5500, `took ${Date.now() - started} ms`);
+  const text = readFileSync(join(t.dir, "install.sh"), "utf8");
+  assert.ok(text.includes(`[[ "$WAIT_S" =~ ^[0-9]+$ ]] && (( WAIT_S <= 90 )) || WAIT_S=90`), text);
+  const clamp = spawnSync("bash", ["-c", `WAIT_S=92; [[ "$WAIT_S" =~ ^[0-9]+$ ]] && (( WAIT_S <= 90 )) || WAIT_S=90; echo $WAIT_S`], { encoding: "utf8" });
+  assert.equal(clamp.stdout.trim(), "90");
+});
+
+test("a failed apply puts every file back and the next apply finishes", () => {
+  const t = home();
+  const before = snapshot(t.dir);
+  mkdirSync(join(t.dir, "README.md.cf486-tmp"));
+  const r = patch("apply", t.dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^apply failed, every file put back/m);
+  rmSync(join(t.dir, "README.md.cf486-tmp"), { recursive: true });
+  const after = snapshot(t.dir);
+  for (const k of Object.keys(before)) assert.equal(after[k]?.bytes, before[k].bytes, k);
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+  const again = patch("apply", t.dir);
+  assert.equal(again.status, 0, again.stderr);
+  assert.ok(existsSync(join(t.dir, `${NEW}.plist`)) && !existsSync(join(t.dir, `${OLD}.plist`)));
 });

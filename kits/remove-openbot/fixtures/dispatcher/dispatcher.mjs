@@ -16,13 +16,13 @@ const cfg = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, "utf8")) : {}
 const statePath = join(DIR, cfg.stateFile || "state.json");
 const eventsPath = join(DIR, "events.jsonl");
 const lockPath = join(DIR, "dispatcher.lock");
-const kind = cfg.store?.kind || "trello";
+const kind = cfg.store?.kind;
 
 const log = (event) => appendFileSync(eventsPath, JSON.stringify({ at: new Date().toISOString(), ...event }) + "\n");
 
 // Only the Trello store needs the Keychain; the result is logged as ok or missing, never the value.
 function keychain() {
-  if (kind !== "trello") return;
+  if (kind !== "trello") return; // no store.kind means no Keychain read
   const service = cfg.keychain?.service || "";
   for (const account of ["trello-key", "trello-token"]) {
     const r = spawnSync("security", ["find-generic-password", "-s", service, "-a", account, "-w"], { stdio: "ignore" });
@@ -30,16 +30,14 @@ function keychain() {
   }
 }
 
-// state.json is written beside itself and renamed, so a reader never sees half a file.
+// state.json is written beside itself and renamed on every tick, dry run included, so a reader never sees half a file.
 function tick() {
   const state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, "utf8")) : { cards: {} };
   state.lastTick = Date.now();
-  if (!cfg.dryRun) {
-    const tmp = `${statePath}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2));
-    renameSync(tmp, statePath);
-  }
-  log({ kind: "tick", store: kind, cards: Object.keys(state.cards || {}).length });
+  const tmp = `${statePath}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(state, null, 2));
+  renameSync(tmp, statePath);
+  log({ kind: "tick", store: kind || "none", cards: Object.keys(state.cards || {}).length });
 }
 
 writeFileSync(lockPath, String(process.pid));

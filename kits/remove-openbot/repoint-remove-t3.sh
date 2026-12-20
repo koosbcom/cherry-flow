@@ -17,6 +17,8 @@ const dir = process.argv[2];
 const NEWD = "Library/Application Support/Cherry Flow/dispatcher";
 // The old folder or slot-run.sh, with the rest of the path up to a space, quote, backtick, glob or brace.
 const OLD_PATH = /(~|\$HOME)\/OpenBot\/scripts\/(dispatcher|slot-run\.sh)([^\s`'"{}*$]*)/g;
+// OpenBot's own docs also name the helper relative to ~/OpenBot, as scripts/slot-run.sh.
+const BARE_SLOT_RUN = /(?<![\w./~$-])scripts\/slot-run\.sh()/g;
 const OLD_LABEL = /com\.([A-Za-z0-9_-]+)\.openbot-dispatcher/g;
 
 const target = (what, tail) => (what === "dispatcher" ? NEWD : `${NEWD}/bin/slot-run.sh`) + tail;
@@ -27,12 +29,15 @@ function repointPaths(line) {
   const parts = line.split("`");
   return parts.map((part, i) => {
     const code = i % 2 === 1 && i < parts.length - 1;
-    return part.replace(OLD_PATH, (m, _home, what, tail, at, whole) => {
+    const swap = (m, what, tail, at, whole) => {
       const shell = code && whole.trim() !== m;
       if (!shell) return `~/${target(what, tail)}`;
       if (whole[at - 1] === '"') return `$HOME/${target(what, tail)}`;
       return `"$HOME/${target(what, tail)}"`;
-    });
+    };
+    return part
+      .replace(OLD_PATH, (m, _home, what, tail, at, whole) => swap(m, what, tail, at, whole))
+      .replace(BARE_SLOT_RUN, (m, _none, at, whole) => swap(m, "slot-run.sh", "", at, whole));
   }).join("`");
 }
 

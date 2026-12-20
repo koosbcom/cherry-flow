@@ -1,6 +1,7 @@
 # Example spec C: cutover and uninstall
 
 ## 2. Current system
+- **Scripts:** `scripts/cleanup.py`, `scripts/slot-run.sh` (the run cap).
 - `cleanup.py` reads `~/OpenBot/scripts/dispatcher/state.json`.
 
 ## 9. Rollout & rollback — master runbook
