@@ -16,7 +16,13 @@ CI runs `scripts/lint.sh` in the `lint` job on every pull request.
 
 ## Releases
 
-Create and publish a GitHub release (through the Releases page, `gh release create v0.6.0 --target <commit> --generate-notes`, or `cherry-flow release`). If the app version changed, update `VERSION`, run `scripts/stamp-version.sh`, and commit both before tagging.
+Create and publish a GitHub release through the Releases page or with `gh`:
+
+```sh
+gh release create v0.6.0 --target <commit> --generate-notes
+```
+
+`<commit>` must be a commit that contains `.github/workflows/release.yml` (such as `main`), because GitHub Actions runs the workflow from the tagged commit. If the app version changed, update `VERSION`, run `scripts/stamp-version.sh`, and commit both before tagging.
 
 Publishing a release triggers `.github/workflows/release.yml` on a macOS arm64 runner (`xcode-27`), which runs `scripts/package-release.sh --commit <tag-sha> --out <dir>` and uploads two assets to the release with `gh release upload --clobber`:
 

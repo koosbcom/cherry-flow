@@ -22,18 +22,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Package release
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           xcodebuild -version
           swift --version
-          TAG_SHA="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
           OUT="${RUNNER_TEMP}/release-out"
           rm -rf "$OUT"
           scripts/package-release.sh --commit "$TAG_SHA" --out "$OUT"
