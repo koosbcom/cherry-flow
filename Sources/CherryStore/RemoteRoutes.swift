@@ -35,6 +35,7 @@ extension Router {
             cards: data?.cards ?? [:],
             verified: ledger.verifiedApprovals,
             help: ledger.conflictHelp,
+            baseHeads: ledger.baseHeads,
             now: now()
         ).compactMap { d in
             guard let card = d.card else { return nil }

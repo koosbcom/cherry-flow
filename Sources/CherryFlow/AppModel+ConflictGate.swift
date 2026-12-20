@@ -18,7 +18,7 @@ extension AppModel {
             ledger: sendBack15.ledger,
             verified: sendBack15.ledger.verifiedApprovals,
             sending: sendBack15.sending,
-            baseHeads: sendBack15.baseHeads,
+            baseHeads: sendBack15.ledger.baseHeads,
             now: now,
             board: board)
         for job in jobs where (sendBack15.conflictCheckedAt[job.card].map { now >= $0 } ?? true)
@@ -27,15 +27,15 @@ extension AppModel {
         }
     }
 
-    /// Polls remote base branch tips for verified approvals so a base advance immediately suspends and re-validates them (F7).
+    /// Polls remote base branch tips for verified approvals so a base advance immediately suspends and re-validates them (F7, F8).
     private func refreshVerifiedBaseHeads(_ data: DispatcherData, _ now: Date, board: String) {
-        var targets: [String: (pr: URL, branch: String)] = [:]
+        var targets: [String: (pr: URL, repo: String, branch: String)] = [:]
         for (id, v) in sendBack15.ledger.verifiedApprovals where sendBackEntryHere(v.board, current: board) {
             guard let repo = data.cards[id]?.repo ?? prRepoSlug(v.pr) else { continue }
             let key = baseHeadKey(repo: repo, branch: v.baseBranch)
             if targets[key] == nil, !sendBack15.baseHeadsChecking.contains(key),
                sendBack15.baseHeadsCheckedAt[key].map({ now >= $0 }) ?? true {
-                targets[key] = (v.pr, v.baseBranch)
+                targets[key] = (v.pr, repo, v.baseBranch)
             }
         }
         let runner = AppModel.toolRunner
@@ -46,33 +46,49 @@ extension AppModel {
                 let sha = await Task.detached { readBaseBranchHead(pr: target.pr, baseBranch: target.branch, runner: runner) }.value
                 sendBack15.baseHeadsCheckedAt[key] = Date().addingTimeInterval(15)
                 guard let sha else { return }
-                let changed = sendBack15.baseHeads[key] != sha
-                sendBack15.baseHeads[key] = sha
-                if changed {
-                    // Clear any stale verified entries on this base branch so the iPad's send-backs.json suspends them too.
-                    updateLedger { ledger in
-                        for (cardID, v) in ledger.verifiedApprovals where sendBackEntryHere(v.board, current: board) {
-                            let repo = data.cards[cardID]?.repo ?? prRepoSlug(v.pr) ?? ""
-                            if baseHeadKey(repo: repo, branch: v.baseBranch) == key,
-                               !v.matchesBaseHead(sha) {
-                                ledger.verifiedApprovals[cardID] = nil
-                            }
-                        }
-                    }
-                    followSendBacks()
+                var changed = false
+                updateLedger { ledger in
+                    changed = ledger.recordBaseHead(repo: target.repo, branch: target.branch, sha: sha, cards: data.cards, board: board)
                 }
+                if changed { followSendBacks() }
             }
         }
     }
 
-    func readBaseHeadForPR(_ pr: URL?, baseBranch: String) async -> String? {
-        guard let pr else { return nil }
+    /// Reconciles `baseRefOid` from a `MERGEABLE` `gh pr view` check against persisted `ledger.baseHeads` (F7, F8).
+    /// Never uses a post-check `readBaseBranchHead` as `ApprovalVerification.baseHead`.
+    func reconcileApprovalBaseHead(
+        pr: URL,
+        repo: String?,
+        baseBranch: String,
+        baseRefOid: String?,
+        board: String
+    ) async -> String? {
+        let slug = repo ?? prRepoSlug(pr) ?? ""
+        guard !slug.isEmpty else { return nil }
+        let key = baseHeadKey(repo: slug, branch: baseBranch)
+        let existing = sendBack15.ledger.baseHeads[key]
         let runner = AppModel.toolRunner
-        let sha = await Task.detached { readBaseBranchHead(pr: pr, baseBranch: baseBranch, runner: runner) }.value
-        if let sha, let repo = prRepoSlug(pr) {
-            sendBack15.baseHeads[baseHeadKey(repo: repo, branch: baseBranch)] = sha
+        let res = await resolveVerifiedBaseHead(baseRefOid: baseRefOid, existingBaseHead: existing) {
+            await Task.detached { readBaseBranchHead(pr: pr, baseBranch: baseBranch, runner: runner) }.value
         }
-        return sha
+        guard let recorded = res.recordedBaseHead else { return nil }
+        var verified = res.verifiedBaseHead
+        var changed = false
+        let cards = files.value?.cards ?? [:]
+        updateLedger { ledger in
+            if let concurrent = ledger.baseHeads[key], concurrent != existing,
+               let v = verified, existing == nil || existing == recorded {
+                // Another poll updated the base tip while we were awaiting; never overwrite it with an older check.
+                if !ApprovalVerification(pr: pr, head: "", ask: TrelloComment(at: Date(), text: ""), baseBranch: baseBranch, baseHead: v).matchesBaseHead(concurrent) {
+                    verified = nil
+                }
+                return
+            }
+            changed = ledger.recordBaseHead(repo: slug, branch: baseBranch, sha: recorded, cards: cards, board: board)
+        }
+        if changed { followSendBacks() }
+        return verified
     }
 
     private func checkApprovalConflict(_ job: ConflictCheckJob) async {
@@ -116,15 +132,19 @@ extension AppModel {
             })
         switch result {
         case .success(.checked(.mergeable(let current))):
-            sendBack15.conflictCheckedAt[id] = nil
-            let baseHead = await readBaseHeadForPR(job.pr, baseBranch: current.baseBranch)
-            let verification = ApprovalVerification(
-                pr: job.pr, head: current.headRefOid, ask: job.ask,
-                baseBranch: current.baseBranch, baseHead: baseHead, verifiedAt: Date(), board: board)
-            updateLedger {
-                $0.verifiedApprovals[id] = verification
-                $0.conflictHelp[id] = nil
-                $0.conflictAutoSent[id] = nil
+            if let verifiedBase = await reconcileApprovalBaseHead(pr: job.pr, repo: job.repo, baseBranch: current.baseBranch, baseRefOid: current.baseRefOid, board: board) {
+                sendBack15.conflictCheckedAt[id] = nil
+                let verification = ApprovalVerification(
+                    pr: job.pr, head: current.headRefOid, ask: job.ask,
+                    baseBranch: current.baseBranch, baseHead: verifiedBase, verifiedAt: Date(), board: board)
+                updateLedger {
+                    $0.verifiedApprovals[id] = verification
+                    $0.conflictHelp[id] = nil
+                    $0.conflictAutoSent[id] = nil
+                }
+            } else {
+                if sendBack15.ledger.verifiedApprovals[id] != nil { updateLedger { $0.verifiedApprovals[id] = nil } }
+                sendBack15.conflictCheckedAt[id] = Date().addingTimeInterval(15)
             }
         case .success(.sent(let outcome)):
             sendBack15.retryAt[id] = nil

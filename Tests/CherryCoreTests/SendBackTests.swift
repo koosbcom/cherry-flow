@@ -63,7 +63,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
     @Test("CF-287 a manual send-back carries the note to the builder and onto the card") func manualWithNote() async throws {
         let runner = FakeRunner { _ in CommandResult(status: 0, out: #"{"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","headRefOid":"\#(asked)","state":"OPEN"}"#, err: "") }
         #expect(try readPRMergeState(pr, runner: runner).get() == clean)
-        #expect(runner.commands == [["gh", "pr", "view", pr.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName"]])
+        #expect(runner.commands == [["gh", "pr", "view", pr.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName,baseRefOid"]])
         let broken = FakeRunner { _ in CommandResult(status: 1, out: "", err: "GraphQL: Could not resolve to a PullRequest\nmore") }
         #expect(readPRMergeState(pr, runner: broken) == .failure(SendBackProblem(message: "GraphQL: Could not resolve to a PullRequest")))
 

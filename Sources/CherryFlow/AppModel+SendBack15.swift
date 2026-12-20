@@ -19,9 +19,9 @@ struct SendBackState {
     var retryAt: [String: Date] = [:]
     var postAt: [String: Date] = [:]
     var notes: [String: String] = [:]
-    /// CF-494: latest observed remote base branch SHAs (`"<repo>#<branch>"`), when each base branch was last polled,
-    /// and when each card is next due for a conflict check. Automatic checks share `sending` with manual send-backs and deliveries.
-    var baseHeads: [String: String] = [:]
+    /// CF-494: when each base branch tip was last polled, and when each card is next due for a conflict check.
+    /// Observed base branch SHAs live in `ledger.baseHeads` (persisted in `send-backs.json` for Mac and iPad).
+    /// Automatic checks share `sending` with manual send-backs and deliveries.
     var baseHeadsCheckedAt: [String: Date] = [:]
     var baseHeadsChecking: Set<String> = []
     var conflictCheckedAt: [String: Date] = [:]
@@ -288,7 +288,16 @@ extension AppModel {
             case .landed:
                 updateLedger { $0.finish(id) }
                 return
-            case .mergeable(let verifiedHead, let baseBranch):
+            case .mergeable(let verifiedHead, let baseBranch, let baseHead):
+                let boardHere = "\(store)"
+                var verifiedBase: String?
+                if let pr = state?.pr {
+                    guard let resolved = await reconcileApprovalBaseHead(pr: pr, repo: state?.repo, baseBranch: baseBranch, baseRefOid: baseHead, board: boardHere) else {
+                        sendBack15.retryAt[id] = Date().addingTimeInterval(15)
+                        return
+                    }
+                    verifiedBase = resolved
+                }
                 // Only from Building, where the send-back put it, and only while the approval being restored is still the
                 // dispatcher's latest word, in the same write.
                 let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
@@ -298,15 +307,15 @@ extension AppModel {
                     say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
                     return
                 }
-                let boardHere = "\(store)"
-                let baseHead = await readBaseHeadForPR(state?.pr, baseBranch: baseBranch)
                 updateLedger {
                     $0.finish(id)
                     $0.handled[id] = nil
                     $0.conflictHelp[id] = nil
                     $0.conflictAutoSent[id] = nil
-                    if move == .moved, let pr = state?.pr, let handledAsk {
-                        $0.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk, baseBranch: baseBranch, baseHead: baseHead, verifiedAt: Date(), board: boardHere)
+                    if move == .moved, let pr = state?.pr, let handledAsk, let verifiedBase {
+                        $0.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk, baseBranch: baseBranch, baseHead: verifiedBase, verifiedAt: Date(), board: boardHere)
+                    } else {
+                        $0.verifiedApprovals[id] = nil
                     }
                 }
                 if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }

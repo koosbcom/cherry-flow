@@ -388,7 +388,7 @@ public enum NoPushConflictOutcome: Equatable, Sendable {
     /// PR closed/merged or moved to a newer commit; the dispatcher owns the card now.
     case landed
     /// PR is `OPEN` and confirmed `MERGEABLE` on the sent-back head; safe to restore the approval.
-    case mergeable(head: String, baseBranch: String)
+    case mergeable(head: String, baseBranch: String, baseHead: String?)
     /// PR still conflicts on the sent-back head; keep approval suspended and escalate with real conflicting files and intents.
     case stillConflicting(ConflictHelpState)
 }
@@ -403,7 +403,7 @@ public func recheckNoPushConflict(
     readPR: @Sendable () async -> Result<PRMergeState, SendBackProblem>,
     inspectConflicts: @Sendable (_ pr: URL, _ current: PRMergeState) async -> [ConflictSideSummary]
 ) async -> NoPushConflictOutcome {
-    guard let pr else { return .mergeable(head: head, baseBranch: "main") }
+    guard let pr else { return .mergeable(head: head, baseBranch: "main", baseHead: nil) }
     let current: PRMergeState
     switch await readPR() {
     case .success(let s): current = s
@@ -422,7 +422,7 @@ public func recheckNoPushConflict(
         return .stillConflicting(help)
     }
     if current.mergeable == "MERGEABLE" && current.mergeStateStatus != "DIRTY" && current.mergeStateStatus != "UNKNOWN" {
-        return .mergeable(head: current.headRefOid, baseBranch: current.baseBranch)
+        return .mergeable(head: current.headRefOid, baseBranch: current.baseBranch, baseHead: current.baseRefOid)
     }
     return .retry(wait: 15)
 }
@@ -467,8 +467,65 @@ public func parseMergeTreeConflictFiles(_ output: String) -> [String] {
     return files
 }
 
+/// Result of reconciling a `MERGEABLE` PR check's `baseRefOid` against persisted `SendBackLedger.baseHeads` and, when
+/// they differ, the authoritative live base branch tip (CF-494 F7, F8).
+public struct BaseHeadResolution: Equatable, Sendable {
+    /// Base SHA to persist and prune against via `SendBackLedger.recordBaseHead` (the live tip when checked, else `baseRefOid`).
+    public var recordedBaseHead: String?
+    /// Non-nil only when `baseRefOid` is non-empty and matches the authoritative base tip; always equals `baseRefOid`.
+    public var verifiedBaseHead: String?
+    public init(recordedBaseHead: String?, verifiedBaseHead: String?) {
+        self.recordedBaseHead = recordedBaseHead; self.verifiedBaseHead = verifiedBaseHead
+    }
+}
+
+/// Reconciles `baseRefOid` from a `MERGEABLE` `gh pr view` result against `existingBaseHead` (CF-494 F7, F8).
+/// Never populates `verifiedBaseHead` from `readLiveBaseHead`: when `existingBaseHead` differs from `baseRefOid`,
+/// fetches the live tip, records it so stale verifications are pruned, and only returns `verifiedBaseHead == baseRefOid`
+/// when `baseRefOid` matches the live tip.
+public func resolveVerifiedBaseHead(
+    baseRefOid: String?,
+    existingBaseHead: String?,
+    readLiveBaseHead: () async -> String?
+) async -> BaseHeadResolution {
+    let checkedBase = baseRefOid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !checkedBase.isEmpty else { return BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil) }
+    if let existing = existingBaseHead, !existing.isEmpty, !sameHead(existing, checkedBase) {
+        guard let rawLive = await readLiveBaseHead() else {
+            return BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil)
+        }
+        let liveTip = rawLive.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !liveTip.isEmpty else { return BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil) }
+        return BaseHeadResolution(recordedBaseHead: liveTip, verifiedBaseHead: sameHead(checkedBase, liveTip) ? checkedBase : nil)
+    }
+    return BaseHeadResolution(recordedBaseHead: checkedBase, verifiedBaseHead: checkedBase)
+}
+
+private struct SideRenames {
+    var destToSrc: [String: String] = [:]
+    var srcToDest: [String: String] = [:]
+}
+
+private func readSideRenames(repoFolder: URL, mergeBase: String, tip: String, runner: CommandRunner) -> SideRenames {
+    guard !mergeBase.isEmpty else { return SideRenames() }
+    let diff = runner.run(["git", "-c", "core.quotepath=false", "diff", "--name-status", "-M", mergeBase, tip], in: repoFolder)
+    guard diff.status == 0 else { return SideRenames() }
+    var out = SideRenames()
+    for raw in diff.out.split(whereSeparator: \.isNewline) {
+        let cols = raw.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard cols.count >= 3, cols[0].hasPrefix("R") else { continue }
+        let src = cols[1], dst = cols[2]
+        if !src.isEmpty && !dst.isEmpty {
+            out.destToSrc[dst] = src
+            out.srcToDest[src] = dst
+        }
+    }
+    return out
+}
+
 /// Read-only git inspection of conflicting files and each side's commit intents between `baseRef` and `headRef`.
-/// Never modifies the working tree, index, or any local branch.
+/// Never modifies the working tree, index, or any local branch. Resolves rename/rename, rename/modify, and rename/delete
+/// commit intents via `git diff --name-status -M` so both sides' commits are found even when renamed to different paths.
 public func inspectGitConflicts(
     repoFolder: URL,
     baseRef: String,
@@ -482,18 +539,27 @@ public func inspectGitConflicts(
     guard !files.isEmpty else { return [] }
     let mb = runner.run(["git", "merge-base", baseRef, headRef], in: repoFolder)
     let mergeBase = mb.status == 0 ? mb.out.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let baseRenames = readSideRenames(repoFolder: repoFolder, mergeBase: mergeBase, tip: baseRef, runner: runner)
+    let headRenames = readSideRenames(repoFolder: repoFolder, mergeBase: mergeBase, tip: headRef, runner: runner)
     return files.map { file in
-        let baseIntent = summarizeSideIntent(repoFolder: repoFolder, mergeBase: mergeBase, tip: baseRef, file: file,
+        let original = baseRenames.destToSrc[file] ?? headRenames.destToSrc[file] ?? file
+        var basePaths = [file]
+        if let moved = baseRenames.srcToDest[original], !basePaths.contains(moved) { basePaths.append(moved) }
+        if !basePaths.contains(original) { basePaths.append(original) }
+        var headPaths = [file]
+        if let moved = headRenames.srcToDest[original], !headPaths.contains(moved) { headPaths.append(moved) }
+        if !headPaths.contains(original) { headPaths.append(original) }
+        let baseIntent = summarizeSideIntent(repoFolder: repoFolder, mergeBase: mergeBase, tip: baseRef, paths: basePaths,
                                              fallback: "Modified on \(baseBranch)", runner: runner)
-        let branchIntent = summarizeSideIntent(repoFolder: repoFolder, mergeBase: mergeBase, tip: headRef, file: file,
+        let branchIntent = summarizeSideIntent(repoFolder: repoFolder, mergeBase: mergeBase, tip: headRef, paths: headPaths,
                                                fallback: "Modified on the PR branch", runner: runner)
         return ConflictSideSummary(file: file, baseIntent: baseIntent, branchIntent: branchIntent)
     }
 }
 
-private func summarizeSideIntent(repoFolder: URL, mergeBase: String, tip: String, file: String, fallback: String, runner: CommandRunner) -> String {
+private func summarizeSideIntent(repoFolder: URL, mergeBase: String, tip: String, paths: [String], fallback: String, runner: CommandRunner) -> String {
     let range = mergeBase.isEmpty ? tip : "\(mergeBase)..\(tip)"
-    let log = runner.run(["git", "log", "--format=%s", "-n", "5", range, "--", file], in: repoFolder)
+    let log = runner.run(["git", "log", "--format=%s", "-n", "5", range, "--"] + paths, in: repoFolder)
     if log.status == 0 {
         var subjects: [String] = []
         for raw in log.out.split(whereSeparator: \.isNewline) {
@@ -526,10 +592,6 @@ private func encodeQueryValue(_ value: String) -> String {
     return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
 }
 
-private func encodePathPreservingSlashes(_ path: String) -> String {
-    path.split(separator: "/", omittingEmptySubsequences: false).map { encodeQueryValue(String($0)) }.joined(separator: "/")
-}
-
 /// Reads the remote tip SHA of `baseBranch` for a PR's repository via `gh api` (CF-494 F7).
 public func readBaseBranchHead(pr: URL, baseBranch: String, runner: CommandRunner) -> String? {
     guard let slug = prRepoSlug(pr) else { return nil }
@@ -543,20 +605,28 @@ public func readBaseBranchHead(pr: URL, baseBranch: String, runner: CommandRunne
 /// Inspects a conflicting PR to list ONLY the real conflicting files and what both the base branch and PR branch
 /// intended (CF-494 F3):
 /// 1. When a local clone is available, runs read-only `git merge-tree --write-tree --name-only` + `git log`.
-/// 2. When no local clone is available (or local git fails), compares `base...head` and `mergeBase...base` via `gh api`,
-///    verifies actual conflicts on overlapping files via 3-way `git merge-file` (excluding non-conflicting files), and
-///    reads both sides' actual commits touching each conflicting file.
+/// 2. When no local clone is available (or local git fails), initializes a temporary bare repo, fetches the base branch
+///    and PR head ref with `gh auth git-credential`, and delegates to `inspectGitConflicts`.
 public func inspectPRConflicts(
     pr: URL,
     current: PRMergeState,
     repoFolder: URL?,
-    runner: CommandRunner
+    runner: CommandRunner,
+    remoteURL: String? = nil
 ) -> [ConflictSideSummary] {
     let base = current.baseBranch
     if let folder = repoFolder, FileManager.default.fileExists(atPath: folder.path) {
         let baseRef: String? = {
+            if let oid = current.baseRefOid, !oid.isEmpty,
+               runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: folder).status == 0 {
+                return oid
+            }
             let fetched = runner.run(["git", "fetch", "origin", base], in: folder)
             if fetched.status == 0 {
+                if let oid = current.baseRefOid, !oid.isEmpty,
+                   runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: folder).status == 0 {
+                    return oid
+                }
                 let sha = runner.run(["git", "rev-parse", "FETCH_HEAD"], in: folder)
                 if sha.status == 0 { return sha.out.trimmingCharacters(in: .whitespacesAndNewlines) }
             }
@@ -570,6 +640,9 @@ public func inspectPRConflicts(
             guard let num = prNumber(pr) else { return nil }
             let fetched = runner.run(["git", "fetch", "origin", "pull/\(num)/head"], in: folder)
             guard fetched.status == 0 else { return nil }
+            if runner.run(["git", "cat-file", "-e", "\(current.headRefOid)^{commit}"], in: folder).status == 0 {
+                return current.headRefOid
+            }
             let sha = runner.run(["git", "rev-parse", "FETCH_HEAD"], in: folder)
             return sha.status == 0 ? sha.out.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         }()
@@ -578,122 +651,48 @@ public func inspectPRConflicts(
             if !found.isEmpty { return found }
         }
     }
-    return inspectRemotePRConflicts(pr: pr, current: current, runner: runner)
+    return inspectRemotePRConflicts(pr: pr, current: current, runner: runner, remoteURL: remoteURL)
 }
 
-/// Remote-only conflict inspection via GitHub compare API + 3-way `git merge-file`, identifying only true conflicts
-/// and reading real commit intents from both the base branch and the PR branch.
-private func inspectRemotePRConflicts(pr: URL, current: PRMergeState, runner: CommandRunner) -> [ConflictSideSummary] {
-    guard let slug = prRepoSlug(pr) else { return [] }
-    let base = current.baseBranch, head = current.headRefOid
-    let tmp = FileManager.default.temporaryDirectory
+/// Remote-only conflict inspection via a temporary bare git repo + `inspectGitConflicts` (CF-494 F3).
+private func inspectRemotePRConflicts(
+    pr: URL,
+    current: PRMergeState,
+    runner: CommandRunner,
+    remoteURL: String? = nil
+) -> [ConflictSideSummary] {
+    guard let slug = prRepoSlug(pr), let num = prNumber(pr) else { return [] }
+    let base = current.baseBranch
+    let fm = FileManager.default
+    let tmpBare = fm.temporaryDirectory.appendingPathComponent("cf494-bare-\(UUID().uuidString)")
+    do { try fm.createDirectory(at: tmpBare, withIntermediateDirectories: true) } catch { return [] }
+    defer { try? fm.removeItem(at: tmpBare) }
 
-    struct ComparePayload: Decodable {
-        struct RefCommit: Decodable { var sha: String }
-        struct CommitItem: Decodable {
-            struct Inner: Decodable { var message: String }
-            var sha: String
-            var commit: Inner
+    guard runner.run(["git", "init", "--bare"], in: tmpBare).status == 0 else { return [] }
+    _ = runner.run(["git", "config", "--local", "credential.helper", ""], in: tmpBare)
+    _ = runner.run(["git", "config", "--local", "--add", "credential.helper", "!gh auth git-credential"], in: tmpBare)
+
+    let remote = remoteURL ?? "https://\(pr.host ?? "github.com")/\(slug).git"
+    let fetched = runner.run(
+        ["git", "fetch", "--no-tags", remote, "refs/heads/\(base):refs/cf/base", "refs/pull/\(num)/head:refs/cf/head"],
+        in: tmpBare)
+    guard fetched.status == 0 else { return [] }
+
+    let baseRef: String = {
+        if let oid = current.baseRefOid, !oid.isEmpty,
+           runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: tmpBare).status == 0 {
+            return oid
         }
-        struct FileItem: Decodable { var filename: String; var status: String? }
-        var merge_base_commit: RefCommit?
-        var commits: [CommitItem]?
-        var files: [FileItem]?
-    }
-    struct CommitItem: Decodable {
-        struct Inner: Decodable { var message: String }
-        var sha: String
-        var commit: Inner
-    }
-
-    func fetchCompare(_ spec: String) -> ComparePayload? {
-        let r = runner.run(["gh", "api", "repos/\(slug)/compare/\(spec)"], in: tmp)
-        guard r.status == 0 else { return nil }
-        return try? JSONDecoder().decode(ComparePayload.self, from: Data(r.out.utf8))
-    }
-
-    func commitSubjects(_ items: [CommitItem], allowedSHAs: Set<String>) -> [String] {
-        var out: [String] = []
-        for item in items where allowedSHAs.isEmpty || allowedSHAs.contains(item.sha) {
-            let first = item.commit.message.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
-            if !first.isEmpty && !out.contains(first) { out.append(first) }
+        return "refs/cf/base"
+    }()
+    let headRef: String = {
+        if !current.headRefOid.isEmpty,
+           runner.run(["git", "cat-file", "-e", "\(current.headRefOid)^{commit}"], in: tmpBare).status == 0 {
+            return current.headRefOid
         }
-        return Array(out.prefix(5))
-    }
-
-    func compareSubjects(_ items: [ComparePayload.CommitItem]?) -> [String] {
-        var out: [String] = []
-        for item in items ?? [] {
-            let first = item.commit.message.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
-            if !first.isEmpty && !out.contains(first) { out.append(first) }
-        }
-        return Array(out.prefix(5))
-    }
-
-    let basePath = encodePathPreservingSlashes(base)
-    guard let prCompare = fetchCompare("\(basePath)...\(head)"),
-          let mergeBase = prCompare.merge_base_commit?.sha, !mergeBase.isEmpty,
-          let baseCompare = fetchCompare("\(mergeBase)...\(basePath)") else { return [] }
-
-    let prFiles = Dictionary((prCompare.files ?? []).map { ($0.filename, $0.status ?? "modified") }, uniquingKeysWith: { _, last in last })
-    let baseFiles = Dictionary((baseCompare.files ?? []).map { ($0.filename, $0.status ?? "modified") }, uniquingKeysWith: { _, last in last })
-    let candidates = Set(prFiles.keys).intersection(baseFiles.keys).sorted()
-    guard !candidates.isEmpty else { return [] }
-
-    let scratch = tmp.appendingPathComponent("cf494-merge-\(UUID().uuidString)")
-    try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: scratch) }
-
-    func fetchRaw(file: String, ref: String) -> String? {
-        let encFile = encodePathPreservingSlashes(file)
-        let encRef = encodeQueryValue(ref)
-        let r = runner.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/\(slug)/contents/\(encFile)?ref=\(encRef)"], in: scratch)
-        return r.status == 0 ? r.out : nil
-    }
-
-    func fileActuallyConflicts(_ file: String) -> Bool {
-        let baseStatus = baseFiles[file] ?? "modified"
-        let prStatus = prFiles[file] ?? "modified"
-        if baseStatus == "removed" && prStatus == "removed" { return false }
-        if baseStatus == "removed" || prStatus == "removed" { return true }
-        guard let baseContent = fetchRaw(file: file, ref: base),
-              let headContent = fetchRaw(file: file, ref: head) else { return false }
-        let mbContent = (baseStatus == "added" && prStatus == "added") ? "" : (fetchRaw(file: file, ref: mergeBase) ?? "")
-        let fBase = scratch.appendingPathComponent("base.tmp")
-        let fMB = scratch.appendingPathComponent("mb.tmp")
-        let fHead = scratch.appendingPathComponent("head.tmp")
-        do {
-            try baseContent.write(to: fBase, atomically: true, encoding: .utf8)
-            try mbContent.write(to: fMB, atomically: true, encoding: .utf8)
-            try headContent.write(to: fHead, atomically: true, encoding: .utf8)
-        } catch { return false }
-        let merge = runner.run(["git", "merge-file", "-p", fBase.path, fMB.path, fHead.path], in: scratch)
-        return merge.status > 0
-    }
-
-    let baseSHAs = Set((baseCompare.commits ?? []).map(\.sha))
-    let prSHAs = Set((prCompare.commits ?? []).map(\.sha))
-    let baseFallback = compareSubjects(baseCompare.commits)
-    let prFallback = compareSubjects(prCompare.commits)
-
-    func remoteFileIntent(sha: String, file: String, allowed: Set<String>, fallback: [String]) -> String {
-        let encSHA = encodeQueryValue(sha), encFile = encodeQueryValue(file)
-        let r = runner.run(["gh", "api", "repos/\(slug)/commits?sha=\(encSHA)&path=\(encFile)&per_page=10"], in: scratch)
-        if r.status == 0, let decoded = try? JSONDecoder().decode([CommitItem].self, from: Data(r.out.utf8)) {
-            let found = commitSubjects(decoded, allowedSHAs: allowed)
-            if !found.isEmpty { return found.joined(separator: "; ") }
-        }
-        return fallback.joined(separator: "; ")
-    }
-
-    var results: [ConflictSideSummary] = []
-    for file in candidates where fileActuallyConflicts(file) {
-        let baseIntent = remoteFileIntent(sha: base, file: file, allowed: baseSHAs, fallback: baseFallback)
-        let prIntent = remoteFileIntent(sha: head, file: file, allowed: prSHAs, fallback: prFallback)
-        guard !baseIntent.isEmpty, !prIntent.isEmpty else { continue }
-        results.append(ConflictSideSummary(file: file, baseIntent: baseIntent, branchIntent: prIntent))
-    }
-    return results
+        return "refs/cf/head"
+    }()
+    return inspectGitConflicts(repoFolder: tmpBare, baseRef: baseRef, headRef: headRef, baseBranch: base, runner: runner)
 }
 
 // MARK: - Per-card mutual exclusion helper (F4)

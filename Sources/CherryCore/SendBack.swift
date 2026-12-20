@@ -14,7 +14,7 @@ import Foundation
 // (`reviewLoop`, `failedReview`). Nothing here writes the dispatcher's state or a comment with that prefix, and the new
 // head goes through the dispatcher's head-moved path, which counts `reverifies` instead.
 
-/// What `gh pr view --json mergeable,mergeStateStatus,headRefOid,state,baseRefName` says about a PR. Read at the click,
+/// What `gh pr view --json mergeable,mergeStateStatus,headRefOid,state,baseRefName,baseRefOid` says about a PR. Read at the click,
 /// for the head and base branch the send-back is made for and as material for the builder.
 public struct PRMergeState: Equatable, Sendable, Codable {
     /// MERGEABLE, CONFLICTING or UNKNOWN.
@@ -26,10 +26,12 @@ public struct PRMergeState: Equatable, Sendable, Codable {
     public var state: String
     /// The PR's target base branch (for example `main`, `develop`, or `release/2.0`), when reported by `gh`.
     public var baseRefName: String?
+    /// The commit SHA of the PR's base branch at the moment `gh pr view` evaluated mergeability (CF-494 F7).
+    public var baseRefOid: String?
 
-    public init(mergeable: String, mergeStateStatus: String, headRefOid: String, state: String = "OPEN", baseRefName: String? = nil) {
+    public init(mergeable: String, mergeStateStatus: String, headRefOid: String, state: String = "OPEN", baseRefName: String? = nil, baseRefOid: String? = nil) {
         self.mergeable = mergeable; self.mergeStateStatus = mergeStateStatus; self.headRefOid = headRefOid
-        self.state = state; self.baseRefName = baseRefName
+        self.state = state; self.baseRefName = baseRefName; self.baseRefOid = baseRefOid
     }
 
     /// The PR cannot merge into its base without someone resolving conflicts.
@@ -42,7 +44,7 @@ public struct PRMergeState: Equatable, Sendable, Codable {
     }
 }
 
-public func prMergeStateArgs(_ pr: URL) -> [String] { ["gh", "pr", "view", pr.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName"] }
+public func prMergeStateArgs(_ pr: URL) -> [String] { ["gh", "pr", "view", pr.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName,baseRefOid"] }
 
 /// Reads a PR's state with `gh`. The error is gh's own message.
 public func readPRMergeState(_ pr: URL, runner: CommandRunner, in dir: URL = FileManager.default.temporaryDirectory) -> Result<PRMergeState, SendBackProblem> {
@@ -336,6 +338,9 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     /// CF-494 (F2, F7, F8): approvals confirmed `MERGEABLE` on a specific `(pr, head, ask, baseHead)` at `verifiedAt`,
     /// persisted in `send-backs.json` so both the Mac and the iPad gate approvals identically.
     public var verifiedApprovals: [String: ApprovalVerification] = [:]
+    /// CF-494 (F7, F8): latest observed remote tip SHA per `<repo>#<branch>`, persisted so both Mac and iPad suspend
+    /// stale verifications as soon as any base-branch check observes a newer base SHA.
+    public var baseHeads: [String: String] = [:]
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -347,6 +352,34 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
         conflictAutoSent = try c.decodeIfPresent([String: String].self, forKey: .conflictAutoSent) ?? [:]
         conflictHelp = try c.decodeIfPresent([String: ConflictHelpState].self, forKey: .conflictHelp) ?? [:]
         verifiedApprovals = try c.decodeIfPresent([String: ApprovalVerification].self, forKey: .verifiedApprovals) ?? [:]
+        baseHeads = try c.decodeIfPresent([String: String].self, forKey: .baseHeads) ?? [:]
+    }
+
+    /// Records the latest observed tip SHA for `(repo, branch)` and prunes every `verifiedApprovals` entry on that base
+    /// branch (for `board`, if specified) whose recorded `baseHead` does not match `sha` (CF-494 F7, F8).
+    @discardableResult
+    public mutating func recordBaseHead(
+        repo: String,
+        branch: String,
+        sha: String,
+        cards: [String: CardState] = [:],
+        board: String? = nil
+    ) -> Bool {
+        let clean = sha.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !repo.isEmpty, !clean.isEmpty else { return false }
+        let key = baseHeadKey(repo: repo, branch: branch)
+        let changed = baseHeads[key].map { !sameHead($0, clean) } ?? true
+        baseHeads[key] = clean
+        var pruned = false
+        for (cardID, v) in verifiedApprovals {
+            if let board, !sendBackEntryHere(v.board, current: board) { continue }
+            let vRepo = cards[cardID]?.repo ?? prRepoSlug(v.pr) ?? ""
+            if baseHeadKey(repo: vRepo, branch: v.baseBranch) == key, !v.matchesBaseHead(clean) {
+                verifiedApprovals[cardID] = nil
+                pruned = true
+            }
+        }
+        return changed || pruned
     }
 
     /// Ends the follow-up of a send-back. A comment that never reached the card is kept, to be posted alone.

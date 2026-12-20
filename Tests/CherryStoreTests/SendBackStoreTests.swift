@@ -71,11 +71,24 @@ private func list(_ s: Store) throws -> String? {
         // CF-494 F8: before conflict verification, the merge approval is withheld on the iPad too.
         #expect(try decisions().isEmpty)
         let ask = try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10))))
-        // Once verified MERGEABLE for this PR+head+ask, the approval shows.
+        // Once verified MERGEABLE for this PR+head+ask at base A, the approval shows.
+        let baseA = "aaaa111122223333444455556666777788889999"
+        let baseB = "bbbb111122223333444455556666777788889999"
         var ledger = SendBackLedger()
-        ledger.verifiedApprovals["CF-1"] = ApprovalVerification(pr: pr, head: head, ask: ask, verifiedAt: noon)
+        ledger.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseA, cards: ["CF-1": state])
+        ledger.verifiedApprovals["CF-1"] = ApprovalVerification(pr: pr, head: head, ask: ask, baseBranch: "main", baseHead: baseA, verifiedAt: noon)
         try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
         #expect(try decisions().count == 1)
+        // CF-494 F8: when persisted baseHeads advances to base B (even within TTL), the iPad immediately suspends CF-1.
+        var baseMovedOnly = ledger
+        baseMovedOnly.baseHeads[baseHeadKey(repo: "acme/garden", branch: "main")] = baseB
+        try JSONEncoder().encode(baseMovedOnly).write(to: sendBackLedgerFile(folder: dir))
+        #expect(try decisions().isEmpty)
+        // Recording base B via the shared ledger helper also prunes CF-1's stale verification and keeps /remote/snapshot empty.
+        ledger.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseB, cards: ["CF-1": state])
+        #expect(ledger.verifiedApprovals["CF-1"] == nil)
+        try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
+        #expect(try decisions().isEmpty)
         // Escalated conflict: replaces the merge approval with the help explanation listing conflicting files and both intents.
         let conflicts = [ConflictSideSummary(file: "Sources/Config.swift", baseIntent: "raise timeout", branchIntent: "add rate limit")]
         let helpText = conflictHelpRequest(pr: pr, baseBranch: "main", reason: "Still conflicting", conflicts: conflicts)

@@ -304,7 +304,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(try JSONDecoder().decode(SendBackLedger.self, from: encoded) == ledger)
         let legacyJSON = #"{"followed":{},"held":{},"owed":{},"handled":{}}"#
         let legacy = try JSONDecoder().decode(SendBackLedger.self, from: Data(legacyJSON.utf8))
-        #expect(legacy.conflictAutoSent.isEmpty && legacy.conflictHelp.isEmpty)
+        #expect(legacy.conflictAutoSent.isEmpty && legacy.conflictHelp.isEmpty && legacy.verifiedApprovals.isEmpty && legacy.baseHeads.isEmpty)
 
         // 3. When a card was already auto-sent for (pr, head) and still conflicts (e.g. after restart), performConflictSendBack escalates instead of looping.
         let wEsc = ConflictWorld(approvalState(head: headSHA, pr: pr), latestAsk: .success(ask))
@@ -324,9 +324,9 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         // 4. If the PR is now MERGEABLE on no-push, recheck allows restoring the approval.
         let onClean = await recheckNoPushConflict(
             pr: pr, head: headSHA, ask: ask, board: "cherry",
-            readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: headSHA, baseRefName: "release/2.0")) },
+            readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: headSHA, baseRefName: "release/2.0", baseRefOid: baseSHA)) },
             inspectConflicts: { _, _ in [] })
-        #expect(onClean == .mergeable(head: headSHA, baseBranch: "release/2.0"))
+        #expect(onClean == .mergeable(head: headSHA, baseBranch: "release/2.0", baseHead: baseSHA))
 
         // 5. If the PR moved to a newer commit or closed, recheck returns .landed.
         let onMoved = await recheckNoPushConflict(
@@ -435,11 +435,11 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
 
     @Test("CF-494 F6 manual and automatic send-backs use the PR's actual base branch instead of hardcoding main")
     func nonMainBaseBranchUsedInManualAndAutomaticSendBack() throws {
-        let json = #"{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","headRefOid":"\#(conflictHead)","state":"OPEN","baseRefName":"release/2.0"}"#
+        let json = #"{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","headRefOid":"\#(conflictHead)","state":"OPEN","baseRefName":"release/2.0","baseRefOid":"11223344556677889900aabbccddeeff00112233"}"#
         let runner = StubRunner { _ in CommandResult(status: 0, out: json, err: "") }
         let read = try readPRMergeState(conflictPR, runner: runner).get()
-        #expect(read.baseRefName == "release/2.0" && read.baseBranch == "release/2.0")
-        #expect(runner.commands == [["gh", "pr", "view", conflictPR.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName"]])
+        #expect(read.baseRefName == "release/2.0" && read.baseBranch == "release/2.0" && read.baseRefOid == "11223344556677889900aabbccddeeff00112233")
+        #expect(runner.commands == [["gh", "pr", "view", conflictPR.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName,baseRefOid"]])
 
         // Manual send-back uses release/2.0, never main.
         let manual = try sendBackPlan(state: approvalState(), ask: approvalAskText, current: read, note: "please fix").get()
@@ -459,105 +459,93 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         }
     }
 
-    @Test("CF-494 F3 without a local clone, remote conflict inspection isolates only true conflicts and reads real intents from both sides")
+    @Test("CF-494 F3 without a local clone, temporary bare-repo inspection resolves rename/rename conflicts with both sides' intents and ignores clean files")
     func remoteConflictInspectionIdentifiesOnlyRealConflictsWithRealIntents() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("cf494-rename-\(UUID().uuidString)")
+        let bare = root.appendingPathComponent("origin.git")
+        let work = root.appendingPathComponent("work")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: bare, withIntermediateDirectories: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+
         let shell = ShellRunner()
-        let mergeBase = "0000111122223333444455556666777788889999"
-        let baseCommit = "1111222233334444555566667777888899990000"
-        let prCommit = conflictHead
-        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead, baseRefName: "release/2.0")
-
-        let prCompareJSON = """
-        {
-          "merge_base_commit": {"sha": "\(mergeBase)"},
-          "commits": [{"sha": "\(prCommit)", "commit": {"message": "feat(auth): add refresh token rotation\\n\\ndetails"}}],
-          "files": [
-            {"filename": "Sources/conflict.swift", "status": "modified"},
-            {"filename": "Sources/clean_both.swift", "status": "modified"},
-            {"filename": "Sources/pr_only.swift", "status": "added"}
-          ]
-        }
-        """
-        let baseCompareJSON = """
-        {
-          "merge_base_commit": {"sha": "\(mergeBase)"},
-          "commits": [{"sha": "\(baseCommit)", "commit": {"message": "fix(auth): raise token expiry to 60m"}}],
-          "files": [
-            {"filename": "Sources/conflict.swift", "status": "modified"},
-            {"filename": "Sources/clean_both.swift", "status": "modified"}
-          ]
-        }
-        """
-        let baseFileCommitsJSON = """
-        [{"sha": "\(baseCommit)", "commit": {"message": "fix(auth): raise token expiry to 60m"}}]
-        """
-        let prFileCommitsJSON = """
-        [{"sha": "\(prCommit)", "commit": {"message": "feat(auth): add refresh token rotation"}}]
-        """
-
-        // Real 3-way files: conflict.swift conflicts on line 2; clean_both.swift edits far-apart lines and merges cleanly.
-        let contents: [String: String] = [
-            "Sources/conflict.swift@\(mergeBase)": "let header = 1\nlet ttl = 30\nlet footer = 2\n",
-            "Sources/conflict.swift@release/2.0": "let header = 1\nlet ttl = 60\nlet footer = 2\n",
-            "Sources/conflict.swift@\(conflictHead)": "let header = 1\nlet ttl = 30\nlet rotate = true\nlet footer = 2\n",
-            "Sources/clean_both.swift@\(mergeBase)": "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n",
-            "Sources/clean_both.swift@release/2.0": "line1-base\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n",
-            "Sources/clean_both.swift@\(conflictHead)": "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-pr\n",
-        ]
-
-        let hybrid = StubRunner { args in
-            if args.first == "git" {
-                return shell.run(args, in: FileManager.default.temporaryDirectory)
-            }
-            if args.count >= 3, args[0] == "gh", args[1] == "api" {
-                let endpoint = args.last ?? ""
-                if endpoint == "repos/acme/garden/compare/release/2.0...\(conflictHead)" {
-                    return CommandResult(status: 0, out: prCompareJSON, err: "")
-                }
-                if endpoint == "repos/acme/garden/compare/\(mergeBase)...release/2.0" {
-                    return CommandResult(status: 0, out: baseCompareJSON, err: "")
-                }
-                if endpoint.hasPrefix("repos/acme/garden/contents/") {
-                    let rest = String(endpoint.dropFirst("repos/acme/garden/contents/".count))
-                    let parts = rest.split(separator: "?", maxSplits: 1)
-                    let file = String(parts[0])
-                    let ref = parts.count > 1 ? String(parts[1].dropFirst("ref=".count)).removingPercentEncoding ?? "" : ""
-                    if let body = contents["\(file)@\(ref)"] {
-                        return CommandResult(status: 0, out: body, err: "")
-                    }
-                }
-                if endpoint.hasPrefix("repos/acme/garden/commits?sha=release%2F2.0") {
-                    return CommandResult(status: 0, out: baseFileCommitsJSON, err: "")
-                }
-                if endpoint.hasPrefix("repos/acme/garden/commits?sha=\(conflictHead)") {
-                    return CommandResult(status: 0, out: prFileCommitsJSON, err: "")
-                }
-            }
-            return CommandResult(status: 1, out: "", err: "unhandled: \(args)")
+        func git(_ args: [String], in repo: URL = work) -> String {
+            let r = shell.run(["git"] + args, in: repo)
+            #expect(r.status == 0, "git \(args.joined(separator: " ")) failed: \(r.err) \(r.out)")
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        let summaries = inspectPRConflicts(pr: conflictPR, current: dirty, repoFolder: nil, runner: hybrid)
-        #expect(summaries == [
-            ConflictSideSummary(
-                file: "Sources/conflict.swift",
-                baseIntent: "fix(auth): raise token expiry to 60m",
-                branchIntent: "feat(auth): add refresh token rotation")
-        ])
-        let help = conflictHelpRequest(pr: conflictPR, baseBranch: "release/2.0", reason: "Still conflicting", conflicts: summaries)
-        #expect(help.contains("Sources/conflict.swift"))
-        #expect(help.contains("Base (release/2.0): fix(auth): raise token expiry to 60m"))
-        #expect(help.contains("PR branch: feat(auth): add refresh token rotation"))
-        #expect(!help.contains("Sources/clean_both.swift"))
-        #expect(!help.contains("Sources/pr_only.swift"))
+        _ = git(["init", "--bare"], in: bare)
+        _ = git(["init", "-b", "release/2.0"])
+        _ = git(["config", "user.email", "builder@example.com"])
+        _ = git(["config", "user.name", "Builder Test"])
+        try "let tokenTTL = 30\nlet issuer = \"acme\"\nlet audience = \"web\"\n".write(to: work.appendingPathComponent("orig.swift"), atomically: true, encoding: .utf8)
+        try "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n".write(to: work.appendingPathComponent("clean_both.swift"), atomically: true, encoding: .utf8)
+        _ = git(["add", "orig.swift", "clean_both.swift"])
+        _ = git(["commit", "-m", "initial auth and shared file"])
 
-        // If conflict inspection cannot identify any conflicting files, recheck and escalation retry instead of sending an empty help request.
+        // PR branch: renames orig.swift -> pr_name.swift, modifies clean_both.swift line 8, adds pr_only.swift.
+        _ = git(["checkout", "-b", "feat/pr-91"])
+        _ = git(["mv", "orig.swift", "pr_name.swift"])
+        try "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-pr\n".write(to: work.appendingPathComponent("clean_both.swift"), atomically: true, encoding: .utf8)
+        try "let extra = true\n".write(to: work.appendingPathComponent("pr_only.swift"), atomically: true, encoding: .utf8)
+        _ = git(["add", "clean_both.swift", "pr_only.swift"])
+        _ = git(["commit", "-m", "feat(auth): rename orig to pr_name for token rotation"])
+        let headSHA = git(["rev-parse", "HEAD"])
+
+        // Base branch: renames orig.swift -> base_name.swift and modifies clean_both.swift line 1 (non-overlapping).
+        _ = git(["checkout", "release/2.0"])
+        _ = git(["mv", "orig.swift", "base_name.swift"])
+        try "line1-base\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n".write(to: work.appendingPathComponent("clean_both.swift"), atomically: true, encoding: .utf8)
+        _ = git(["add", "clean_both.swift"])
+        _ = git(["commit", "-m", "refactor(auth): rename orig to base_name for v2 layout"])
+        let baseSHA = git(["rev-parse", "HEAD"])
+
+        // Publish base branch and GitHub-style refs/pull/91/head to the temporary bare remote.
+        _ = git(["remote", "add", "origin", bare.path])
+        _ = git(["push", "origin", "refs/heads/release/2.0:refs/heads/release/2.0"])
+        _ = git(["push", "origin", "\(headSHA):refs/pull/91/head"])
+
+        let dirty = PRMergeState(
+            mergeable: "CONFLICTING", mergeStateStatus: "DIRTY",
+            headRefOid: headSHA, state: "OPEN", baseRefName: "release/2.0", baseRefOid: baseSHA)
+
+        // Inspect with repoFolder: nil against the bare remote.
+        let summaries = inspectPRConflicts(pr: conflictPR, current: dirty, repoFolder: nil, runner: shell, remoteURL: bare.path)
+        #expect(!summaries.isEmpty)
+        let files = Set(summaries.map(\.file))
+        #expect(files.contains("orig.swift") || files.contains("base_name.swift") || files.contains("pr_name.swift"))
+        #expect(!files.contains("clean_both.swift"))
+        #expect(!files.contains("pr_only.swift"))
+        for item in summaries {
+            #expect(item.baseIntent == "refactor(auth): rename orig to base_name for v2 layout")
+            #expect(item.branchIntent == "feat(auth): rename orig to pr_name for token rotation")
+        }
+
+        // recheckNoPushConflict returns .stillConflicting (not .retry(wait: 60)) with both sides' intents and no clean files.
+        let noPush = await recheckNoPushConflict(
+            pr: conflictPR, head: headSHA, ask: approvalAskComment, board: "cherry",
+            readPR: { .success(dirty) },
+            inspectConflicts: { pr, current in
+                inspectPRConflicts(pr: pr, current: current, repoFolder: nil, runner: shell, remoteURL: bare.path)
+            })
+        guard case .stillConflicting(let help) = noPush else {
+            Issue.record("Expected .stillConflicting, got \(noPush)")
+            return
+        }
+        #expect(help.helpText.contains("Base (release/2.0): refactor(auth): rename orig to base_name for v2 layout"))
+        #expect(help.helpText.contains("PR branch: feat(auth): rename orig to pr_name for token rotation"))
+        #expect(!help.helpText.contains("clean_both.swift") && !help.helpText.contains("pr_only.swift"))
+
+        // If conflict inspection fails completely (empty), recheck and escalation retry instead of sending an empty help request.
         let retryNoPush = await recheckNoPushConflict(
-            pr: conflictPR, head: conflictHead, ask: approvalAskComment, board: "cherry",
+            pr: conflictPR, head: headSHA, ask: approvalAskComment, board: "cherry",
             readPR: { .success(dirty) },
             inspectConflicts: { _, _ in [] })
         #expect(retryNoPush == .retry(wait: 60))
 
-        let wEsc = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let wEsc = ConflictWorld(approvalState(head: headSHA), latestAsk: .success(approvalAskComment))
         let failEsc = await performConflictSendBack(
             expectedPR: conflictPR, ask: approvalAskComment, alreadyAutoSent: true, board: "cherry",
             steps: conflictSteps(wEsc, pr: .success(dirty)),
@@ -570,54 +558,115 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         }
     }
 
-    @Test("CF-494 F7 base branch advance or verification TTL expiry immediately suspends approval and schedules re-check")
-    func baseBranchAdvanceAndExpirySuspendApprovalAndScheduleRecheck() throws {
+    @Test("CF-494 F7 base branch advance between gh pr view and live tip never records approval as valid for the newer base, withholds it, and schedules re-check")
+    func baseBranchAdvanceAndExpirySuspendApprovalAndScheduleRecheck() async throws {
         let approval = approvalDecision()
         let cards = ["CF-91": approvalState()]
-        let ledger = SendBackLedger()
         let t0 = Date(timeIntervalSince1970: 1_700_001_000)
-        let verified = [
-            "CF-91": ApprovalVerification(
-                pr: conflictPR, head: conflictHead, ask: approvalAskComment,
-                baseBranch: "main", baseHead: "base1111", verifiedAt: t0, board: "cherry")
-        ]
+        let baseA = "aaaa111122223333444455556666777788889999"
+        let baseB = "bbbb111122223333444455556666777788889999"
         let baseKey = baseHeadKey(repo: "acme/garden", branch: "main")
 
-        // 1. Fresh verification with matching base head: approval is offered and 0 re-checks are scheduled.
-        let freshBase = [baseKey: "base1111"]
+        // 1. Missing/empty baseRefOid from gh pr view is never verified.
+        let missingBase = await resolveVerifiedBaseHead(baseRefOid: nil, existingBaseHead: nil, readLiveBaseHead: { baseB })
+        #expect(missingBase == BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil))
+
+        // 2. gh pr view reported MERGEABLE at base A while the persisted/live base tip already advanced to B:
+        //    approval MUST NOT be recorded as valid for B, remains withheld, and schedules a re-check.
+        var ledger = SendBackLedger()
+        ledger.baseHeads[baseKey] = baseB
+        let staleResolution = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: ledger.baseHeads[baseKey], readLiveBaseHead: { baseB })
+        #expect(staleResolution == BaseHeadResolution(recordedBaseHead: baseB, verifiedBaseHead: nil))
+        if let rec = staleResolution.recordedBaseHead {
+            ledger.recordBaseHead(repo: "acme/garden", branch: "main", sha: rec, cards: cards, board: "cherry")
+        }
+        #expect(ledger.verifiedApprovals["CF-91"] == nil)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: ledger.verifiedApprovals, help: [:], baseHeads: ledger.baseHeads, now: t0, board: "cherry").isEmpty)
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: ledger.verifiedApprovals, baseHeads: ledger.baseHeads, now: t0, board: "cherry").map(\.card) == ["CF-91"])
+
+        // 3. Even when recorded at base A first (never populated from a post-check live tip B), once live tip B is recorded,
+        //    the base-A verification is pruned, withheld, and scheduled for re-check.
+        var ledgerA = SendBackLedger()
+        let okA = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: nil, readLiveBaseHead: { baseB })
+        #expect(okA == BaseHeadResolution(recordedBaseHead: baseA, verifiedBaseHead: baseA))
+        ledgerA.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseA, cards: cards, board: "cherry")
+        ledgerA.verifiedApprovals["CF-91"] = ApprovalVerification(
+            pr: conflictPR, head: conflictHead, ask: approvalAskComment,
+            baseBranch: "main", baseHead: baseA, verifiedAt: t0, board: "cherry")
         let freshNow = t0.addingTimeInterval(10)
-        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: freshBase, now: freshNow, board: "cherry").map { $0.card?.id } == ["CF-91"])
-        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: freshBase, now: freshNow, board: "cherry").isEmpty)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: ledgerA.verifiedApprovals, help: [:], baseHeads: ledgerA.baseHeads, now: freshNow, board: "cherry").map { $0.card?.id } == ["CF-91"])
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledgerA, verified: ledgerA.verifiedApprovals, baseHeads: ledgerA.baseHeads, now: freshNow, board: "cherry").isEmpty)
 
-        // 2. Base branch advances to base2222 while PR head SHA is unchanged: approval is immediately suspended and re-check is scheduled.
-        let advancedBase = [baseKey: "base2222"]
-        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: advancedBase, now: freshNow, board: "cherry").isEmpty)
-        let jobsOnAdvance = conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: advancedBase, now: freshNow, board: "cherry")
-        #expect(jobsOnAdvance.map(\.card) == ["CF-91"])
+        // Base advances to B: recordBaseHead prunes CF-91 immediately, suspends approval, and schedules re-check.
+        let advanced = ledgerA.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseB, cards: cards, board: "cherry")
+        #expect(advanced)
+        #expect(ledgerA.verifiedApprovals["CF-91"] == nil)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: ledgerA.verifiedApprovals, help: [:], baseHeads: ledgerA.baseHeads, now: freshNow, board: "cherry").isEmpty)
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledgerA, verified: ledgerA.verifiedApprovals, baseHeads: ledgerA.baseHeads, now: freshNow, board: "cherry").map(\.card) == ["CF-91"])
 
-        // 3. Verification TTL expires even without an observed baseHead change: approval is suspended and re-check is scheduled.
+        // 4. Verification TTL expires even without an observed baseHead change: approval is suspended and re-check is scheduled.
+        let verifiedAtA = ["CF-91": ApprovalVerification(pr: conflictPR, head: conflictHead, ask: approvalAskComment, baseBranch: "main", baseHead: baseA, verifiedAt: t0, board: "cherry")]
         let expiredNow = t0.addingTimeInterval(conflictVerificationTTL)
-        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: freshBase, now: expiredNow, board: "cherry").isEmpty)
-        let jobsOnExpiry = conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: freshBase, now: expiredNow, board: "cherry")
-        #expect(jobsOnExpiry.map(\.card) == ["CF-91"])
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verifiedAtA, help: [:], baseHeads: [baseKey: baseA], now: expiredNow, board: "cherry").isEmpty)
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: SendBackLedger(), verified: verifiedAtA, baseHeads: [baseKey: baseA], now: expiredNow, board: "cherry").map(\.card) == ["CF-91"])
 
-        // 4. readBaseBranchHead queries GitHub commits API with encoded branch name.
-        let runner = StubRunner { _ in CommandResult(status: 0, out: "base2222\n", err: "") }
-        #expect(readBaseBranchHead(pr: conflictPR, baseBranch: "release/2.0", runner: runner) == "base2222")
+        // 5. readBaseBranchHead queries GitHub commits API with encoded branch name.
+        let runner = StubRunner { _ in CommandResult(status: 0, out: "\(baseB)\n", err: "") }
+        #expect(readBaseBranchHead(pr: conflictPR, baseBranch: "release/2.0", runner: runner) == baseB)
         #expect(runner.commands == [["gh", "api", "repos/acme/garden/commits/release%2F2.0", "--jq", ".sha"]])
 
-        // 5. AppModel wires baseHeads and now into menuDecisions and polls remote base tips.
+        // 6. AppModel uses persisted `sendBack15.ledger.baseHeads`, never an in-memory baseHeads map or post-check readBaseHeadForPR.
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
         let gate = try sourceLines("Sources/CherryFlow/AppModel+ConflictGate.swift").joined(separator: "\n")
-        #expect(model.contains("baseHeads: sendBack15.baseHeads, now: now"))
+        let sbGlue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        #expect(model.contains("baseHeads: sendBack15.ledger.baseHeads, now: now"))
         #expect(gate.contains("refreshVerifiedBaseHeads(data, now, board: board)"))
+        #expect(gate.contains("reconcileApprovalBaseHead("))
+        #expect(!gate.contains("readBaseHeadForPR") && !sbGlue.contains("readBaseHeadForPR"))
+        #expect(!sbGlue.contains("var baseHeads:"))
     }
 
-    @Test("CF-494 F8 iPad remote decision includes full conflict explanation with files and both intents on escalation")
-    func remoteDecisionQuestionIncludesConflictExplanationWhenEscalated() throws {
-        let approval = approvalDecision()
-        #expect(remoteDecisionQuestion(approval, escalated: false) == approval.question)
+    @Test("CF-494 F8 persisted baseHeads immediately suspends an earlier PR's approval when another PR observes a new base SHA, and iPad gets full conflict explanation")
+    func remoteDecisionQuestionIncludesConflictExplanationWhenEscalated() async throws {
+        let approval1 = approvalDecision(id: "CF-91", pr: conflictPR, ask: approvalAskComment)
+        let ask2Text = "approve to ship. Verifier PASS on bb22cc3; all checks: pass. Level B.\nTo ship: merge \(otherPR.absoluteString) yourself on GitHub. I close the card when it merges."
+        let ask2 = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_200), text: ask2Text, id: "ask-92")
+        let approval2 = approvalDecision(id: "CF-92", pr: otherPR, ask: ask2)
+        let cards = [
+            "CF-91": approvalState(head: conflictHead, pr: conflictPR),
+            "CF-92": CardState(shortLink: "CF-92", repo: "acme/garden", phase: .approval, builder: "thread-build-92", pr: otherPR, head: nextHead),
+        ]
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        let baseA = "aaaa111122223333444455556666777788889999"
+        let baseB = "bbbb111122223333444455556666777788889999"
 
+        // PR #91 is verified at base A.
+        var ledger = SendBackLedger()
+        ledger.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseA, cards: cards, board: "cherry")
+        ledger.verifiedApprovals["CF-91"] = ApprovalVerification(
+            pr: conflictPR, head: conflictHead, ask: approvalAskComment,
+            baseBranch: "main", baseHead: baseA, verifiedAt: t0, board: "cherry")
+        #expect(conflictCheckedDecisions([approval1, approval2], cards: cards, verified: ledger.verifiedApprovals, help: [:], baseHeads: ledger.baseHeads, now: t0.addingTimeInterval(5), board: "cherry").map { $0.card?.id } == ["CF-91"])
+
+        // PR #92's check sees MERGEABLE at base B (confirmed as live tip B): recording base B immediately prunes & suspends CF-91 before TTL expiry.
+        let key = baseHeadKey(repo: "acme/garden", branch: "main")
+        let res2 = await resolveVerifiedBaseHead(baseRefOid: baseB, existingBaseHead: ledger.baseHeads[key], readLiveBaseHead: { baseB })
+        #expect(res2 == BaseHeadResolution(recordedBaseHead: baseB, verifiedBaseHead: baseB))
+        ledger.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseB, cards: cards, board: "cherry")
+        ledger.verifiedApprovals["CF-92"] = ApprovalVerification(
+            pr: otherPR, head: nextHead, ask: ask2,
+            baseBranch: "main", baseHead: baseB, verifiedAt: t0.addingTimeInterval(5), board: "cherry")
+
+        // Round-trip through JSON (send-backs.json) to prove persistence for iPad.
+        let encoded = try JSONEncoder().encode(ledger)
+        let persisted = try JSONDecoder().decode(SendBackLedger.self, from: encoded)
+        #expect(persisted.baseHeads[key] == baseB)
+        #expect(persisted.verifiedApprovals["CF-91"] == nil)
+        let visible = conflictCheckedDecisions([approval1, approval2], cards: cards, verified: persisted.verifiedApprovals, help: [:], baseHeads: persisted.baseHeads, now: t0.addingTimeInterval(10), board: "cherry")
+        #expect(visible.map { $0.card?.id } == ["CF-92"])
+
+        // Normal vs escalated remote decision question text.
+        #expect(remoteDecisionQuestion(approval1, escalated: false) == approval1.question)
         let summaries = [
             ConflictSideSummary(file: "config.txt", baseIntent: "raise timeout to 60", branchIntent: "add rateLimit = 100"),
             ConflictSideSummary(file: "routes.txt", baseIntent: "bump route to /v2", branchIntent: "add /rate-limited suffix"),
@@ -625,7 +674,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         let helpText = conflictHelpRequest(pr: conflictPR, baseBranch: "release/2.0", reason: "Still conflicting after builder stopped", conflicts: summaries)
         let help = ConflictHelpState(pr: conflictPR, baseBranch: "release/2.0", head: conflictHead, ask: approvalAskComment,
                                      reason: "Still conflicting", conflicts: summaries, helpText: helpText, commented: true, board: "cherry")
-        let escalated = conflictHelpDecision(from: approval, help: help)
+        let escalated = conflictHelpDecision(from: approval1, help: help)
         let remoteText = remoteDecisionQuestion(escalated, escalated: true)
         #expect(remoteText.contains(escalated.question))
         #expect(remoteText.contains("config.txt") && remoteText.contains("routes.txt"))
@@ -634,6 +683,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
 
         let routes = try sourceLines("Sources/CherryStore/RemoteRoutes.swift").joined(separator: "\n")
         #expect(routes.contains("conflictCheckedDecisions("))
+        #expect(routes.contains("baseHeads: ledger.baseHeads"))
         #expect(routes.contains("remoteDecisionQuestion(d, escalated: escalated)"))
     }
 

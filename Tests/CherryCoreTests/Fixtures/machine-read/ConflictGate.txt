@@ -25,4 +25,3 @@ The builder stopped without pushing a merge-conflict resolution and the PR still
 Modified on \() # git conflict inspection fallback intent
 Modified on the PR branch # git conflict inspection fallback intent
 Look at the pull request # English option key matching Decisions.swift
-Accept: application/vnd.github.raw # GitHub REST API header passed to gh api
