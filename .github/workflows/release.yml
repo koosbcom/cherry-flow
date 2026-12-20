@@ -1,0 +1,59 @@
+# Packages Cherry Flow.app and its SHA-256 on macOS arm64 and attaches both to each published GitHub release.
+# Uses the xcode-27 arm64 runner (Swift 6.4 and the macOS 26+ SDK) and the ad hoc signature built by scripts/build-app.sh.
+# Needs no custom secrets or signing certificates; uploads through the workflow's GITHUB_TOKEN.
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  package-and-upload:
+    name: package and upload
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Package release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+          TAG_SHA="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+          OUT="${RUNNER_TEMP}/release-out"
+          rm -rf "$OUT"
+          scripts/package-release.sh --commit "$TAG_SHA" --out "$OUT"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          ZIP="${OUT}/CherryFlow-${VERSION}-macos-arm64.zip"
+          SHA="${ZIP}.sha256"
+          test -f "$ZIP"
+          test -f "$SHA"
+          (cd "$OUT" && shasum -a 256 -c "$(basename "$SHA")")
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/release-out"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          ZIP="${OUT}/CherryFlow-${VERSION}-macos-arm64.zip"
+          SHA="${ZIP}.sha256"
+          test -f "$ZIP"
+          test -f "$SHA"
+          gh release upload "$TAG" "$ZIP" "$SHA" --repo "$GITHUB_REPOSITORY" --clobber
