@@ -441,12 +441,20 @@ private let stepPunctuation = [":", ",", ";", ".", "—", "–", "-", "(", "["]
 /// Common English phrases agents occasionally write in steps, longest first so fuller phrases win over prefixes.
 private func stepPhraseTranslations() -> [(english: String, localized: String)] {
     [
+        ("Open Cherry Flow, then Settings, and check the dispatcher folder and the board",
+         coreText("Open Cherry Flow, then Settings, and check the dispatcher folder and the board", table: "Deliverables")),
+        ("and wait until every slot is free", coreText("and wait until every slot is free", table: "Deliverables")),
+        ("it must end with all steps passed", coreText("it must end with all steps passed", table: "Deliverables")),
         ("wait until every slot is free", coreText("wait until every slot is free", table: "Deliverables")),
+        ("it must print Ready to apply", coreText("it must print Ready to apply", table: "Deliverables")),
         ("Reopen Cherry Flow", coreText("Reopen Cherry Flow", table: "Deliverables")),
+        ("If something fails", coreText("If something fails", table: "Deliverables")),
         ("Close Cherry Flow", coreText("Close Cherry Flow", table: "Deliverables")),
         ("Open Cherry Flow", coreText("Open Cherry Flow", table: "Deliverables")),
         ("Quit Cherry Flow", coreText("Quit Cherry Flow", table: "Deliverables")),
         ("it must end with", coreText("it must end with", table: "Deliverables")),
+        ("it must print ON", coreText("it must print ON", table: "Deliverables")),
+        ("and wait until", coreText("and wait until", table: "Deliverables")),
         ("it must return", coreText("it must return", table: "Deliverables")),
         ("it must print", coreText("it must print", table: "Deliverables")),
         ("it must show", coreText("it must show", table: "Deliverables")),
@@ -486,9 +494,33 @@ private func replaceStepPhrase(_ phrase: String, with replacement: String, in te
     return out
 }
 
-/// Translates fixed English phrases in step prose. In English every translation equals its key, so the text stays unchanged.
-private func localizeStepProse(_ text: String) -> String {
+/// Replaces parameterized English step clauses when a non-English translation is active.
+private func localizeStepPatterns(_ text: String) -> String {
     var out = text
+    out = out.replacing(/\bWhen the next Ready card is dispatched, open its builder thread and look for the quoted (.+?) paths\b/.ignoresCase()) { m in
+        let rawItems = String(m.1)
+        let sep = coreText(" and ", table: "Deliverables")
+        let items = sep == " and " ? rawItems : rawItems.replacing(" and ", with: sep)
+        let localized = coreText("When the next Ready card is dispatched, open its builder thread and look for the quoted %@ paths", table: "Deliverables", items)
+        let english = "When the next Ready card is dispatched, open its builder thread and look for the quoted \(rawItems) paths"
+        return localized == english ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    out = out.replacing(/\bIf something fails within (\d+) days\b/.ignoresCase()) { m in
+        let days = String(m.1)
+        let localized = coreText("If something fails within %@ days", table: "Deliverables", days)
+        return localized == "If something fails within \(days) days" ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    out = out.replacing(/\bAfter (\d{4}-\d{2}-\d{2}), delete the ([^,]+?) item from the Keychain, then\b/.ignoresCase()) { m in
+        let date = String(m.1), item = String(m.2)
+        let localized = coreText("After %@, delete the %@ item from the Keychain, then", table: "Deliverables", date, item)
+        return localized == "After \(date), delete the \(item) item from the Keychain, then" ? String(m.0) : matchFirstCase(localized, to: m.0)
+    }
+    return out
+}
+
+/// Translates English step clauses and fixed phrases in step prose. In English every translation equals its key, so the text stays unchanged.
+private func localizeStepProse(_ text: String) -> String {
+    var out = localizeStepPatterns(text)
     for (english, localized) in stepPhraseTranslations() where localized != english {
         out = replaceStepPhrase(english, with: localized, in: out)
     }
@@ -500,12 +532,9 @@ private func localizeStepProse(_ text: String) -> String {
 public func stepParts(_ step: String) -> StepParts {
     let pieces = step.split(separator: "`", omittingEmptySubsequences: false).map(String.init)
     guard pieces.count % 2 == 1 else { return StepParts(words: step, commands: []) }
-    func joinProse(_ range: Range<Int>) -> String {
-        range.map { $0 % 2 == 0 ? localizeStepProse(pieces[$0]) : pieces[$0] }.joined()
-    }
     guard pieces.count > 1 else { return StepParts(words: localizeStepProse(step), commands: []) }
     let found = pieces.indices.filter { $0 % 2 == 1 && isCommand(pieces[$0]) }
-    guard let first = found.first, let last = found.last else { return StepParts(words: joinProse(pieces.indices), commands: []) }
+    guard let first = found.first, let last = found.last else { return StepParts(words: localizeStepProse(pieces.joined()), commands: []) }
     // "Execute (novamente) `x`" already has its verb, so the command reads as a noun; "No Terminal, `x` para…" needs one.
     // The verb counts when it sits in the clause that leads into the command, after the last punctuation.
     let before = pieces[..<first].joined().trimmingCharacters(in: .whitespaces)
@@ -518,7 +547,7 @@ public func stepParts(_ step: String) -> StepParts {
     let here = hasVerb
         ? (found.count == 1 ? coreText("the command below", table: "Deliverables") : coreText("the commands below", table: "Deliverables"))
         : (found.count == 1 ? coreText("run the command below", table: "Deliverables") : coreText("run the commands below", table: "Deliverables"))
-    let words = (joinProse(0..<first) + here + joinProse((last + 1)..<pieces.count)).trimmingCharacters(in: .whitespaces)
+    let words = (localizeStepProse(pieces[..<first].joined()) + here + localizeStepProse(pieces[(last + 1)...].joined())).trimmingCharacters(in: .whitespaces)
     return StepParts(words: words == here || words == here + "." ? "" : words,
                      commands: found.map { pieces[$0].trimmingCharacters(in: .whitespaces) })
 }

@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    " and ": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " e "
+          }
+        }
+      }
+    },
     "%@ (couldn't try)": {
       "localizations": {
         "pt-BR": {
@@ -609,6 +619,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Adicionada"
+          }
+        }
+      }
+    },
+    "After %@, delete the %@ item from the Keychain, then": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depois de %@, apague o item do %@ das Chaves e"
           }
         }
       }
@@ -1353,6 +1373,26 @@
         }
       }
     },
+    "If something fails": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se algo falhar"
+          }
+        }
+      }
+    },
+    "If something fails within %@ days": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se algo falhar em até %@ dias"
+          }
+        }
+      }
+    },
     "In progress": {
       "localizations": {
         "pt-BR": {
@@ -1749,6 +1789,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Abra o Cherry Flow"
+          }
+        }
+      }
+    },
+    "Open Cherry Flow, then Settings, and check the dispatcher folder and the board": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra o Cherry Flow, depois Configurações, e confira a pasta do dispatcher e o quadro"
           }
         }
       }
@@ -2973,6 +3023,16 @@
         }
       }
     },
+    "When the next Ready card is dispatched, open its builder thread and look for the quoted %@ paths": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando o próximo cartão em Prontas for despachado, abra a conversa do builder dele e confira os caminhos entre aspas de %@"
+          }
+        }
+      }
+    },
     "Why is it fine to ship these commits?": {
       "localizations": {
         "pt-BR": {
@@ -3103,6 +3163,26 @@
         }
       }
     },
+    "and wait until": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e aguarde até"
+          }
+        }
+      }
+    },
+    "and wait until every slot is free": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e aguarde até todos os slots ficarem livres"
+          }
+        }
+      }
+    },
     "estimated %@–%@ h": {
       "localizations": {
         "pt-BR": {
@@ -3153,12 +3233,42 @@
         }
       }
     },
+    "it must end with all steps passed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deve terminar indicando que todos os passos passaram: \"all steps passed\""
+          }
+        }
+      }
+    },
     "it must print": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "deve exibir"
+          }
+        }
+      }
+    },
+    "it must print ON": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deve exibir ligado: \"ON\""
+          }
+        }
+      }
+    },
+    "it must print Ready to apply": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "deve exibir que está pronto para aplicar: \"Ready to apply\""
           }
         }
       }
