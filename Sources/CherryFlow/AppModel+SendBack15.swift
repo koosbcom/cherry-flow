@@ -24,6 +24,8 @@ struct SendBackState {
     /// Automatic checks share `sending` with manual send-backs and deliveries.
     var baseHeadsCheckedAt: [String: Date] = [:]
     var baseHeadsChecking: Set<String> = []
+    /// Monotonic update counter per `<repo>#<branch>` so late async base-head responses never overwrite newer updates (F7).
+    var baseHeadEpoch: [String: UInt64] = [:]
     var conflictCheckedAt: [String: Date] = [:]
 }
 
@@ -307,15 +309,18 @@ extension AppModel {
                     say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
                     return
                 }
-                updateLedger {
-                    $0.finish(id)
-                    $0.handled[id] = nil
-                    $0.conflictHelp[id] = nil
-                    $0.conflictAutoSent[id] = nil
+                updateLedger { ledger in
+                    ledger.finish(id)
+                    ledger.handled[id] = nil
+                    ledger.conflictHelp[id] = nil
+                    ledger.conflictAutoSent[id] = nil
                     if move == .moved, let pr = state?.pr, let handledAsk, let verifiedBase {
-                        $0.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk, baseBranch: baseBranch, baseHead: verifiedBase, verifiedAt: Date(), board: boardHere)
+                        let candidate = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk, baseBranch: baseBranch, baseHead: verifiedBase, verifiedAt: Date(), board: boardHere)
+                        let slug = state?.repo ?? prRepoSlug(pr) ?? ""
+                        let latest = slug.isEmpty ? nil : ledger.baseHeads[baseHeadKey(repo: slug, branch: baseBranch)]
+                        ledger.verifiedApprovals[id] = (latest.map { candidate.matchesBaseHead($0) } ?? true) ? candidate : nil
                     } else {
-                        $0.verifiedApprovals[id] = nil
+                        ledger.verifiedApprovals[id] = nil
                     }
                 }
                 if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }

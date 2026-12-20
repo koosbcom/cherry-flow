@@ -41,22 +41,33 @@ extension AppModel {
         let runner = AppModel.toolRunner
         for (key, target) in targets {
             sendBack15.baseHeadsChecking.insert(key)
+            let startedBase = sendBack15.ledger.baseHeads[key]
+            let startedEpoch = sendBack15.baseHeadEpoch[key, default: 0]
             Task {
                 defer { sendBack15.baseHeadsChecking.remove(key) }
                 let sha = await Task.detached { readBaseBranchHead(pr: target.pr, baseBranch: target.branch, runner: runner) }.value
                 sendBack15.baseHeadsCheckedAt[key] = Date().addingTimeInterval(15)
                 guard let sha else { return }
-                var changed = false
+                let concurrentlyUpdated = sendBack15.baseHeadEpoch[key, default: 0] != startedEpoch
+                var outcome = BaseHeadCommitOutcome(changed: false, verifiedBaseHead: nil)
                 updateLedger { ledger in
-                    changed = ledger.recordBaseHead(repo: target.repo, branch: target.branch, sha: sha, cards: data.cards, board: board)
+                    outcome = commitResolvedBaseHead(
+                        repo: target.repo, branch: target.branch,
+                        resolution: BaseHeadResolution(recordedBaseHead: sha, verifiedBaseHead: nil),
+                        startedBaseHead: startedBase, concurrentlyUpdated: concurrentlyUpdated,
+                        ledger: &ledger, cards: data.cards, board: board)
                 }
-                if changed { followSendBacks() }
+                if outcome.changed {
+                    sendBack15.baseHeadEpoch[key, default: 0] &+= 1
+                    followSendBacks()
+                }
             }
         }
     }
 
     /// Reconciles `baseRefOid` from a `MERGEABLE` `gh pr view` check against persisted `ledger.baseHeads` (F7, F8).
-    /// Never uses a post-check `readBaseBranchHead` as `ApprovalVerification.baseHead`.
+    /// Never uses a post-check `readBaseBranchHead` as `ApprovalVerification.baseHead`, and discards late results
+    /// whenever another check updated the base head while awaiting.
     func reconcileApprovalBaseHead(
         pr: URL,
         repo: String?,
@@ -67,28 +78,26 @@ extension AppModel {
         let slug = repo ?? prRepoSlug(pr) ?? ""
         guard !slug.isEmpty else { return nil }
         let key = baseHeadKey(repo: slug, branch: baseBranch)
-        let existing = sendBack15.ledger.baseHeads[key]
+        let startedBase = sendBack15.ledger.baseHeads[key]
+        let startedEpoch = sendBack15.baseHeadEpoch[key, default: 0]
         let runner = AppModel.toolRunner
-        let res = await resolveVerifiedBaseHead(baseRefOid: baseRefOid, existingBaseHead: existing) {
+        let res = await resolveVerifiedBaseHead(baseRefOid: baseRefOid, existingBaseHead: startedBase) {
             await Task.detached { readBaseBranchHead(pr: pr, baseBranch: baseBranch, runner: runner) }.value
         }
-        guard let recorded = res.recordedBaseHead else { return nil }
-        var verified = res.verifiedBaseHead
-        var changed = false
+        let concurrentlyUpdated = sendBack15.baseHeadEpoch[key, default: 0] != startedEpoch
+        var outcome = BaseHeadCommitOutcome(changed: false, verifiedBaseHead: nil)
         let cards = files.value?.cards ?? [:]
         updateLedger { ledger in
-            if let concurrent = ledger.baseHeads[key], concurrent != existing,
-               let v = verified, existing == nil || existing == recorded {
-                // Another poll updated the base tip while we were awaiting; never overwrite it with an older check.
-                if !ApprovalVerification(pr: pr, head: "", ask: TrelloComment(at: Date(), text: ""), baseBranch: baseBranch, baseHead: v).matchesBaseHead(concurrent) {
-                    verified = nil
-                }
-                return
-            }
-            changed = ledger.recordBaseHead(repo: slug, branch: baseBranch, sha: recorded, cards: cards, board: board)
+            outcome = commitResolvedBaseHead(
+                repo: slug, branch: baseBranch, resolution: res,
+                startedBaseHead: startedBase, concurrentlyUpdated: concurrentlyUpdated,
+                ledger: &ledger, cards: cards, board: board)
         }
-        if changed { followSendBacks() }
-        return verified
+        if outcome.changed {
+            sendBack15.baseHeadEpoch[key, default: 0] &+= 1
+            followSendBacks()
+        }
+        return outcome.verifiedBaseHead
     }
 
     private func checkApprovalConflict(_ job: ConflictCheckJob) async {

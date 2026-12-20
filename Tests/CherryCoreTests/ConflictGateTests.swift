@@ -622,8 +622,59 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(model.contains("baseHeads: sendBack15.ledger.baseHeads, now: now"))
         #expect(gate.contains("refreshVerifiedBaseHeads(data, now, board: board)"))
         #expect(gate.contains("reconcileApprovalBaseHead("))
+        #expect(gate.contains("commitResolvedBaseHead("))
         #expect(!gate.contains("readBaseHeadForPR") && !sbGlue.contains("readBaseHeadForPR"))
         #expect(!sbGlue.contains("var baseHeads:"))
+
+        // 7. F7 late-response race: ledger starts at A; Check 1 (for base B) suspends while awaiting live tip,
+        //    Check 2 advances ledger to C, then Check 1 resumes with stale live tip B.
+        //    Check 1 MUST NOT overwrite C with B and MUST NOT release an approval computed for B.
+        let baseC = "cccc111122223333444455556666777788889999"
+        actor RaceGate {
+            var started: CheckedContinuation<Void, Never>?
+            var release: CheckedContinuation<Void, Never>?
+            var isStarted = false
+            func markStarted() { isStarted = true; started?.resume(); started = nil }
+            func waitStarted() async {
+                if isStarted { return }
+                await withCheckedContinuation { started = $0 }
+            }
+            func waitRelease() async { await withCheckedContinuation { release = $0 } }
+            func resume() { release?.resume(); release = nil }
+        }
+        let raceGate = RaceGate()
+        var raceLedger = SendBackLedger()
+        raceLedger.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseA, cards: cards, board: "cherry")
+        let startedBase = raceLedger.baseHeads[baseKey]
+        let slowTask = Task {
+            await resolveVerifiedBaseHead(baseRefOid: baseB, existingBaseHead: startedBase) {
+                await raceGate.markStarted()
+                await raceGate.waitRelease()
+                return baseB
+            }
+        }
+        await raceGate.waitStarted()
+        // Concurrent check advances ledger from A to C while slowTask is still waiting.
+        let fastRes = await resolveVerifiedBaseHead(baseRefOid: baseC, existingBaseHead: raceLedger.baseHeads[baseKey], readLiveBaseHead: { baseC })
+        let fastCommit = commitResolvedBaseHead(
+            repo: "acme/garden", branch: "main", resolution: fastRes,
+            startedBaseHead: startedBase, ledger: &raceLedger, cards: cards, board: "cherry")
+        #expect(fastCommit == BaseHeadCommitOutcome(changed: true, verifiedBaseHead: baseC))
+        #expect(raceLedger.baseHeads[baseKey] == baseC)
+
+        // Now slowTask finishes with stale B; committing it must preserve C and discard B's verification.
+        await raceGate.resume()
+        let slowRes = await slowTask.value
+        #expect(slowRes == BaseHeadResolution(recordedBaseHead: baseB, verifiedBaseHead: baseB))
+        let slowCommit = commitResolvedBaseHead(
+            repo: "acme/garden", branch: "main", resolution: slowRes,
+            startedBaseHead: startedBase, concurrentlyUpdated: true,
+            ledger: &raceLedger, cards: cards, board: "cherry")
+        #expect(slowCommit == BaseHeadCommitOutcome(changed: false, verifiedBaseHead: nil))
+        #expect(raceLedger.baseHeads[baseKey] == baseC)
+        #expect(raceLedger.verifiedApprovals["CF-91"] == nil)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: raceLedger.verifiedApprovals, help: [:], baseHeads: raceLedger.baseHeads, now: t0, board: "cherry").isEmpty)
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: raceLedger, verified: raceLedger.verifiedApprovals, baseHeads: raceLedger.baseHeads, now: t0, board: "cherry").map(\.card) == ["CF-91"])
     }
 
     @Test("CF-494 F8 persisted baseHeads immediately suspends an earlier PR's approval when another PR observes a new base SHA, and iPad gets full conflict explanation")
@@ -749,6 +800,100 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         }
         #expect(publishedConfig.contains("timeout = 60") && publishedConfig.contains("rateLimit = 100"))
         #expect(publishedRoutes.contains("/v2/rate-limited"))
+    }
+
+    @Test("CF-494 F10 conflict inspection never attributes a newer fetched PR head or base commit to the originally queried SHA")
+    func conflictInspectionRequiresQueriedSHAsOrRetries() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("cf494-f10-\(UUID().uuidString)")
+        let bare = root.appendingPathComponent("origin.git")
+        let work = root.appendingPathComponent("work")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: bare, withIntermediateDirectories: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+
+        let shell = ShellRunner()
+        func git(_ args: [String], in repo: URL = work) -> String {
+            let r = shell.run(["git"] + args, in: repo)
+            #expect(r.status == 0, "git \(args.joined(separator: " ")) failed: \(r.err) \(r.out)")
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        _ = git(["init", "--bare"], in: bare)
+        _ = git(["init", "-b", "main"])
+        _ = git(["config", "user.email", "builder@example.com"])
+        _ = git(["config", "user.name", "Builder Test"])
+        try "a = 1\n".write(to: work.appendingPathComponent("old_conflict.txt"), atomically: true, encoding: .utf8)
+        try "b = 1\n".write(to: work.appendingPathComponent("new_conflict.txt"), atomically: true, encoding: .utf8)
+        _ = git(["add", "old_conflict.txt", "new_conflict.txt"])
+        _ = git(["commit", "-m", "initial files"])
+        let initialSHA = git(["rev-parse", "HEAD"])
+
+        // Old PR head conflicts on old_conflict.txt.
+        _ = git(["checkout", "-b", "feat/old"])
+        try "a = old-pr\n".write(to: work.appendingPathComponent("old_conflict.txt"), atomically: true, encoding: .utf8)
+        _ = git(["commit", "-am", "feat: old PR commit on old_conflict"])
+        let oldHeadSHA = git(["rev-parse", "HEAD"])
+
+        // New rewritten PR head (force-pushed) conflicts ONLY on new_conflict.txt and drops oldHeadSHA from PR history.
+        _ = git(["checkout", "-b", "feat/new", initialSHA])
+        try "b = new-pr\n".write(to: work.appendingPathComponent("new_conflict.txt"), atomically: true, encoding: .utf8)
+        _ = git(["commit", "-am", "feat: new force-pushed PR commit on new_conflict"])
+        let newHeadSHA = git(["rev-parse", "HEAD"])
+
+        // Base branch conflicts with both files.
+        _ = git(["checkout", "main"])
+        try "a = base\n".write(to: work.appendingPathComponent("old_conflict.txt"), atomically: true, encoding: .utf8)
+        try "b = base\n".write(to: work.appendingPathComponent("new_conflict.txt"), atomically: true, encoding: .utf8)
+        _ = git(["commit", "-am", "fix: base updates both files"])
+        let baseSHA = git(["rev-parse", "HEAD"])
+
+        // Remote has main and ONLY newHeadSHA at refs/pull/91/head (simulating a force-push between gh pr view and fetch).
+        _ = git(["remote", "add", "origin", bare.path])
+        _ = git(["push", "origin", "refs/heads/main:refs/heads/main"])
+        _ = git(["push", "origin", "\(newHeadSHA):refs/pull/91/head"])
+
+        let queriedOld = PRMergeState(
+            mergeable: "CONFLICTING", mergeStateStatus: "DIRTY",
+            headRefOid: oldHeadSHA, state: "OPEN", baseRefName: "main", baseRefOid: baseSHA)
+
+        // 1. Remote bare-repo inspection: oldHeadSHA is unavailable on remote -> MUST return [] (never attribute new_conflict.txt to oldHeadSHA).
+        let remoteSummaries = inspectPRConflicts(pr: conflictPR, current: queriedOld, repoFolder: nil, runner: shell, remoteURL: bare.path)
+        #expect(remoteSummaries.isEmpty)
+
+        // recheckNoPushConflict retries so the next query reads the updated PR state instead of escalating wrong files.
+        let retryOutcome = await recheckNoPushConflict(
+            pr: conflictPR, head: oldHeadSHA, ask: approvalAskComment, board: "cherry",
+            readPR: { .success(queriedOld) },
+            inspectConflicts: { pr, current in
+                inspectPRConflicts(pr: pr, current: current, repoFolder: nil, runner: shell, remoteURL: bare.path)
+            })
+        #expect(retryOutcome == .retry(wait: 60))
+
+        // 2. Simulated git runner where cat-file fails for oldHeadSHA while fetch succeeds: must return [] and never run merge-tree on refs/cf/head.
+        let simRunner = StubRunner { args in
+            if args.count >= 2, args[0] == "git", args[1] == "cat-file" {
+                return CommandResult(status: 1, out: "", err: "fatal: Not a valid object name")
+            }
+            if args.count >= 2, args[0] == "git", args[1] == "merge-tree" {
+                Issue.record("merge-tree must not run when queried headRefOid is unavailable: \(args)")
+                return CommandResult(status: 1, out: "tree\nwrong.txt\n", err: "")
+            }
+            return CommandResult(status: 0, out: "", err: "")
+        }
+        #expect(inspectPRConflicts(pr: conflictPR, current: queriedOld, repoFolder: nil, runner: simRunner, remoteURL: bare.path).isEmpty)
+
+        // 3. When the PR moved via fast-forward (so oldHeadSHA IS still reachable as an ancestor of refs/pull/91/head),
+        //    inspection inspects the exact queried oldHeadSHA (old_conflict.txt), NOT the newer commit's new_conflict.txt.
+        _ = git(["checkout", "-b", "feat/ff", oldHeadSHA])
+        try "b = ff-pr\n".write(to: work.appendingPathComponent("new_conflict.txt"), atomically: true, encoding: .utf8)
+        _ = git(["commit", "-am", "feat: follow-up commit touching new_conflict"])
+        let ffHeadSHA = git(["rev-parse", "HEAD"])
+        _ = git(["push", "--force", "origin", "\(ffHeadSHA):refs/pull/91/head"])
+
+        let ffSummaries = inspectPRConflicts(pr: conflictPR, current: queriedOld, repoFolder: nil, runner: shell, remoteURL: bare.path)
+        #expect(ffSummaries.map(\.file) == ["old_conflict.txt"])
+        #expect(ffSummaries.first?.branchIntent == "feat: old PR commit on old_conflict")
     }
 
     @Test("CF-494 localization and machine-read allowlists stay clean for ConflictGate and SendBack")

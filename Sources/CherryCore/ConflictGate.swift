@@ -501,6 +501,46 @@ public func resolveVerifiedBaseHead(
     return BaseHeadResolution(recordedBaseHead: checkedBase, verifiedBaseHead: checkedBase)
 }
 
+/// Result of committing a `BaseHeadResolution` into `SendBackLedger` after an async wait (CF-494 F7).
+public struct BaseHeadCommitOutcome: Equatable, Sendable {
+    /// Whether `ledger.baseHeads` or `ledger.verifiedApprovals` changed.
+    public var changed: Bool
+    /// Verified `baseRefOid` to persist on `ApprovalVerification`, or `nil` if the late result was discarded.
+    public var verifiedBaseHead: String?
+    public init(changed: Bool, verifiedBaseHead: String?) {
+        self.changed = changed; self.verifiedBaseHead = verifiedBaseHead
+    }
+}
+
+/// Commits `resolution` into `ledger` only if no concurrent check updated `ledger.baseHeads[key]` while awaiting
+/// (CF-494 F7). When another check updated the base head during the wait, never overwrites the newer base head and
+/// discards any verification computed for a different base SHA.
+public func commitResolvedBaseHead(
+    repo: String,
+    branch: String,
+    resolution: BaseHeadResolution,
+    startedBaseHead: String?,
+    concurrentlyUpdated: Bool = false,
+    ledger: inout SendBackLedger,
+    cards: [String: CardState] = [:],
+    board: String? = nil
+) -> BaseHeadCommitOutcome {
+    let key = baseHeadKey(repo: repo, branch: branch)
+    let current = ledger.baseHeads[key]
+    if concurrentlyUpdated || current != startedBaseHead {
+        // Another check already updated this base branch while we were awaiting; never overwrite it with a late result.
+        if let current, let verified = resolution.verifiedBaseHead, sameHead(current, verified) {
+            return BaseHeadCommitOutcome(changed: false, verifiedBaseHead: verified)
+        }
+        return BaseHeadCommitOutcome(changed: false, verifiedBaseHead: nil)
+    }
+    guard let recorded = resolution.recordedBaseHead else {
+        return BaseHeadCommitOutcome(changed: false, verifiedBaseHead: nil)
+    }
+    let changed = ledger.recordBaseHead(repo: repo, branch: branch, sha: recorded, cards: cards, board: board)
+    return BaseHeadCommitOutcome(changed: changed, verifiedBaseHead: resolution.verifiedBaseHead)
+}
+
 private struct SideRenames {
     var destToSrc: [String: String] = [:]
     var srcToDest: [String: String] = [:]
@@ -615,18 +655,24 @@ public func inspectPRConflicts(
     remoteURL: String? = nil
 ) -> [ConflictSideSummary] {
     let base = current.baseBranch
+    let expectedHead = current.headRefOid.trimmingCharacters(in: .whitespacesAndNewlines)
+    let expectedBase = current.baseRefOid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !expectedHead.isEmpty else { return [] }
+
     if let folder = repoFolder, FileManager.default.fileExists(atPath: folder.path) {
         let baseRef: String? = {
-            if let oid = current.baseRefOid, !oid.isEmpty,
-               runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: folder).status == 0 {
-                return oid
-            }
-            let fetched = runner.run(["git", "fetch", "origin", base], in: folder)
-            if fetched.status == 0 {
-                if let oid = current.baseRefOid, !oid.isEmpty,
-                   runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: folder).status == 0 {
-                    return oid
+            if !expectedBase.isEmpty {
+                if runner.run(["git", "cat-file", "-e", "\(expectedBase)^{commit}"], in: folder).status == 0 {
+                    return expectedBase
                 }
+                if runner.run(["git", "fetch", "origin", base], in: folder).status == 0,
+                   runner.run(["git", "cat-file", "-e", "\(expectedBase)^{commit}"], in: folder).status == 0 {
+                    return expectedBase
+                }
+                // F10: never substitute a different base commit when the queried baseRefOid is unavailable.
+                return nil
+            }
+            if runner.run(["git", "fetch", "origin", base], in: folder).status == 0 {
                 let sha = runner.run(["git", "rev-parse", "FETCH_HEAD"], in: folder)
                 if sha.status == 0 { return sha.out.trimmingCharacters(in: .whitespacesAndNewlines) }
             }
@@ -634,17 +680,14 @@ public func inspectPRConflicts(
             return local.status == 0 ? local.out.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         }()
         let headRef: String? = {
-            if runner.run(["git", "cat-file", "-e", "\(current.headRefOid)^{commit}"], in: folder).status == 0 {
-                return current.headRefOid
+            if runner.run(["git", "cat-file", "-e", "\(expectedHead)^{commit}"], in: folder).status == 0 {
+                return expectedHead
             }
             guard let num = prNumber(pr) else { return nil }
-            let fetched = runner.run(["git", "fetch", "origin", "pull/\(num)/head"], in: folder)
-            guard fetched.status == 0 else { return nil }
-            if runner.run(["git", "cat-file", "-e", "\(current.headRefOid)^{commit}"], in: folder).status == 0 {
-                return current.headRefOid
-            }
-            let sha = runner.run(["git", "rev-parse", "FETCH_HEAD"], in: folder)
-            return sha.status == 0 ? sha.out.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+            guard runner.run(["git", "fetch", "origin", "pull/\(num)/head"], in: folder).status == 0 else { return nil }
+            // F10: only inspect the exact headRefOid from the original query; never attribute a newer PR head to it.
+            guard runner.run(["git", "cat-file", "-e", "\(expectedHead)^{commit}"], in: folder).status == 0 else { return nil }
+            return expectedHead
         }()
         if let baseRef, let headRef {
             let found = inspectGitConflicts(repoFolder: folder, baseRef: baseRef, headRef: headRef, baseBranch: base, runner: runner)
@@ -654,7 +697,9 @@ public func inspectPRConflicts(
     return inspectRemotePRConflicts(pr: pr, current: current, runner: runner, remoteURL: remoteURL)
 }
 
-/// Remote-only conflict inspection via a temporary bare git repo + `inspectGitConflicts` (CF-494 F3).
+/// Remote-only conflict inspection via a temporary bare git repo + `inspectGitConflicts` (CF-494 F3, F10).
+/// Strictly inspects the exact `headRefOid` (and `baseRefOid`, when provided) from the original `gh pr view` query,
+/// returning `[]` so the caller retries if either commit is unavailable after fetch.
 private func inspectRemotePRConflicts(
     pr: URL,
     current: PRMergeState,
@@ -663,6 +708,10 @@ private func inspectRemotePRConflicts(
 ) -> [ConflictSideSummary] {
     guard let slug = prRepoSlug(pr), let num = prNumber(pr) else { return [] }
     let base = current.baseBranch
+    let expectedHead = current.headRefOid.trimmingCharacters(in: .whitespacesAndNewlines)
+    let expectedBase = current.baseRefOid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !expectedHead.isEmpty else { return [] }
+
     let fm = FileManager.default
     let tmpBare = fm.temporaryDirectory.appendingPathComponent("cf494-bare-\(UUID().uuidString)")
     do { try fm.createDirectory(at: tmpBare, withIntermediateDirectories: true) } catch { return [] }
@@ -678,21 +727,16 @@ private func inspectRemotePRConflicts(
         in: tmpBare)
     guard fetched.status == 0 else { return [] }
 
-    let baseRef: String = {
-        if let oid = current.baseRefOid, !oid.isEmpty,
-           runner.run(["git", "cat-file", "-e", "\(oid)^{commit}"], in: tmpBare).status == 0 {
-            return oid
-        }
-        return "refs/cf/base"
-    }()
-    let headRef: String = {
-        if !current.headRefOid.isEmpty,
-           runner.run(["git", "cat-file", "-e", "\(current.headRefOid)^{commit}"], in: tmpBare).status == 0 {
-            return current.headRefOid
-        }
-        return "refs/cf/head"
-    }()
-    return inspectGitConflicts(repoFolder: tmpBare, baseRef: baseRef, headRef: headRef, baseBranch: base, runner: runner)
+    // F10: require the exact queried headRefOid (and baseRefOid when known) to be reachable in the fetched objects.
+    guard runner.run(["git", "cat-file", "-e", "\(expectedHead)^{commit}"], in: tmpBare).status == 0 else { return [] }
+    let baseRef: String
+    if !expectedBase.isEmpty {
+        guard runner.run(["git", "cat-file", "-e", "\(expectedBase)^{commit}"], in: tmpBare).status == 0 else { return [] }
+        baseRef = expectedBase
+    } else {
+        baseRef = "refs/cf/base"
+    }
+    return inspectGitConflicts(repoFolder: tmpBare, baseRef: baseRef, headRef: expectedHead, baseBranch: base, runner: runner)
 }
 
 // MARK: - Per-card mutual exclusion helper (F4)
