@@ -344,3 +344,23 @@ test("check and apply on a folder that does not exist fail cleanly", () => {
     assert.ok(!/^\s*at /m.test(r.stderr), r.stderr);
   }
 });
+
+test("a one-second wait still runs the first print, and stop succeeds when the job is already gone", () => {
+  for (const loaded of [true, false]) {
+    const t = patched();
+    if (loaded) loadNew(t);
+    const r = install(t, "stop", { CF_DISPATCHER_WAIT_S: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(lcLog(t).some((l) => l.startsWith(`print gui/${UID}/${NEW}`) && l.endsWith("-> 113")), lcLog(t).join("\n"));
+  }
+});
+
+test("a wait value outside 1 to 90 falls back to 90, a huge one included", () => {
+  const t = patched();
+  const text = readFileSync(join(t.dir, "install.sh"), "utf8");
+  const lines = text.split("\n").filter((l) => l.startsWith("WAIT_S=") || l.startsWith("[[ \"$WAIT_S\""));
+  for (const [given, want] of [["9223372036854775808", "90"], ["92", "90"], ["0", "90"], ["08", "90"], ["-5", "90"], ["abc", "90"], ["1", "1"], ["90", "90"]]) {
+    const r = spawnSync("bash", ["-c", `set -euo pipefail\n${lines.join("\n")}\necho $WAIT_S`], { encoding: "utf8", env: { ...process.env, CF_DISPATCHER_WAIT_S: given } });
+    assert.equal(r.stdout.trim(), want, `${given}: ${r.stderr}`);
+  }
+});
