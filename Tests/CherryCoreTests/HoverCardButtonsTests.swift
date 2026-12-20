@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 @testable import CherryCore
+#if canImport(CoreText)
+import CoreText
+#endif
 
 // CF-478, CF-480: the hover card's buttons draw the sidebar's SoftButton, and their text keeps WCAG AA on the dark card.
 @Suite struct HoverCardButtonsTests {
@@ -72,5 +75,87 @@ import Testing
         // The theme and the buttons read one cherry.
         let theme = try sourceLines("Sources/CherryFlow/Theme.swift")
         #expect(theme.contains { $0.contains("static let cherry = Color(Palette.cherry)") })
+    }
+
+    /// The three common hover button labels read from the app's catalogs for `language`.
+    static func commonLabels(_ language: String) throws -> [(ProjectCardAction, String)] {
+        func text(_ key: String, table: String) throws -> String {
+            let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/\(table).xcstrings")
+            let strings = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any])
+            guard language != "en" else { return key }
+            let entry = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
+            return try #require(((entry?[language] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String)
+        }
+        return [
+            (.rules, try text("Rules…", table: "ProjectRules")),
+            (.credentials, try text("Credentials…", table: "Credentials")),
+            (.rename, try text("Rename…", table: "ProjectRules")),
+        ]
+    }
+
+    #if canImport(CoreText)
+    /// The width of one hover card button at `step` (Dynamic Type index, 3 = default large), matching `ProjectHoverCardView`.
+    static func hoverButtonWidth(_ label: String, semibold: Bool, step: Int = 3, boldText: Bool = false) -> Double {
+        let size = (13.0 * hoverCardTextScale(step: step)).rounded()
+        let base = CTFontCreateUIFontForLanguage(.system, size, nil)!
+        let font: CTFont
+        if boldText {
+            font = CTFontCreateCopyWithSymbolicTraits(base, size, nil, .boldTrait, .boldTrait) ?? base
+        } else if semibold {
+            let desc = CTFontDescriptorCreateCopyWithAttributes(
+                CTFontCopyFontDescriptor(base),
+                [kCTFontTraitsAttribute: [kCTFontWeightTrait: 0.23]] as CFDictionary
+            )
+            font = CTFontCreateWithFontDescriptor(desc, size, nil)
+        } else {
+            font = base
+        }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: label, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+        return ceil(CTLineGetTypographicBounds(line, nil, nil, nil)) + 2 * HoverCardLayout.buttonHorizontalPadding
+    }
+
+    @Test("CF-497 common hover buttons sit on one row in pt-BR and English at normal sizes, with no label cut")
+    func commonButtonsOneRow() throws {
+        let pt = try Self.commonLabels("pt-BR")
+        #expect(pt.map(\.1) == ["Regras…", "Credenciais…", "Renomear…"])
+        let en = try Self.commonLabels("en")
+        #expect(en.map(\.1) == ["Rules…", "Credentials…", "Rename…"])
+
+        let inner = HoverCardLayout.innerWidth
+        let gap = HoverCardLayout.buttonSpacing
+        for (lang, items) in [("pt-BR", pt), ("en", en)] {
+            // Default size (large, step 3), xLarge (step 4), and default with Bold Text all fit on one row.
+            for (label, step, bold) in [("large", 3, false), ("xLarge", 4, false), ("large+bold", 3, true)] {
+                let widths = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: step, boldText: bold) }
+                #expect(widths.allSatisfy { $0 <= inner }, "\(lang) \(label): \(widths) vs \(inner)")
+                #expect(FlowRows.arrange(widths, in: inner, spacing: gap) == [[0, 1, 2]], "\(lang) \(label): \(widths) in \(inner)")
+            }
+            // Even at the largest non-accessibility size (xxxLarge, step 6), no button is cut and FlowRows wraps rather than collapsing into a column.
+            let maxNormal = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: 6) }
+            #expect(maxNormal.allSatisfy { $0 <= inner }, "\(lang) xxxLarge: \(maxNormal) vs \(inner)")
+            #expect(FlowRows.arrange(maxNormal, in: inner, spacing: gap).count <= 2, "\(lang) xxxLarge: \(maxNormal) in \(inner)")
+        }
+    }
+    #endif
+
+    @Test("CF-497 hover card lays common buttons in FlowLayout at normal sizes, stacked at accessibility, Delete… apart")
+    func commonButtonsFlowLayout() throws {
+        #expect(HoverCardLayout.innerWidth == HoverCardLayout.width - 2 * HoverCardLayout.padding)
+        let lines = try sourceLines(Self.view)
+        let start = try #require(lines.firstIndex { $0.contains("struct ProjectHoverCardView") })
+        let card = Array(lines[start...].prefix { !$0.hasPrefix("}") })
+        // Uses HoverCardLayout and FlowLayout (no horizontal ViewThatFits fallback to VStack).
+        #expect(card.contains { $0.contains("HoverCardLayout.width") })
+        #expect(card.contains { $0.contains("HoverCardLayout.padding") })
+        #expect(card.contains { $0.contains("FlowLayout(spacing: CGFloat(HoverCardLayout.buttonSpacing)) { commonButtons }") })
+        #expect(!card.contains { $0.contains("ViewThatFits(in: .horizontal)") })
+        // Delete… stays separate, below a divider, with destructive role.
+        let flowIdx = try #require(card.firstIndex { $0.contains("FlowLayout(spacing:") })
+        let deleteIdx = try #require(card.firstIndex { $0.contains("if let delete = card.destructiveAction") })
+        #expect(deleteIdx > flowIdx)
+        #expect(card[deleteIdx + 1].contains("Divider()"))
+        #expect(card[deleteIdx + 2].contains("Button(role: .destructive)"))
+        // Button label padding reads HoverCardLayout too.
+        #expect(lines.contains { $0.contains("HoverCardLayout.buttonHorizontalPadding") })
     }
 }
