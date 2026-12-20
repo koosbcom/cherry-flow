@@ -50,19 +50,22 @@ undo_check_hash_list() {
   ' "$1" "${@:2}"
 }
 
-# Refuses unless every file rollback restores or reads is in the backup (F2).
+# Refuses unless every file rollback restores or reads is in the backup as a regular file or a
+# symlink, the two types rollback can put back (F2). A folder in its place would be skipped.
 undo_check_backup_files() {
   local backup="$1" rel missing=0
-  for rel in "${APPLY_PATCHED_DISPATCHER_FILES[@]}"; do
-    rel="dispatcher/$rel"
-    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
-  done
-  for rel in "${APPLY_HELPER_FILES[@]}"; do
-    rel="scripts/$rel"
-    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
-  done
-  for rel in "launch-agents/$OLD_LABEL.plist" added-files.txt preexisting-files.json; do
-    if [ ! -e "$backup/$rel" ] && [ ! -L "$backup/$rel" ]; then echo "backup misses $rel" >&2; missing=1; fi
+  local rels=()
+  for rel in "${APPLY_PATCHED_DISPATCHER_FILES[@]}"; do rels+=("dispatcher/$rel"); done
+  for rel in "${APPLY_HELPER_FILES[@]}"; do rels+=("scripts/$rel"); done
+  rels+=("launch-agents/$OLD_LABEL.plist" added-files.txt preexisting-files.json)
+  for rel in "${rels[@]}"; do
+    if [ -L "$backup/$rel" ]; then
+      continue
+    elif [ ! -e "$backup/$rel" ]; then
+      echo "backup misses $rel" >&2; missing=1
+    elif [ ! -f "$backup/$rel" ]; then
+      echo "backup has $rel, but not as a file or symlink" >&2; missing=1
+    fi
   done
   return "$missing"
 }
@@ -149,6 +152,24 @@ undo_main() {
   fi
 
   undo_stop_new_job "$backup" || exit 2
+
+  # rollback disables the new label again; that call is already done, so the wrapper answers
+  # it with success and passes every other launchctl call through (F5).
+  local real_lc
+  real_lc="$(command -v "$LAUNCHCTL")" || { echo "undo error: $LAUNCHCTL not found; backup at $backup" >&2; exit 2; }
+  APPLY_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/remove-openbot-undo.XXXXXX")" || exit 2
+  cat > "$APPLY_WORK_DIR/launchctl" <<'WRAP' || exit 2
+#!/usr/bin/env bash
+if [ "${1:-}" = "disable" ] && [ "${2:-}" = "$UNDO_DISABLED_TARGET" ]; then
+  exit 0
+fi
+exec "$UNDO_REAL_LAUNCHCTL" "$@"
+WRAP
+  chmod 755 "$APPLY_WORK_DIR/launchctl" || exit 2
+  export UNDO_REAL_LAUNCHCTL="$real_lc"
+  export UNDO_DISABLED_TARGET="$DOMAIN/$NEW_LABEL"
+  LAUNCHCTL="$APPLY_WORK_DIR/launchctl"
+
   if rollback "$backup"; then
     echo "OFF"
     exit 0

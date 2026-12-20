@@ -89,7 +89,7 @@ node -e '
   if (newBoots.length) { console.error("FAIL: B11a undo bootstrapped the new job", newBoots); process.exit(1); }
   // The new label is disabled only after print says 113 and its plist is out of LaunchAgents.
   const disables = rows.map((r, i) => [r, i]).filter(([r]) => r.argv[0] === "disable" && r.argv[1] === `${domain}/${newLabel}`);
-  if (!disables.length) { console.error("FAIL: B11a undo never disabled the new label", rows); process.exit(1); }
+  if (disables.length !== 1) { console.error("FAIL: B11a expected one disable of the new label, got", disables.length, rows); process.exit(1); }
   for (const [r, i] of disables) {
     if (i < gone) { console.error("FAIL: B11a new label disabled before print returned 113", rows); process.exit(1); }
     if (r.newPlist) { console.error("FAIL: B11a new label disabled while its plist was still in LaunchAgents", rows); process.exit(1); }
@@ -142,6 +142,17 @@ assert_eq "$ms_rc" "1" "B11b undo refuses a backup without scripts/slots.conf: $
 assert_contains "$ms_err" "scripts/slots.conf" "B11b undo names the missing backup file"
 assert_eq "$(status_line)" "ON" "B11b status unchanged after a backup with a missing file"
 mv "$MOCK_ROOT/slots-aside" "$backup_dir/scripts/slots.conf"
+
+# A backup entry rollback cannot restore (a folder in place of a file) makes undo refuse too (F2).
+mv "$backup_dir/dispatcher/lib/engine.mjs" "$MOCK_ROOT/engine-aside"
+mkdir "$backup_dir/dispatcher/lib/engine.mjs"
+bd_rc=0
+bd_err="$(bash "$KIT/apply.sh" undo --force 2>&1)" || bd_rc=$?
+assert_eq "$bd_rc" "1" "B11b undo refuses a folder in place of a backup file: $bd_err"
+assert_contains "$bd_err" "dispatcher/lib/engine.mjs" "B11b undo names the unusable backup entry"
+assert_eq "$(status_line)" "ON" "B11b status unchanged after an unusable backup entry"
+rmdir "$backup_dir/dispatcher/lib/engine.mjs"
+mv "$MOCK_ROOT/engine-aside" "$backup_dir/dispatcher/lib/engine.mjs"
 
 # A hand edit to a kit-written file makes undo refuse and name the file.
 printf '\n// edited by hand\n' >> "$NEWD/lib/engine.mjs"
