@@ -86,6 +86,34 @@ test("patched helpers name no OpenBot and keep SLOTS", () => {
   assert.ok(!readdirSync(bin).some((f) => !FILES.includes(f)), "temp files left in bin");
 });
 
+test("F1 a CONF line with more after the closing quote is refused", () => {
+  const { scripts, bin } = copyFixture();
+  const p = join(scripts, "slot-run.sh");
+  writeFileSync(p, readFileSync(p, "utf8").replace(`CONF="\${HOME}/OpenBot/scripts/slots.conf"`, `CONF="\${HOME}/OpenBot/scripts/slots.conf".local`));
+  const r = patch("check", scripts, bin);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /slot-run\.sh: missing: CONF=/);
+});
+
+test("F2 F3 SLOTS= with a trailing comment is kept, an indented OpenBot comment is replaced", () => {
+  const { scripts, bin } = copyFixture();
+  writeFileSync(join(scripts, "slots.conf"), "\t  # see OpEnBoT notes\nSLOTS=2  # count from measurement\n");
+  const r = patch("apply", scripts, bin);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(bin, "slots.conf"), "utf8"),
+    "# Cherry Flow slot cap: one line SLOTS=<n>, set from measurement\nSLOTS=2  # count from measurement\n");
+});
+
+test("F4 bytes outside the anchors are kept as they are", () => {
+  const { scripts, bin } = copyFixture();
+  const p = join(scripts, "graphify-card.sh");
+  const odd = Buffer.from([0x23, 0x20, 0xa9, 0x0a]);
+  writeFileSync(p, Buffer.concat([readFileSync(p), odd]));
+  assert.equal(patch("apply", scripts, bin).status, 0);
+  const out = readFileSync(join(bin, "graphify-card.sh"));
+  assert.ok(out.subarray(out.length - odd.length).equals(odd), "the 0xA9 byte changed");
+});
+
 test("only the anchor lines change", () => {
   const { scripts, bin } = copyFixture();
   assert.equal(patch("apply", scripts, bin).status, 0);

@@ -19,8 +19,8 @@ const ANCHORS = {
     { line: `#   e.g. ${OLD_RUN} mvn -o verify`, to: `#   e.g. ${NEW_RUN} mvn -o verify` },
     { line: `# Status: ${OLD_RUN} --status`, to: `# Status: ${NEW_RUN} --status` },
     { line: `BASE="\${HOME}/.openbot-slots"`, to: `BASE="\${HOME}/${CF}/slots"` },
-    // The live line carries a trailing comment; it is kept.
-    { start: `CONF="\${HOME}/OpenBot/scripts/slots.conf"`, to: `CONF="\${HOME}/${CF}/dispatcher/bin/slots.conf"` },
+    // The live line carries a trailing comment; it is kept. Only blanks and a comment may follow the assignment.
+    { start: `CONF="\${HOME}/OpenBot/scripts/slots.conf"`, rest: /^(?:[ \t]+(?:#.*)?)?$/, to: `CONF="\${HOME}/${CF}/dispatcher/bin/slots.conf"` },
   ],
   "graphify-card.sh": [
     { line: `cfg="$HOME/OpenBot/scripts/dispatcher/config.json"`, to: `cfg="$HOME/${CF}/dispatcher/config.json"` },
@@ -30,7 +30,8 @@ const ANCHORS = {
 function readOrFail(dir, name, failures) {
   const p = join(dir, name);
   if (!existsSync(p)) { failures.push(`${name}: not found in ${dir}`); return null; }
-  return readFileSync(p, "utf8");
+  // latin1 maps each byte to one char and back, so bytes outside the anchors (all ASCII) are kept as they are.
+  return readFileSync(p, "latin1");
 }
 
 /// The patched text of one script, with failures for every anchor not found exactly once.
@@ -38,7 +39,7 @@ function patchScript(name, text, failures) {
   const lines = text.split("\n");
   for (const a of ANCHORS[name]) {
     const anchor = a.line ?? a.start;
-    const hits = lines.flatMap((l, i) => ((a.line !== undefined ? l === a.line : l.startsWith(a.start)) ? [i] : []));
+    const hits = lines.flatMap((l, i) => ((a.line !== undefined ? l === a.line : l.startsWith(a.start) && a.rest.test(l.slice(a.start.length))) ? [i] : []));
     if (hits.length !== 1) {
       failures.push(hits.length === 0 ? `${name}: missing: ${anchor}` : `${name}: found ${hits.length} times, expected 1: ${anchor}`);
       continue;
@@ -50,12 +51,12 @@ function patchScript(name, text, failures) {
   return out;
 }
 
-/// slots.conf: the SLOTS= line byte for byte; a comment line naming OpenBot becomes Cherry Flow's comment.
+/// slots.conf: the SLOTS= line (trailing blanks and comment allowed) byte for byte; a comment line, indented or not, naming OpenBot becomes Cherry Flow's comment.
 function patchSlots(text, failures) {
   const lines = text.split("\n");
-  const slots = lines.filter((l) => /^SLOTS=\d+$/.test(l));
+  const slots = lines.filter((l) => /^SLOTS=\d+(?:[ \t]+(?:#.*)?)?$/.test(l));
   if (slots.length !== 1) failures.push(slots.length === 0 ? "slots.conf: missing: SLOTS=<n>" : `slots.conf: found ${slots.length} times, expected 1: SLOTS=<n>`);
-  const out = lines.map((l) => (l.startsWith("#") && /openbot/i.test(l) ? SLOTS_COMMENT : l));
+  const out = lines.map((l) => (/^[ \t]*#/.test(l) && /openbot/i.test(l) ? SLOTS_COMMENT : l));
   out.forEach((l, i) => { if (/openbot/i.test(l)) failures.push(`slots.conf: line ${i + 1} still names OpenBot after the patch`); });
   return out.join("\n");
 }
@@ -75,7 +76,7 @@ function build(scripts) {
 // Temp file beside the target, then rename, so a reader never sees half a file.
 function writeAtomic(path, text, mode) {
   const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, text);
+  writeFileSync(tmp, text, "latin1");
   chmodSync(tmp, mode);
   renameSync(tmp, path);
 }
