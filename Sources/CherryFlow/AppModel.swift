@@ -223,8 +223,11 @@ final class AppModel {
 
     init(sample: Bool) {
         self.sample = sample
-        let standard = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("OpenBot/scripts/dispatcher").path
-        folder = UserDefaults.standard.string(forKey: "dispatcherFolder") ?? standard
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let found = DispatcherFolder.resolve(stored: UserDefaults.standard.string(forKey: "dispatcherFolder"), home: home)
+        folder = found.folder
+        // A saved folder that leads to Cherry Flow's dispatcher folder is stored once as the real path (didSet does not run in init).
+        if found.rewrite { UserDefaults.standard.set(DispatcherFolder.standard(home: home), forKey: "dispatcherFolder") }
         if let data = try? Data(contentsOf: colorsFile), let saved = try? JSONDecoder().decode(TopicColors.self, from: data) { colors = saved }
         if !sample, let data = try? Data(contentsOf: calibrationFile), let saved = try? JSONDecoder().decode(Calibration.self, from: data) { calibration = saved }
     }
