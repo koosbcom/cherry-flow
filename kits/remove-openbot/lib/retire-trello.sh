@@ -10,8 +10,13 @@ RT_INSTALL="$NEWD/install.sh"
 # The two exact lines of the Keychain loop in install.sh check().
 RT_LOOP_1='  echo "== keychain:"; for a in trello-key trello-token; do'
 RT_LOOP_2='    security find-generic-password -s openbot-dispatcher -a "$a" >/dev/null 2>&1 && echo "  $a ok" || echo "  $a MISSING"; done'
+# Set while files are edited and the job has not yet been restarted; the next run finishes the restart.
+RT_PENDING="$CF_SUPPORT/retire-trello-restart-pending"
 RT_LOCK_DIR=""
 rt_backup=""
+# Every file this run creates starts private; the edited files get their original mode before the rename.
+rt_old_umask="$(umask)"
+umask 077
 
 rt_fail() {
   echo "retire-trello: $*" >&2
@@ -79,8 +84,9 @@ function members(text) {
 const ms = members(src);
 const hits = ms.map((m, idx) => ({ m, idx })).filter((h) => h.m.key === "keychain");
 if (mode === "plan") {
-  const kind = obj.store && typeof obj.store.kind === "string" ? obj.store.kind : "";
-  process.stdout.write(`${hits.length} ${kind || "-"}`);
+  // Compared here, exactly: bash would drop a trailing newline from "cherry\n".
+  const kind = obj.store ? obj.store.kind : undefined;
+  process.stdout.write(`${hits.length} ${kind === "cherry" ? "cherry" : JSON.stringify(kind ?? null)}`);
   process.exit(0);
 }
 if (hits.length !== 1) throw new Error(`expected one keychain member, found ${hits.length}`);
@@ -99,7 +105,7 @@ fs.writeFileSync(outFile, out);
 # Same lock as apply (key from OLDD, CF_SUPPORT and the domain), so apply, undo and retire-trello
 # never touch the same dispatcher at once.
 rt_acquire_lock() {
-  local key lock_dir recover_dir holder_pid
+  local key lock_dir recover_dir holder_pid acquired=0
   key="$(node -e '
     const fs = require("fs");
     const path = require("path");
@@ -118,21 +124,38 @@ rt_acquire_lock() {
   ' "$OLDD" "$CF_SUPPORT" "$DOMAIN")" || return 1
   lock_dir="/tmp/remove-openbot-apply-${key}.lock"
   recover_dir="${lock_dir}.recover"
-  if ! mkdir "$lock_dir" 2>/dev/null; then
-    # A lock left by a dead process is taken over, once, under the same .recover mutex apply uses.
-    mkdir "$recover_dir" 2>/dev/null || return 1
-    holder_pid="$(tr -d '[:space:]' < "$lock_dir/pid" 2>/dev/null || true)"
-    if [[ "$holder_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder_pid" 2>/dev/null; then
-      rm -rf "$lock_dir" 2>/dev/null || true
-      mkdir "$lock_dir" 2>/dev/null || { rmdir "$recover_dir" 2>/dev/null || true; return 1; }
-    else
-      rmdir "$recover_dir" 2>/dev/null || true
-      return 1
-    fi
-    rmdir "$recover_dir" 2>/dev/null || true
+  if mkdir "$lock_dir" 2>/dev/null; then
+    # A lock with no pid would block every later run, so drop it if the pid cannot be written.
+    rt_write_lock_pid "$lock_dir" || { rm -rf "$lock_dir" 2>/dev/null || true; return 1; }
+    RT_LOCK_DIR="$lock_dir"
+    return 0
   fi
+  # A lock left by a dead process is taken over under the same .recover mutex apply uses. The pid is
+  # written before the mutex is released, so no other run can read the dead pid and remove our lock.
+  mkdir "$recover_dir" 2>/dev/null || return 1
+  holder_pid="$(tr -d '[:space:]' < "$lock_dir/pid" 2>/dev/null || true)"
+  if [[ "$holder_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder_pid" 2>/dev/null; then
+    rm -rf "$lock_dir" 2>/dev/null || true
+    if mkdir "$lock_dir" 2>/dev/null; then
+      if rt_write_lock_pid "$lock_dir"; then
+        acquired=1
+      else
+        rm -rf "$lock_dir" 2>/dev/null || true
+      fi
+    fi
+  fi
+  rmdir "$recover_dir" 2>/dev/null || true
+  [ "$acquired" -eq 1 ] || return 1
   RT_LOCK_DIR="$lock_dir"
-  printf '%s\n' "$$" > "$lock_dir/.pid.$$" && mv "$lock_dir/.pid.$$" "$lock_dir/pid" || return 1
+}
+
+rt_write_lock_pid() {
+  local tmp="$1/.pid.$$"
+  if printf '%s\n' "$$" > "$tmp" 2>/dev/null && mv "$tmp" "$1/pid" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
 }
 
 rt_release_lock() {
@@ -158,7 +181,8 @@ fi
 
 # 2. Everything from the checks to the restart runs under the lock.
 rt_acquire_lock || rt_fail "another remove-openbot apply, undo or retire-trello is running on this dispatcher; nothing changed"
-trap rt_release_lock EXIT
+# Keep the script's exit status: the trap must never turn a failure into 0.
+trap 'rt_exit=$?; rt_release_lock; exit $rt_exit' EXIT
 
 # 3. Only on a moved dispatcher.
 # Read status in full first: head would close the pipe early and pipefail would stop the script.
@@ -173,7 +197,7 @@ rt_status="${rt_status%%$'\n'*}"
 rt_plan="$(node -e "$RT_CONFIG_JS" plan "$RT_CONFIG")" || rt_fail "cannot parse $RT_CONFIG; nothing changed"
 rt_keychain_count="${rt_plan%% *}"
 rt_kind="${rt_plan#* }"
-[ "$rt_kind" = "cherry" ] || rt_fail "config.json store.kind must be cherry, got '$rt_kind'; the dispatcher still reads the Keychain; nothing changed"
+[ "$rt_kind" = "cherry" ] || rt_fail "config.json store.kind must be \"cherry\", got $rt_kind; the dispatcher still reads the Keychain; nothing changed"
 case "$rt_keychain_count" in
   0|1) ;;
   *) rt_fail "$RT_CONFIG has keychain $rt_keychain_count times (expected at most once); fix it by hand; nothing changed" ;;
@@ -220,8 +244,17 @@ case "$rt_loop_count" in
   *) rt_fail "$RT_INSTALL has the Keychain loop $rt_loop_count times (expected once); nothing changed" ;;
 esac
 
-# A failed run puts both files back, so a run that finds nothing to change has nothing left to restart.
+# Nothing left to edit. A run that edited the files but did not restart the job left RT_PENDING;
+# finish that restart before calling it done.
 if [ "$rt_keychain_count" = "0" ] && [ "$rt_loop_count" = "0" ]; then
+  if [ -e "$RT_PENDING" ]; then
+    umask "$rt_old_umask"
+    "$LAUNCHCTL" kickstart -k "$DOMAIN/$NEW_LABEL" \
+      || rt_fail "files are already retired, but the pending 'launchctl kickstart -k $DOMAIN/$NEW_LABEL' failed again; run retire-trello again"
+    rm -f "$RT_PENDING" || rt_fail "restarted $NEW_LABEL, but could not remove $RT_PENDING"
+    echo "retire-trello: already retired; finished the pending restart of $NEW_LABEL"
+    exit 0
+  fi
   echo "retire-trello: already retired: config.json has no keychain and install.sh has no Keychain loop; nothing changed"
   exit 0
 fi
@@ -265,26 +298,35 @@ rt_rewrite() {
     && mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
 }
 
-# Puts back every file this run changed, checks each against the backup, and names the ones that
-# still differ. Exits non-zero with an accurate message either way.
+# Puts back every file this run changed, then compares each with the backup and names only the
+# ones that still differ. Always exits non-zero. RT_PENDING is cleared only when every file is back.
 rt_changed=()
 rt_rollback_fail() {
-  local why="$1" name tmp still=()
-  for name in "${rt_changed[@]}"; do
-    tmp="$NEWD/.$name.retire-trello-restore-$$"
-    if cp -p "$rt_backup/$name" "$tmp" 2>/dev/null && mv -f "$tmp" "$NEWD/$name" 2>/dev/null \
-      && cmp -s "$rt_backup/$name" "$NEWD/$name"; then
-      :
-    else
+  local why="$1" name tmp mode put="" still=""
+  umask 077
+  for name in ${rt_changed[@]+"${rt_changed[@]}"}; do
+    if ! cmp -s "$rt_backup/$name" "$NEWD/$name"; then
+      tmp="$NEWD/.$name.retire-trello-restore-$$"
+      mode="$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o7777).toString(8))' "$rt_backup/$name" 2>/dev/null || true)"
+      if cp "$rt_backup/$name" "$tmp" 2>/dev/null && [ -n "$mode" ] && chmod "$mode" "$tmp" 2>/dev/null; then
+        mv -f "$tmp" "$NEWD/$name" 2>/dev/null || true
+      fi
       rm -f "$tmp" 2>/dev/null || true
-      still+=("$name")
+      if cmp -s "$rt_backup/$name" "$NEWD/$name"; then put="$put $name"; else still="$still $name"; fi
     fi
   done
-  if [ "${#still[@]}" -eq 0 ]; then
-    rt_fail "$why; put back ${rt_changed[*]:-nothing} from $rt_backup, so the dispatcher files are as before"
+  if [ -z "$still" ]; then
+    rm -f "$RT_PENDING" 2>/dev/null || true
+    if [ -n "$put" ]; then
+      rt_fail "$why; put back${put} from $rt_backup, so the dispatcher files are as before"
+    fi
+    rt_fail "$why; no dispatcher file was changed"
   fi
-  rt_fail "$why; could NOT put back ${still[*]}: copy them by hand from $rt_backup into $NEWD"
+  rt_fail "$why; could NOT put back${still}: copy them by hand from $rt_backup into $NEWD, then run retire-trello again"
 }
+
+# Marks the restart as owed before the first edit, so no later run can call it done without restarting.
+printf '%s\n' "$rt_backup" > "$RT_PENDING" || rt_fail "cannot write $RT_PENDING; nothing changed"
 
 if [ "$rt_keychain_count" = "1" ]; then
   rt_rewrite config "$RT_CONFIG" || rt_rollback_fail "writing $RT_CONFIG failed"
@@ -298,9 +340,11 @@ if [ "$rt_loop_count" = "1" ]; then
 fi
 
 # 8. Restart the new job so it reads the new config.json. If that fails, put the files back so the
-# next run starts over and does the restart too.
+# next run starts over; if they cannot all be put back, RT_PENDING stays and the next run restarts.
+umask "$rt_old_umask"
 "$LAUNCHCTL" kickstart -k "$DOMAIN/$NEW_LABEL" \
   || rt_rollback_fail "'launchctl kickstart -k $DOMAIN/$NEW_LABEL' failed; check the job with 'launchctl print $DOMAIN/$NEW_LABEL'"
 
+rm -f "$RT_PENDING" || rt_fail "restarted $NEW_LABEL, but could not remove $RT_PENDING; the next run only restarts again"
 echo "retire-trello: removed keychain from config.json and the Keychain loop from install.sh; restarted $NEW_LABEL"
 echo "originals kept in $rt_backup"

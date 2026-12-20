@@ -4,6 +4,8 @@
 #   B12b retire-trello refuses before 2026-12-23 and while the item exists
 #   F1-F6 (round 1) store.kind trello, kickstart failure, overlapping runs, failed restore,
 #         big numbers in config.json, impossible TODAY
+#   F1-F4, F7-F10 (round 2) "cherry\n", pending restart, stale-lock race, restore names only files
+#         that differ, first write failing, lock without pid, private temp files, temp-file check
 # Runs its own apply to reach ON; it never uses another step's state.
 set -euo pipefail
 # shellcheck source=../mock-lib.sh
@@ -83,6 +85,19 @@ node -e '
   const f = process.argv[1];
   fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"kind\": \"trello\"", "\"kind\": \"cherry\""));
 ' "$NEWD/config.json"
+# F1 (round 2): "cherry\n" is not cherry.
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"kind\": \"cherry\"", "\"kind\": \"cherry\\n\""));
+' "$NEWD/config.json"
+grep -qF '"kind": "cherry\n"' "$NEWD/config.json" || { echo "FAIL: F1 setup" >&2; exit 1; }
+expect_refusal "store.kind cherry-newline (F1)" "2026-12-23" "" "store.kind"
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"kind\": \"cherry\\n\"", "\"kind\": \"cherry\""));
+' "$NEWD/config.json"
 grep -q '"-a","trello-key"' "$FAKE_SECURITY_LOG" || { echo "FAIL: B12b never looked up trello-key" >&2; exit 1; }
 grep -q '"-a","trello-token"' "$FAKE_SECURITY_LOG" || { echo "FAIL: B12b never looked up trello-token" >&2; exit 1; }
 assert_security_log_clean
@@ -145,7 +160,53 @@ chmod 755 "$NEWD"
 [ "$f4_rc" -ne 0 ] || { echo "FAIL: F4 retire-trello exited 0: $f4_out" >&2; exit 1; }
 assert_contains "$f4_out" "could NOT put back config.json install.sh" "F4 message names both files"
 case "$f4_out" in *"so the dispatcher files are as before"*) echo "FAIL: F4 claimed a restore: $f4_out" >&2; exit 1 ;; esac
+[ -e "$CF_SUPPORT/retire-trello-restart-pending" ] || { echo "FAIL: F2 no pending restart recorded" >&2; exit 1; }
 step_ok "F4 a failed restore names the files still to recover"
+
+# F2 (round 2): files stayed edited, so the next run owes the restart and does it, once.
+f2p_kicks="$(kickstarts)"
+f2p_out="$(TODAY=2026-12-23 bash "$KIT/apply.sh" retire-trello 2>&1)" || { echo "FAIL: F2 pending run: $f2p_out" >&2; exit 1; }
+assert_contains "$f2p_out" "finished the pending restart" "F2 pending run message"
+assert_eq "$(kickstarts)" "$((f2p_kicks + 1))" "F2 pending run kickstarts once"
+[ ! -e "$CF_SUPPORT/retire-trello-restart-pending" ] || { echo "FAIL: F2 pending marker left" >&2; exit 1; }
+f2q_out="$(TODAY=2026-12-23 bash "$KIT/apply.sh" retire-trello 2>&1)" || { echo "FAIL: F2 run after pending: $f2q_out" >&2; exit 1; }
+assert_contains "$f2q_out" "nothing changed" "F2 run after pending"
+assert_eq "$(kickstarts)" "$((f2p_kicks + 1))" "F2 run after pending does not kickstart"
+step_ok "F2 a restart left pending is finished by the next run"
+
+# --- F4 (round 2) and F7: a file whose write fails is not named as needing recovery ---
+if command -v chflags >/dev/null 2>&1; then
+  tree_on
+  cp "$NEWD/config.json" "$MOCK_ROOT/config.before.json"
+  cp "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh"
+  # F7: the first write fails, so nothing was changed; the run must still fail.
+  chflags uchg "$NEWD/config.json"
+  f7_rc=0
+  f7_out="$(TODAY=2026-12-23 bash "$KIT/apply.sh" retire-trello 2>&1)" || f7_rc=$?
+  chflags nouchg "$NEWD/config.json"
+  # cp -p in the backup copies the flag too; clear it so the tree can be removed.
+  chflags -R nouchg "$CF_SUPPORT/backups"
+  [ "$f7_rc" -ne 0 ] || { echo "FAIL: F7 exited 0 when config.json could not be written: $f7_out" >&2; exit 1; }
+  assert_contains "$f7_out" "no dispatcher file was changed" "F7 message"
+  cmp -s "$NEWD/config.json" "$MOCK_ROOT/config.before.json" || { echo "FAIL: F7 config.json changed" >&2; exit 1; }
+  [ ! -e "$CF_SUPPORT/retire-trello-restart-pending" ] || { echo "FAIL: F7 pending marker left" >&2; exit 1; }
+  # F4: install.sh cannot be replaced; config.json is put back and install.sh, unchanged, is not named.
+  chflags uchg "$NEWD/install.sh"
+  f4b_rc=0
+  f4b_out="$(TODAY=2026-12-23 bash "$KIT/apply.sh" retire-trello 2>&1)" || f4b_rc=$?
+  chflags nouchg "$NEWD/install.sh"
+  # cp -p in the backup copies the flag too; clear it so the tree can be removed.
+  chflags -R nouchg "$CF_SUPPORT/backups"
+  [ "$f4b_rc" -ne 0 ] || { echo "FAIL: F4 exited 0 when install.sh could not be written: $f4b_out" >&2; exit 1; }
+  assert_contains "$f4b_out" "put back config.json from" "F4 names config.json as put back"
+  case "$f4b_out" in *"could NOT"*|*"config.json install.sh"*) echo "FAIL: F4 named install.sh: $f4b_out" >&2; exit 1 ;; esac
+  cmp -s "$NEWD/config.json" "$MOCK_ROOT/config.before.json" || { echo "FAIL: F4 config.json not put back" >&2; exit 1; }
+  cmp -s "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh" || { echo "FAIL: F4 install.sh changed" >&2; exit 1; }
+  for f in "$NEWD"/.config.json.* "$NEWD"/.install.sh.*; do
+    [ -e "$f" ] && { echo "FAIL: F4 temp file left: $f" >&2; exit 1; }
+  done
+  step_ok "F4 F7 only files that still differ are named, and a failed first write exits non-zero"
+fi
 
 # --- F3: overlapping runs are serialized; exactly one edits and restarts ---
 tree_on
@@ -171,6 +232,43 @@ node -e '
 grep -q security "$NEWD/install.sh" && { echo "FAIL: F3 install.sh has security again" >&2; exit 1; }
 step_ok "F3 overlapping runs are serialized"
 
+# --- F3 (round 2) and F8: two runs meeting a stale lock; exactly one takes it over ---
+tree_on
+f3s_lock="/tmp/remove-openbot-apply-$(node -e '
+  const fs = require("fs");
+  const path = require("path");
+  const crypto = require("crypto");
+  const canonParent = (p) => {
+    const abs = path.resolve(p);
+    let realDir = path.dirname(abs);
+    try { realDir = fs.realpathSync(realDir); } catch {}
+    return path.join(realDir, path.basename(abs));
+  };
+  const [oldd, cfSupport, domain] = process.argv.slice(1);
+  const id = [canonParent(oldd), canonParent(cfSupport), domain].join("\0");
+  process.stdout.write(crypto.createHash("sha256").update(id).digest("hex").slice(0, 24));
+' "$OLDD" "$CF_SUPPORT" "$DOMAIN").lock"
+[ ! -e "$f3s_lock" ] || { echo "FAIL: F8 lock left behind by earlier runs: $f3s_lock" >&2; exit 1; }
+sh -c 'exit 0' &
+f3s_dead=$!
+wait "$f3s_dead" || true
+mkdir "$f3s_lock"
+printf '%s\n' "$f3s_dead" > "$f3s_lock/pid"
+f3s_kicks="$(kickstarts)"
+f3s_rc1=0; f3s_rc2=0
+TODAY=2026-12-23 FAKE_SECURITY_SLEEP=0.5 bash "$KIT/apply.sh" retire-trello > "$MOCK_ROOT/f3s-1.out" 2>&1 &
+f3s_p1=$!
+TODAY=2026-12-23 FAKE_SECURITY_SLEEP=0.5 bash "$KIT/apply.sh" retire-trello > "$MOCK_ROOT/f3s-2.out" 2>&1 &
+f3s_p2=$!
+wait "$f3s_p1" || f3s_rc1=$?
+wait "$f3s_p2" || f3s_rc2=$?
+f3s_out="$(cat "$MOCK_ROOT/f3s-1.out" "$MOCK_ROOT/f3s-2.out")"
+{ { [ "$f3s_rc1" -eq 0 ] && [ "$f3s_rc2" -ne 0 ]; } || { [ "$f3s_rc1" -ne 0 ] && [ "$f3s_rc2" -eq 0 ]; }; } || { echo "FAIL: F3 stale lock: expected one success and one refusal: $f3s_out" >&2; exit 1; }
+assert_eq "$(grep -c '^retire-trello: removed keychain' <<< "$f3s_out" || true)" "1" "F3 stale lock: exactly one run edits"
+assert_eq "$(kickstarts)" "$((f3s_kicks + 1))" "F3 stale lock: exactly one kickstart"
+[ ! -e "$f3s_lock" ] || { echo "FAIL: F8 the winner left the lock behind" >&2; exit 1; }
+step_ok "F3 a stale lock is taken over by one run only, and released"
+
 # --- B12: retire-trello drops the keychain key and the dispatcher still starts on cherry ---
 tree_on
 # F5: a number JSON.parse cannot hold must come out byte for byte.
@@ -181,6 +279,9 @@ node -e '
   fs.writeFileSync(f, t.replace("\"dryRun\": false,", "\"big\": 9223372036854775807,\n  \"dryRun\": false,"));
 ' "$NEWD/config.json"
 grep -q '"big": 9223372036854775807,' "$NEWD/config.json" || { echo "FAIL: F5 setup" >&2; exit 1; }
+# F9: a private config.json stays private, and the run writes under umask 077 even when the caller's is 022.
+chmod 600 "$NEWD/config.json"
+umask 022
 cp "$NEWD/config.json" "$MOCK_ROOT/config.before.json"
 cp "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh"
 install_mode_before="$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$NEWD/install.sh")"
@@ -216,7 +317,10 @@ node -e '
 ' "$MOCK_ROOT/config.before.json" "$MOCK_ROOT/config.expected.json"
 assert_eq "$(( $(wc -l < "$MOCK_ROOT/config.before.json") - $(wc -l < "$MOCK_ROOT/config.expected.json") ))" "3" "F5 expected config drops three lines"
 cmp -s "$MOCK_ROOT/config.expected.json" "$NEWD/config.json" || { diff -u "$MOCK_ROOT/config.expected.json" "$NEWD/config.json" >&2; echo "FAIL: F5 config.json changed beyond keychain" >&2; exit 1; }
-ls "$NEWD"/config.json.* "$NEWD"/.config.json.* >/dev/null 2>&1 && { echo "FAIL: temp file left next to config.json" >&2; exit 1; }
+# F10: each temp-file pattern checked on its own.
+for f in "$NEWD"/config.json.* "$NEWD"/.config.json.* "$NEWD"/.install.sh.*; do
+  [ -e "$f" ] && { echo "FAIL: temp file left next to config.json or install.sh: $f" >&2; exit 1; }
+done
 
 # install.sh: no security, still valid bash, same mode, the rest of check() kept.
 if grep -n 'security' "$NEWD/install.sh" >&2; then
@@ -230,9 +334,13 @@ grep -q '== tests:' "$NEWD/install.sh" || { echo "FAIL: install.sh lost the test
 assert_eq "$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$NEWD/install.sh")" "$install_mode_before" "B12 install.sh mode"
 assert_eq "$(( $(wc -l < "$MOCK_ROOT/install.before.sh") - $(wc -l < "$NEWD/install.sh") ))" "2" "B12 install.sh lost exactly the two keychain lines"
 
+assert_eq "$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$NEWD/config.json")" "600" "F9 config.json mode"
+
 # Both originals are kept in a backup.
 backup="$(find "$CF_SUPPORT/backups" -maxdepth 1 -mindepth 1 -type d -name 'retire-trello-*' | sort | tail -n 1)"
 [ -n "$backup" ] || { echo "FAIL: no retire-trello backup" >&2; exit 1; }
+assert_eq "$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$backup")" "700" "F9 backup folder made under umask 077"
+assert_eq "$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$backup/config.json")" "600" "F9 backup config.json mode"
 cmp -s "$backup/config.json" "$MOCK_ROOT/config.before.json" || { echo "FAIL: backup config.json differs from the original" >&2; exit 1; }
 cmp -s "$backup/install.sh" "$MOCK_ROOT/install.before.sh" || { echo "FAIL: backup install.sh differs from the original" >&2; exit 1; }
 
