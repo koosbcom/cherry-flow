@@ -167,6 +167,7 @@ extension SendBackLedger {
         if let f = followed[card], sentBackHere(f, board: board, builder: builder) { finish(card); cleared = true }
         if held[card]?.board == board { held[card] = nil; cleared = true }
         if cleared { handled[card] = nil }
+        if let h = conflictHelp[card], sendBackEntryHere(h.board, current: board) { conflictHelp[card] = nil }
         conflictAutoSent[card] = nil
     }
 }

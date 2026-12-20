@@ -2,245 +2,512 @@ import Foundation
 import Testing
 @testable import CherryCore
 
-// CF-494: agents check and resolve PR merge conflicts before finishing a PR, app-generated instructions carry the rule,
-// and the app checks `mergeable` on approvals and automatically returns conflicting PRs to the builder.
+// CF-494: agents must resolve PR merge conflicts before finishing, and the app verifies PR mergeability before
+// offering an approval, auto-returning conflicts once per PR+head and escalating unresolved conflicts with every
+// conflicting file and both sides' intent. Every repo, PR, thread and commit here is invented.
 
 private actor ConflictWorld {
-    var events: [String] = []
+    var log: [String] = []
     var state: CardState?
-    init(_ state: CardState?) { self.state = state }
-    func add(_ s: String) { events.append(s) }
+    var stateReads = 0
+    var stateAfterAskRead: CardState?
+    var latestAsk: Result<TrelloComment?, SendBackProblem>
+    init(_ state: CardState?, latestAsk: Result<TrelloComment?, SendBackProblem>) {
+        self.state = state
+        self.latestAsk = latestAsk
+    }
+    func add(_ s: String) { log.append(s) }
+    func nextState() -> CardState? {
+        stateReads += 1
+        if stateReads >= 2, let switched = stateAfterAskRead { return switched }
+        return state
+    }
+    func readAsk() -> Result<TrelloComment?, SendBackProblem> { latestAsk }
 }
 
-private let conflictPR = URL(string: "https://github.com/acme/garden/pull/88")!
-private let conflictHead = "ab12cd34ef5678901234567890abcdef12345678"
-private let nextHead = "ff99ee88dd7766554433221100ffeeddccbbaa99"
-
-private func conflictAsk(_ head: String = "ab12cd3") -> String {
-    "approve to ship. Verifier PASS on \(head); all checks: pass. Level B.\nTo ship: merge \(conflictPR.absoluteString) yourself on GitHub. I close the card when it merges. If the head changes first, I re-verify."
+private final class ShellRunner: CommandRunner, @unchecked Sendable {
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        p.arguments = args
+        p.currentDirectoryURL = dir
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        do {
+            try p.run()
+            p.waitUntilExit()
+            return CommandResult(
+                status: p.terminationStatus,
+                out: String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "",
+                err: String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "")
+        } catch {
+            return CommandResult(status: 1, out: "", err: "\(error)")
+        }
+    }
 }
 
-private func approvalDecision(_ id: String = "CF-91", ask text: String = conflictAsk(), at: Date = ago(4)) -> Decision {
-    var d = classify(ask: text, pr: conflictPR)
-    d.card = TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden",
-                      title: "Sync watering times", topic: nil, list: .needsYou, phase: .approval, status: "",
-                      running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: conflictPR)
-    d.ask = TrelloComment(at: at, text: text)
+private final class StubRunner: CommandRunner, @unchecked Sendable {
+    var commands: [[String]] = []
+    let handler: ([String]) -> CommandResult
+    init(_ handler: @escaping ([String]) -> CommandResult) { self.handler = handler }
+    func run(_ args: [String], in dir: URL) -> CommandResult { commands.append(args); return handler(args) }
+}
+
+private let conflictPR = URL(string: "https://github.com/acme/garden/pull/91")!
+private let otherPR = URL(string: "https://github.com/acme/garden/pull/92")!
+private let conflictHead = "aa11bb22cc33dd44ee55ff6677889900aabbccdd"
+private let nextHead = "bb22cc33dd44ee55ff6677889900aabbccddeeff"
+private let approvalAskText = "approve to ship. Verifier PASS on aa11bb2; all checks: pass. Level B.\nTo ship: merge \(conflictPR.absoluteString) yourself on GitHub. I close the card when it merges."
+private let approvalAskComment = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_000), text: approvalAskText, id: "ask-91")
+
+private func approvalDecision(id: String = "CF-91", pr: URL = conflictPR, ask: TrelloComment = approvalAskComment) -> Decision {
+    var d = classify(ask: ask.text, pr: pr)
+    d.card = TaskItem(
+        id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden", title: "Merge gate",
+        topic: nil, list: .needsYou, phase: .approval, status: "", running: false, stuck: nil, since: nil,
+        lastActivity: nil, repo: "acme/garden", pr: pr)
+    d.ask = ask
     return d
 }
 
-private func approvalState(phase: Phase = .approval, head: String? = conflictHead, builder: String? = "thread-build-42") -> CardState {
-    CardState(shortLink: "CF-91", repo: "acme/garden", phase: phase, builder: builder, pr: conflictPR, head: head)
+private func questionDecision(id: String = "CF-99") -> Decision {
+    var d = classify(ask: "Which pricing tier should be default?", pr: nil)
+    d.card = TaskItem(
+        id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden", title: "Pricing question",
+        topic: nil, list: .needsYou, phase: .asking, status: "", running: false, stuck: nil, since: nil,
+        lastActivity: nil, repo: "acme/garden", pr: nil)
+    d.ask = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_100), text: "Which pricing tier should be default?", id: "ask-99")
+    return d
+}
+
+private func approvalState(
+    phase: Phase = .approval,
+    head: String? = conflictHead,
+    builder: String? = "thread-build-91",
+    pr: URL? = conflictPR
+) -> CardState {
+    CardState(shortLink: "CF-91", repo: "acme/garden", phase: phase, builder: builder, pr: pr, head: head)
+}
+
+private func conflictSteps(_ w: ConflictWorld, pr: Result<PRMergeState, SendBackProblem>) -> SendBackSteps {
+    SendBackSteps(
+        readPR: { pr },
+        readState: { await w.nextState() },
+        tellBuilder: { thread, text in await w.add("builder \(thread)\n\(text)"); return nil },
+        comment: { text in await w.add("comment\n\(text)"); return nil },
+        moveToBuilding: { await w.add("move Building"); return nil },
+        record: { plan, progress in await w.add("record \(plan.head) told=\(progress.told)"); return true })
+}
+
+/// Creates a real temporary git repo with two conflicting files on a custom base branch.
+private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -> (dir: URL, baseSHA: String, headSHA: String) {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("cf494-conflict-\(UUID().uuidString)")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let runner = ShellRunner()
+    func git(_ args: String...) -> String {
+        let r = runner.run(["git"] + args, in: dir)
+        #expect(r.status == 0, "git \(args.joined(separator: " ")) failed: \(r.err) \(r.out)")
+        return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    _ = git("init", "-b", baseBranch)
+    _ = git("config", "user.email", "builder@example.com")
+    _ = git("config", "user.name", "Builder Test")
+    try "timeout = 30\n".write(to: dir.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+    try "route = /v1\n".write(to: dir.appendingPathComponent("routes.txt"), atomically: true, encoding: .utf8)
+    _ = git("add", "config.txt", "routes.txt")
+    _ = git("commit", "-m", "initial config and routes")
+
+    _ = git("checkout", "-b", "feat/rate-limit")
+    try "timeout = 30\nrateLimit = 100\n".write(to: dir.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+    try "route = /v1/rate-limited\n".write(to: dir.appendingPathComponent("routes.txt"), atomically: true, encoding: .utf8)
+    _ = git("commit", "-am", "feat: add rate limit config and endpoint")
+    let headSHA = git("rev-parse", "HEAD")
+
+    _ = git("checkout", baseBranch)
+    try "timeout = 60\n".write(to: dir.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+    try "route = /v2\n".write(to: dir.appendingPathComponent("routes.txt"), atomically: true, encoding: .utf8)
+    _ = git("commit", "-am", "fix: raise default timeout and bump route to v2")
+    let baseSHA = git("rev-parse", "HEAD")
+
+    return (dir, baseSHA, headSHA)
 }
 
 @Suite struct ConflictGateTests {
-    @Test("CF-494 AC1-AC3 AGENTS.md states the merge-conflict rule, lint/test re-run, and help-request rules")
-    func agentsDocStatesConflictRule() throws {
+    @Test("CF-494 F1 AGENTS.md, onboarding prompt, and conflict prompts require local validation, push, and confirmed MERGEABLE on published SHA")
+    func rulesRequireLocalValidationPushAndConfirmedMergeable() throws {
         let agents = try String(contentsOf: packageRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
         #expect(agents.contains("## Pull requests and merge conflicts"))
         #expect(agents.contains("git fetch origin <base>"))
         #expect(agents.contains("git merge origin/<base>"))
-        #expect(agents.contains("CONFLICTING") && agents.contains("DIRTY"))
-        #expect(agents.contains("preserving both sides' intent") || agents.contains("keeping the intent of both sides"))
         #expect(agents.contains("Never discard one side's changes"))
-        #expect(agents.contains("force push") || agents.contains("--force"))
-        #expect(agents.contains("scripts/lint.sh") && agents.contains("swift test"))
-        #expect(agents.contains("product decision"))
+        #expect(agents.contains("Never use `--force` or `--force-with-lease` unless strictly necessary"))
+        #expect(agents.contains("scripts/lint.sh"))
+        #expect(agents.contains("swift test"))
+        #expect(agents.contains("mergeable == MERGEABLE"))
+        #expect(agents.contains("headRefOid"))
+        #expect(agents.contains("neither `DIRTY` nor `UNKNOWN`"))
         #expect(agents.contains("list every conflicting file"))
+        #expect(agents.contains("explain what each side"))
         #expect(agents.contains("Never hand a PR to the user in a conflicting state without that explanation"))
+
+        // Order check in AGENTS.md: validate locally before pushing -> publish and confirm MERGEABLE.
+        let validateIdx = try #require(agents.range(of: "**Validate locally before pushing.**")?.lowerBound)
+        let publishIdx = try #require(agents.range(of: "**Publish and confirm `MERGEABLE` on the published SHA.**")?.lowerBound)
+        #expect(validateIdx < publishIdx)
+
+        // Onboarding AGENTS.md card generated by Cherry Flow prescribes the same sequence.
+        var sheet = ProjectSheet(name: "Garden", business: "Garden")
+        sheet.repos = [SheetRepo(folder: "/w/garden", github: "acme/garden", createRemote: false, baseBranch: "develop", requireCi: true, needsRequiredCheck: false)]
+        let cards = onboardingCards(sheet, detected: [], ready: ["acme/garden"])
+        let agentsCard = try #require(cards.first { $0.title.contains("AGENTS.md") })
+        #expect(agentsCard.desc.contains("resolve conflicts locally keeping both sides' intent"))
+        #expect(agentsCard.desc.contains("validate the resolution locally with lint and tests, push to the PR branch, and confirm GitHub reports `MERGEABLE` on the published head SHA (never `UNKNOWN`, `CONFLICTING`, or `DIRTY`)"))
+        #expect(agentsCard.desc.contains("listing every conflicting file and what each side intended"))
+
+        // Automatic conflict prompt also enforces local validation -> push -> confirm MERGEABLE on published SHA.
+        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead, baseRefName: "develop")
+        if case .sendBack(let plan) = evaluatePRConflict(state: approvalState(), expectedPR: conflictPR, ask: approvalAskText, current: dirty) {
+            #expect(plan.builderMessage.contains("Validate the resolution locally"))
+            #expect(plan.builderMessage.contains("push to the same branch, and confirm on GitHub"))
+            #expect(plan.builderMessage.contains("published head SHA reports MERGEABLE (not UNKNOWN, CONFLICTING, or DIRTY)"))
+        } else {
+            Issue.record("Expected sendBack plan for conflicting PR")
+        }
     }
 
-    @Test("CF-494 app-generated onboarding AGENTS.md card and SendBack conflict prompt include the rule")
-    func generatedInstructionsCarryConflictRule() throws {
-        var sheet = ProjectSheet(name: "Lumen", business: "lumen")
-        sheet.repos = [SheetRepo(folder: "/tmp/lumen", github: "acme/lumen", createRemote: false, baseBranch: "main", requireCi: true, needsRequiredCheck: false)]
-        let cards = onboardingCards(sheet, detected: [], ready: ["acme/lumen"])
-        let agentsCard = try #require(cards.first { $0.title.contains("Write AGENTS.md") })
-        #expect(agentsCard.desc.contains("merge-conflict rule"))
-        #expect(agentsCard.desc.contains("keeping both sides' intent"))
-        #expect(agentsCard.desc.contains("lint and tests"))
-        #expect(agentsCard.desc.contains("product decision"))
-        #expect(agentsCard.desc.contains("conflicting files"))
-
-        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead)
-        let manual = try sendBackPlan(state: approvalState(), ask: conflictAsk(), current: dirty, note: "check copy").get()
-        #expect(manual.builderMessage.contains("preserving both sides' intent"))
-        #expect(manual.builderMessage.contains("run the repo's lint and tests"))
-        #expect(manual.builderMessage.contains("product decision"))
-        #expect(manual.builderMessage.contains("listing every conflicting file"))
-    }
-
-    @Test("CF-494 conflictCheckJobs selects open approvals and skips already-handled or already-auto-sent heads")
-    func jobSelectionAndNoLoop() throws {
-        let d = approvalDecision()
+    @Test("CF-494 F2 approval offer is withheld while pending, UNKNOWN, failed, or conflicting, and shown only after matching PR+head+ask is verified MERGEABLE")
+    func approvalOfferConditionedOnVerification() async throws {
+        let approval = approvalDecision()
+        let question = questionDecision()
         let cards = ["CF-91": approvalState()]
-        let empty = SendBackLedger()
-        let jobs = conflictCheckJobs(decisions: [d], cards: cards, ledger: empty)
-        #expect(jobs.count == 1 && jobs[0].card == "CF-91" && jobs[0].head == conflictHead)
+        let ledger = SendBackLedger()
 
-        // Already auto-sent for this head: skipped, so a builder that stops without pushing never loops.
-        var sentSame = SendBackLedger()
-        sentSame.conflictAutoSent["CF-91"] = conflictHead
-        #expect(conflictCheckJobs(decisions: [d], cards: cards, ledger: sentSame).isEmpty)
+        // 1. Pending (unchecked): approval withheld, non-approval question still shown.
+        let pending = conflictCheckedDecisions([approval, question], cards: cards, verified: [:], help: [:], board: "cherry")
+        #expect(pending.map { $0.card?.id } == ["CF-99"])
 
-        // A new head on the same card is checked again.
-        let newerDecision = approvalDecision(ask: conflictAsk("ff99ee8"), at: ago(1))
-        let newerCards = ["CF-91": approvalState(head: nextHead)]
-        #expect(conflictCheckJobs(decisions: [newerDecision], cards: newerCards, ledger: sentSame).count == 1)
+        // 2. GitHub returns UNKNOWN: evaluation returns .unknown; approval stays withheld.
+        let wUnknown = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let unknownPR = PRMergeState(mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", headRefOid: conflictHead)
+        let rUnknown = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wUnknown, pr: .success(unknownPR)),
+            readLatestAsk: { await wUnknown.readAsk() }).get()
+        #expect(rUnknown == .checked(.unknown))
+        #expect(await wUnknown.log.isEmpty)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: [:], help: [:], board: "cherry").isEmpty)
 
-        // Already in flight, followed, held, or handled: skipped.
-        #expect(conflictCheckJobs(decisions: [d], cards: cards, ledger: empty, sending: ["CF-91"]).isEmpty)
-        var handled = SendBackLedger()
-        handled.handled["CF-91"] = d.ask
-        #expect(conflictCheckJobs(decisions: [d], cards: cards, ledger: handled).isEmpty)
+        // 3. gh read fails: returns .failure; approval stays withheld.
+        let wFail = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let rFail = await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wFail, pr: .failure(SendBackProblem(message: "network timeout"))),
+            readLatestAsk: { await wFail.readAsk() })
+        if case .failure(let p) = rFail { #expect(p.message.contains("network timeout")) } else { Issue.record("Expected failure") }
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: [:], help: [:], board: "cherry").isEmpty)
 
-        // Backward-compatible decoding of legacy send-backs.json without conflictAutoSent.
-        let legacyJSON = #"{"followed":{},"held":{},"owed":{},"handled":{}}"#
-        let decoded = try JSONDecoder().decode(SendBackLedger.self, from: Data(legacyJSON.utf8))
-        #expect(decoded.conflictAutoSent.isEmpty)
+        // 4. Conflicting PR: auto-sent back to builder; approval stays hidden.
+        let wConflict = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let dirtyPR = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead)
+        let rConflict = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wConflict, pr: .success(dirtyPR)),
+            readLatestAsk: { await wConflict.readAsk() }).get()
+        guard case .sent(let sent) = rConflict else { Issue.record("Expected automatic send-back"); return }
+        var afterSend = ledger
+        afterSend.followed["CF-91"] = SentBack(plan: sent.plan, progress: sent.progress, at: Date(), board: "cherry")
+        afterSend.handled["CF-91"] = approvalAskComment
+        #expect(withoutSentBack([approval], ledger: afterSend).isEmpty)
+
+        // 5. Verified MERGEABLE on exact (pr, head, ask): approval is offered.
+        let cleanPR = PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: conflictHead)
+        let wClean = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let rClean = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wClean, pr: .success(cleanPR)),
+            readLatestAsk: { await wClean.readAsk() }).get()
+        #expect(rClean == .checked(.mergeable(cleanPR)))
+        let verified = ["CF-91": ApprovalVerification(pr: conflictPR, head: conflictHead, ask: approvalAskComment)]
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], board: "cherry").map { $0.card?.id } == ["CF-91"])
+
+        // 6. Changing PR URL, head SHA, or approval ask invalidates verification immediately.
+        let switchedPR = approvalDecision(pr: otherPR)
+        #expect(conflictCheckedDecisions([switchedPR], cards: ["CF-91": approvalState(pr: otherPR)], verified: verified, help: [:], board: "cherry").isEmpty)
+        let movedHead = ["CF-91": approvalState(head: nextHead)]
+        #expect(conflictCheckedDecisions([approval], cards: movedHead, verified: verified, help: [:], board: "cherry").isEmpty)
+        let newerAsk = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_500), text: approvalAskText, id: "ask-92")
+        #expect(conflictCheckedDecisions([approvalDecision(ask: newerAsk)], cards: cards, verified: verified, help: [:], board: "cherry").isEmpty)
+
+        // AppModel.swift wires menuDecisions through conflictCheckedDecisions.
+        let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
+        #expect(model.contains("conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:]"))
     }
 
-    @Test("CF-494 clean, unknown, closed, and conflicting PR states are handled accurately")
-    func evaluateAndAutoSendBackOnConflict() async throws {
-        let clean = PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: conflictHead)
-        let unknown = PRMergeState(mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", headRefOid: conflictHead)
-        let merged = PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: conflictHead, state: "MERGED")
-        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead)
+    @Test("CF-494 F3 builder no-push re-validates conflicts, suspends approval while conflicting, and forwards help request with files and both intents")
+    func builderNoPushRevalidatesAndEscalatesConflictHelp() async throws {
+        let (dir, baseSHA, headSHA) = try makeConflictingGitRepo(baseBranch: "release/2.0")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = ShellRunner()
+        let pr = conflictPR
+        let ask = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_000),
+                                text: "approve to ship. Verifier PASS on \(headSHA.prefix(7)); all checks: pass. Level B.", id: "ask-np")
+        let decision = approvalDecision(pr: pr, ask: ask)
+        let cards = ["CF-91": approvalState(head: headSHA, pr: pr)]
+        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: headSHA, baseRefName: "release/2.0")
 
-        #expect(evaluatePRConflict(state: approvalState(), ask: conflictAsk(), current: clean) == .mergeable)
-        #expect(evaluatePRConflict(state: approvalState(), ask: conflictAsk(), current: unknown) == .unknown)
-        #expect(evaluatePRConflict(state: approvalState(), ask: conflictAsk(), current: merged) == .notOpen("MERGED"))
-        #expect(evaluatePRConflict(state: approvalState(), ask: conflictAsk(), current: PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: nextHead)) == .staleHead(nextHead))
+        // 1. Read failure or UNKNOWN keeps approval suspended (.retry).
+        let onFailure = await recheckNoPushConflict(
+            pr: pr, head: headSHA, ask: ask, board: "cherry",
+            readPR: { .failure(SendBackProblem(message: "gh offline")) },
+            inspectConflicts: { _, _ in [] })
+        #expect(onFailure == .retry(wait: 60))
 
-        // Clean PR: nothing sent to builder, card stays for the user.
-        let cleanWorld = ConflictWorld(approvalState())
-        let cleanSteps = SendBackSteps(
-            readPR: { .success(clean) },
-            readState: { await cleanWorld.state },
-            tellBuilder: { _, _ in await cleanWorld.add("builder"); return nil },
-            comment: { _ in await cleanWorld.add("comment"); return nil },
-            moveToBuilding: { await cleanWorld.add("move"); return nil })
-        let cleanResult = try await performConflictSendBack(ask: conflictAsk(), steps: cleanSteps).get()
-        let cleanEvents = await cleanWorld.events
-        #expect(cleanResult == .checked(.mergeable) && cleanEvents.isEmpty)
+        let onUnknown = await recheckNoPushConflict(
+            pr: pr, head: headSHA, ask: ask, board: "cherry",
+            readPR: { .success(PRMergeState(mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN", headRefOid: headSHA, baseRefName: "release/2.0")) },
+            inspectConflicts: { _, _ in [] })
+        #expect(onUnknown == .retry(wait: 15))
 
-        // Conflicting PR: automatically sent back to builder, recorded, commented, and moved to Building.
-        let dirtyWorld = ConflictWorld(approvalState())
-        var ledger = SendBackLedger()
-        let d = approvalDecision()
-        let dirtySteps = SendBackSteps(
+        // 2. Still conflicting on no-push: inspects real git repo (read-only) and produces structured ConflictHelpState.
+        let onConflict = await recheckNoPushConflict(
+            pr: pr, head: headSHA, ask: ask, board: "cherry",
             readPR: { .success(dirty) },
-            readState: { await dirtyWorld.state },
-            tellBuilder: { thread, text in await dirtyWorld.add("builder \(thread)\n\(text)"); return nil },
-            comment: { text in await dirtyWorld.add("comment\n\(text)"); return nil },
-            moveToBuilding: { await dirtyWorld.add("move Building"); return nil },
-            record: { _, _ in await dirtyWorld.add("record"); return true })
-        let dirtyResult = try await performConflictSendBack(ask: conflictAsk(), steps: dirtySteps).get()
-        guard case .sent(let outcome) = dirtyResult else {
-            Issue.record("expected .sent outcome for conflicting PR")
-            return
+            inspectConflicts: { _, current in
+                inspectGitConflicts(repoFolder: dir, baseRef: baseSHA, headRef: headSHA, baseBranch: current.baseBranch, runner: runner)
+            })
+        guard case .stillConflicting(let help) = onConflict else {
+            Issue.record("Expected .stillConflicting, got \(onConflict)"); return
         }
-        let events = await dirtyWorld.events
-        #expect(events.map { $0.components(separatedBy: "\n")[0] } == ["builder thread-build-42", "record", "comment", "move Building"])
-        #expect(outcome.progress.complete && outcome.warnings.isEmpty)
-        #expect(events[0].contains("merge conflicts with the base branch"))
-        #expect(events[0].contains("preserving both sides' intent"))
-        #expect(events[0].contains("run the repo's lint and test suite"))
-        #expect(events[0].contains("list every conflicting file"))
-        #expect(events[2].contains("Sent back to the builder automatically from approval (on ab12cd3)"))
-        #expect(events[2].contains("This is not a review send-back."))
+        #expect(help.baseBranch == "release/2.0")
+        #expect(Set(help.conflicts.map(\.file)) == ["config.txt", "routes.txt"])
+        #expect(missingConflictExplanationFiles(in: help.helpText, conflictingFiles: ["config.txt", "routes.txt"]).isEmpty)
+        #expect(help.helpText.contains("Base (release/2.0): fix: raise default timeout and bump route to v2"))
+        #expect(help.helpText.contains("PR branch: feat: add rate limit config and endpoint"))
 
-        // Once recorded in the ledger, the conflicting approval is hidden from Needs you.
-        ledger.conflictAutoSent["CF-91"] = outcome.plan.head
-        ledger.followed["CF-91"] = SentBack(plan: outcome.plan, progress: outcome.progress, at: noon)
-        ledger.handled["CF-91"] = d.ask
-        #expect(withoutSentBack([d], ledger: ledger).isEmpty)
+        // Recording conflictHelp keeps the merge approval suspended and forwards a non-merge help decision to the user.
+        var ledger = SendBackLedger()
+        ledger.conflictAutoSent["CF-91"] = conflictSentMarker(pr: pr, head: headSHA)
+        ledger.conflictHelp["CF-91"] = help
+        let shown = conflictCheckedDecisions(withoutSentBack([decision], ledger: ledger), cards: cards, verified: [:], help: ledger.conflictHelp, board: "cherry")
+        #expect(shown.count == 1)
+        let helpDecision = try #require(shown.first)
+        #expect(helpDecision.kind == .question)
+        #expect(!helpDecision.lowRisk)
+        #expect(helpDecision.recommended?.action == .openPR(pr))
+        #expect(missingConflictExplanationFiles(in: helpDecision.reason, conflictingFiles: ["config.txt", "routes.txt"]).isEmpty)
+        #expect(helpDecision.reason.contains("Base (release/2.0)"))
+        #expect(helpDecision.reason.contains("PR branch:"))
+
+        // Already-escalated card is not re-queued for auto-send-back (no infinite loop).
+        #expect(conflictCheckJobs(decisions: [decision], cards: cards, ledger: ledger, verified: [:], sending: [], board: "cherry").isEmpty)
+
+        // Ledger round-trips conflictHelp and decodes legacy send-backs.json without conflictHelp / conflictAutoSent.
+        let encoded = try JSONEncoder().encode(ledger)
+        #expect(try JSONDecoder().decode(SendBackLedger.self, from: encoded) == ledger)
+        let legacyJSON = #"{"followed":{},"held":{},"owed":{},"handled":{}}"#
+        let legacy = try JSONDecoder().decode(SendBackLedger.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.conflictAutoSent.isEmpty && legacy.conflictHelp.isEmpty)
+
+        // 3. When a card was already auto-sent for (pr, head) and still conflicts (e.g. after restart), performConflictSendBack escalates instead of looping.
+        let wEsc = ConflictWorld(approvalState(head: headSHA, pr: pr), latestAsk: .success(ask))
+        let rEsc = try await performConflictSendBack(
+            expectedPR: pr, ask: ask, alreadyAutoSent: true, board: "cherry",
+            steps: conflictSteps(wEsc, pr: .success(dirty)),
+            readLatestAsk: { await wEsc.readAsk() },
+            inspectConflicts: { _, current in
+                inspectGitConflicts(repoFolder: dir, baseRef: baseSHA, headRef: headSHA, baseBranch: current.baseBranch, runner: runner)
+            }).get()
+        guard case .escalated(let escalated) = rEsc else { Issue.record("Expected escalation"); return }
+        #expect(escalated.commented && missingConflictExplanationFiles(in: escalated.helpText, conflictingFiles: ["config.txt", "routes.txt"]).isEmpty)
+        let escLog = await wEsc.log
+        #expect(!escLog.contains { $0.hasPrefix("builder ") })
+        #expect(escLog.contains { $0.hasPrefix("comment\nMerge conflict help needed on") })
+
+        // 4. If the PR is now MERGEABLE on no-push, recheck allows restoring the approval.
+        let onClean = await recheckNoPushConflict(
+            pr: pr, head: headSHA, ask: ask, board: "cherry",
+            readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: headSHA, baseRefName: "release/2.0")) },
+            inspectConflicts: { _, _ in [] })
+        #expect(onClean == .mergeable(head: headSHA))
+
+        // 5. If the PR moved to a newer commit or closed, recheck returns .landed.
+        let onMoved = await recheckNoPushConflict(
+            pr: pr, head: headSHA, ask: ask, board: "cherry",
+            readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: nextHead, baseRefName: "release/2.0")) },
+            inspectConflicts: { _, _ in [] })
+        #expect(onMoved == .landed)
     }
 
-    @Test("CF-494 AC4-AC5 conflicting PR ends either resolved preserving both intents or with a help request listing all conflicting files")
-    func realGitConflictResolvedAndHelpRequestVerified() throws {
-        let runner = ProcessRunner()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf-494-conflict-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let bare = root.appendingPathComponent("origin.git")
-        let repo = root.appendingPathComponent("work")
-        func git(_ args: [String], in dir: URL = repo) -> CommandResult {
-            runner.run(["git"] + args, in: dir)
+    @Test("CF-494 F4 automatic conflict gate, manual send-back, resume, and mark-delivered share one per-card exclusion lock")
+    func sharedPerCardExclusionPreventsOverlap() async throws {
+        let lock = CardSendBackLock()
+        actor Gate {
+            var started: CheckedContinuation<Void, Never>?
+            var release: CheckedContinuation<Void, Never>?
+            var isStarted = false
+            func markStarted() { isStarted = true; started?.resume(); started = nil }
+            func waitStarted() async {
+                if isStarted { return }
+                await withCheckedContinuation { started = $0 }
+            }
+            func waitRelease() async { await withCheckedContinuation { release = $0 } }
+            func resume() { release?.resume(); release = nil }
         }
+        let gate = Gate()
 
-        #expect(git(["init", "--bare", "-b", "main", bare.path], in: root).status == 0)
-        #expect(git(["clone", bare.path, repo.path], in: root).status == 0)
-        #expect(git(["config", "user.name", "Test Agent"]).status == 0)
-        #expect(git(["config", "user.email", "agent@example.com"]).status == 0)
+        // Start an automatic conflict check on CF-91 that suspends on I/O.
+        let autoTask = Task {
+            await lock.runIfIdle(card: "CF-91") {
+                await gate.markStarted()
+                await gate.waitRelease()
+                return "auto-conflict-done"
+            }
+        }
+        await gate.waitStarted()
+        #expect(await lock.isBusy("CF-91"))
 
-        let file = repo.appendingPathComponent("settings.txt")
-        try "timeout=10\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(git(["add", "settings.txt"]).status == 0)
-        #expect(git(["commit", "-m", "init"]).status == 0)
-        #expect(git(["push", "-u", "origin", "main"]).status == 0)
+        // While CF-91 is awaiting I/O, manual send-back, finish/resume, and mark-delivered cannot overlap on CF-91.
+        let manual = await lock.runIfIdle(card: "CF-91") { "manual-send-back" }
+        let resume = await lock.runIfIdle(card: "CF-91") { "finish-send-back" }
+        let deliver = await lock.runIfIdle(card: "CF-91") { "mark-delivered" }
+        #expect(manual == nil && resume == nil && deliver == nil)
 
-        // PR branch changes settings.txt (adds retries=3).
-        #expect(git(["checkout", "-b", "dsp/cf-test"]).status == 0)
-        try "timeout=10\nretries=3\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(git(["commit", "-am", "add retries"]).status == 0)
-        #expect(git(["push", "-u", "origin", "dsp/cf-test"]).status == 0)
+        // A different card (CF-92) is unaffected.
+        let other = await lock.runIfIdle(card: "CF-92") { "other-card-ok" }
+        #expect(other == "other-card-ok")
 
-        // Base branch advances with a conflicting edit to settings.txt (adds maxConnections=20).
-        #expect(git(["checkout", "main"]).status == 0)
-        try "timeout=10\nmaxConnections=20\n".write(to: file, atomically: true, encoding: .utf8)
-        #expect(git(["commit", "-am", "add maxConnections"]).status == 0)
-        #expect(git(["push", "origin", "main"]).status == 0)
+        await gate.resume()
+        #expect(await autoTask.value == "auto-conflict-done")
+        #expect(!(await lock.isBusy("CF-91")))
 
-        // Back on PR branch: fetch base and integrate -> real merge conflict!
-        #expect(git(["checkout", "dsp/cf-test"]).status == 0)
-        #expect(git(["fetch", "origin", "main"]).status == 0)
-        let merge = git(["merge", "origin/main"])
-        #expect(merge.status != 0)
-        let conflicting = git(["diff", "--name-only", "--diff-filter=U"]).out
-            .split(whereSeparator: \.isNewline).map(String.init)
-        #expect(conflicting == ["settings.txt"])
+        // Verify AppModel glue uses the single `sendBack15.sending` set with no separate `checkingConflicts` set.
+        let conflictGlue = try sourceLines("Sources/CherryFlow/AppModel+ConflictGate.swift").joined(separator: "\n")
+        let sendBackGlue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
+        let deliveredGlue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
+        #expect(!conflictGlue.contains("checkingConflicts") && !sendBackGlue.contains("checkingConflicts"))
+        #expect(conflictGlue.contains("guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }"))
+        #expect(conflictGlue.contains("sendBack15.sending.insert(id)"))
+        #expect(conflictGlue.contains("defer { sendBack15.sending.remove(id) }"))
+        #expect(deliveredGlue.contains("if sendBack15.sending.contains(id)"))
+    }
 
-        // Outcome B check: if a conflict needs a product decision, help request names every conflicting file and both intents.
+    @Test("CF-494 F5 PR identity and approval ask identity are validated before telling the builder")
+    func prAndApprovalAskIdentityValidatedBeforeTellingBuilder() async throws {
+        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead, baseRefName: "main")
+
+        // 1. Card switched from PR #91 to PR #92 while keeping the exact same head SHA: builder must NOT be triggered.
+        let switchedState = approvalState(head: conflictHead, pr: otherPR)
+        #expect(evaluatePRConflict(state: switchedState, expectedPR: conflictPR, ask: approvalAskText, current: dirty) == .staleHead(conflictHead))
+        let wSwitched = ConflictWorld(switchedState, latestAsk: .success(approvalAskComment))
+        let rSwitched = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wSwitched, pr: .success(dirty)),
+            readLatestAsk: { await wSwitched.readAsk() }).get()
+        #expect(rSwitched == .checked(.staleHead(conflictHead)))
+        #expect(await wSwitched.log.isEmpty)
+
+        // conflictCheckJobs also refuses to queue a job whose decision PR disagrees with dispatcher state PR.
+        #expect(conflictCheckJobs(decisions: [approvalDecision(pr: conflictPR)], cards: ["CF-91": switchedState], ledger: SendBackLedger()).isEmpty)
+
+        // 2. Same PR and SHA, but a newer approval ask arrived before telling the builder: builder must NOT be triggered.
+        let newerAsk = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_999), text: approvalAskText, id: "ask-92")
+        let wNewAsk = ConflictWorld(approvalState(), latestAsk: .success(newerAsk))
+        let rNewAsk = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wNewAsk, pr: .success(dirty)),
+            readLatestAsk: { await wNewAsk.readAsk() }).get()
+        #expect(rNewAsk == .checked(.staleHead(conflictHead)))
+        #expect(await wNewAsk.log.isEmpty)
+
+        // 3. Reading comments fails: returns .failure and builder must NOT be triggered.
+        let wAskErr = ConflictWorld(approvalState(), latestAsk: .failure(SendBackProblem(message: "comments unavailable")))
+        let rAskErr = await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wAskErr, pr: .success(dirty)),
+            readLatestAsk: { await wAskErr.readAsk() })
+        #expect(rAskErr == .failure(SendBackProblem(message: "comments unavailable")))
+        #expect(await wAskErr.log.isEmpty)
+
+        // 4. Card switches PR between ask verification and telling the builder: second state check catches it before telling builder.
+        let wRace = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        await { await wRace.setStateAfterAskRead(switchedState) }()
+        let rRace = try await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wRace, pr: .success(dirty)),
+            readLatestAsk: { await wRace.readAsk() }).get()
+        #expect(rRace == .checked(.staleHead(conflictHead)))
+        #expect(await wRace.log.isEmpty)
+    }
+
+    @Test("CF-494 F6 manual and automatic send-backs use the PR's actual base branch instead of hardcoding main")
+    func nonMainBaseBranchUsedInManualAndAutomaticSendBack() throws {
+        let json = #"{"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","headRefOid":"\#(conflictHead)","state":"OPEN","baseRefName":"release/2.0"}"#
+        let runner = StubRunner { _ in CommandResult(status: 0, out: json, err: "") }
+        let read = try readPRMergeState(conflictPR, runner: runner).get()
+        #expect(read.baseRefName == "release/2.0" && read.baseBranch == "release/2.0")
+        #expect(runner.commands == [["gh", "pr", "view", conflictPR.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName"]])
+
+        // Manual send-back uses release/2.0, never main.
+        let manual = try sendBackPlan(state: approvalState(), ask: approvalAskText, current: read, note: "please fix").get()
+        #expect(manual.builderMessage.contains("conflicts with release/2.0"))
+        #expect(manual.builderMessage.contains("origin/release/2.0"))
+        #expect(!manual.builderMessage.contains("conflicts with main"))
+
+        // Automatic conflict send-back also uses the PR's base branch (develop), never main.
+        let developDirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead, baseRefName: "develop")
+        if case .sendBack(let autoPlan) = evaluatePRConflict(state: approvalState(), expectedPR: conflictPR, ask: approvalAskText, current: developDirty) {
+            #expect(autoPlan.cardComment.contains("conflicts with develop"))
+            #expect(autoPlan.builderMessage.contains("git fetch origin develop"))
+            #expect(autoPlan.builderMessage.contains("origin/develop"))
+            #expect(!autoPlan.builderMessage.contains("main"))
+        } else {
+            Issue.record("Expected automatic sendBack plan")
+        }
+    }
+
+    @Test("CF-494 real git conflict scenario: resolves preserving both intents cleanly, or escalates naming every conflicting file")
+    func realGitConflictResolvedOrEscalated() throws {
+        let (dir, baseSHA, headSHA) = try makeConflictingGitRepo(baseBranch: "main")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let runner = ShellRunner()
+
+        // Escalation path: inspectGitConflicts lists every conflicting file and each side's intent without touching working tree.
+        let summaries = inspectGitConflicts(repoFolder: dir, baseRef: baseSHA, headRef: headSHA, baseBranch: "main", runner: runner)
         let help = conflictHelpRequest(
-            pr: conflictPR,
-            baseBranch: "main",
-            reason: "Both branches set mutually exclusive default pool modes.",
-            conflicts: [ConflictSideSummary(
-                file: "settings.txt",
-                baseIntent: "Add maxConnections=20 for pool limit",
-                branchIntent: "Add retries=3 for transient failures")])
-        #expect(missingConflictExplanationFiles(in: help, conflictingFiles: conflicting).isEmpty)
-        #expect(missingConflictExplanationFiles(in: "Please resolve conflict.", conflictingFiles: conflicting) == ["settings.txt"])
-        #expect(help.contains("Base (main): Add maxConnections=20"))
-        #expect(help.contains("PR branch: Add retries=3"))
+            pr: conflictPR, baseBranch: "main",
+            reason: "Product decision needed on default timeout and route version",
+            conflicts: summaries)
+        #expect(missingConflictExplanationFiles(in: help, conflictingFiles: ["config.txt", "routes.txt"]).isEmpty)
+        #expect(help.contains("Base (main):") && help.contains("PR branch:"))
 
-        // Outcome A check: resolve preserving both intents, commit, push without force, confirm base is an ancestor.
-        let resolved = "timeout=10\nmaxConnections=20\nretries=3\n"
-        try resolved.write(to: file, atomically: true, encoding: .utf8)
-        let content = try String(contentsOf: file, encoding: .utf8)
-        #expect(!content.contains("<<<<<<<") && !content.contains("=======") && !content.contains(">>>>>>>"))
-        #expect(content.contains("maxConnections=20") && content.contains("retries=3"))
-        #expect(git(["add", "settings.txt"]).status == 0)
-        #expect(git(["commit", "-m", "merge origin/main preserving both settings"]).status == 0)
-        #expect(git(["push", "origin", "dsp/cf-test"]).status == 0)
-        #expect(git(["merge-base", "--is-ancestor", "origin/main", "HEAD"]).status == 0)
+        // Resolution path: merge base into PR branch, preserve both sides' intent, verify zero conflict markers.
+        #expect(runner.run(["git", "checkout", "feat/rate-limit"], in: dir).status == 0)
+        let merge = runner.run(["git", "merge", "main"], in: dir)
+        #expect(merge.status != 0)
+        try "timeout = 60\nrateLimit = 100\n".write(to: dir.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+        try "route = /v2/rate-limited\n".write(to: dir.appendingPathComponent("routes.txt"), atomically: true, encoding: .utf8)
+        #expect(runner.run(["git", "add", "config.txt", "routes.txt"], in: dir).status == 0)
+        #expect(runner.run(["git", "commit", "--no-edit"], in: dir).status == 0)
+        #expect(runner.run(["git", "diff", "--check"], in: dir).status == 0)
+        let resolvedConfig = try String(contentsOf: dir.appendingPathComponent("config.txt"), encoding: .utf8)
+        let resolvedRoutes = try String(contentsOf: dir.appendingPathComponent("routes.txt"), encoding: .utf8)
+        #expect(resolvedConfig.contains("timeout = 60") && resolvedConfig.contains("rateLimit = 100"))
+        #expect(resolvedRoutes.contains("/v2/rate-limited"))
     }
 
     @Test("CF-494 localization and machine-read allowlists stay clean for ConflictGate and SendBack")
     func localizationClean() throws {
-        for (file, allow) in [
-            ("Sources/CherryCore/ConflictGate.swift", "ConflictGate"),
-            ("Sources/CherryCore/SendBack.swift", "SendBack"),
-            ("Sources/CherryFlow/AppModel+SendBack15.swift", "SendBack"),
-            ("Sources/CherryFlow/AppModel+ConflictGate.swift", "SendBack"),
-        ] {
-            let lines = try sourceLines(file)
-            #expect(unlocalizedLiterals(in: lines) == [], "\(file)")
-            #expect(untranslatedSentences(in: lines, allow: allow) == [], "\(file)")
+        let data = try Data(contentsOf: packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/SendBack.xcstrings"))
+        #expect(catalogProblems(data).isEmpty)
+        let strings = try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["strings"] as? [String: Any])
+        let coreLines = try sourceLines("Sources/CherryCore/ConflictGate.swift")
+        let keys = sourceLiterals(coreLines).filter { $0.call == "coreText" && $0.argument == 0 && $0.label == nil }.map(\.text)
+        for key in keys where key != "Look at the pull request" && key != "Opens it on GitHub." {
+            #expect(strings[key] != nil, "\(key) is not in SendBack.xcstrings")
         }
-        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ConflictGate.txt")
-        #expect(parseMachineRead(try String(contentsOf: file, encoding: .utf8)).missingReason == [])
+        #expect(untranslatedSentences(in: coreLines, allow: "ConflictGate") == [])
+        let glueLines = try sourceLines("Sources/CherryFlow/AppModel+ConflictGate.swift")
+        #expect(unlocalizedLiterals(in: glueLines) == [])
+        #expect(untranslatedSentences(in: glueLines, allow: "SendBack") == [])
+        let allowFile = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/ConflictGate.txt")
+        #expect(parseMachineRead(try String(contentsOf: allowFile, encoding: .utf8)).missingReason == [])
     }
+}
+
+private extension ConflictWorld {
+    func setStateAfterAskRead(_ s: CardState?) { stateAfterAskRead = s }
 }

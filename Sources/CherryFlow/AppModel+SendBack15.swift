@@ -19,8 +19,9 @@ struct SendBackState {
     var retryAt: [String: Date] = [:]
     var postAt: [String: Date] = [:]
     var notes: [String: String] = [:]
-    /// CF-494: approvals whose PR mergeability is being checked right now, and when each card is next due for a check.
-    var checkingConflicts: Set<String> = []
+    /// CF-494: approvals verified conflict-free for a specific `(pr, head, ask)`, and when each card is next due for a check.
+    /// Automatic conflict checks share `sending` so manual send-backs, retries, and deliveries never overlap on one card.
+    var verifiedApprovals: [String: ApprovalVerification] = [:]
     var conflictCheckedAt: [String: Date] = [:]
 }
 
@@ -40,13 +41,14 @@ extension AppModel {
 
     /// CF-312: the card was marked delivered. This board's send-backs for it are no longer followed or held.
     func forgetSendBacks(_ card: String, board: String, builder: String?) {
+        sendBack15.verifiedApprovals[card] = nil
         updateLedger { $0.delivered(card, board: board, builder: builder) }
     }
 
     /// The decision screen offers the send-back where it works: an approval on Cherry Flow, or the sample board.
     func canSendBack(_ d: Decision) -> Bool { d.canSendBack && (sample || (onCherry && d.card?.pr != nil)) }
 
-    private var followsSendBacks: Bool { onCherry && !sample }
+    var followsSendBacks: Bool { onCherry && !sample }
 
     private func loadLedger() {
         guard !sendBack15.loaded else { return }
@@ -254,10 +256,11 @@ extension AppModel {
         if outcome.progress.complete { hurryTrello() } else { sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry) }
     }
 
-    /// The builder stopped without a new commit: the card goes back to Needs you, if the dispatcher still waits for approval
-    /// of that commit, and its approval shows again. Followed until that is done or no longer needed.
+    /// The builder stopped without a new commit: re-validate PR conflicts first (CF-494 F3). If mergeable, the card goes
+    /// back to Needs you and its approval shows again; if still conflicting, the approval stays suspended and the user gets
+    /// a structured help request listing every conflicting file and each side's intent.
     private func bringBackApproval(card id: String, title: String, head: String) async {
-        guard !sendBack15.sending.contains(id) else { return }
+        guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
         defer { sendBack15.sending.remove(id) }
         let folder = folder, needs = lists[.needsYou], building = lists[.building]
@@ -275,18 +278,55 @@ extension AppModel {
                 sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
                 say(String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)); return
             }
-            // Only from Building, where the send-back put it, and only while the approval being restored is still the
-            // dispatcher's latest word, in the same write.
-            let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
-            let move = sendBackMove(status: r.status)
-            guard move != .failed else {
-                sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
-                say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
+            let state = read.flatMap { $0 }
+            let handledAsk = sendBack15.ledger.handled[id]
+            switch await recheckNoPushConflictForCard(id: id, state: state, head: head, ask: handledAsk) {
+            case .retry(let wait):
+                sendBack15.retryAt[id] = Date().addingTimeInterval(wait)
                 return
+            case .landed:
+                updateLedger { $0.finish(id) }
+                return
+            case .mergeable(let verifiedHead):
+                // Only from Building, where the send-back put it, and only while the approval being restored is still the
+                // dispatcher's latest word, in the same write.
+                let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
+                let move = sendBackMove(status: r.status)
+                guard move != .failed else {
+                    sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
+                    say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
+                    return
+                }
+                if move == .moved, let pr = state?.pr, let handledAsk {
+                    sendBack15.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk)
+                }
+                updateLedger { $0.finish(id); $0.handled[id] = nil; $0.conflictHelp[id] = nil }
+                if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
+                hurryTrello()
+            case .stillConflicting(var help):
+                let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
+                let move = sendBackMove(status: r.status)
+                guard move != .failed else {
+                    sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry)
+                    say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
+                    return
+                }
+                sendBack15.verifiedApprovals[id] = nil
+                if move == .moved {
+                    let posted = await Web.load(CherryWriter().comment(card: id, text: help.helpText)).status == 200
+                    help.commented = posted
+                    updateLedger {
+                        $0.finish(id)
+                        $0.handled[id] = nil
+                        $0.conflictHelp[id] = help
+                        if !posted { $0.owed[id, default: []].append(help.helpText) }
+                    }
+                    say(conflictHelpNotice(title: title, help: help))
+                } else {
+                    updateLedger { $0.finish(id); $0.handled[id] = nil }
+                }
+                hurryTrello()
             }
-            updateLedger { $0.finish(id); $0.handled[id] = nil }
-            if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
-            hurryTrello()
         }
     }
 

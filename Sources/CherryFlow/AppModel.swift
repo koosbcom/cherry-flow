@@ -497,7 +497,11 @@ final class AppModel {
     /// The dispatcher's open questions, which the menu bar shows: credential waits show on the Decisions screen only (CF-308).
     var menuDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
-        return shown.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
+        let ready = followsSendBacks
+            ? conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.verifiedApprovals,
+                                       help: sendBack15.ledger.conflictHelp, board: "\(store)")
+            : shown // CF-494: withhold unverified approvals and replace unresolved conflicts with help requests
+        return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }

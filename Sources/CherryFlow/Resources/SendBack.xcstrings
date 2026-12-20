@@ -1,265 +1,309 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "%@ could not go back to the builder yet: %@ It is tried again." : {
-      "comment" : "A queued send-back failed and is retried. Task title, then the error.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ainda não pôde voltar ao builder: %@ Será tentado de novo."
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ could not go back to the builder yet: %@ It is tried again.": {
+      "comment": "A queued send-back failed and is retried. Task title, then the error.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ainda não pôde voltar ao builder: %@ Será tentado de novo."
           }
         }
       }
     },
-    "%@ finished or stopped before it could go back to the builder." : {
-      "comment" : "A held send-back without a note dropped because the card finished or stopped. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ terminou ou parou antes de voltar ao builder."
+    "%@ finished or stopped before it could go back to the builder.": {
+      "comment": "A held send-back without a note dropped because the card finished or stopped. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ terminou ou parou antes de voltar ao builder."
           }
         }
       }
     },
-    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box, below the comment you were writing." : {
-      "comment" : "A held send-back dropped; its note was added below a comment draft. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ terminou ou parou antes de voltar ao builder. Sua nota está na caixa de comentário do card, abaixo do comentário que você estava escrevendo."
+    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box, below the comment you were writing.": {
+      "comment": "A held send-back dropped; its note was added below a comment draft. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ terminou ou parou antes de voltar ao builder. Sua nota está na caixa de comentário do card, abaixo do comentário que você estava escrevendo."
           }
         }
       }
     },
-    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box." : {
-      "comment" : "A held send-back dropped because the card finished or stopped. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ terminou ou parou antes de voltar ao builder. Sua nota está no campo de comentário do card."
+    "%@ finished or stopped before it could go back to the builder. Your note is in the card's comment box.": {
+      "comment": "A held send-back dropped because the card finished or stopped. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ terminou ou parou antes de voltar ao builder. Sua nota está no campo de comentário do card."
           }
         }
       }
     },
-    "%@ has merge conflicts and went back to the builder." : {
-      "comment" : "Notice after an automatic conflict send-back. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ tem conflitos de merge e voltou ao builder."
+    "%@ has merge conflicts and went back to the builder.": {
+      "comment": "Notice after an automatic conflict send-back. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tem conflitos de merge e voltou ao builder."
           }
         }
       }
     },
-    "%@ is not waiting for approval of this commit any more. It goes back to the builder, in the same thread, as soon as the dispatcher asks for approval again." : {
-      "comment" : "A send-back queued for the next approval. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ não espera mais aprovação deste commit. Ele volta ao builder, na mesma thread, assim que o dispatcher pedir aprovação de novo."
+    "%@ is not waiting for approval of this commit any more. It goes back to the builder, in the same thread, as soon as the dispatcher asks for approval again.": {
+      "comment": "A send-back queued for the next approval. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não espera mais aprovação deste commit. Ele volta ao builder, na mesma thread, assim que o dispatcher pedir aprovação de novo."
           }
         }
       }
     },
-    "%@ went back to the builder." : {
-      "comment" : "Notice after a manual send-back. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ voltou ao builder."
+    "%@ still has merge conflicts after the builder stopped. Your help is needed on %@.": {
+      "comment": "Notice when the builder stopped without pushing and the PR still conflicts. Task title, then conflicting file list.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ainda tem conflitos de merge depois que o builder parou. Sua ajuda é necessária em %@."
           }
         }
       }
     },
-    "Building is not on the board." : {
-      "comment" : "Send-back warning: the Building list is missing, so the card could not move there.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A lista Building não está no quadro."
+    "%@ still has merge conflicts after the builder stopped. Your help is needed to resolve them.": {
+      "comment": "Notice when the builder stopped without pushing and the PR still conflicts without an enumerated file list. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ainda tem conflitos de merge depois que o builder parou. Sua ajuda é necessária para resolvê-los."
           }
         }
       }
     },
-    "Not sent back. %@" : {
-      "comment" : "Notice when a manual send-back failed. The reason.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi devolvido. %@"
+    "%@ went back to the builder.": {
+      "comment": "Notice after a manual send-back. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ voltou ao builder."
           }
         }
       }
     },
-    "Only a card with a pull request on Cherry Flow can go back to the builder." : {
-      "comment" : "Send-back refused: no PR, or the cards are on Trello.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Só um card com pull request no Cherry Flow pode voltar ao builder."
+    "Building is not on the board.": {
+      "comment": "Send-back warning: the Building list is missing, so the card could not move there.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A lista Building não está no quadro."
           }
         }
       }
     },
-    "Still to do: %@" : {
-      "comment" : "After a send-back, a step that failed and is retried. The failure.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ainda falta: %@"
+    "Merge conflict needs your help": {
+      "comment": "Decision title when a PR still has merge conflicts after the builder stopped without pushing.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conflito de merge precisa da sua ajuda"
           }
         }
       }
     },
-    "The builder of %@ stopped without a new commit, but the card could not go back to Needs you: %@ It is tried again." : {
-      "comment" : "The builder pushed nothing and moving the card back failed. Task title, then the error.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O builder de %@ parou sem um commit novo, mas o card não conseguiu voltar para Needs you: %@ Será tentado de novo."
+    "Not sent back. %@": {
+      "comment": "Notice when a manual send-back failed. The reason.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi devolvido. %@"
           }
         }
       }
     },
-    "The builder of %@ stopped without a new commit, so its approval is back in Needs you." : {
-      "comment" : "A send-back where the builder pushed nothing. Task title.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O builder de %@ parou sem um commit novo, então a aprovação voltou para Needs you."
+    "Only a card with a pull request on Cherry Flow can go back to the builder.": {
+      "comment": "Send-back refused: no PR, or the cards are on Trello.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Só um card com pull request no Cherry Flow pode voltar ao builder."
           }
         }
       }
     },
-    "The card is no longer waiting for approval." : {
-      "comment" : "Send-back refused: the card moved on to another phase.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O card não está mais esperando aprovação."
+    "Still to do: %@": {
+      "comment": "After a send-back, a step that failed and is retried. The failure.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda falta: %@"
           }
         }
       }
     },
-    "The dispatcher does not follow this card." : {
-      "comment" : "Send-back refused: the dispatcher has no state for the card.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O dispatcher não acompanha este card."
+    "The builder of %@ stopped without a new commit, but the card could not go back to Needs you: %@ It is tried again.": {
+      "comment": "The builder pushed nothing and moving the card back failed. Task title, then the error.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder de %@ parou sem um commit novo, mas o card não conseguiu voltar para Needs you: %@ Será tentado de novo."
           }
         }
       }
     },
-    "The note is %lld characters long; the most is %lld." : {
-      "comment" : "A send-back note over the limit. Its length, then the limit.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A nota tem %lld caracteres; o máximo é %lld."
+    "The builder of %@ stopped without a new commit, so its approval is back in Needs you.": {
+      "comment": "A send-back where the builder pushed nothing. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O builder de %@ parou sem um commit novo, então a aprovação voltou para Needs you."
           }
         }
       }
     },
-    "The pull request could not be read: %@" : {
-      "comment" : "Send-back failed: gh could not read the PR. gh's message.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível ler o pull request: %@"
+    "The card is no longer waiting for approval.": {
+      "comment": "Send-back refused: the card moved on to another phase.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O card não está mais esperando aprovação."
           }
         }
       }
     },
-    "The pull request is no longer open." : {
-      "comment" : "Send-back refused: the PR was merged or closed.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O pull request não está mais aberto."
+    "The card's comments could not be read.": {
+      "comment": "Conflict check failed: CherryAgent could not read the card's comments to verify the approval ask.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler os comentários do card."
           }
         }
       }
     },
-    "The send-back could not be saved, so the card stays in Needs you until it can." : {
-      "comment" : "The follow-up file could not be written before the column move.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível salvar a devolução, então o card fica em Needs you até conseguir."
+    "The dispatcher does not follow this card.": {
+      "comment": "Send-back refused: the dispatcher has no state for the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher não acompanha este card."
           }
         }
       }
     },
-    "This card has no builder thread to go back to." : {
-      "comment" : "Send-back refused: the dispatcher recorded no builder thread for the card.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este card não tem uma thread de builder para onde voltar."
+    "The note is %lld characters long; the most is %lld.": {
+      "comment": "A send-back note over the limit. Its length, then the limit.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A nota tem %lld caracteres; o máximo é %lld."
           }
         }
       }
     },
-    "gh gave an answer Cherry Flow cannot read." : {
-      "comment" : "Send-back: gh pr view returned text that is not the expected JSON.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O gh deu uma resposta que o Cherry Flow não consegue ler."
+    "The pull request could not be read: %@": {
+      "comment": "Send-back failed: gh could not read the PR. gh's message.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler o pull request: %@"
           }
         }
       }
     },
-    "probe" : {
-      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "English"
+    "The pull request is no longer open.": {
+      "comment": "Send-back refused: the PR was merged or closed.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O pull request não está mais aberto."
+          }
+        }
+      }
+    },
+    "The send-back could not be saved, so the card stays in Needs you until it can.": {
+      "comment": "The follow-up file could not be written before the column move.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar a devolução, então o card fica em Needs you até conseguir."
+          }
+        }
+      }
+    },
+    "This card has no builder thread to go back to.": {
+      "comment": "Send-back refused: the dispatcher recorded no builder thread for the card.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card não tem uma thread de builder para onde voltar."
+          }
+        }
+      }
+    },
+    "gh gave an answer Cherry Flow cannot read.": {
+      "comment": "Send-back: gh pr view returned text that is not the expected JSON.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O gh deu uma resposta que o Cherry Flow não consegue ler."
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Português (Brasil)"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
           }
         }
       }
     },
-    "t3ctl or node was not found, so the builder could not be told." : {
-      "comment" : "Send-back failed: the tools that reach the builder's T3 thread are missing.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O t3ctl ou o node não foram encontrados, então o builder não foi avisado."
+    "t3ctl or node was not found, so the builder could not be told.": {
+      "comment": "Send-back failed: the tools that reach the builder's T3 thread are missing.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O t3ctl ou o node não foram encontrados, então o builder não foi avisado."
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }
