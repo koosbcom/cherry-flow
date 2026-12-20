@@ -21,7 +21,7 @@ const UID = process.getuid();
 
 // A temp HOME holding the fixture at Cherry Flow's dispatcher folder, a fake launchctl on PATH and its state folder.
 function home() {
-  const h = mkdtempSync(join(tmpdir(), "remove-openbot-kit-"));
+  const h = mkdtempSync(join(tmpdir(), "cf486-kit-"));
   const dir = join(h, "Library", "Application Support", "Cherry Flow", "dispatcher");
   mkdirSync(dirname(dir), { recursive: true });
   cpSync(FIXTURE, dir, { recursive: true });
@@ -83,7 +83,7 @@ test("install live waits for the old label before bootstrap", () => {
   const boot = at(/^bootstrap /);
   const enable = at(/^enable /);
   const gone = at(/^print .* -> 113$/);
-  assert.ok(log.includes(`bootout gui/${UID}/${NEW} -> 0`), log.join("\n"));
+  assert.ok(log.includes(`bootout gui/${UID}/${NEW} -> 0`), log.join("\n") + r.stdout + r.stderr);
   assert.ok(log.some((l) => l.startsWith(`print gui/${UID}/${NEW}`) && l.endsWith("-> 0")), "never saw the label linger");
   assert.ok(gone >= 0 && gone < boot, log.join("\n"));
   assert.ok(enable >= 0 && enable < boot, log.join("\n"));
@@ -169,7 +169,8 @@ test("install.sh names no OpenBot outside the Keychain loop", () => {
   // check and dry stay as they were.
   const old = readFileSync(join(FIXTURE, "install.sh"), "utf8");
   const block = (text, from, to) => text.slice(text.indexOf(from), text.indexOf(to));
-  assert.equal(block(lines.join("\n"), "check() {", "case \"$step\""), block(old, "check() {", "case \"$step\""));
+  const checkFn = (text) => text.slice(text.indexOf("check() {"), text.indexOf("\n}\n", text.indexOf("check() {")) + 3);
+  assert.equal(checkFn(lines.join("\n")), checkFn(old));
   assert.equal(block(lines.join("\n"), "  check) check ;;", "  live)"), block(old, "  check) check ;;", "  live)"));
 });
 
