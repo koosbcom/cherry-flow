@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Mock integration tests for apply.sh apply:
-#   B8   apply moves, links, swaps the job (with FAKE_SLOW_BOOTOUT=3)
+#   B8   apply moves, links, swaps the job (with FAKE_SLOW_BOOTOUT=3, tracing 113 & PID exit at bootstrap)
 #   B10  a job that never starts is rolled back
 #   B10b rollback failure stops without retrying and exits 2
+#   F1-F9 regression checks (serialization, slow-bootout recovery, SIGTERM rollback, live-PID guard,
+#         monotonic deadline, bootstrap-tied mtime, old plist check, symlink/collision preservation,
+#         partial artifact cleanup & rmdir failure)
 set -euo pipefail
 # shellcheck source=../mock-lib.sh
 source "$KIT/test/mock-lib.sh"
 
 DOMAIN="gui/$(id -u)"
 
-# --- B8: apply moves, links, swaps the job ---
+# --- B8: apply moves, links, swaps the job (with F10 + F11 verification) ---
 new_tree
 start_old_job
 
@@ -22,13 +25,37 @@ kill -0 "$old_pid"
 pre_events_lines="$(wc -l < "$OLDD/events.jsonl" | tr -d ' ')"
 pre_state_ns="$(node -e 'const fs=require("fs"); process.stdout.write(String(fs.statSync(process.argv[1], {bigint:true}).mtimeNs));' "$OLDD/state.json")"
 
+# Trace wrapper around fake-bin/launchctl that records each call's argv, exact exit code (including 113),
+# and whether old_pid was still alive at the exact moment of the call (F11).
+b8_bin="$MOCK_ROOT/b8-bin"
+b8_trace="$MOCK_ROOT/b8-trace.jsonl"
+mkdir -p "$b8_bin"
+: > "$b8_trace"
+cat <<'WRAP' > "$b8_bin/launchctl"
+#!/usr/bin/env bash
+alive_before=0
+if [ -n "${B8_OLD_PID:-}" ] && kill -0 "$B8_OLD_PID" 2>/dev/null; then
+  alive_before=1
+fi
+rc=0
+"$MOCK_FAKE_BIN/launchctl" "$@" || rc=$?
+node -e '
+  const fs = require("fs");
+  const [traceFile, rcStr, aliveStr, ...argv] = process.argv.slice(1);
+  fs.appendFileSync(traceFile, JSON.stringify({ argv, rc: Number(rcStr), oldPidAlive: aliveStr === "1" }) + "\n");
+' "$B8_TRACE" "$rc" "$alive_before" "$@"
+exit "$rc"
+WRAP
+chmod 755 "$b8_bin/launchctl"
+
 b8_start_ms="$(node -e 'process.stdout.write(String(Date.now()))')"
 b8_rc=0
-b8_out="$(FAKE_SLOW_BOOTOUT=3 APPLY_WAIT=15 bash "$KIT/apply.sh" apply 2>&1)" || b8_rc=$?
+b8_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" B8_OLD_PID="$old_pid" B8_TRACE="$b8_trace" \
+  FAKE_SLOW_BOOTOUT=3 APPLY_WAIT=15 LAUNCHCTL="$b8_bin/launchctl" PATH="$b8_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || b8_rc=$?
 b8_elapsed_ms="$(node -e 'process.stdout.write(String(Date.now() - Number(process.argv[1])))' "$b8_start_ms")"
 
 assert_eq "$b8_rc" "0" "B8 apply exit code: $b8_out"
-cp "$FAKE_LAUNCHCTL_LOG" "$MOCK_ROOT/b8-apply.log"
 if [ "$b8_elapsed_ms" -lt 2500 ]; then
   echo "FAIL: B8 apply finished too fast (${b8_elapsed_ms}ms) for FAKE_SLOW_BOOTOUT=3" >&2
   exit 1
@@ -99,46 +126,45 @@ case "$new_plist_no_newd" in
     ;;
 esac
 
-# Fake launchctl log order:
-#   bootout old -> print old (polled until 113) -> disable old -> enable new -> bootstrap new,
-#   and never a bare bootout gui/$UID without a label.
+# Verify trace order, print exit 113, and that old_pid had already exited BEFORE bootstrap new (F11).
 node -e '
   const fs = require("fs");
-  const [logPath, domain, oldLabel, newLabel, newPlist] = process.argv.slice(1);
-  const rows = fs.readFileSync(logPath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const [tracePath, domain, oldLabel, newLabel, newPlist] = process.argv.slice(1);
+  const rows = fs.readFileSync(tracePath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
   for (const r of rows) {
-    if (r[0] === "bootout" && r.length === 2 && r[1] === domain) {
+    if (r.argv[0] === "bootout" && r.argv.length === 2 && r.argv[1] === domain) {
       console.error("FAIL: bare bootout without label:", r);
       process.exit(1);
     }
   }
 
-  const idxBootoutOld = rows.findIndex((r) => eq(r, ["bootout", `${domain}/${oldLabel}`]));
-  const printOldIdxs = rows.map((r, i) => (eq(r, ["print", `${domain}/${oldLabel}`]) ? i : -1)).filter((i) => i > idxBootoutOld);
-  const idxDisableOld = rows.findIndex((r) => eq(r, ["disable", `${domain}/${oldLabel}`]));
-  const idxEnableNew = rows.findIndex((r) => eq(r, ["enable", `${domain}/${newLabel}`]));
-  const idxBootstrapNew = rows.findIndex((r) => eq(r, ["bootstrap", domain, newPlist]));
+  const idxBootoutOld = rows.findIndex((r) => eq(r.argv, ["bootout", `${domain}/${oldLabel}`]));
+  const idxPrintOldRunning = rows.findIndex((r, i) => i > idxBootoutOld && eq(r.argv, ["print", `${domain}/${oldLabel}`]) && r.rc === 0);
+  const idxPrintOld113 = rows.findIndex((r, i) => i > idxBootoutOld && eq(r.argv, ["print", `${domain}/${oldLabel}`]) && r.rc === 113);
+  const idxDisableOld = rows.findIndex((r) => eq(r.argv, ["disable", `${domain}/${oldLabel}`]));
+  const idxEnableNew = rows.findIndex((r) => eq(r.argv, ["enable", `${domain}/${newLabel}`]));
+  const idxBootstrapNew = rows.findIndex((r) => eq(r.argv, ["bootstrap", domain, newPlist]));
 
   if (idxBootoutOld < 0) { console.error("FAIL: missing bootout old"); process.exit(1); }
-  if (printOldIdxs.length < 2) { console.error("FAIL: expected >=2 print polls of old job during slow bootout, got", printOldIdxs.length); process.exit(1); }
-  const idxLastPrintOld = printOldIdxs[printOldIdxs.length - 1];
-  if (idxDisableOld < 0 || idxDisableOld < idxLastPrintOld) {
-    console.error("FAIL: disable old must come after last print of old", { idxLastPrintOld, idxDisableOld });
+  if (idxPrintOldRunning < 0) { console.error("FAIL: expected print old rc=0 during slow bootout"); process.exit(1); }
+  if (idxPrintOld113 < 0) { console.error("FAIL: missing print old rc=113 before swap"); process.exit(1); }
+  if (!(idxBootoutOld < idxPrintOldRunning && idxPrintOldRunning < idxPrintOld113)) {
+    console.error("FAIL: print old did not transition 0 -> 113 after bootout", { idxBootoutOld, idxPrintOldRunning, idxPrintOld113 });
     process.exit(1);
   }
-  if (idxEnableNew < 0 || idxBootstrapNew < 0) {
-    console.error("FAIL: missing enable or bootstrap of new job", { idxEnableNew, idxBootstrapNew });
+  if (!(idxPrintOld113 < idxDisableOld && idxDisableOld < idxEnableNew && idxEnableNew < idxBootstrapNew)) {
+    console.error("FAIL: wrong launchctl order", { idxPrintOld113, idxDisableOld, idxEnableNew, idxBootstrapNew });
     process.exit(1);
   }
-  if (!(idxLastPrintOld < idxDisableOld && idxDisableOld < idxEnableNew && idxEnableNew < idxBootstrapNew)) {
-    console.error("FAIL: wrong launchctl order", { idxBootoutOld, idxLastPrintOld, idxDisableOld, idxEnableNew, idxBootstrapNew });
+  if (rows[idxBootstrapNew].oldPidAlive !== false) {
+    console.error("FAIL: old dispatcher PID was still alive at the moment of bootstrap new");
     process.exit(1);
   }
-' "$MOCK_ROOT/b8-apply.log" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
+' "$b8_trace" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
 
-# Backup exists with ls-lR.txt, saved originals, and written-hashes.sha256 matching NEWD.
+# Backup exists with ls-lR.txt, saved originals, and written-hashes.sha256 including rendered plist (F10).
 backup_dir="$(find "$CF_SUPPORT/backups" -maxdepth 1 -mindepth 1 -type d -name 'remove-openbot-*' | sort | tail -n 1)"
 [ -n "$backup_dir" ] && [ -d "$backup_dir" ] || { echo "FAIL: backup dir missing" >&2; exit 1; }
 [ -s "$backup_dir/ls-lR.txt" ] || { echo "FAIL: backup ls-lR.txt missing or empty" >&2; exit 1; }
@@ -148,17 +174,20 @@ node -e '
   const fs = require("fs");
   const path = require("path");
   const crypto = require("crypto");
-  const [hashFile, newd] = process.argv.slice(1);
+  const [hashFile, newd, newPlist] = process.argv.slice(1);
   const lines = fs.readFileSync(hashFile, "utf8").trim().split("\n");
-  if (lines.length < 10) { console.error("FAIL: too few hashes:", lines.length); process.exit(1); }
+  if (lines.length < 11) { console.error("FAIL: too few hashes:", lines.length); process.exit(1); }
+  let sawInstalledPlist = false;
   for (const line of lines) {
     const m = line.match(/^([0-9a-f]{64})  (.+)$/);
     if (!m) { console.error("FAIL: malformed hash line:", line); process.exit(1); }
-    const full = path.join(newd, m[2]);
+    const full = path.resolve(newd, m[2]);
+    if (full === path.resolve(newPlist)) sawInstalledPlist = true;
     const actual = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
     if (actual !== m[1]) { console.error("FAIL: hash mismatch for", m[2], "expected", m[1], "actual", actual); process.exit(1); }
   }
-' "$backup_dir/written-hashes.sha256" "$NEWD"
+  if (!sawInstalledPlist) { console.error("FAIL: installed LaunchAgents plist hash missing from manifest:", newPlist); process.exit(1); }
+' "$backup_dir/written-hashes.sha256" "$NEWD" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
 
 # B1 scan passes in NEWD.
 ( cd "$NEWD" && node --test test/no-openbot.test.mjs )
@@ -252,3 +281,250 @@ node -e '
 ' "$FAKE_LAUNCHCTL_LOG" "$DOMAIN" "$OLD_LABEL" "$NEW_LABEL" "$LAUNCH_AGENTS/$OLD_LABEL.plist" "$LAUNCH_AGENTS/$NEW_LABEL.plist"
 
 step_ok "B10b rollback failure stops without retry and exits 2"
+
+# --- F1: concurrent apply calls are serialized; winner reaches ON and loser fails safely ---
+new_tree
+start_old_job
+FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f1-a.out" 2>&1 &
+f1_pid_a=$!
+sleep 0.2
+f1_rc_b=0
+f1_out_b="$(APPLY_WAIT=10 bash "$KIT/apply.sh" apply 2>&1)" || f1_rc_b=$?
+f1_rc_a=0
+wait "$f1_pid_a" || f1_rc_a=$?
+assert_eq "$f1_rc_a" "0" "F1 first apply succeeds: $(cat "$MOCK_ROOT/f1-a.out")"
+[ "$f1_rc_b" -ne 0 ] || { echo "FAIL: F1 concurrent second apply should fail" >&2; exit 1; }
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "ON" "F1 status stays ON after concurrent apply"
+step_ok "F1 concurrent apply calls are serialized"
+
+# --- F2: timeout after accepted bootout triggers single recovery and exits 2 if old PID stays alive ---
+new_tree
+start_old_job
+: > "$FAKE_LAUNCHCTL_LOG"
+f2_rc=0
+f2_err="$(FAKE_SLOW_BOOTOUT=4 APPLY_WAIT=1 bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f2_rc=$?
+assert_eq "$f2_rc" "2" "F2 slow bootout exceeding apply+recovery wait exits 2: $f2_err"
+assert_contains "$f2_err" "rollback failed: old job ${OLD_LABEL} is not running; nothing else was changed; backup at none" "F2 rollback failed message"
+# Confirm no bootstrap was attempted while old PID was still alive.
+if grep -q '"bootstrap"' "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F2 bootstrapped a job while old PID was still alive" >&2
+  exit 1
+fi
+step_ok "F2 timeout after accepted bootout recovers safely or exits 2"
+
+# --- F3: SIGTERM after bootout runs rollback once and exits 1 with status OFF ---
+new_tree
+start_old_job
+snapshot
+FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f3.out" 2>&1 &
+f3_pid=$!
+# Wait until bootout has been logged, then send SIGTERM.
+i=0
+while [ "$i" -lt 40 ] && ! grep -q '"bootout"' "$FAKE_LAUNCHCTL_LOG"; do
+  sleep 0.05
+  i=$((i + 1))
+done
+kill -TERM "$f3_pid"
+f3_rc=0
+wait "$f3_pid" || f3_rc=$?
+assert_eq "$f3_rc" "1" "F3 SIGTERM after bootout rolls back and exits 1 (not 143): $(cat "$MOCK_ROOT/f3.out")"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F3 status is OFF after SIGTERM rollback"
+same_as_snapshot
+step_ok "F3 SIGTERM after bootout triggers single rollback"
+
+# --- F4: rollback waits for live new PID even when launchctl print already returns 113 ---
+new_tree
+start_old_job
+f4_bin="$MOCK_ROOT/f4-bin"
+mkdir -p "$f4_bin"
+cat <<'WRAP' > "$f4_bin/launchctl"
+#!/usr/bin/env bash
+# After new job bootstraps, keep its stand-in process alive but pretend launchctl print says 113.
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ -f "$NEWD/dispatcher.lock" ]; then
+  if [ -f "$FAKE_LAUNCHCTL_DIR/meta/$NEW_LABEL.pid" ]; then
+    echo "Could not find service \"$NEW_LABEL\" in domain" >&2
+    exit 113
+  fi
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f4_bin/launchctl"
+: > "$FAKE_LAUNCHCTL_LOG"
+f4_rc=0
+f4_err="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f4_bin/launchctl" PATH="$f4_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f4_rc=$?
+assert_eq "$f4_rc" "2" "F4 rollback fails with exit 2 while new PID is still alive: $f4_err"
+assert_contains "$f4_err" "rollback failed: old job ${OLD_LABEL} is not running; nothing else was changed; backup at " "F4 rollback failed message"
+if grep -q "\"bootstrap\".*\"$LAUNCH_AGENTS/$OLD_LABEL.plist\"" "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F4 bootstrapped old job while new PID was still alive" >&2
+  exit 1
+fi
+step_ok "F4 rollback refuses to bootstrap old while new PID is still alive"
+
+# --- F5: monotonic deadline cuts off slow print calls and validates huge APPLY_WAIT ---
+new_tree
+start_old_job
+# Huge APPLY_WAIT must not overflow Bash integer comparison.
+f5_wait="$(APPLY_WAIT=99999999999999999999999999 APPLY_LIB_ONLY=1 bash -c '
+  OLD_LABEL=x; NEW_LABEL=y; source "$KIT/lib/apply.sh"; apply_wait_seconds
+')"
+assert_eq "$f5_wait" "90" "F5 huge APPLY_WAIT falls back to 90"
+
+f5_bin="$MOCK_ROOT/f5-bin"
+mkdir -p "$f5_bin"
+cat <<'WRAP' > "$f5_bin/launchctl"
+#!/usr/bin/env bash
+# Delay print of NEW_LABEL by 3s so APPLY_WAIT=1 must cut it off instead of accepting late ON.
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ -f "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  sleep 3
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f5_bin/launchctl"
+f5_rc=0
+f5_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f5_bin/launchctl" PATH="$f5_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f5_rc=$?
+[ "$f5_rc" -ne 0 ] || { echo "FAIL: F5 slow print (3s) should not succeed with APPLY_WAIT=1: $f5_out" >&2; exit 1; }
+step_ok "F5 monotonic deadline rejects slow print and clamps huge APPLY_WAIT"
+
+# --- F6: state.json mtime check is tied to the actual bootstrap, not before install.sh live ---
+new_tree
+start_old_job
+snapshot
+f6_bin="$MOCK_ROOT/f6-bin"
+mkdir -p "$f6_bin"
+cat <<'WRAP' > "$f6_bin/launchctl"
+#!/usr/bin/env bash
+# Touch NEWD/state.json right during `enable` (after install.sh live starts, BEFORE bootstrap),
+# and start the new job without touching state.json after bootstrap (FAKE_NEVER_RUNS=1 for new job,
+# but print reports state = running to isolate the mtime check).
+if [ "${1:-}" = "enable" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ]; then
+  touch "$NEWD/state.json"
+  exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ -f "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  if grep -qxF "$NEW_LABEL" "$FAKE_LAUNCHCTL_DIR/loaded" 2>/dev/null; then
+    echo "state = running"
+    exit 0
+  fi
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f6_bin/launchctl"
+f6_rc=0
+f6_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f6_bin/launchctl" PATH="$f6_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f6_rc=$?
+assert_eq "$f6_rc" "1" "F6 pre-bootstrap state.json touch must not satisfy post-bootstrap mtime: $f6_out"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F6 rolls back to OFF"
+same_as_snapshot
+step_ok "F6 state.json mtime check is bound to actual bootstrap"
+
+# --- F7: missing old LaunchAgents plist is refused before bootout ---
+new_tree
+start_old_job
+rm -f "$LAUNCH_AGENTS/$OLD_LABEL.plist"
+: > "$FAKE_LAUNCHCTL_LOG"
+f7_rc=0
+f7_err="$(APPLY_WAIT=2 bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f7_rc=$?
+assert_eq "$f7_rc" "1" "F7 missing old plist exits 1"
+assert_contains "$f7_err" "$OLD_LABEL.plist" "F7 names missing old plist"
+if grep -q '"bootout"' "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F7 booted out old job despite missing old plist" >&2
+  exit 1
+fi
+step_ok "F7 missing old plist refused before bootout"
+
+# --- F8: symlink helper preserved on rollback; pre-existing target collisions refused before bootout ---
+new_tree
+start_old_job
+# Replace slot-run.sh with a symlink to a real file outside scripts/ and verify rollback restores the symlink.
+mv "$OPENBOT_SCRIPTS/slot-run.sh" "$MOCK_ROOT/real-slot-run.sh"
+ln -s "$MOCK_ROOT/real-slot-run.sh" "$OPENBOT_SCRIPTS/slot-run.sh"
+snapshot
+f8_bin="$MOCK_ROOT/f8-bin"
+mkdir -p "$f8_bin"
+cat <<'WRAP' > "$f8_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${FAKE_NEVER_RUNS:-0}" = "1" ] && [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$OLD_LABEL.plist" ]; then
+  FAKE_NEVER_RUNS=0 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f8_bin/launchctl"
+f8_rc=0
+MOCK_FAKE_BIN="$MOCK_FAKE_BIN" FAKE_NEVER_RUNS=1 APPLY_WAIT=1 LAUNCHCTL="$f8_bin/launchctl" PATH="$f8_bin:$PATH" \
+  bash "$KIT/apply.sh" apply >/dev/null 2>&1 || f8_rc=$?
+assert_eq "$f8_rc" "1" "F8 rollback exits 1"
+[ -L "$OPENBOT_SCRIPTS/slot-run.sh" ] || { echo "FAIL: F8 symlink helper turned into regular file" >&2; exit 1; }
+assert_eq "$(readlink "$OPENBOT_SCRIPTS/slot-run.sh")" "$MOCK_ROOT/real-slot-run.sh" "F8 symlink helper target restored"
+same_as_snapshot
+
+# Pre-existing collision in bin/ and LaunchAgents refused before bootout.
+new_tree
+start_old_job
+mkdir -p "$OLDD/bin"
+echo "pre-existing" > "$OLDD/bin/slot-run.sh"
+echo "pre-existing" > "$LAUNCH_AGENTS/$NEW_LABEL.plist"
+snapshot
+: > "$FAKE_LAUNCHCTL_LOG"
+f8b_rc=0
+bash "$KIT/apply.sh" apply >/dev/null 2>&1 || f8b_rc=$?
+assert_eq "$f8b_rc" "1" "F8 pre-existing collision refused"
+if grep -q '"bootout"' "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F8 booted out old job despite pre-existing destination collision" >&2
+  exit 1
+fi
+same_as_snapshot
+step_ok "F8 symlinks preserved on rollback and collisions refused before bootout"
+
+# --- F9: rollback cleans partial patcher temps and stops with exit 2 if rmdir bin fails ---
+new_tree
+start_old_job
+snapshot
+# Create a bin/ temp artifact during apply (right when disable runs, before install.sh live) via a wrapper,
+# and verify rollback cleans patcher .tmp-<pid> cleanly on B10 failure.
+f9_bin="$MOCK_ROOT/f9-bin"
+mkdir -p "$f9_bin"
+cat <<'WRAP' > "$f9_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  echo "leftover temp" > "$NEWD/bin/slot-run.sh.tmp-99999"
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f9_bin/launchctl"
+f9_rc=0
+MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f9_bin/launchctl" PATH="$f9_bin:$PATH" \
+  bash "$KIT/apply.sh" apply >/dev/null 2>&1 || f9_rc=$?
+assert_eq "$f9_rc" "1" "F9 rollback cleans partial patcher temp and exits 1"
+same_as_snapshot
+
+# Now place an unexpected non-temp file inside created NEWD/bin so rmdir fails -> must stop with exit 2 and no old bootstrap.
+new_tree
+start_old_job
+: > "$FAKE_LAUNCHCTL_LOG"
+f9b_bin="$MOCK_ROOT/f9b-bin"
+mkdir -p "$f9b_bin"
+cat <<'WRAP' > "$f9b_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  echo "unexpected" > "$NEWD/bin/stray-file.txt"
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f9b_bin/launchctl"
+f9b_rc=0
+f9b_err="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f9b_bin/launchctl" PATH="$f9b_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f9b_rc=$?
+assert_eq "$f9b_rc" "2" "F9 rmdir failure exits 2: $f9b_err"
+assert_contains "$f9b_err" "rollback failed: old job ${OLD_LABEL} is not running; nothing else was changed; backup at " "F9 exact rollback failure message"
+if grep -q "\"bootstrap\".*\"$LAUNCH_AGENTS/$OLD_LABEL.plist\"" "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F9 continued to bootstrap old job after rmdir failure" >&2
+  exit 1
+fi
+step_ok "F9 partial patch artifacts cleaned and rmdir failure stops with exit 2"
