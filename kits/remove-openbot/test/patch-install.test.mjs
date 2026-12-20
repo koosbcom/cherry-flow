@@ -323,3 +323,24 @@ test("a failed apply restores read-only files and an existing target template by
   assert.equal(readFileSync(readme, "utf8").split("\n")[0], "# Cherry Flow dispatcher");
   assert.ok(!readdirSync(t.dir).some((n) => n.endsWith(".cf486-orig")));
 });
+
+test("stop ends within CF_DISPATCHER_WAIT_S of wall-clock time when the label never goes", () => {
+  const t = patched();
+  loadNew(t);
+  const started = Date.now();
+  const r = install(t, "stop", { FAKE_LC_LINGER: "600", FAKE_LC_PRINT_DELAY: "0.5", CF_DISPATCHER_WAIT_S: "3" });
+  const took = Date.now() - started;
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.ok(took <= 3000, `took ${took} ms`);
+});
+
+test("check and apply on a folder that does not exist fail cleanly", () => {
+  const missing = join(tmpdir(), `cf486-missing-${process.pid}-${Date.now()}`);
+  for (const verb of ["check", "apply"]) {
+    const r = patch(verb, missing);
+    assert.equal(r.status, 1, verb);
+    const lines = r.stderr.trim().split("\n");
+    assert.deepEqual(lines, [`${missing} is not a directory`], r.stderr);
+    assert.ok(!/^\s*at /m.test(r.stderr), r.stderr);
+  }
+});

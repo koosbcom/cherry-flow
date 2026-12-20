@@ -52,9 +52,10 @@ const LAUNCHD = [
   `# elapsed time from the bootout on; print's own time counts.`,
   `# A failed bootout counts as done only when the label is not there.`,
   `stop_job() {`,
-  `  local end=$((SECONDS + WAIT_S))`,
+  `  # SECONDS counts whole seconds, so the deadline is set one second early to stay within WAIT_S.`,
+  `  local end=$((SECONDS + WAIT_S - 1))`,
   `  if ! launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null && ! label_gone; then echo "bootout $LABEL failed" >&2; return 1; fi`,
-  `  while (( SECONDS < end )); do label_gone && return 0; sleep 1; done`,
+  `  while (( SECONDS < end )); do label_gone && return 0; (( SECONDS + 1 < end )) || break; sleep 1; done`,
   `  echo "$LABEL still loaded after $WAIT_S s" >&2; return 1`,
   `}`,
 ];
@@ -185,17 +186,21 @@ function main(argv) {
   for (const l of [label, old]) if (!/^[A-Za-z0-9._-]+$/.test(l)) fail([`not a launchd label: ${l}`]);
   if (label === old) fail(["--label and --old-label are the same"]);
 
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) fail([`${dir} is not a directory`]);
   const files = { install: "install.sh", template: `${old}.plist`, readme: "README.md", main: "dispatcher.mjs" };
-  const missing = Object.values(files).filter((f) => !existsSync(join(dir, f)));
+  // Every file is checked before any is read. The old template is checked after "already patched", since apply removes it.
+  const missingIn = (names) => names.filter((f) => !existsSync(join(dir, f)));
+  const missing = missingIn([files.install, files.readme, files.main]);
+  if (missing.length) fail(missing.map((f) => `${f} not found in ${dir}`));
   const failures = [];
   const text = (k) => readFileSync(join(dir, files[k]), "utf8");
   // install.sh is written last, so it alone says the patch is done; a new template left by a failed run is rewritten.
   if (existsSync(join(dir, files.install)) && text("install").includes("Cherry Flow/dispatcher")) {
     fail(["already patched (the Cherry Flow folder in install.sh present)"]);
   }
+  if (missingIn([files.template]).length) fail([`${files.template} not found in ${dir}`]);
   const leftovers = readdirSync(dir).filter((n) => n.endsWith(".cf486-orig"));
   if (leftovers.length) fail(leftovers.map((n) => `an earlier apply stopped halfway: rename ${n} back to ${n.slice(0, -".cf486-orig".length)} first`));
-  if (missing.length) fail(missing.map((f) => `${f} not found in ${dir}`));
 
   const next = {
     install: patchInstall(text("install"), label, old, failures),
