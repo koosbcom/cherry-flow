@@ -1,25 +1,78 @@
 import CherryCore
 import Foundation
 
-// CF-494: checks open approvals' PR mergeability on refresh, withholds unverified approvals until confirmed MERGEABLE,
-// automatically returns conflicting PRs to the builder (once per PR+head) using the same per-card `sending` lock as
-// manual send-backs and deliveries, and escalates unresolved conflicts with every conflicting file and each side's intent.
+// CF-494: checks open approvals' PR mergeability on refresh, withholds unverified or base-stale approvals until
+// confirmed MERGEABLE (persisted in `send-backs.json` so Mac and iPad match), automatically returns conflicting PRs to
+// the builder (once per PR+head) using the shared per-card `sending` lock, and escalates unresolved conflicts with only
+// the real conflicting files and each side's real intent.
 
 extension AppModel {
-    /// Checks open approvals' PR mergeability and sends conflicting PRs back to the builder automatically (once per PR+head).
+    /// Checks open approvals' PR mergeability, polls base-branch tips to detect base advances (F7), and sends
+    /// conflicting PRs back to the builder automatically (once per PR+head).
     func checkApprovalConflicts(_ data: DispatcherData, _ now: Date) {
         let board = "\(store)"
+        refreshVerifiedBaseHeads(data, now, board: board)
         let jobs = conflictCheckJobs(
             decisions: snapshot.decisions,
             cards: data.cards,
             ledger: sendBack15.ledger,
-            verified: sendBack15.verifiedApprovals,
+            verified: sendBack15.ledger.verifiedApprovals,
             sending: sendBack15.sending,
+            baseHeads: sendBack15.baseHeads,
+            now: now,
             board: board)
         for job in jobs where (sendBack15.conflictCheckedAt[job.card].map { now >= $0 } ?? true)
             && !sendBackBlocked(job.card, delivering: deliveringHere, delivered: deliveryHolds) {
             Task { await checkApprovalConflict(job) }
         }
+    }
+
+    /// Polls remote base branch tips for verified approvals so a base advance immediately suspends and re-validates them (F7).
+    private func refreshVerifiedBaseHeads(_ data: DispatcherData, _ now: Date, board: String) {
+        var targets: [String: (pr: URL, branch: String)] = [:]
+        for (id, v) in sendBack15.ledger.verifiedApprovals where sendBackEntryHere(v.board, current: board) {
+            guard let repo = data.cards[id]?.repo ?? prRepoSlug(v.pr) else { continue }
+            let key = baseHeadKey(repo: repo, branch: v.baseBranch)
+            if targets[key] == nil, !sendBack15.baseHeadsChecking.contains(key),
+               sendBack15.baseHeadsCheckedAt[key].map({ now >= $0 }) ?? true {
+                targets[key] = (v.pr, v.baseBranch)
+            }
+        }
+        let runner = AppModel.toolRunner
+        for (key, target) in targets {
+            sendBack15.baseHeadsChecking.insert(key)
+            Task {
+                defer { sendBack15.baseHeadsChecking.remove(key) }
+                let sha = await Task.detached { readBaseBranchHead(pr: target.pr, baseBranch: target.branch, runner: runner) }.value
+                sendBack15.baseHeadsCheckedAt[key] = Date().addingTimeInterval(15)
+                guard let sha else { return }
+                let changed = sendBack15.baseHeads[key] != sha
+                sendBack15.baseHeads[key] = sha
+                if changed {
+                    // Clear any stale verified entries on this base branch so the iPad's send-backs.json suspends them too.
+                    updateLedger { ledger in
+                        for (cardID, v) in ledger.verifiedApprovals where sendBackEntryHere(v.board, current: board) {
+                            let repo = data.cards[cardID]?.repo ?? prRepoSlug(v.pr) ?? ""
+                            if baseHeadKey(repo: repo, branch: v.baseBranch) == key,
+                               !v.matchesBaseHead(sha) {
+                                ledger.verifiedApprovals[cardID] = nil
+                            }
+                        }
+                    }
+                    followSendBacks()
+                }
+            }
+        }
+    }
+
+    func readBaseHeadForPR(_ pr: URL?, baseBranch: String) async -> String? {
+        guard let pr else { return nil }
+        let runner = AppModel.toolRunner
+        let sha = await Task.detached { readBaseBranchHead(pr: pr, baseBranch: baseBranch, runner: runner) }.value
+        if let sha, let repo = prRepoSlug(pr) {
+            sendBack15.baseHeads[baseHeadKey(repo: repo, branch: baseBranch)] = sha
+        }
+        return sha
     }
 
     private func checkApprovalConflict(_ job: ConflictCheckJob) async {
@@ -33,10 +86,10 @@ extension AppModel {
         var steps = steps(card: id, pr: job.pr, since: job.ask.id)
         steps.record = { plan, progress in
             await MainActor.run {
-                self.sendBack15.verifiedApprovals[id] = nil
-                return self.updateLedger {
+                self.updateLedger {
                     $0.held[id] = nil
                     $0.handled[id] = job.ask
+                    $0.verifiedApprovals[id] = nil
                     $0.conflictHelp[id] = nil
                     $0.conflictAutoSent[id] = conflictSentMarker(pr: job.pr, head: plan.head)
                     $0.followed[id] = SentBack(plan: plan, progress: progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
@@ -64,15 +117,22 @@ extension AppModel {
         switch result {
         case .success(.checked(.mergeable(let current))):
             sendBack15.conflictCheckedAt[id] = nil
-            sendBack15.verifiedApprovals[id] = ApprovalVerification(pr: job.pr, head: current.headRefOid, ask: job.ask)
-            if sendBack15.ledger.conflictHelp[id] != nil { updateLedger { $0.conflictHelp[id] = nil } }
+            let baseHead = await readBaseHeadForPR(job.pr, baseBranch: current.baseBranch)
+            let verification = ApprovalVerification(
+                pr: job.pr, head: current.headRefOid, ask: job.ask,
+                baseBranch: current.baseBranch, baseHead: baseHead, verifiedAt: Date(), board: board)
+            updateLedger {
+                $0.verifiedApprovals[id] = verification
+                $0.conflictHelp[id] = nil
+                $0.conflictAutoSent[id] = nil
+            }
         case .success(.sent(let outcome)):
             sendBack15.retryAt[id] = nil
             sendBack15.conflictCheckedAt[id] = nil
-            sendBack15.verifiedApprovals[id] = nil
             updateLedger {
                 $0.held[id] = nil
                 $0.handled[id] = job.ask
+                $0.verifiedApprovals[id] = nil
                 $0.conflictHelp[id] = nil
                 $0.conflictAutoSent[id] = conflictSentMarker(pr: job.pr, head: outcome.plan.head)
                 $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
@@ -82,18 +142,18 @@ extension AppModel {
             hurryTrello()
         case .success(.escalated(let help)):
             sendBack15.conflictCheckedAt[id] = nil
-            sendBack15.verifiedApprovals[id] = nil
             updateLedger {
+                $0.verifiedApprovals[id] = nil
                 $0.conflictHelp[id] = help
                 if !help.commented { $0.owed[id, default: []].append(help.helpText) }
             }
             say(conflictHelpNotice(title: job.title, help: help))
             hurryTrello()
         case .success(.checked(.unknown)):
-            sendBack15.verifiedApprovals[id] = nil
+            if sendBack15.ledger.verifiedApprovals[id] != nil { updateLedger { $0.verifiedApprovals[id] = nil } }
             sendBack15.conflictCheckedAt[id] = Date().addingTimeInterval(15)
         case .success(.checked), .failure:
-            sendBack15.verifiedApprovals[id] = nil
+            if sendBack15.ledger.verifiedApprovals[id] != nil { updateLedger { $0.verifiedApprovals[id] = nil } }
             sendBack15.conflictCheckedAt[id] = Date().addingTimeInterval(sendBackRetry)
         }
     }

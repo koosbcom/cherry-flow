@@ -326,7 +326,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
             pr: pr, head: headSHA, ask: ask, board: "cherry",
             readPR: { .success(PRMergeState(mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefOid: headSHA, baseRefName: "release/2.0")) },
             inspectConflicts: { _, _ in [] })
-        #expect(onClean == .mergeable(head: headSHA))
+        #expect(onClean == .mergeable(head: headSHA, baseBranch: "release/2.0"))
 
         // 5. If the PR moved to a newer commit or closed, recheck returns .landed.
         let onMoved = await recheckNoPushConflict(
@@ -459,11 +459,207 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         }
     }
 
-    @Test("CF-494 real git conflict scenario: resolves preserving both intents cleanly, or escalates naming every conflicting file")
+    @Test("CF-494 F3 without a local clone, remote conflict inspection isolates only true conflicts and reads real intents from both sides")
+    func remoteConflictInspectionIdentifiesOnlyRealConflictsWithRealIntents() async throws {
+        let shell = ShellRunner()
+        let mergeBase = "0000111122223333444455556666777788889999"
+        let baseCommit = "1111222233334444555566667777888899990000"
+        let prCommit = conflictHead
+        let dirty = PRMergeState(mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", headRefOid: conflictHead, baseRefName: "release/2.0")
+
+        let prCompareJSON = """
+        {
+          "merge_base_commit": {"sha": "\(mergeBase)"},
+          "commits": [{"sha": "\(prCommit)", "commit": {"message": "feat(auth): add refresh token rotation\\n\\ndetails"}}],
+          "files": [
+            {"filename": "Sources/conflict.swift", "status": "modified"},
+            {"filename": "Sources/clean_both.swift", "status": "modified"},
+            {"filename": "Sources/pr_only.swift", "status": "added"}
+          ]
+        }
+        """
+        let baseCompareJSON = """
+        {
+          "merge_base_commit": {"sha": "\(mergeBase)"},
+          "commits": [{"sha": "\(baseCommit)", "commit": {"message": "fix(auth): raise token expiry to 60m"}}],
+          "files": [
+            {"filename": "Sources/conflict.swift", "status": "modified"},
+            {"filename": "Sources/clean_both.swift", "status": "modified"}
+          ]
+        }
+        """
+        let baseFileCommitsJSON = """
+        [{"sha": "\(baseCommit)", "commit": {"message": "fix(auth): raise token expiry to 60m"}}]
+        """
+        let prFileCommitsJSON = """
+        [{"sha": "\(prCommit)", "commit": {"message": "feat(auth): add refresh token rotation"}}]
+        """
+
+        // Real 3-way files: conflict.swift conflicts on line 2; clean_both.swift edits far-apart lines and merges cleanly.
+        let contents: [String: String] = [
+            "Sources/conflict.swift@\(mergeBase)": "let header = 1\nlet ttl = 30\nlet footer = 2\n",
+            "Sources/conflict.swift@release/2.0": "let header = 1\nlet ttl = 60\nlet footer = 2\n",
+            "Sources/conflict.swift@\(conflictHead)": "let header = 1\nlet ttl = 30\nlet rotate = true\nlet footer = 2\n",
+            "Sources/clean_both.swift@\(mergeBase)": "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n",
+            "Sources/clean_both.swift@release/2.0": "line1-base\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n",
+            "Sources/clean_both.swift@\(conflictHead)": "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8-pr\n",
+        ]
+
+        let hybrid = StubRunner { args in
+            if args.first == "git" {
+                return shell.run(args, in: FileManager.default.temporaryDirectory)
+            }
+            if args.count >= 3, args[0] == "gh", args[1] == "api" {
+                let endpoint = args.last ?? ""
+                if endpoint == "repos/acme/garden/compare/release/2.0...\(conflictHead)" {
+                    return CommandResult(status: 0, out: prCompareJSON, err: "")
+                }
+                if endpoint == "repos/acme/garden/compare/\(mergeBase)...release/2.0" {
+                    return CommandResult(status: 0, out: baseCompareJSON, err: "")
+                }
+                if endpoint.hasPrefix("repos/acme/garden/contents/") {
+                    let rest = String(endpoint.dropFirst("repos/acme/garden/contents/".count))
+                    let parts = rest.split(separator: "?", maxSplits: 1)
+                    let file = String(parts[0])
+                    let ref = parts.count > 1 ? String(parts[1].dropFirst("ref=".count)).removingPercentEncoding ?? "" : ""
+                    if let body = contents["\(file)@\(ref)"] {
+                        return CommandResult(status: 0, out: body, err: "")
+                    }
+                }
+                if endpoint.hasPrefix("repos/acme/garden/commits?sha=release%2F2.0") {
+                    return CommandResult(status: 0, out: baseFileCommitsJSON, err: "")
+                }
+                if endpoint.hasPrefix("repos/acme/garden/commits?sha=\(conflictHead)") {
+                    return CommandResult(status: 0, out: prFileCommitsJSON, err: "")
+                }
+            }
+            return CommandResult(status: 1, out: "", err: "unhandled: \(args)")
+        }
+
+        let summaries = inspectPRConflicts(pr: conflictPR, current: dirty, repoFolder: nil, runner: hybrid)
+        #expect(summaries == [
+            ConflictSideSummary(
+                file: "Sources/conflict.swift",
+                baseIntent: "fix(auth): raise token expiry to 60m",
+                branchIntent: "feat(auth): add refresh token rotation")
+        ])
+        let help = conflictHelpRequest(pr: conflictPR, baseBranch: "release/2.0", reason: "Still conflicting", conflicts: summaries)
+        #expect(help.contains("Sources/conflict.swift"))
+        #expect(help.contains("Base (release/2.0): fix(auth): raise token expiry to 60m"))
+        #expect(help.contains("PR branch: feat(auth): add refresh token rotation"))
+        #expect(!help.contains("Sources/clean_both.swift"))
+        #expect(!help.contains("Sources/pr_only.swift"))
+
+        // If conflict inspection cannot identify any conflicting files, recheck and escalation retry instead of sending an empty help request.
+        let retryNoPush = await recheckNoPushConflict(
+            pr: conflictPR, head: conflictHead, ask: approvalAskComment, board: "cherry",
+            readPR: { .success(dirty) },
+            inspectConflicts: { _, _ in [] })
+        #expect(retryNoPush == .retry(wait: 60))
+
+        let wEsc = ConflictWorld(approvalState(), latestAsk: .success(approvalAskComment))
+        let failEsc = await performConflictSendBack(
+            expectedPR: conflictPR, ask: approvalAskComment, alreadyAutoSent: true, board: "cherry",
+            steps: conflictSteps(wEsc, pr: .success(dirty)),
+            readLatestAsk: { await wEsc.readAsk() },
+            inspectConflicts: { _, _ in [] })
+        if case .failure = failEsc {
+            #expect(await wEsc.log.isEmpty)
+        } else {
+            Issue.record("Expected failure/retry when no conflicting files could be inspected")
+        }
+    }
+
+    @Test("CF-494 F7 base branch advance or verification TTL expiry immediately suspends approval and schedules re-check")
+    func baseBranchAdvanceAndExpirySuspendApprovalAndScheduleRecheck() throws {
+        let approval = approvalDecision()
+        let cards = ["CF-91": approvalState()]
+        let ledger = SendBackLedger()
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        let verified = [
+            "CF-91": ApprovalVerification(
+                pr: conflictPR, head: conflictHead, ask: approvalAskComment,
+                baseBranch: "main", baseHead: "base1111", verifiedAt: t0, board: "cherry")
+        ]
+        let baseKey = baseHeadKey(repo: "acme/garden", branch: "main")
+
+        // 1. Fresh verification with matching base head: approval is offered and 0 re-checks are scheduled.
+        let freshBase = [baseKey: "base1111"]
+        let freshNow = t0.addingTimeInterval(10)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: freshBase, now: freshNow, board: "cherry").map { $0.card?.id } == ["CF-91"])
+        #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: freshBase, now: freshNow, board: "cherry").isEmpty)
+
+        // 2. Base branch advances to base2222 while PR head SHA is unchanged: approval is immediately suspended and re-check is scheduled.
+        let advancedBase = [baseKey: "base2222"]
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: advancedBase, now: freshNow, board: "cherry").isEmpty)
+        let jobsOnAdvance = conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: advancedBase, now: freshNow, board: "cherry")
+        #expect(jobsOnAdvance.map(\.card) == ["CF-91"])
+
+        // 3. Verification TTL expires even without an observed baseHead change: approval is suspended and re-check is scheduled.
+        let expiredNow = t0.addingTimeInterval(conflictVerificationTTL)
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: verified, help: [:], baseHeads: freshBase, now: expiredNow, board: "cherry").isEmpty)
+        let jobsOnExpiry = conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: verified, baseHeads: freshBase, now: expiredNow, board: "cherry")
+        #expect(jobsOnExpiry.map(\.card) == ["CF-91"])
+
+        // 4. readBaseBranchHead queries GitHub commits API with encoded branch name.
+        let runner = StubRunner { _ in CommandResult(status: 0, out: "base2222\n", err: "") }
+        #expect(readBaseBranchHead(pr: conflictPR, baseBranch: "release/2.0", runner: runner) == "base2222")
+        #expect(runner.commands == [["gh", "api", "repos/acme/garden/commits/release%2F2.0", "--jq", ".sha"]])
+
+        // 5. AppModel wires baseHeads and now into menuDecisions and polls remote base tips.
+        let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
+        let gate = try sourceLines("Sources/CherryFlow/AppModel+ConflictGate.swift").joined(separator: "\n")
+        #expect(model.contains("baseHeads: sendBack15.baseHeads, now: now"))
+        #expect(gate.contains("refreshVerifiedBaseHeads(data, now, board: board)"))
+    }
+
+    @Test("CF-494 F8 iPad remote decision includes full conflict explanation with files and both intents on escalation")
+    func remoteDecisionQuestionIncludesConflictExplanationWhenEscalated() throws {
+        let approval = approvalDecision()
+        #expect(remoteDecisionQuestion(approval, escalated: false) == approval.question)
+
+        let summaries = [
+            ConflictSideSummary(file: "config.txt", baseIntent: "raise timeout to 60", branchIntent: "add rateLimit = 100"),
+            ConflictSideSummary(file: "routes.txt", baseIntent: "bump route to /v2", branchIntent: "add /rate-limited suffix"),
+        ]
+        let helpText = conflictHelpRequest(pr: conflictPR, baseBranch: "release/2.0", reason: "Still conflicting after builder stopped", conflicts: summaries)
+        let help = ConflictHelpState(pr: conflictPR, baseBranch: "release/2.0", head: conflictHead, ask: approvalAskComment,
+                                     reason: "Still conflicting", conflicts: summaries, helpText: helpText, commented: true, board: "cherry")
+        let escalated = conflictHelpDecision(from: approval, help: help)
+        let remoteText = remoteDecisionQuestion(escalated, escalated: true)
+        #expect(remoteText.contains(escalated.question))
+        #expect(remoteText.contains("config.txt") && remoteText.contains("routes.txt"))
+        #expect(remoteText.contains("Base (release/2.0): raise timeout to 60"))
+        #expect(remoteText.contains("PR branch: add rateLimit = 100"))
+
+        let routes = try sourceLines("Sources/CherryStore/RemoteRoutes.swift").joined(separator: "\n")
+        #expect(routes.contains("conflictCheckedDecisions("))
+        #expect(routes.contains("remoteDecisionQuestion(d, escalated: escalated)"))
+    }
+
+    @Test("CF-494 F9 real git conflict with bare remote: normal push, base ancestry, zero published conflict markers, and preserved intents")
     func realGitConflictResolvedOrEscalated() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("cf494-remote-\(UUID().uuidString)")
+        let bare = root.appendingPathComponent("origin.git")
         let (dir, baseSHA, headSHA) = try makeConflictingGitRepo(baseBranch: "main")
-        defer { try? FileManager.default.removeItem(at: dir) }
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: dir)
+        }
+        try fm.createDirectory(at: bare, withIntermediateDirectories: true)
         let runner = ShellRunner()
+        func git(_ args: [String], in repo: URL = dir) -> String {
+            let r = runner.run(["git"] + args, in: repo)
+            #expect(r.status == 0, "git \(args.joined(separator: " ")) failed: \(r.err) \(r.out)")
+            return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        // Publish initial main and feat/rate-limit to temporary bare remote.
+        _ = git(["init", "--bare"], in: bare)
+        _ = git(["remote", "add", "origin", bare.path])
+        _ = git(["push", "-u", "origin", "main"])
+        _ = git(["push", "-u", "origin", "feat/rate-limit"])
 
         // Escalation path: inspectGitConflicts lists every conflicting file and each side's intent without touching working tree.
         let summaries = inspectGitConflicts(repoFolder: dir, baseRef: baseSHA, headRef: headSHA, baseBranch: "main", runner: runner)
@@ -474,19 +670,35 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(missingConflictExplanationFiles(in: help, conflictingFiles: ["config.txt", "routes.txt"]).isEmpty)
         #expect(help.contains("Base (main):") && help.contains("PR branch:"))
 
-        // Resolution path: merge base into PR branch, preserve both sides' intent, verify zero conflict markers.
-        #expect(runner.run(["git", "checkout", "feat/rate-limit"], in: dir).status == 0)
-        let merge = runner.run(["git", "merge", "main"], in: dir)
+        // Resolution path: fetch origin/main, merge into PR branch, resolve preserving both sides' intent, check staged diff BEFORE commit, then push normally (no --force).
+        _ = git(["checkout", "feat/rate-limit"])
+        _ = git(["fetch", "origin", "main"])
+        let merge = runner.run(["git", "merge", "origin/main"], in: dir)
         #expect(merge.status != 0)
         try "timeout = 60\nrateLimit = 100\n".write(to: dir.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
         try "route = /v2/rate-limited\n".write(to: dir.appendingPathComponent("routes.txt"), atomically: true, encoding: .utf8)
-        #expect(runner.run(["git", "add", "config.txt", "routes.txt"], in: dir).status == 0)
-        #expect(runner.run(["git", "commit", "--no-edit"], in: dir).status == 0)
-        #expect(runner.run(["git", "diff", "--check"], in: dir).status == 0)
-        let resolvedConfig = try String(contentsOf: dir.appendingPathComponent("config.txt"), encoding: .utf8)
-        let resolvedRoutes = try String(contentsOf: dir.appendingPathComponent("routes.txt"), encoding: .utf8)
-        #expect(resolvedConfig.contains("timeout = 60") && resolvedConfig.contains("rateLimit = 100"))
-        #expect(resolvedRoutes.contains("/v2/rate-limited"))
+        _ = git(["add", "config.txt", "routes.txt"])
+        // Check staged changes BEFORE committing so conflict markers would actually be caught.
+        #expect(runner.run(["git", "diff", "--cached", "--check"], in: dir).status == 0)
+        _ = git(["commit", "--no-edit"])
+
+        // Normal push (no --force / --force-with-lease) succeeds cleanly.
+        let push = runner.run(["git", "push", "origin", "feat/rate-limit"], in: dir)
+        #expect(push.status == 0, "Normal push failed: \(push.err) \(push.out)")
+        _ = git(["fetch", "origin"])
+
+        // Published PR branch has origin/main as an ancestor and merges cleanly with origin/main.
+        #expect(runner.run(["git", "merge-base", "--is-ancestor", "origin/main", "origin/feat/rate-limit"], in: dir).status == 0)
+        #expect(runner.run(["git", "merge-tree", "--write-tree", "--name-only", "origin/main", "origin/feat/rate-limit"], in: dir).status == 0)
+
+        // Inspect PUBLISHED committed blobs directly on the bare remote for zero conflict markers and preserved intents from both sides.
+        let publishedConfig = git(["--git-dir", bare.path, "show", "refs/heads/feat/rate-limit:config.txt"], in: root)
+        let publishedRoutes = git(["--git-dir", bare.path, "show", "refs/heads/feat/rate-limit:routes.txt"], in: root)
+        for text in [publishedConfig, publishedRoutes] {
+            #expect(!text.contains("<<<<<<<") && !text.contains("=======") && !text.contains(">>>>>>>"))
+        }
+        #expect(publishedConfig.contains("timeout = 60") && publishedConfig.contains("rateLimit = 100"))
+        #expect(publishedRoutes.contains("/v2/rate-limited"))
     }
 
     @Test("CF-494 localization and machine-read allowlists stay clean for ConflictGate and SendBack")

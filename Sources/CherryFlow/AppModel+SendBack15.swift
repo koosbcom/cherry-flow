@@ -19,9 +19,11 @@ struct SendBackState {
     var retryAt: [String: Date] = [:]
     var postAt: [String: Date] = [:]
     var notes: [String: String] = [:]
-    /// CF-494: approvals verified conflict-free for a specific `(pr, head, ask)`, and when each card is next due for a check.
-    /// Automatic conflict checks share `sending` so manual send-backs, retries, and deliveries never overlap on one card.
-    var verifiedApprovals: [String: ApprovalVerification] = [:]
+    /// CF-494: latest observed remote base branch SHAs (`"<repo>#<branch>"`), when each base branch was last polled,
+    /// and when each card is next due for a conflict check. Automatic checks share `sending` with manual send-backs and deliveries.
+    var baseHeads: [String: String] = [:]
+    var baseHeadsCheckedAt: [String: Date] = [:]
+    var baseHeadsChecking: Set<String> = []
     var conflictCheckedAt: [String: Date] = [:]
 }
 
@@ -41,7 +43,6 @@ extension AppModel {
 
     /// CF-312: the card was marked delivered. This board's send-backs for it are no longer followed or held.
     func forgetSendBacks(_ card: String, board: String, builder: String?) {
-        sendBack15.verifiedApprovals[card] = nil
         updateLedger { $0.delivered(card, board: board, builder: builder) }
     }
 
@@ -287,7 +288,7 @@ extension AppModel {
             case .landed:
                 updateLedger { $0.finish(id) }
                 return
-            case .mergeable(let verifiedHead):
+            case .mergeable(let verifiedHead, let baseBranch):
                 // Only from Building, where the send-back put it, and only while the approval being restored is still the
                 // dispatcher's latest word, in the same write.
                 let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
@@ -297,10 +298,17 @@ extension AppModel {
                     say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
                     return
                 }
-                if move == .moved, let pr = state?.pr, let handledAsk {
-                    sendBack15.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk)
+                let boardHere = "\(store)"
+                let baseHead = await readBaseHeadForPR(state?.pr, baseBranch: baseBranch)
+                updateLedger {
+                    $0.finish(id)
+                    $0.handled[id] = nil
+                    $0.conflictHelp[id] = nil
+                    $0.conflictAutoSent[id] = nil
+                    if move == .moved, let pr = state?.pr, let handledAsk {
+                        $0.verifiedApprovals[id] = ApprovalVerification(pr: pr, head: verifiedHead, ask: handledAsk, baseBranch: baseBranch, baseHead: baseHead, verifiedAt: Date(), board: boardHere)
+                    }
                 }
-                updateLedger { $0.finish(id); $0.handled[id] = nil; $0.conflictHelp[id] = nil }
                 if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
                 hurryTrello()
             case .stillConflicting(var help):
@@ -311,19 +319,19 @@ extension AppModel {
                     say(String(localized: "The builder of \(title) stopped without a new commit, but the card could not go back to Needs you: \(agentError(r)) It is tried again.", table: "SendBack", bundle: .cherry))
                     return
                 }
-                sendBack15.verifiedApprovals[id] = nil
                 if move == .moved {
                     let posted = await Web.load(CherryWriter().comment(card: id, text: help.helpText)).status == 200
                     help.commented = posted
                     updateLedger {
                         $0.finish(id)
                         $0.handled[id] = nil
+                        $0.verifiedApprovals[id] = nil
                         $0.conflictHelp[id] = help
                         if !posted { $0.owed[id, default: []].append(help.helpText) }
                     }
                     say(conflictHelpNotice(title: title, help: help))
                 } else {
-                    updateLedger { $0.finish(id); $0.handled[id] = nil }
+                    updateLedger { $0.finish(id); $0.handled[id] = nil; $0.verifiedApprovals[id] = nil }
                 }
                 hurryTrello()
             }

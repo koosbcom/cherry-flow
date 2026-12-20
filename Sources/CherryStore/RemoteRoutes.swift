@@ -30,16 +30,21 @@ extension Router {
         // CF-287: an approval sent back to the builder on the Mac (send-backs.json) leaves the iPad too, as on the Mac.
         let folder = support ?? devices?.file.deletingLastPathComponent()
         let ledger = folder.flatMap { try? Data(contentsOf: sendBackLedgerFile(folder: $0)) }.flatMap { try? JSONDecoder().decode(SendBackLedger.self, from: $0) } ?? SendBackLedger()
-        let decisions: [[String: Any]] = data == nil ? [] : withoutSentBack(snapshot.decisions, ledger: ledger).map { d in
-            conflictEscalatedDecision(d, cards: data?.cards ?? [:], help: ledger.conflictHelp)
-        }.compactMap { d in
+        let decisions: [[String: Any]] = data == nil ? [] : conflictCheckedDecisions(
+            withoutSentBack(snapshot.decisions, ledger: ledger),
+            cards: data?.cards ?? [:],
+            verified: ledger.verifiedApprovals,
+            help: ledger.conflictHelp,
+            now: now()
+        ).compactMap { d in
             guard let card = d.card else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
             let options = (recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.filter(d.offers).map { Router.option($0, recommended: false) }
             var window: Any = NSNull()
             if case .yes(let w) = d.answer { window = Router.window(w) }
-            return ["card": card.id, "title": card.title, "project": card.project, "question": d.question, "options": options, "answerWindow": window]
+            let escalated = d.kind == .question && ledger.conflictHelp[card.id] != nil
+            return ["card": card.id, "title": card.title, "project": card.project, "question": remoteDecisionQuestion(d, escalated: escalated), "options": options, "answerWindow": window]
         }
         let body: [String: Any] = ["columns": columns, "decisions": decisions, "dispatcher": data == nil ? "unreadable" : "ok"]
         return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]))

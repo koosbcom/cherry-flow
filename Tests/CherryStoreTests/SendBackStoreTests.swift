@@ -68,11 +68,28 @@ private func list(_ s: Store) throws -> String? {
             let r = router.handle(HTTPRequest(method: "GET", path: "/remote/snapshot"))
             return (try JSONSerialization.jsonObject(with: r.body) as? [String: Any])?["decisions"] as? [[String: Any]] ?? []
         }
-        // No send-back: the approval shows, with the merge choice.
-        #expect(try decisions().count == 1)
-        // The head moved before the click on the Mac: the send-back is held and the old approval is dropped on the iPad too.
+        // CF-494 F8: before conflict verification, the merge approval is withheld on the iPad too.
+        #expect(try decisions().isEmpty)
         let ask = try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10))))
+        // Once verified MERGEABLE for this PR+head+ask, the approval shows.
         var ledger = SendBackLedger()
+        ledger.verifiedApprovals["CF-1"] = ApprovalVerification(pr: pr, head: head, ask: ask, verifiedAt: noon)
+        try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
+        #expect(try decisions().count == 1)
+        // Escalated conflict: replaces the merge approval with the help explanation listing conflicting files and both intents.
+        let conflicts = [ConflictSideSummary(file: "Sources/Config.swift", baseIntent: "raise timeout", branchIntent: "add rate limit")]
+        let helpText = conflictHelpRequest(pr: pr, baseBranch: "main", reason: "Still conflicting", conflicts: conflicts)
+        var escalated = SendBackLedger()
+        escalated.conflictHelp["CF-1"] = ConflictHelpState(pr: pr, baseBranch: "main", head: head, ask: ask, reason: "Still conflicting", conflicts: conflicts, helpText: helpText)
+        try JSONEncoder().encode(escalated).write(to: sendBackLedgerFile(folder: dir))
+        let escalatedDecisions = try decisions()
+        #expect(escalatedDecisions.count == 1)
+        let q = try #require(escalatedDecisions.first?["question"] as? String)
+        #expect(q.contains("Sources/Config.swift") && q.contains("Base (main): raise timeout") && q.contains("PR branch: add rate limit"))
+        let opts = try #require(escalatedDecisions.first?["options"] as? [[String: Any]])
+        #expect(!opts.contains { ($0["action"] as? String) == "reply" })
+        // The head moved before the click on the Mac: the send-back is held and the old approval is dropped on the iPad too.
+        ledger = SendBackLedger()
         ledger.held["CF-1"] = HeldSendBack(note: "keep the old API", ask: ask)
         ledger.handled["CF-1"] = ask
         try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
@@ -86,8 +103,11 @@ private func list(_ s: Store) throws -> String? {
 
     @Test("CF-287 F4 a send-back's move depends on the clicked approval: a newer dispatcher ask refuses it and stays in Needs you") func moveDependsOnApproval() throws {
         let s = try board()
-        let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: head)
-        let router = Router(store: s, dispatcher: { DispatcherData(cards: ["CF-1": state]) }, now: { noon })
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-sb-move-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: "0a1b2c3d4e5f60718293a4b5c6d7e8f90112233")
+        let router = Router(store: s, dispatcher: { DispatcherData(cards: ["CF-1": state]) }, support: dir, now: { noon })
         let clicked = try #require(latestAsk(try decodeComments(s.comments("CF-1"))))
         let clickedID = try #require(clicked.id)
         // The dispatcher asks again (a new head passed review) before the old send-back's move lands.
@@ -96,9 +116,12 @@ private func list(_ s: Store) throws -> String? {
         let late = try route(router, CherryWriter().move(card: "CF-1", toList: "l-build", ifIn: "l-need", since: clickedID))
         let afterLate = try list(s)
         #expect(late.status == 409 && afterLate == "l-need")
-        // The new decision is the one showing.
+        // The new decision shows once verified for the new head and ask.
         let now = try #require(latestAsk(try decodeComments(s.comments("CF-1"))))
         #expect(now.text.hasPrefix(newerText) && now.id != clickedID)
+        var ledger = SendBackLedger()
+        ledger.verifiedApprovals["CF-1"] = ApprovalVerification(pr: pr, head: "0a1b2c3d4e5f60718293a4b5c6d7e8f90112233", ask: now, verifiedAt: noon)
+        try JSONEncoder().encode(ledger).write(to: sendBackLedgerFile(folder: dir))
         let snap = router.handle(HTTPRequest(method: "GET", path: "/remote/snapshot"))
         let decisions = (try JSONSerialization.jsonObject(with: snap.body) as? [String: Any])?["decisions"] as? [[String: Any]] ?? []
         #expect(decisions.count == 1 && decisions[0]["card"] as? String == "CF-1")

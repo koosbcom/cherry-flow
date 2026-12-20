@@ -333,6 +333,9 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     /// CF-494 (F3): cards whose builder stopped without pushing while the PR still conflicts. Keeps the merge approval
     /// suspended and presents the structured conflict help request (conflicting files and both sides' intent) to the user.
     public var conflictHelp: [String: ConflictHelpState] = [:]
+    /// CF-494 (F2, F7, F8): approvals confirmed `MERGEABLE` on a specific `(pr, head, ask, baseHead)` at `verifiedAt`,
+    /// persisted in `send-backs.json` so both the Mac and the iPad gate approvals identically.
+    public var verifiedApprovals: [String: ApprovalVerification] = [:]
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -343,6 +346,7 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
         handled = try c.decodeIfPresent([String: TrelloComment].self, forKey: .handled) ?? [:]
         conflictAutoSent = try c.decodeIfPresent([String: String].self, forKey: .conflictAutoSent) ?? [:]
         conflictHelp = try c.decodeIfPresent([String: ConflictHelpState].self, forKey: .conflictHelp) ?? [:]
+        verifiedApprovals = try c.decodeIfPresent([String: ApprovalVerification].self, forKey: .verifiedApprovals) ?? [:]
     }
 
     /// Ends the follow-up of a send-back. A comment that never reached the card is kept, to be posted alone.

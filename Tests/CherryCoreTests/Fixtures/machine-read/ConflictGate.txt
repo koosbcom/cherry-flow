@@ -24,6 +24,5 @@ The pull request still conflicts with \() (mergeable \(), merge state \()) and r
 The builder stopped without pushing a merge-conflict resolution and the PR still conflicts with \() (mergeable \(), merge state \()). # no-push conflict help escalation reason
 Modified on \() # git conflict inspection fallback intent
 Modified on the PR branch # git conflict inspection fallback intent
-Diverged on \() (local git clone unavailable to inspect base commits) # gh conflict inspection fallback intent
-PR changes # gh conflict inspection fallback intent
 Look at the pull request # English option key matching Decisions.swift
+Accept: application/vnd.github.raw # GitHub REST API header passed to gh api

@@ -199,6 +199,17 @@
         }
       }
     },
+    "The conflicting files could not be inspected yet.": {
+      "comment": "Conflict escalation retry: real conflicting files and both sides' intent could not be read yet.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não foi possível inspecionar os arquivos em conflito."
+          }
+        }
+      }
+    },
     "The dispatcher does not follow this card.": {
       "comment": "Send-back refused: the dispatcher has no state for the card.",
       "localizations": {

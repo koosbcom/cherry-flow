@@ -1,9 +1,17 @@
 import Foundation
 
-// CF-494: before handing an approval PR to the user, verify its mergeable state on the exact PR, head, and approval ask,
-// automatically return conflicting PRs to the builder (once per PR+head), re-validate conflicts if the builder stops
-// without pushing, and never offer a conflicting or unverified approval to the user. Machine-read comments and prompts
-// stay English (ConflictGate.txt).
+// CF-494: before handing an approval PR to the user (on Mac or iPad), verify its mergeable state on the exact PR, head,
+// approval ask, and base branch tip; re-validate whenever the base branch advances or the verification ages out;
+// automatically return conflicting PRs to the builder (once per PR+head); re-validate conflicts if the builder stops
+// without pushing; and escalate persistent conflicts with ONLY the real conflicting files and each side's real intent.
+// Machine-read comments and prompts stay English (ConflictGate.txt).
+
+/// How long a `MERGEABLE` verification stays valid before the app suspends the approval offer and re-checks GitHub,
+/// catching base-branch advances even if no separate base-tip signal arrived yet (CF-494 F7).
+public let conflictVerificationTTL: TimeInterval = 60
+
+/// Cache key for a repo's base branch tip SHA (`"<owner/repo>#<branch>"`).
+public func baseHeadKey(repo: String, branch: String) -> String { "\(repo)#\(branch)" }
 
 /// Compares two PR URLs ignoring scheme/host casing and trailing slashes.
 public func samePR(_ a: URL?, _ b: URL?) -> Bool {
@@ -36,19 +44,56 @@ public func conflictAlreadySent(_ entry: String?, pr: URL, head: String) -> Bool
     return sameHead(entry, head)
 }
 
-/// A PR approval confirmed `MERGEABLE` for a specific PR URL, head SHA, and approval ask (CF-494 F2).
-public struct ApprovalVerification: Equatable, Sendable {
+/// A PR approval confirmed `MERGEABLE` for a specific PR URL, head SHA, approval ask, and base branch tip (CF-494 F2, F7, F8).
+public struct ApprovalVerification: Equatable, Sendable, Codable {
     public var pr: URL
     public var head: String
     public var ask: TrelloComment
-    public init(pr: URL, head: String, ask: TrelloComment) {
+    public var baseBranch: String
+    /// Base branch tip SHA observed when this approval was confirmed `MERGEABLE`, if known.
+    public var baseHead: String?
+    /// Timestamp when GitHub confirmed `MERGEABLE`.
+    public var verifiedAt: Date
+    /// Board identifier (CF-312 board scoping).
+    public var board: String?
+
+    public init(
+        pr: URL,
+        head: String,
+        ask: TrelloComment,
+        baseBranch: String = "main",
+        baseHead: String? = nil,
+        verifiedAt: Date = Date(),
+        board: String? = nil
+    ) {
         self.pr = pr; self.head = head; self.ask = ask
+        self.baseBranch = baseBranch; self.baseHead = baseHead
+        self.verifiedAt = verifiedAt; self.board = board
     }
 
-    /// Whether this verification matches the approval currently waiting on the card.
-    public func matches(pr: URL, head: String?, ask: TrelloComment) -> Bool {
-        guard let head, samePR(self.pr, pr), sameHead(self.head, head) else { return false }
-        return sameApprovalAsk(self.ask, ask)
+    /// Whether this verification still matches the waiting approval and has neither been invalidated by a base-branch
+    /// advance nor expired past `maxAge`.
+    public func matches(
+        pr: URL,
+        head: String?,
+        ask: TrelloComment,
+        currentBaseHead: String? = nil,
+        now: Date? = nil,
+        maxAge: TimeInterval = conflictVerificationTTL,
+        board: String? = nil
+    ) -> Bool {
+        if let board, !sendBackEntryHere(self.board, current: board) { return false }
+        guard let head, samePR(self.pr, pr), sameHead(self.head, head), sameApprovalAsk(self.ask, ask) else { return false }
+        if let currentBaseHead, !currentBaseHead.isEmpty {
+            guard let recorded = self.baseHead, sameHead(recorded, currentBaseHead) else { return false }
+        }
+        if let now, now.timeIntervalSince(verifiedAt) >= maxAge { return false }
+        return true
+    }
+
+    /// Whether this verification was recorded against `sha` as its base branch tip.
+    public func matchesBaseHead(_ sha: String) -> Bool {
+        baseHead.map { sameHead($0, sha) } ?? false
     }
 }
 
@@ -113,12 +158,6 @@ public func conflictHelpDecision(from approval: Decision, help: ConflictHelpStat
     return out
 }
 
-/// Conditions merge-approval decisions on PR conflict verification (CF-494 F2 & F3):
-/// - Non-approval decisions pass through unchanged.
-/// - An approval with a recorded `ConflictHelpState` for its PR/head is never offered as a merge approval; it becomes
-///   a conflict help-request decision listing the conflicting files and both sides' intent.
-/// - An approval is offered to ship only after its PR, head, and ask are confirmed `MERGEABLE`.
-/// - Pending, `UNKNOWN`, failed, or in-flight conflict checks keep the approval withheld.
 /// Replaces a conflicting merge approval with its recorded conflict help request when escalated (CF-494 F3).
 public func conflictEscalatedDecision(
     _ d: Decision,
@@ -135,11 +174,33 @@ public func conflictEscalatedDecision(
     return d
 }
 
+/// Text delivered to the iPad for a decision: normal decisions keep `d.question`; an escalated conflict includes the
+/// full explanation with every conflicting file and both sides' intent (CF-494 F8).
+public func remoteDecisionQuestion(_ d: Decision, escalated: Bool) -> String {
+    guard escalated, !d.reason.isEmpty else { return d.question }
+    return "\(d.question)\n\n\(d.reason)"
+}
+
+/// Looks up the latest known base branch SHA for a card's verification, if any.
+private func knownBaseHead(for verification: ApprovalVerification, card: TaskItem, state: CardState?, baseHeads: [String: String]) -> String? {
+    guard let repo = state?.repo ?? card.repo ?? prRepoSlug(verification.pr) else { return nil }
+    return baseHeads[baseHeadKey(repo: repo, branch: verification.baseBranch)]
+}
+
+/// Conditions merge-approval decisions on PR conflict verification (CF-494 F2, F3, F7, F8):
+/// - Non-approval decisions pass through unchanged.
+/// - An approval with a recorded `ConflictHelpState` for its PR/head is never offered as a merge approval; it becomes
+///   a conflict help-request decision listing the conflicting files and both sides' intent.
+/// - An approval is offered to ship only while its PR, head, ask, and base branch tip match a fresh `MERGEABLE` check.
+/// - Pending, `UNKNOWN`, failed, in-flight, expired, or base-advanced checks keep the approval suspended.
 public func conflictCheckedDecisions(
     _ items: [Decision],
     cards: [String: CardState],
     verified: [String: ApprovalVerification],
     help: [String: ConflictHelpState],
+    baseHeads: [String: String] = [:],
+    now: Date? = nil,
+    maxAge: TimeInterval = conflictVerificationTTL,
     board: String? = nil
 ) -> [Decision] {
     items.compactMap { d in
@@ -148,8 +209,11 @@ public func conflictCheckedDecisions(
         if escalated.kind != .merge { return escalated }
         let state = cards[card.id]
         let expectedHead = state.flatMap { samePR($0.pr, pr) ? $0.head : nil } ?? approvalHead(ask.text)
-        if let v = verified[card.id], v.matches(pr: pr, head: expectedHead, ask: ask) {
-            return d
+        if let v = verified[card.id] {
+            let currentBase = knownBaseHead(for: v, card: card, state: state, baseHeads: baseHeads)
+            if v.matches(pr: pr, head: expectedHead, ask: ask, currentBaseHead: currentBase, now: now, maxAge: maxAge, board: board) {
+                return d
+            }
         }
         return nil
     }
@@ -169,13 +233,16 @@ public struct ConflictCheckJob: Equatable, Sendable {
 }
 
 /// Approvals in Needs you eligible for a PR merge-conflict check: open approval ask with a PR matching dispatcher state,
-/// not already sent back, in flight, verified for this PR+head+ask, or already escalated for this PR+head.
+/// not already sent back, in flight, freshly verified for this PR+head+ask+baseHead, or already escalated.
 public func conflictCheckJobs(
     decisions: [Decision],
     cards: [String: CardState],
     ledger: SendBackLedger,
     verified: [String: ApprovalVerification] = [:],
     sending: Set<String> = [],
+    baseHeads: [String: String] = [:],
+    now: Date? = nil,
+    maxAge: TimeInterval = conflictVerificationTTL,
     board: String? = nil
 ) -> [ConflictCheckJob] {
     var seen: Set<String> = []
@@ -185,7 +252,12 @@ public func conflictCheckJobs(
               ledger.handled[card.id] != ask,
               let state = cards[card.id], state.phase == .approval, samePR(state.pr, pr) else { return nil }
         let head = state.head ?? approvalHead(ask.text)
-        if let v = verified[card.id], v.matches(pr: pr, head: head, ask: ask) { return nil }
+        if let v = verified[card.id] {
+            let currentBase = knownBaseHead(for: v, card: card, state: state, baseHeads: baseHeads)
+            if v.matches(pr: pr, head: head, ask: ask, currentBaseHead: currentBase, now: now, maxAge: maxAge, board: board) {
+                return nil
+            }
+        }
         if let h = ledger.conflictHelp[card.id], h.matches(pr: pr, head: head, board: board) { return nil }
         guard seen.insert(card.id).inserted else { return nil }
         return ConflictCheckJob(card: card.id, title: card.title, pr: pr, ask: ask, head: head, repo: state.repo ?? card.repo)
@@ -248,7 +320,8 @@ public enum ConflictSendBackResult: Equatable, Sendable {
 }
 
 /// Checks a PR's mergeable state, validates PR and approval-ask identity before triggering the builder (F5), and either
-/// confirms mergeability, returns the card to the builder, or escalates a persistent conflict with a help request.
+/// confirms mergeability, returns the card to the builder, or escalates a persistent conflict with real conflicting
+/// files and both sides' intent.
 public func performConflictSendBack(
     expectedPR: URL,
     ask: TrelloComment,
@@ -291,9 +364,13 @@ public func performConflictSendBack(
         case .failure(let p): return .failure(p)
         }
         guard sameApprovalAsk(latest, ask) else { return .success(.checked(.staleHead(current.headRefOid))) }
+        let conflicts = await inspectConflicts(expectedPR, conflictState)
+        // F3: never escalate an incomplete help request without real conflicting files and both sides' intent.
+        guard !conflicts.isEmpty else {
+            return .failure(SendBackProblem(message: coreText("The conflicting files could not be inspected yet.", table: "SendBack")))
+        }
         let base = conflictState.baseBranch
         let reason = "The pull request still conflicts with \(base) (mergeable \(conflictState.mergeable), merge state \(conflictState.mergeStateStatus)) and requires your help to resolve."
-        let conflicts = await inspectConflicts(expectedPR, conflictState)
         let text = conflictHelpRequest(pr: expectedPR, baseBranch: base, reason: reason, conflicts: conflicts)
         let commented = await steps.comment(text) == nil
         let help = ConflictHelpState(pr: expectedPR, baseBranch: base, head: conflictState.headRefOid, ask: ask,
@@ -306,18 +383,18 @@ public func performConflictSendBack(
 
 /// Outcome of re-checking PR conflict status when a sent-back builder stops without pushing a new commit.
 public enum NoPushConflictOutcome: Equatable, Sendable {
-    /// PR state could not be read or GitHub still reports `UNKNOWN`; keep the approval suspended and retry.
+    /// PR state or conflicting files could not be verified, or GitHub still reports `UNKNOWN`; keep approval suspended and retry.
     case retry(wait: TimeInterval)
     /// PR closed/merged or moved to a newer commit; the dispatcher owns the card now.
     case landed
     /// PR is `OPEN` and confirmed `MERGEABLE` on the sent-back head; safe to restore the approval.
-    case mergeable(head: String)
-    /// PR still conflicts on the sent-back head; keep approval suspended and escalate with conflicting files and intents.
+    case mergeable(head: String, baseBranch: String)
+    /// PR still conflicts on the sent-back head; keep approval suspended and escalate with real conflicting files and intents.
     case stillConflicting(ConflictHelpState)
 }
 
 /// Re-validates the PR when a sent-back builder stops without pushing, so a still-conflicting PR is never restored as a
-/// merge approval without an explanation of the conflicting files and both sides' intent (CF-494 F3).
+/// merge approval without an explanation of the real conflicting files and both sides' intent (CF-494 F3).
 public func recheckNoPushConflict(
     pr: URL?,
     head: String,
@@ -326,7 +403,7 @@ public func recheckNoPushConflict(
     readPR: @Sendable () async -> Result<PRMergeState, SendBackProblem>,
     inspectConflicts: @Sendable (_ pr: URL, _ current: PRMergeState) async -> [ConflictSideSummary]
 ) async -> NoPushConflictOutcome {
-    guard let pr else { return .mergeable(head: head) }
+    guard let pr else { return .mergeable(head: head, baseBranch: "main") }
     let current: PRMergeState
     switch await readPR() {
     case .success(let s): current = s
@@ -334,16 +411,18 @@ public func recheckNoPushConflict(
     }
     guard current.state == "OPEN", sameHead(head, current.headRefOid) else { return .landed }
     if current.conflicts {
+        let conflicts = await inspectConflicts(pr, current)
+        // F3: if real conflicting files and both intents could not be inspected yet, keep suspended and retry.
+        guard !conflicts.isEmpty else { return .retry(wait: 60) }
         let base = current.baseBranch
         let reason = "The builder stopped without pushing a merge-conflict resolution and the PR still conflicts with \(base) (mergeable \(current.mergeable), merge state \(current.mergeStateStatus))."
-        let conflicts = await inspectConflicts(pr, current)
         let text = conflictHelpRequest(pr: pr, baseBranch: base, reason: reason, conflicts: conflicts)
         let help = ConflictHelpState(pr: pr, baseBranch: base, head: current.headRefOid, ask: ask,
                                      reason: reason, conflicts: conflicts, helpText: text, commented: false, board: board)
         return .stillConflicting(help)
     }
     if current.mergeable == "MERGEABLE" && current.mergeStateStatus != "DIRTY" && current.mergeStateStatus != "UNKNOWN" {
-        return .mergeable(head: current.headRefOid)
+        return .mergeable(head: current.headRefOid, baseBranch: current.baseBranch)
     }
     return .retry(wait: 15)
 }
@@ -426,6 +505,13 @@ private func summarizeSideIntent(repoFolder: URL, mergeBase: String, tip: String
     return fallback
 }
 
+/// Extracts `owner/repo` from a GitHub PR URL (`https://github.com/owner/repo/pull/123`).
+public func prRepoSlug(_ pr: URL) -> String? {
+    let parts = pr.pathComponents.filter { $0 != "/" }
+    guard parts.count >= 4, parts[2] == "pull" else { return nil }
+    return "\(parts[0])/\(parts[1])"
+}
+
 /// Extracts the pull request number from a GitHub PR URL (`.../pull/123`).
 private func prNumber(_ pr: URL) -> String? {
     let parts = pr.pathComponents
@@ -434,8 +520,32 @@ private func prNumber(_ pr: URL) -> String? {
     return n.allSatisfy(\.isNumber) && !n.isEmpty ? n : nil
 }
 
-/// Inspects a conflicting PR to list every conflicting file and what both the base branch and PR branch intended.
-/// Uses read-only local `git merge-tree` + `git log` when a local clone is available, with a `gh pr view` fallback.
+private func encodeQueryValue(_ value: String) -> String {
+    var allowed = CharacterSet.alphanumerics
+    allowed.insert(charactersIn: "-_.~")
+    return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+}
+
+private func encodePathPreservingSlashes(_ path: String) -> String {
+    path.split(separator: "/", omittingEmptySubsequences: false).map { encodeQueryValue(String($0)) }.joined(separator: "/")
+}
+
+/// Reads the remote tip SHA of `baseBranch` for a PR's repository via `gh api` (CF-494 F7).
+public func readBaseBranchHead(pr: URL, baseBranch: String, runner: CommandRunner) -> String? {
+    guard let slug = prRepoSlug(pr) else { return nil }
+    let encoded = encodeQueryValue(baseBranch)
+    let r = runner.run(["gh", "api", "repos/\(slug)/commits/\(encoded)", "--jq", ".sha"], in: FileManager.default.temporaryDirectory)
+    guard r.status == 0 else { return nil }
+    let sha = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
+    return sha.isEmpty ? nil : sha
+}
+
+/// Inspects a conflicting PR to list ONLY the real conflicting files and what both the base branch and PR branch
+/// intended (CF-494 F3):
+/// 1. When a local clone is available, runs read-only `git merge-tree --write-tree --name-only` + `git log`.
+/// 2. When no local clone is available (or local git fails), compares `base...head` and `mergeBase...base` via `gh api`,
+///    verifies actual conflicts on overlapping files via 3-way `git merge-file` (excluding non-conflicting files), and
+///    reads both sides' actual commits touching each conflicting file.
 public func inspectPRConflicts(
     pr: URL,
     current: PRMergeState,
@@ -468,23 +578,122 @@ public func inspectPRConflicts(
             if !found.isEmpty { return found }
         }
     }
-    // Fallback via gh when no local clone is available or fetch failed.
-    struct GHFile: Decodable { var path: String }
-    struct GHCommit: Decodable { var messageHeadline: String }
-    struct GHPRDetails: Decodable { var title: String?; var files: [GHFile]?; var commits: [GHCommit]? }
-    let r = runner.run(["gh", "pr", "view", pr.absoluteString, "--json", "files,title,commits"], in: FileManager.default.temporaryDirectory)
-    if r.status == 0, let details = try? JSONDecoder().decode(GHPRDetails.self, from: Data(r.out.utf8)),
-       let files = details.files, !files.isEmpty {
-        let headlines = (details.commits ?? []).map(\.messageHeadline).filter { !$0.isEmpty }
-        let prIntent = !headlines.isEmpty ? headlines.prefix(3).joined(separator: "; ") : (details.title ?? "PR changes")
-        return files.map { f in
-            ConflictSideSummary(
-                file: f.path,
-                baseIntent: "Diverged on \(base) (local git clone unavailable to inspect base commits)",
-                branchIntent: prIntent)
+    return inspectRemotePRConflicts(pr: pr, current: current, runner: runner)
+}
+
+/// Remote-only conflict inspection via GitHub compare API + 3-way `git merge-file`, identifying only true conflicts
+/// and reading real commit intents from both the base branch and the PR branch.
+private func inspectRemotePRConflicts(pr: URL, current: PRMergeState, runner: CommandRunner) -> [ConflictSideSummary] {
+    guard let slug = prRepoSlug(pr) else { return [] }
+    let base = current.baseBranch, head = current.headRefOid
+    let tmp = FileManager.default.temporaryDirectory
+
+    struct ComparePayload: Decodable {
+        struct RefCommit: Decodable { var sha: String }
+        struct CommitItem: Decodable {
+            struct Inner: Decodable { var message: String }
+            var sha: String
+            var commit: Inner
         }
+        struct FileItem: Decodable { var filename: String; var status: String? }
+        var merge_base_commit: RefCommit?
+        var commits: [CommitItem]?
+        var files: [FileItem]?
     }
-    return []
+    struct CommitItem: Decodable {
+        struct Inner: Decodable { var message: String }
+        var sha: String
+        var commit: Inner
+    }
+
+    func fetchCompare(_ spec: String) -> ComparePayload? {
+        let r = runner.run(["gh", "api", "repos/\(slug)/compare/\(spec)"], in: tmp)
+        guard r.status == 0 else { return nil }
+        return try? JSONDecoder().decode(ComparePayload.self, from: Data(r.out.utf8))
+    }
+
+    func commitSubjects(_ items: [CommitItem], allowedSHAs: Set<String>) -> [String] {
+        var out: [String] = []
+        for item in items where allowedSHAs.isEmpty || allowedSHAs.contains(item.sha) {
+            let first = item.commit.message.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            if !first.isEmpty && !out.contains(first) { out.append(first) }
+        }
+        return Array(out.prefix(5))
+    }
+
+    func compareSubjects(_ items: [ComparePayload.CommitItem]?) -> [String] {
+        var out: [String] = []
+        for item in items ?? [] {
+            let first = item.commit.message.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            if !first.isEmpty && !out.contains(first) { out.append(first) }
+        }
+        return Array(out.prefix(5))
+    }
+
+    let basePath = encodePathPreservingSlashes(base)
+    guard let prCompare = fetchCompare("\(basePath)...\(head)"),
+          let mergeBase = prCompare.merge_base_commit?.sha, !mergeBase.isEmpty,
+          let baseCompare = fetchCompare("\(mergeBase)...\(basePath)") else { return [] }
+
+    let prFiles = Dictionary((prCompare.files ?? []).map { ($0.filename, $0.status ?? "modified") }, uniquingKeysWith: { _, last in last })
+    let baseFiles = Dictionary((baseCompare.files ?? []).map { ($0.filename, $0.status ?? "modified") }, uniquingKeysWith: { _, last in last })
+    let candidates = Set(prFiles.keys).intersection(baseFiles.keys).sorted()
+    guard !candidates.isEmpty else { return [] }
+
+    let scratch = tmp.appendingPathComponent("cf494-merge-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    func fetchRaw(file: String, ref: String) -> String? {
+        let encFile = encodePathPreservingSlashes(file)
+        let encRef = encodeQueryValue(ref)
+        let r = runner.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", "repos/\(slug)/contents/\(encFile)?ref=\(encRef)"], in: scratch)
+        return r.status == 0 ? r.out : nil
+    }
+
+    func fileActuallyConflicts(_ file: String) -> Bool {
+        let baseStatus = baseFiles[file] ?? "modified"
+        let prStatus = prFiles[file] ?? "modified"
+        if baseStatus == "removed" && prStatus == "removed" { return false }
+        if baseStatus == "removed" || prStatus == "removed" { return true }
+        guard let baseContent = fetchRaw(file: file, ref: base),
+              let headContent = fetchRaw(file: file, ref: head) else { return false }
+        let mbContent = (baseStatus == "added" && prStatus == "added") ? "" : (fetchRaw(file: file, ref: mergeBase) ?? "")
+        let fBase = scratch.appendingPathComponent("base.tmp")
+        let fMB = scratch.appendingPathComponent("mb.tmp")
+        let fHead = scratch.appendingPathComponent("head.tmp")
+        do {
+            try baseContent.write(to: fBase, atomically: true, encoding: .utf8)
+            try mbContent.write(to: fMB, atomically: true, encoding: .utf8)
+            try headContent.write(to: fHead, atomically: true, encoding: .utf8)
+        } catch { return false }
+        let merge = runner.run(["git", "merge-file", "-p", fBase.path, fMB.path, fHead.path], in: scratch)
+        return merge.status > 0
+    }
+
+    let baseSHAs = Set((baseCompare.commits ?? []).map(\.sha))
+    let prSHAs = Set((prCompare.commits ?? []).map(\.sha))
+    let baseFallback = compareSubjects(baseCompare.commits)
+    let prFallback = compareSubjects(prCompare.commits)
+
+    func remoteFileIntent(sha: String, file: String, allowed: Set<String>, fallback: [String]) -> String {
+        let encSHA = encodeQueryValue(sha), encFile = encodeQueryValue(file)
+        let r = runner.run(["gh", "api", "repos/\(slug)/commits?sha=\(encSHA)&path=\(encFile)&per_page=10"], in: scratch)
+        if r.status == 0, let decoded = try? JSONDecoder().decode([CommitItem].self, from: Data(r.out.utf8)) {
+            let found = commitSubjects(decoded, allowedSHAs: allowed)
+            if !found.isEmpty { return found.joined(separator: "; ") }
+        }
+        return fallback.joined(separator: "; ")
+    }
+
+    var results: [ConflictSideSummary] = []
+    for file in candidates where fileActuallyConflicts(file) {
+        let baseIntent = remoteFileIntent(sha: base, file: file, allowed: baseSHAs, fallback: baseFallback)
+        let prIntent = remoteFileIntent(sha: head, file: file, allowed: prSHAs, fallback: prFallback)
+        guard !baseIntent.isEmpty, !prIntent.isEmpty else { continue }
+        results.append(ConflictSideSummary(file: file, baseIntent: baseIntent, branchIntent: prIntent))
+    }
+    return results
 }
 
 // MARK: - Per-card mutual exclusion helper (F4)
