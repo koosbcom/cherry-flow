@@ -122,10 +122,22 @@ struct TaskListView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let tasks = model.snapshot.tasks(in: kind, project: model.project)
+        let emptyBacklog = kind == .backlog && tasks.isEmpty
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                Text(tasks.isEmpty ? String(localized: "Nothing here.", table: "Shell", bundle: .cherry) : hint).foregroundStyle(Color.soft)
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    if emptyBacklog {
+                        Text("The backlog is empty. Ideas and work waiting on someone else show up here.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
+                    } else {
+                        Text(tasks.isEmpty ? String(localized: "Nothing here.", table: "Shell", bundle: .cherry) : hint).foregroundStyle(Color.soft)
+                    }
+                }
+                Spacer()
+                if emptyBacklog {
+                    Button { model.screen = .board } label: { Text("Open the board", tableName: "Shell", bundle: .cherry) }
+                        .buttonStyle(.glass).controlSize(.large)
+                }
             }
             if !tasks.isEmpty {
                 ScrollView {
@@ -147,9 +159,160 @@ struct TaskListView: View {
                     .padding(8)
                 }
                 .pane()
+            } else if emptyBacklog {
+                BacklogEmptyView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
+    }
+}
+
+/// CF-495: fills the empty Backlog screen with real project board counts and 7-day completions.
+private struct BacklogEmptyView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let summary = BacklogSummary(snapshot: model.snapshot, project: model.project, now: model.now)
+        let scope = model.project ?? String(localized: "All projects", table: "Shell", bundle: .cherry)
+        let doneCount = summary.lists.first { $0.kind == .done }?.count ?? 0
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                summaryStrip(scope: scope, summary: summary, doneCount: doneCount)
+                HStack(alignment: .top, spacing: 14) {
+                    listChartPane(summary: summary)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    dailyDonePane(summary: summary)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(still ? nil : .cherrySpring, value: model.project)
+    }
+
+    private func summaryStrip(scope: String, summary: BacklogSummary, doneCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: scope).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.soft)
+            HStack(spacing: 16) {
+                metric(value: summary.totalOnBoard, label: String(localized: "On the board", table: "Shell", bundle: .cherry), tint: Color.white)
+                metric(value: summary.runningCount, label: String(localized: "Running", table: "Shell", bundle: .cherry), tint: summary.runningCount > 0 ? Color.live : Color.white, live: summary.runningCount > 0)
+                metric(value: summary.needsYouCount, label: String(localized: "Needs you", table: "Shell", bundle: .cherry), tint: summary.needsYouCount > 0 ? Color.cherryLight : Color.white)
+                metric(value: doneCount, label: String(localized: "Done, 7 days", table: "Shell", bundle: .cherry), tint: Color.white)
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pane()
+    }
+
+    private func metric(value: Int, label: String, tint: Color, live: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                if live { LiveDot() }
+                Text(verbatim: "\(value)").font(.system(size: 32, weight: .semibold)).monospacedDigit().foregroundStyle(tint).contentTransition(.numericText())
+            }
+            Text(verbatim: label).font(.system(size: 13)).foregroundStyle(Color.soft).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func listChartPane(summary: BacklogSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Cards by list", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text("\(summary.totalOnBoard) cards", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).monospacedDigit()
+            }
+            VStack(alignment: .leading, spacing: 11) {
+                ForEach(summary.lists, id: \.kind) { item in
+                    let label = item.kind == .done ? String(localized: "Done, 7 days", table: "Shell", bundle: .cherry) : item.kind.title
+                    let countText = String(localized: "\(item.count) cards", table: "Shell", bundle: .cherry)
+                    HStack(spacing: 12) {
+                        Text(verbatim: label).font(.system(size: 13)).foregroundStyle(item.count > 0 ? Color.white : Color.soft).frame(width: 132, alignment: .leading).lineLimit(1)
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.08))
+                                if item.count > 0 {
+                                    Capsule().fill(barColor(for: item.kind)).frame(width: max(8, g.size.width * item.fraction))
+                                }
+                            }
+                        }
+                        .frame(height: 10)
+                        .accessibilityHidden(true)
+                        Text(verbatim: "\(item.count)").font(.system(size: 13, weight: .semibold)).monospacedDigit().foregroundStyle(item.count > 0 ? Color.white : Color.soft).frame(width: 30, alignment: .trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text(verbatim: "\(label): \(countText)"))
+                }
+            }
+            if summary.totalOnBoard == 0 {
+                Text("No cards on the board yet.", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .pane()
+    }
+
+    private func dailyDonePane(summary: BacklogSummary) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Done, last 7 days", tableName: "Shell", bundle: .cherry).font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Text("\(summary.doneRecentTotal) cards", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).monospacedDigit()
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                ForEach(Array(summary.dailyDone.enumerated()), id: \.element.date) { index, day in
+                    let isToday = index == summary.dailyDone.count - 1
+                    let dayShort = day.date.formatted(.dateTime.weekday(.abbreviated))
+                    let dayFull = day.date.formatted(date: .abbreviated, time: .omitted)
+                    let countText = String(localized: "\(day.count) cards", table: "Shell", bundle: .cherry)
+                    VStack(spacing: 6) {
+                        Text(verbatim: day.count > 0 ? "\(day.count)" : " ").font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(isToday ? Color.white : Color.soft)
+                        GeometryReader { g in
+                            ZStack(alignment: .bottom) {
+                                RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06))
+                                if day.count > 0 {
+                                    RoundedRectangle(cornerRadius: 6).fill(isToday ? Color.live : Color.white.opacity(0.75)).frame(height: max(8, g.size.height * day.fraction))
+                                }
+                            }
+                        }
+                        .frame(height: 122)
+                        .accessibilityHidden(true)
+                        Text(verbatim: dayShort).font(.system(size: 12, weight: isToday ? .semibold : .regular)).foregroundStyle(isToday ? Color.white : Color.soft).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text(verbatim: "\(dayFull): \(countText)"))
+                }
+            }
+            if summary.doneRecentTotal == 0 {
+                Text("No finished tasks in the last 7 days.", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+            } else if let c = model.cycle {
+                HStack(spacing: 6) {
+                    Text("Median time to complete", tableName: "Shell", bundle: .cherry)
+                    Text(verbatim: "·")
+                    Text(verbatim: duration(c.median)).foregroundStyle(Color.white)
+                }
+                .font(.system(size: 13)).foregroundStyle(Color.soft)
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .pane()
+    }
+
+    private func barColor(for kind: ListKind) -> Color {
+        switch kind {
+        case .needsYou: Color.live
+        case .building, .verifying: Color.cherryLight
+        case .done: Color.white
+        default: Color.white.opacity(0.6)
+        }
     }
 }
 
