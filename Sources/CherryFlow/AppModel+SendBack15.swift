@@ -1,9 +1,9 @@
 import CherryCore
 import Foundation
 
-// CF-287: "Send back to the builder" on an approval. The builder gets its turn in its own thread, the card leaves Needs
-// you, and the send-back is followed, across restarts, until the dispatcher shows it took effect. No automatic check:
-// approvals show and are announced as the dispatcher posts them. See Sources/CherryCore/SendBack.swift for the rules.
+// CF-287 & CF-494: "Send back to the builder" on an approval, both manual and automatic on merge conflict. The builder
+// gets its turn in its own thread, the card leaves Needs you, and the send-back is followed across restarts until the
+// dispatcher shows it took effect. See Sources/CherryCore/SendBack.swift and ConflictGate.swift for the rules.
 
 struct SendBackState {
     /// Followed, held and owed send-backs, saved to send-backs.json.
@@ -19,10 +19,13 @@ struct SendBackState {
     var retryAt: [String: Date] = [:]
     var postAt: [String: Date] = [:]
     var notes: [String: String] = [:]
+    /// CF-494: approvals whose PR mergeability is being checked right now, and when each card is next due for a check.
+    var checkingConflicts: Set<String> = []
+    var conflictCheckedAt: [String: Date] = [:]
 }
 
 /// How long a failed step waits before it is tried again.
-private let sendBackRetry: TimeInterval = 60
+let sendBackRetry: TimeInterval = 60
 
 extension AppModel {
     /// The send-back waiting for this card's next approval, if any.
@@ -57,7 +60,7 @@ extension AppModel {
     /// Changes the ledger and saves it, so a restart picks up where this left off. False when it could not be saved; a
     /// later change or look tries again.
     @discardableResult
-    private func updateLedger(_ change: (inout SendBackLedger) -> Void) -> Bool {
+    func updateLedger(_ change: (inout SendBackLedger) -> Void) -> Bool {
         loadLedger()
         change(&sendBack15.ledger)
         return saveLedger()
@@ -91,6 +94,7 @@ extension AppModel {
         followSentBacks(data, now)
         followHeld(data, now)
         payOwed(now)
+        checkApprovalConflicts(data, now)
     }
 
     /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
@@ -164,7 +168,7 @@ extension AppModel {
     }
 
     /// `since` is the id of the approval-ask comment the send-back was made for: every move depends on it.
-    private func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
+    func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
         let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
@@ -285,4 +289,5 @@ extension AppModel {
             hurryTrello()
         }
     }
+
 }

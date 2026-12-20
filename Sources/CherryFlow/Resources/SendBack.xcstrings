@@ -45,6 +45,17 @@
         }
       }
     },
+    "%@ has merge conflicts and went back to the builder." : {
+      "comment" : "Notice after an automatic conflict send-back. Task title.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tem conflitos de merge e voltou ao builder."
+          }
+        }
+      }
+    },
     "%@ is not waiting for approval of this commit any more. It goes back to the builder, in the same thread, as soon as the dispatcher asks for approval again." : {
       "comment" : "A send-back queued for the next approval. Task title.",
       "localizations" : {
