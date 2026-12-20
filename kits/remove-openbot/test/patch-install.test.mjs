@@ -364,3 +364,14 @@ test("a wait value outside 1 to 90 falls back to 90, a huge one included", () =>
     assert.equal(r.stdout.trim(), want, `${given}: ${r.stderr}`);
   }
 });
+
+test("a launchctl that ignores SIGTERM is still cut off at the deadline", () => {
+  const t = patched();
+  loadNew(t);
+  const started = Date.now();
+  const r = install(t, "stop", { FAKE_LC_LINGER: "600", FAKE_LC_PRINT_DELAY: "5", FAKE_LC_IGNORE_TERM: "1", CF_DISPATCHER_WAIT_S: "2" });
+  const took = Date.now() - started;
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.ok(took <= 2000, `took ${took} ms`);
+  assert.match(r.stderr, /still loaded after 2 s/);
+});
