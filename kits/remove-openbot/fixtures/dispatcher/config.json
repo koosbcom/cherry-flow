@@ -18,6 +18,7 @@
       "t3Project": "widgets",
       "baseBranch": "main",
       "localPath": "/work/widgets",
+      "graphify": true,
       "builder": {
         "provider": "claudeAgent",
         "model": "model-x"

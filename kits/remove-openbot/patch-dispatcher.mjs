@@ -6,6 +6,7 @@
 // already patched prints `already patched` and exits 1. The dispatcher reads these lines, so they stay English.
 import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 const NEW_HOME = "Library/Application Support/Cherry Flow/dispatcher/bin";
 const OLD_GRAPHIFY = "~/OpenBot/scripts/graphify-card.sh";
@@ -36,20 +37,29 @@ const exactlyOnce = (file, n, k, bad) => { if (k !== 1) bad.push(`${file}: ancho
 // Each patcher takes the file's text and returns {patched: true} when the change is already there,
 // {failures} when an anchor does not match, or {text} with the new content.
 function patchEngine(text, file) {
-  if (text.includes("const graphifyCmd = ")) return { patched: true };
   const lines = text.split("\n");
-  const bad = [];
   const hits = (pred) => lines.reduce((acc, l, i) => (pred(l) ? [...acc, i] : acc), []);
+  const build = hits((l) => l.startsWith(E_BUILD));
+  const verify = hits((l) => l.startsWith(E_VERIFY));
+  const sum = (idx, needle) => idx.reduce((n, i) => n + count(lines[i], needle), 0);
+  if (/\b(shq|graphifyCmd)\b/.test(text)) {
+    // Patched only when each helper is there once and each graphify line runs graphifyCmd() once and the old command nowhere.
+    const done = E_HELPERS.slice(1).every((h) => hits((l) => l === h).length === 1)
+      && build.length === 1 && verify.length === 1
+      && sum(build, E_OLD_CMD) + sum(verify, E_OLD_CMD) === 0 && sum(build, E_NEW_CMD) === 1 && sum(verify, E_NEW_CMD) === 1;
+    return done ? { patched: true } : { failures: [`${file}: partly patched (shq, graphifyCmd and the two graphify lines do not all match the patch)`] };
+  }
+  const bad = [];
   exactlyOnce(file, 1, hits((l) => E_IMPORT.test(l)).length, bad);
-  const build = hits((l) => l.startsWith(E_BUILD) && count(l, E_OLD_CMD) === 1);
-  const verify = hits((l) => l.startsWith(E_VERIFY) && count(l, E_OLD_CMD) === 1);
-  exactlyOnce(file, 2, build.length, bad);
-  exactlyOnce(file, 3, verify.length, bad);
+  // Counted per occurrence, not per line, so a command pasted twice on one line is a duplicate too.
+  exactlyOnce(file, 2, sum(build, E_OLD_CMD), bad);
+  exactlyOnce(file, 3, sum(verify, E_OLD_CMD), bad);
   if (bad.length) return { failures: bad };
+  const b = build.find((i) => lines[i].includes(E_OLD_CMD)), v = verify.find((i) => lines[i].includes(E_OLD_CMD));
   const out = [];
   lines.forEach((l, i) => {
-    if (i === build[0]) out.push(...E_HELPERS, l.replace(E_OLD_CMD, E_NEW_CMD));
-    else if (i === verify[0]) out.push(l.replace(E_OLD_CMD, E_NEW_CMD));
+    if (i === b) out.push(...E_HELPERS, l.replace(E_OLD_CMD, E_NEW_CMD));
+    else if (i === v) out.push(l.replace(E_OLD_CMD, E_NEW_CMD));
     else out.push(l);
   });
   return { text: out.join("\n") };
@@ -61,20 +71,33 @@ function patchPrompt(text, file) {
 }
 
 // Only graphify.script changes; the rest of the JSON keeps its bytes, so key order and indent stay as they were.
+// Each `"script": "<old>"` in the text is tried in turn; the one that counts is the one whose change leaves exactly
+// graphify.script different, so a same value under another key is never touched.
 function patchConfig(text, file) {
   let json;
   try { json = JSON.parse(text); } catch { return { failures: [`${file}: anchor 1 missing (not JSON)`] }; }
   if (json.graphify?.script === NEW_GRAPHIFY) return { patched: true };
+  if (json.graphify?.script !== OLD_GRAPHIFY) return { failures: [`${file}: anchor 1 missing`] };
+  const want = structuredClone(json);
+  want.graphify.script = NEW_GRAPHIFY;
+  const oldLit = JSON.stringify(OLD_GRAPHIFY), newLit = JSON.stringify(NEW_GRAPHIFY);
+  const fits = [];
+  for (const m of text.matchAll(/"script"\s*:\s*"~\/OpenBot\/scripts\/graphify-card\.sh"/g)) {
+    const at = m.index + m[0].length - oldLit.length;
+    const next = text.slice(0, at) + newLit + text.slice(at + oldLit.length);
+    try { if (JSON.stringify(JSON.parse(next)) === JSON.stringify(want)) fits.push(next); } catch { /* not this one */ }
+  }
   const bad = [];
-  if (json.graphify?.script !== OLD_GRAPHIFY) bad.push(`${file}: anchor 1 missing`);
-  else exactlyOnce(file, 1, count(text, CONFIG_OLD), bad);
-  if (bad.length) return { failures: bad };
-  return { text: text.replace(CONFIG_OLD, CONFIG_NEW) };
+  if (!exactlyOnce(file, 1, fits.length, bad)) return { failures: bad };
+  return { text: fits[0] };
 }
 
 function patchStages(text, file) {
-  if (!text.includes(STAGES_OLD)) return text.includes(STAGES_NEW) ? { patched: true } : { failures: [`${file}: anchor 1 missing`] };
-  return { text: text.split(STAGES_OLD).join(STAGES_NEW) };
+  const k = count(text, STAGES_OLD);
+  if (k === 0 && text.includes(STAGES_NEW)) return { patched: true };
+  const bad = [];
+  if (!exactlyOnce(file, 1, k, bad)) return { failures: bad };
+  return { text: text.replace(STAGES_OLD, STAGES_NEW) };
 }
 
 const FILES = [
@@ -116,8 +139,9 @@ function main([verb, dir]) {
   }
   // Every file is checked before the first write; each one is then whole and old or whole and patched.
   for (const [path, text] of p.writes) {
-    const tmp = `${path}.remove-openbot-tmp`;
-    writeFileSync(tmp, text);
+    // A temp name of its own beside the target (same folder, so the rename stays on one disk), created exclusively.
+    const tmp = `${path}.remove-openbot-${process.pid}-${randomUUID()}.tmp`;
+    writeFileSync(tmp, text, { flag: "wx" });
     chmodSync(tmp, statSync(path).mode & 0o7777);
     renameSync(tmp, path);
     console.log(`patched ${path}`);

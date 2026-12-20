@@ -9,7 +9,7 @@ export function makeEngine(ctx) {
   const L = cfg.lists;
   const exists = ctx.exists || ((p) => existsSync(expandHome(p)));
   const rcOf = (s) => cfg.repos[s.repo];
-  const graphifyOn = (s) => !!cfg.graphify && rcOf(s).graphify !== false;
+  const graphifyOn = (s) => !!cfg.graphify && !!rcOf(s).graphify; // as live: the repo must turn it on
   const withRules = (rc, text) => (rc.repoRules ? `${text}\n\nRules for this repo:\n${rc.repoRules}\n` : text);
   const graphifyBuild = (worktree, on) => on ? `\nCode graph: right after the worktree exists, and again after your last commit, run \`${cfg.graphify.script} ${worktree}\` (it builds a local graph of the code, with no model calls). Before grepping or reading files to find your way, ask the graph: \`graphify explain <name>\`, \`graphify callers <name>\`, \`graphify callees <name>\`, \`graphify tests <name>\`, \`graphify path <a> <b>\`, run in the worktree. Use it, never install it: never run \`graphify claude install\`, \`graphify codex install\`, \`graphify hook install\` or the hosted graphify MCP, and never commit \`graphify-out/\`. If the script says graphify is missing or not version ${cfg.graphify.version}, end with \`RESULT: BLOCKED access: graphify ${cfg.graphify.version}\`.\n` : "";
   const graphifyVerify = (worktree, on) => on ? `\nCode graph: once the PR is checked out, run \`${cfg.graphify.script} ${worktree}\`, then use \`graphify callers <name>\` and \`graphify tests <name>\` on what the diff changes to find what it can break. Never install graphify hooks or skills.\n` : "";

@@ -1,7 +1,7 @@
 // patch-dispatcher.mjs on a copy of the invented fixture: anchors, idempotence and what each file becomes.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -105,4 +105,52 @@ test("a missing file is named and nothing is written", (t) => {
   assert.equal(a.status, 1);
   assert.match(a.stderr, /^prompts\/verifierRecheck\.md: missing file$/m);
   assert.deepEqual(snapshot(dir), before);
+});
+
+test("an engine with only part of the patch is refused before any write", (t) => {
+  const dir = copy(t);
+  edit(dir, "lib/engine.mjs", "  const graphifyBuild = ", "  const graphifyCmd = () => shq(expandHome(cfg.graphify.script));\n  const graphifyBuild = ");
+  const before = snapshot(dir);
+  for (const verb of ["check", "apply"]) {
+    const r = run(verb, dir);
+    assert.equal(r.status, 1, `${verb}: ${r.stdout}`);
+    assert.match(r.stderr, /^lib\/engine\.mjs: partly patched/m);
+  }
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test("graphify.script is found by its key, not by its value elsewhere", (t) => {
+  const dir = copy(t);
+  edit(dir, "config.json", `    "script": "~/OpenBot/scripts/graphify-card.sh"`, `    "script" : "~/OpenBot/scripts/graphify-card.sh"`);
+  edit(dir, "config.json", `  "dryRun": false,`, `  "dryRun": false,\n  "other": {\n    "script": "~/OpenBot/scripts/graphify-card.sh"\n  },`);
+  const before = JSON.parse(read(dir, "config.json"));
+  assert.equal(run("apply", dir).status, 0);
+  const after = JSON.parse(read(dir, "config.json"));
+  assert.equal(after.other.script, "~/OpenBot/scripts/graphify-card.sh");
+  assert.equal(after.graphify.script, "~/Library/Application Support/Cherry Flow/dispatcher/bin/graphify-card.sh");
+  assert.equal(JSON.stringify({ ...after, graphify: before.graphify }), JSON.stringify(before));
+});
+
+test("an anchor repeated on one engine line or twice in stages is a duplicate, and nothing is written", (t) => {
+  const dir = copy(t);
+  const line = read(dir, "lib/engine.mjs").split("\n").find((l) => l.startsWith("  const graphifyVerify = "));
+  edit(dir, "lib/engine.mjs", line, line.replace("then use", "then run \\`${cfg.graphify.script} ${worktree}\\` again and use"));
+  const anchor = "  assert.match(p, /~\\/OpenBot\\/scripts\\/graphify-card\\.sh /);";
+  edit(dir, "test/stages.test.mjs", anchor, `${anchor}\n${anchor}`);
+  const before = snapshot(dir);
+  const r = run("apply", dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^lib\/engine\.mjs: anchor 3 found 2 times$/m);
+  assert.match(r.stderr, /^test\/stages\.test\.mjs: anchor 1 found 2 times$/m);
+  assert.deepEqual(snapshot(dir), before);
+});
+
+test("two applies at once each write through their own temp file", async (t) => {
+  const dir = copy(t);
+  const go = () => new Promise((done) => { const c = spawn(process.execPath, [PATCH, "apply", dir]); let err = ""; c.stderr.on("data", (d) => { err += d; }); c.on("close", (code) => done({ code, err })); });
+  const rs = await Promise.all([go(), go(), go()]);
+  for (const r of rs) assert.ok(r.code === 0 || r.err.trim() === "already patched", r.err);
+  assert.ok(!rs.some((r) => /ENOENT|EEXIST/.test(r.err)), rs.map((r) => r.err).join("\n"));
+  assert.deepEqual(Object.keys(snapshot(dir)).filter((f) => f.includes("remove-openbot")), []);
+  assert.equal(run("check", dir).stderr.trim(), "already patched");
 });

@@ -19,7 +19,7 @@ function world(script) {
   const now = () => clock;
   const cfg = structuredClone({ ...live, dryRun: false, graphify: { version: "0.9.129", script } });
   delete cfg.overrides; delete cfg.vaults;
-  cfg.repos = { [REPO]: { t3Project: "widgets", baseBranch: "main", level: "A", autoMerge: false, localPath: LOCAL,
+  cfg.repos = { [REPO]: { t3Project: "widgets", baseBranch: "main", level: "A", autoMerge: false, localPath: LOCAL, graphify: true,
     builder: { provider: "claudeAgent", model: "model-x" }, verifier: { provider: "codex", model: "model-y" } } };
   cfg.wip = { acme: 1 };
   const names = Object.values(cfg.lists);
