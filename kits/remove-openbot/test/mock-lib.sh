@@ -71,7 +71,7 @@ start_old_job() {
   "$LAUNCHCTL" bootstrap "gui/$(id -u)" "$plist"
   if [ "${FAKE_NEVER_RUNS:-0}" != "1" ]; then
     local i=0
-    while [ "$i" -lt 30 ] && [ ! -f "$DISPATCHER/dispatcher.lock" ]; do
+    while [ "$i" -lt 30 ] && { [ ! -f "$DISPATCHER/dispatcher.lock" ] || [ ! -f "$DISPATCHER/events.jsonl" ]; }; do
       sleep 0.1
       i=$((i + 1))
     done

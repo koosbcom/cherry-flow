@@ -5,14 +5,16 @@
 #   DISPATCHER, OPENBOT_SCRIPTS, CF_SUPPORT, LAUNCHCTL, LAUNCH_AGENTS, STAT, OLD_LABEL, NEW_LABEL
 set -euo pipefail
 
+strip_slash() { [ "$1" = "/" ] && printf '/' || printf '%s' "${1%/}"; }
+
 KIT="$(cd "$(dirname "$0")" && pwd)"
-DISPATCHER="${DISPATCHER:-$HOME/OpenBot/scripts/dispatcher}"
+DISPATCHER="$(strip_slash "${DISPATCHER:-$HOME/OpenBot/scripts/dispatcher}")"
 OLDD="$DISPATCHER"
-OPENBOT_SCRIPTS="${OPENBOT_SCRIPTS:-$HOME/OpenBot/scripts}"
-CF_SUPPORT="${CF_SUPPORT:-$HOME/Library/Application Support/Cherry Flow}"
+OPENBOT_SCRIPTS="$(strip_slash "${OPENBOT_SCRIPTS:-$HOME/OpenBot/scripts}")"
+CF_SUPPORT="$(strip_slash "${CF_SUPPORT:-$HOME/Library/Application Support/Cherry Flow}")"
 NEWD="$CF_SUPPORT/dispatcher"
 LAUNCHCTL="${LAUNCHCTL:-launchctl}"
-LAUNCH_AGENTS="${LAUNCH_AGENTS:-$HOME/Library/LaunchAgents}"
+LAUNCH_AGENTS="$(strip_slash "${LAUNCH_AGENTS:-$HOME/Library/LaunchAgents}")"
 STAT="${STAT:-stat}"
 USER_NAME="$(id -un)"
 OLD_LABEL="${OLD_LABEL:-com.${USER_NAME}.openbot-dispatcher}"
