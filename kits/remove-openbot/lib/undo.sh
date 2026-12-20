@@ -57,7 +57,7 @@ undo_check_backup_files() {
   local rels=()
   for rel in "${APPLY_PATCHED_DISPATCHER_FILES[@]}"; do rels+=("dispatcher/$rel"); done
   for rel in "${APPLY_HELPER_FILES[@]}"; do rels+=("scripts/$rel"); done
-  rels+=("launch-agents/$OLD_LABEL.plist" added-files.txt preexisting-files.json)
+  rels+=("launch-agents/$OLD_LABEL.plist")
   for rel in "${rels[@]}"; do
     if [ -L "$backup/$rel" ]; then
       continue
@@ -65,6 +65,12 @@ undo_check_backup_files() {
       echo "backup misses $rel" >&2; missing=1
     elif [ ! -f "$backup/$rel" ]; then
       echo "backup has $rel, but not as a file or symlink" >&2; missing=1
+    fi
+  done
+  # rollback reads these two lists itself, so a symlink or an unreadable file is refused.
+  for rel in added-files.txt preexisting-files.json; do
+    if ! { [ -f "$backup/$rel" ] && [ ! -L "$backup/$rel" ] && [ -r "$backup/$rel" ]; }; then
+      echo "backup has unreadable $rel" >&2; missing=1
     fi
   done
   return "$missing"
@@ -102,7 +108,7 @@ undo_stop_new_job() {
     echo "undo error: could not remove $LAUNCH_AGENTS/$NEW_LABEL.plist; backup at $1" >&2
     return 2
   fi
-  if ! "$LAUNCHCTL" disable "$DOMAIN/$NEW_LABEL" >/dev/null 2>&1; then
+  if ! "$real_lc" disable "$DOMAIN/$NEW_LABEL" >/dev/null 2>&1; then
     echo "undo error: launchctl disable $NEW_LABEL failed; backup at $1" >&2
     return 2
   fi
@@ -151,23 +157,25 @@ undo_main() {
     echo "warning: undo window ended $until; undoing anyway" >&2
   fi
 
-  undo_stop_new_job "$backup" || exit 2
-
   # rollback disables the new label again; that call is already done, so the wrapper answers
-  # it with success and passes every other launchctl call through (F5).
+  # it with success and passes every other launchctl call through (F5). It is ready before
+  # anything changes, so a failure here leaves the dispatcher ON (F6).
   local real_lc
-  real_lc="$(command -v "$LAUNCHCTL")" || { echo "undo error: $LAUNCHCTL not found; backup at $backup" >&2; exit 2; }
-  APPLY_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/remove-openbot-undo.XXXXXX")" || exit 2
-  cat > "$APPLY_WORK_DIR/launchctl" <<'WRAP' || exit 2
+  real_lc="$(command -v "$LAUNCHCTL")" || undo_refuse "could not prepare the launchctl wrapper"
+  APPLY_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/remove-openbot-undo.XXXXXX" 2>/dev/null)" \
+    || undo_refuse "could not prepare the launchctl wrapper"
+  cat > "$APPLY_WORK_DIR/launchctl" <<'WRAP' || undo_refuse "could not prepare the launchctl wrapper"
 #!/usr/bin/env bash
 if [ "${1:-}" = "disable" ] && [ "${2:-}" = "$UNDO_DISABLED_TARGET" ]; then
   exit 0
 fi
 exec "$UNDO_REAL_LAUNCHCTL" "$@"
 WRAP
-  chmod 755 "$APPLY_WORK_DIR/launchctl" || exit 2
-  export UNDO_REAL_LAUNCHCTL="$real_lc"
-  export UNDO_DISABLED_TARGET="$DOMAIN/$NEW_LABEL"
+  chmod 755 "$APPLY_WORK_DIR/launchctl" || undo_refuse "could not prepare the launchctl wrapper"
+  export UNDO_REAL_LAUNCHCTL="$real_lc" || undo_refuse "could not prepare the launchctl wrapper"
+  export UNDO_DISABLED_TARGET="$DOMAIN/$NEW_LABEL" || undo_refuse "could not prepare the launchctl wrapper"
+
+  undo_stop_new_job "$backup" || exit 2
   LAUNCHCTL="$APPLY_WORK_DIR/launchctl"
 
   if rollback "$backup"; then

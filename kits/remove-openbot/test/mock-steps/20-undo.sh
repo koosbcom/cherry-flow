@@ -195,4 +195,41 @@ same_as_snapshot unknown
 [ ! -s "$FAKE_LAUNCHCTL_LOG" ] || ! grep -qE '"(bootout|bootstrap|disable|enable)"' "$FAKE_LAUNCHCTL_LOG" || {
   echo "FAIL: B11c undo changed launchd state while UNKNOWN" >&2; exit 1; }
 
+# Checks a refused undo left the dispatcher ON with the new job still loaded.
+assert_still_on() {
+  local tag="$1" nprc=0
+  assert_eq "$(status_line)" "ON" "$tag status still ON"
+  "$LAUNCHCTL" print "$DOMAIN/$NEW_LABEL" >/dev/null 2>&1 || nprc=$?
+  [ "$nprc" -ne 113 ] || { echo "FAIL: $tag new job was booted out" >&2; exit 1; }
+}
+
+# --- B11d: added-files.txt in the backup is a broken symlink ---
+new_tree
+start_old_job
+apply_rc=0
+apply_out="$(APPLY_WAIT=15 bash "$KIT/apply.sh" apply 2>&1)" || apply_rc=$?
+assert_eq "$apply_rc" "0" "B11d apply exit code: $apply_out"
+backup_dir="$(find "$CF_SUPPORT/backups" -maxdepth 1 -mindepth 1 -type d -name 'remove-openbot-*' | sort | tail -n 1)"
+rm "$backup_dir/added-files.txt"
+ln -s "$MOCK_ROOT/no-such-file" "$backup_dir/added-files.txt"
+d_rc=0
+d_err="$(bash "$KIT/apply.sh" undo --force 2>&1)" || d_rc=$?
+assert_eq "$d_rc" "1" "B11d undo refuses a broken added-files.txt: $d_err"
+assert_contains "$d_err" "added-files.txt" "B11d undo names added-files.txt"
+assert_still_on "B11d"
+step_ok "B11d undo refuses an unreadable added-files.txt"
+
+# --- B11e: the launchctl wrapper cannot be prepared (TMPDIR does not exist) ---
+new_tree
+start_old_job
+apply_rc=0
+apply_out="$(APPLY_WAIT=15 bash "$KIT/apply.sh" apply 2>&1)" || apply_rc=$?
+assert_eq "$apply_rc" "0" "B11e apply exit code: $apply_out"
+e_rc=0
+e_err="$(TMPDIR="$MOCK_ROOT/no-such-dir" bash "$KIT/apply.sh" undo 2>&1)" || e_rc=$?
+assert_eq "$e_rc" "1" "B11e undo refuses without a launchctl wrapper: $e_err"
+assert_contains "$e_err" "could not prepare the launchctl wrapper" "B11e undo names the wrapper"
+assert_still_on "B11e"
+step_ok "B11e undo refuses when the launchctl wrapper cannot be prepared"
+
 step_ok "B11 undo restores; --force needed after a hand edit; status reads each state"
