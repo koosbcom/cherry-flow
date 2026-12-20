@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fake stat for remove-openbot mock tests.
+# Returns a different device number for -f %d when the path matches FAKE_OTHER_VOLUME.
+set -euo pipefail
+
+want_dev=0
+prev=""
+path=""
+for arg in "$@"; do
+  if [ "$prev" = "-f" ] && [ "$arg" = "%d" ]; then
+    want_dev=1
+  elif [ "$arg" = "-f%d" ]; then
+    want_dev=1
+  fi
+  prev="$arg"
+  path="$arg"
+done
+
+if [ "$want_dev" -eq 1 ] && [ -n "${FAKE_OTHER_VOLUME:-}" ]; then
+  target="$FAKE_OTHER_VOLUME"
+  [ "$target" != "/" ] && target="${target%/}"
+  probe="$path"
+  [ "$probe" != "/" ] && probe="${probe%/}"
+  if [ "$probe" = "$target" ] || [[ "$probe" == "$target/"* ]]; then
+    if [ -e "$path" ] || [ -L "$path" ]; then
+      real_dev="$(/usr/bin/stat -f %d "$path")"
+      echo "$((real_dev + 1))"
+    else
+      echo "999999999"
+    fi
+    exit 0
+  fi
+fi
+
+exec /usr/bin/stat "$@"
