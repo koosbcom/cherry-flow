@@ -202,7 +202,7 @@ private struct ProjectHoverCardView: View {
     var maxHeight: CGFloat = .infinity
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    static let width: CGFloat = 320
+    static let width: CGFloat = CGFloat(HoverCardLayout.width)
 
     /// macOS text styles keep one size, so the card follows the Dynamic Type setting itself.
     private var scale: CGFloat {
@@ -230,14 +230,11 @@ private struct ProjectHoverCardView: View {
             info
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                // One row when it fits; at the accessibility sizes the buttons always stack, even when two would fit.
+                // Side by side in a row (wrapping onto another row if needed); at the accessibility sizes the buttons always stack.
                 if big {
                     VStack(alignment: .leading, spacing: 6) { commonButtons }
                 } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { commonButtons }
-                        VStack(alignment: .leading, spacing: 6) { commonButtons }
-                    }
+                    FlowLayout(spacing: CGFloat(HoverCardLayout.buttonSpacing)) { commonButtons }
                 }
 
                 if let delete = card.destructiveAction {
@@ -251,7 +248,7 @@ private struct ProjectHoverCardView: View {
                 }
             }
         }
-        .padding(16)
+        .padding(CGFloat(HoverCardLayout.padding))
         .frame(width: Self.width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -339,7 +336,7 @@ extension View {
         let paint = HoverCardButtonPaint.of(role)
         return fontWeight(paint.semibold ? .semibold : nil)
             .foregroundStyle(Color(paint.text))
-            .padding(.horizontal, 10).padding(.vertical, big ? 7 : 5)
+            .padding(.horizontal, CGFloat(HoverCardLayout.buttonHorizontalPadding)).padding(.vertical, big ? 7 : 5)
             .frame(minHeight: 28)
     }
 }
