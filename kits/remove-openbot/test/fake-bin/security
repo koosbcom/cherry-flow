@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Fake security for remove-openbot mock tests. Never talks to the real Keychain and never prints a value.
+# Logs each call's argv as one JSON-array line to $FAKE_SECURITY_LOG (default $FAKE_LAUNCHCTL_DIR/security.log).
+# find-generic-password exits 0 when its -a account is listed in FAKE_KEYCHAIN_ITEMS (space separated), else 44.
+# Every other subcommand exits 1, so a test notices if anything tries to change the Keychain.
+set -euo pipefail
+
+LOG="${FAKE_SECURITY_LOG:-}"
+if [ -z "$LOG" ] && [ -n "${FAKE_LAUNCHCTL_DIR:-}" ]; then
+  LOG="$FAKE_LAUNCHCTL_DIR/security.log"
+fi
+if [ -z "$LOG" ]; then
+  echo "fake security: FAKE_SECURITY_LOG or FAKE_LAUNCHCTL_DIR must be set" >&2
+  exit 1
+fi
+mkdir -p "$(dirname "$LOG")"
+
+# One write per call so concurrent callers never interleave.
+line="["
+first=1
+for a in "$@"; do
+  [ "$first" -eq 1 ] || line="${line},"
+  first=0
+  esc="${a//\\/\\\\}"
+  esc="${esc//\"/\\\"}"
+  esc="${esc//$'\n'/\\n}"
+  esc="${esc//$'\t'/\\t}"
+  line="${line}\"${esc}\""
+done
+printf '%s]\n' "$line" >> "$LOG"
+
+sub="${1:-}"
+case "$sub" in
+  find-generic-password)
+    shift
+    account=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -a) account="${2:-}"; shift 2 || shift ;;
+        -s|-l|-c|-C|-D|-j|-r|-G) shift 2 || shift ;;
+        *) shift ;;
+      esac
+    done
+    for item in ${FAKE_KEYCHAIN_ITEMS:-}; do
+      if [ -n "$account" ] && [ "$item" = "$account" ]; then
+        echo "keychain: \"fake.keychain-db\""
+        echo "class: \"genp\""
+        exit 0
+      fi
+    done
+    echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2
+    exit 44
+    ;;
+  *)
+    echo "fake security: unsupported subcommand: $sub" >&2
+    exit 1
+    ;;
+esac
