@@ -87,10 +87,13 @@ apply_run_interruptible() {
 }
 
 # Monotonic-deadline launchctl stop/wait helper.
+# Spawns each launchctl call in its own detached process group and kills/reaps that process group
+# on timeout or SIGTERM/SIGINT/SIGHUP so no orphaned launchctl can outlive the call (F3, F5).
 # Modes:
 #   bootout-wait : boots out <label>, verifies non-zero bootout against print, then waits until
 #                  print returns 113 AND lock PID(s) are dead within <wait_s>.
-#                  Exit codes: 0=stopped, 1=timed out after accepted bootout, 2=bootout rejected/still loaded.
+#                  Exit codes: 0=stopped, 1=timed out / uncertain after bootout (trigger rollback),
+#                              2=bootout rejected and print confirmed service still loaded (no rollback).
 #   wait-only    : waits without calling bootout until print returns 113 AND lock PID(s) are dead.
 #                  Exit codes: 0=stopped, 1=timed out.
 #   rollback-new : prints <label>; if not 113 boots it out; in all cases (even when already 113
@@ -105,21 +108,69 @@ apply_launchctl_stop_wait() {
 
   apply_run_interruptible node -e '
     const fs = require("fs");
-    const { spawnSync } = require("child_process");
+    const { spawn } = require("child_process");
 
     const [mode, launchctl, target, lockFile, initialPidStr, waitSStr, checkPidStr] = process.argv.slice(1);
-    const waitMs = Number(waitSStr) * 1000;
+    const waitNs = BigInt(waitSStr) * 1_000_000_000n;
     const checkPid = checkPidStr === "1";
-    const end = performance.now() + waitMs;
-    const left = () => end - performance.now();
+    const endNs = process.hrtime.bigint() + waitNs;
+    const leftMs = () => Number(endNs - process.hrtime.bigint()) / 1e6;
 
-    const runLc = (args) => {
-      const ms = Math.floor(left());
-      if (ms <= 0) return { timedOut: true, status: null };
-      const r = spawnSync(launchctl, args, { stdio: "ignore", killSignal: "SIGKILL", timeout: ms });
-      const timedOut = Boolean((r.error && r.error.code === "ETIMEDOUT") || r.signal === "SIGKILL" || left() <= 0);
-      return { timedOut, status: r.status };
+    let activeChild = null;
+    let activeTimer = null;
+    let activeSleep = null;
+    let aborted = false;
+
+    const killGroup = (child) => {
+      if (!child || !child.pid) return;
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      try { child.kill("SIGKILL"); } catch {}
     };
+
+    const onAbort = () => {
+      aborted = true;
+      if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+      if (activeSleep) { clearTimeout(activeSleep.t); activeSleep.resolve(); activeSleep = null; }
+      if (activeChild) {
+        killGroup(activeChild);
+      } else {
+        process.exit(143);
+      }
+    };
+    process.on("SIGTERM", onAbort);
+    process.on("SIGINT", onAbort);
+    process.on("SIGHUP", onAbort);
+
+    const runLc = (args) => new Promise((resolve) => {
+      if (aborted) return resolve({ timedOut: true, aborted: true, status: null });
+      const ms = Math.floor(leftMs());
+      if (ms <= 0) return resolve({ timedOut: true, aborted: false, status: null });
+
+      let timedOut = false;
+      const child = spawn(launchctl, args, { detached: true, stdio: "ignore" });
+      activeChild = child;
+
+      activeTimer = setTimeout(() => {
+        timedOut = true;
+        killGroup(child);
+      }, ms);
+
+      const finish = (status, signal) => {
+        if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+        activeChild = null;
+        const late = timedOut || signal === "SIGKILL" || leftMs() <= 0;
+        resolve({ timedOut: late, aborted, status });
+      };
+
+      child.on("error", () => finish(null, null));
+      child.on("close", (code, signal) => finish(code, signal));
+    });
+
+    const sleep = (ms) => new Promise((resolve) => {
+      if (aborted || ms <= 0) return resolve();
+      const t = setTimeout(() => { activeSleep = null; resolve(); }, ms);
+      activeSleep = { t, resolve };
+    });
 
     const pidIsAlive = (pidStr) => {
       if (!/^[1-9][0-9]*$/.test(pidStr || "")) return false;
@@ -149,26 +200,37 @@ apply_launchctl_stop_wait() {
       return false;
     };
 
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
     async function main() {
       let wasLoaded = true;
 
       if (mode === "bootout-wait") {
-        const b = runLc(["bootout", target]);
+        const b = await runLc(["bootout", target]);
+        if (aborted) process.exit(143);
         if (b.timedOut) {
           process.stderr.write(`apply failed: bootout ${target} timed out after ${waitSStr}s\n`);
           process.exit(1);
         }
         if (b.status !== 0) {
-          const p = runLc(["print", target]);
-          if (p.timedOut || p.status !== 113) {
-            process.stderr.write(`apply failed: bootout ${target} failed (exit ${b.status}) and service is still loaded (print exit ${p.status})\n`);
+          const p = await runLc(["print", target]);
+          if (aborted) process.exit(143);
+          if (p.timedOut) {
+            // Confirmation timed out after bootout ran: state is uncertain, trigger recovery (F2).
+            process.stderr.write(`apply failed: bootout ${target} returned ${b.status} and confirmation print timed out after ${waitSStr}s\n`);
+            process.exit(1);
+          }
+          if (p.status === 0) {
+            // Confirmed within deadline that the service is still loaded: bootout was rejected.
+            process.stderr.write(`apply failed: bootout ${target} failed (exit ${b.status}) and service is still loaded\n`);
             process.exit(2);
+          }
+          if (p.status !== 113) {
+            process.stderr.write(`apply failed: bootout ${target} returned ${b.status} and print returned ${p.status}\n`);
+            process.exit(1);
           }
         }
       } else if (mode === "rollback-new") {
-        const p0 = runLc(["print", target]);
+        const p0 = await runLc(["print", target]);
+        if (aborted) process.exit(143);
         if (p0.timedOut) {
           process.stderr.write(`rollback error: launchctl print ${target} timed out after ${waitSStr}s\n`);
           process.exit(1);
@@ -177,13 +239,15 @@ apply_launchctl_stop_wait() {
           wasLoaded = false;
           if (!anyLockPidAlive()) process.exit(10);
         } else {
-          const b = runLc(["bootout", target]);
+          const b = await runLc(["bootout", target]);
+          if (aborted) process.exit(143);
           if (b.timedOut) {
             process.stderr.write(`rollback error: bootout ${target} timed out after ${waitSStr}s\n`);
             process.exit(1);
           }
           if (b.status !== 0) {
-            const p1 = runLc(["print", target]);
+            const p1 = await runLc(["print", target]);
+            if (aborted) process.exit(143);
             if (p1.timedOut || p1.status !== 113) {
               process.stderr.write(`rollback error: bootout ${target} failed (exit ${b.status}) and service is still loaded (print exit ${p1.status})\n`);
               process.exit(1);
@@ -193,12 +257,14 @@ apply_launchctl_stop_wait() {
       }
 
       for (;;) {
-        const p = runLc(["print", target]);
+        if (aborted) process.exit(143);
+        const p = await runLc(["print", target]);
+        if (aborted) process.exit(143);
         const alive = anyLockPidAlive();
-        if (!p.timedOut && p.status === 113 && !alive && left() > 0) {
+        if (!p.timedOut && p.status === 113 && !alive && leftMs() > 0) {
           process.exit(mode === "rollback-new" && !wasLoaded ? 10 : 0);
         }
-        const rem = left();
+        const rem = leftMs();
         if (rem <= 50) {
           if (p.timedOut || p.status !== 113) {
             process.stderr.write(`apply failed: ${target} still loaded after ${waitSStr}s (launchctl print exit ${p.status})\n`);
@@ -216,43 +282,142 @@ apply_launchctl_stop_wait() {
   ' "$mode" "$LAUNCHCTL" "$DOMAIN/$label" "$lock_file" "$initial_pid" "$wait_s" "$check_pid"
 }
 
-# Monotonic-deadline readiness wait: bounds every launchctl print call with SIGKILL at the deadline
-# and rejects any late response after the deadline has elapsed.
+# Monotonic-deadline readiness wait:
+#   - Uses a shared monotonic deadline (from bootstrap when boot_meta_file is provided, else now + wait_s) (F5).
+#   - Kills/reaps launchctl process group on timeout or signal (F3, F5).
+#   - When state_file is provided, requires state.json to have been written after the actual bootstrap (F6):
+#     either strictly after bootstrap returned (mtimeNs > markAfterNs), or by the newly booted live dispatcher
+#     process that wrote dispatcher.lock after bootstrap began (lockNs > max(markBeforeNs, preLockNs), lock PID
+#     alive, and stateNs >= lockNs).
 apply_wait_job_running() {
-  local label="$1" state_file="$2" threshold_ns="$3" wait_s="$4"
+  local label="$1" state_file="$2" boot_meta_file="$3" wait_s="$4" lock_file="${5:-}"
   apply_run_interruptible node -e '
     const fs = require("fs");
-    const { spawnSync } = require("child_process");
+    const { spawn } = require("child_process");
 
-    const [launchctl, target, stateFile, thresholdStr, waitSStr] = process.argv.slice(1);
-    const waitMs = Number(waitSStr) * 1000;
-    const thresholdNs = thresholdStr ? BigInt(thresholdStr) : 0n;
-    const end = performance.now() + waitMs;
-    const left = () => end - performance.now();
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const [launchctl, target, stateFile, bootMetaFile, waitSStr, lockFile] = process.argv.slice(1);
+    const waitNs = BigInt(waitSStr) * 1_000_000_000n;
+    let bootMeta = null;
+    if (bootMetaFile && fs.existsSync(bootMetaFile)) {
+      bootMeta = JSON.parse(fs.readFileSync(bootMetaFile, "utf8"));
+    }
+    const startMonoNs = bootMeta && bootMeta.bootMonoNs ? BigInt(bootMeta.bootMonoNs) : process.hrtime.bigint();
+    const endNs = startMonoNs + waitNs;
+    const leftMs = () => Number(endNs - process.hrtime.bigint()) / 1e6;
+
+    const markBeforeNs = bootMeta ? BigInt(bootMeta.markBeforeNs) : 0n;
+    const markAfterNs = bootMeta ? BigInt(bootMeta.markAfterNs) : 0n;
+    const preStateNs = bootMeta ? BigInt(bootMeta.preStateNs) : 0n;
+    const preLockNs = bootMeta ? BigInt(bootMeta.preLockNs) : 0n;
+    const lockFloorNs = markBeforeNs > preLockNs ? markBeforeNs : preLockNs;
+
+    let activeChild = null;
+    let activeTimer = null;
+    let activeSleep = null;
+    let aborted = false;
+
+    const killGroup = (child) => {
+      if (!child || !child.pid) return;
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      try { child.kill("SIGKILL"); } catch {}
+    };
+
+    const onAbort = () => {
+      aborted = true;
+      if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+      if (activeSleep) { clearTimeout(activeSleep.t); activeSleep.resolve(); activeSleep = null; }
+      if (activeChild) {
+        killGroup(activeChild);
+      } else {
+        process.exit(143);
+      }
+    };
+    process.on("SIGTERM", onAbort);
+    process.on("SIGINT", onAbort);
+    process.on("SIGHUP", onAbort);
+
+    const runPrint = () => new Promise((resolve) => {
+      if (aborted) return resolve({ timedOut: true, status: null, stdout: "" });
+      const ms = Math.floor(leftMs());
+      if (ms <= 0) return resolve({ timedOut: true, status: null, stdout: "" });
+
+      let timedOut = false;
+      let stdout = "";
+      const child = spawn(launchctl, ["print", target], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+      activeChild = child;
+      child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+
+      activeTimer = setTimeout(() => {
+        timedOut = true;
+        killGroup(child);
+      }, ms);
+
+      const finish = (status, signal) => {
+        if (activeTimer) { clearTimeout(activeTimer); activeTimer = null; }
+        activeChild = null;
+        const late = timedOut || signal === "SIGKILL" || leftMs() <= 0;
+        resolve({ timedOut: late, status, stdout });
+      };
+
+      child.on("error", () => finish(null, null));
+      child.on("close", (code, signal) => finish(code, signal));
+    });
+
+    const sleep = (ms) => new Promise((resolve) => {
+      if (aborted || ms <= 0) return resolve();
+      const t = setTimeout(() => { activeSleep = null; resolve(); }, ms);
+      activeSleep = { t, resolve };
+    });
+
+    const pidIsAlive = (pidStr) => {
+      if (!/^[1-9][0-9]*$/.test(pidStr || "")) return false;
+      const pid = Number(pidStr);
+      if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return e && e.code === "EPERM";
+      }
+    };
+
+    const checkStateAfterBootstrap = () => {
+      if (!stateFile) return true;
+      let stateNs;
+      try {
+        stateNs = fs.statSync(stateFile, { bigint: true }).mtimeNs;
+      } catch {
+        return false;
+      }
+      if (stateNs <= preStateNs) return false;
+      if (stateNs > markAfterNs) return true;
+      // Allow a state.json written while bootstrap was still returning ONLY if the newly spawned
+      // live dispatcher wrote dispatcher.lock after bootstrap began and wrote state.json at/after that.
+      if (lockFile) {
+        try {
+          const lockNs = fs.statSync(lockFile, { bigint: true }).mtimeNs;
+          const lockPid = fs.readFileSync(lockFile, "utf8").trim();
+          if (lockNs > lockFloorNs && pidIsAlive(lockPid) && stateNs >= lockNs) {
+            return true;
+          }
+        } catch {}
+      }
+      return false;
+    };
 
     async function main() {
       let lastRunning = false;
       for (;;) {
-        const ms = Math.floor(left());
-        if (ms <= 0) break;
-        const r = spawnSync(launchctl, ["print", target], { encoding: "utf8", killSignal: "SIGKILL", timeout: ms });
-        const timedOut = Boolean((r.error && r.error.code === "ETIMEDOUT") || r.signal === "SIGKILL" || left() <= 0);
-        lastRunning = !timedOut && r.status === 0 && /state = running/.test(r.stdout || "");
-
-        let stateOk = !stateFile;
-        if (!timedOut && lastRunning && stateFile) {
-          try {
-            const st = fs.statSync(stateFile, { bigint: true });
-            stateOk = st.mtimeNs > thresholdNs;
-          } catch {
-            stateOk = false;
-          }
-        }
-        if (!timedOut && lastRunning && stateOk && left() > 0) {
+        if (aborted) process.exit(143);
+        if (leftMs() <= 0) break;
+        const r = await runPrint();
+        if (aborted) process.exit(143);
+        lastRunning = !r.timedOut && r.status === 0 && /state = running/.test(r.stdout || "");
+        const stateOk = !r.timedOut && lastRunning && checkStateAfterBootstrap();
+        if (!r.timedOut && lastRunning && stateOk && leftMs() > 0) {
           process.exit(0);
         }
-        const rem = left();
+        const rem = leftMs();
         if (rem <= 50) break;
         await sleep(Math.min(1000, Math.floor(rem - 50)));
       }
@@ -265,7 +430,7 @@ apply_wait_job_running() {
     }
 
     main();
-  ' "$LAUNCHCTL" "$DOMAIN/$label" "$state_file" "$threshold_ns" "$wait_s"
+  ' "$LAUNCHCTL" "$DOMAIN/$label" "$state_file" "$boot_meta_file" "$wait_s" "$lock_file"
 }
 
 # Copies a regular file (preserving mode/mtime) or a symlink (preserving link target) and verifies the copy.
@@ -298,7 +463,7 @@ apply_copy_and_verify() {
 }
 
 # Pre-bootout checks that must fail cleanly before touching launchd:
-#   - usable old plist in LaunchAgents (F7)
+#   - usable old plist in LaunchAgents with valid Label and Program/ProgramArguments (F7)
 #   - no colliding pre-existing target files at destinations this kit writes (F8)
 apply_preflight_checks() {
   local old_plist="$LAUNCH_AGENTS/$OLD_LABEL.plist"
@@ -316,12 +481,42 @@ apply_preflight_checks() {
   fi
   if ! node -e '
     const fs = require("fs");
+    const { spawnSync } = require("child_process");
     const [p, want] = process.argv.slice(1);
-    const xml = fs.readFileSync(p, "utf8");
-    const m = xml.match(/<key>Label<\/key>\s*<string>([^<]*)<\/string>/);
-    if (!m || m[1] !== want) process.exit(1);
+
+    let obj = null;
+    const conv = spawnSync("plutil", ["-convert", "json", "-o", "-", p], { encoding: "utf8" });
+    if (conv.status === 0) {
+      try { obj = JSON.parse(conv.stdout); } catch { process.exit(1); }
+    } else {
+      const xml = fs.readFileSync(p, "utf8");
+      const labelM = xml.match(/<key>Label<\/key>\s*<string>([^<]*)<\/string>/);
+      const progM = xml.match(/<key>Program<\/key>\s*<string>([^<]*)<\/string>/);
+      const arrM = xml.match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/);
+      obj = { Label: labelM ? labelM[1] : undefined };
+      if (progM) obj.Program = progM[1];
+      if (arrM) obj.ProgramArguments = [...arrM[1].matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
+    }
+
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) process.exit(1);
+    if (obj.Label !== want) process.exit(1);
+
+    const hasProgram = typeof obj.Program === "string" && obj.Program.trim().length > 0;
+    const hasArgs = Array.isArray(obj.ProgramArguments) &&
+      obj.ProgramArguments.length > 0 &&
+      obj.ProgramArguments.every((a) => typeof a === "string") &&
+      obj.ProgramArguments[0].trim().length > 0;
+    if (!hasProgram && !hasArgs) process.exit(1);
+
+    const cmd = hasProgram ? obj.Program : obj.ProgramArguments[0];
+    if (cmd.startsWith("/")) {
+      try {
+        if (!fs.statSync(cmd).isFile()) process.exit(1);
+        fs.accessSync(cmd, fs.constants.X_OK);
+      } catch { process.exit(1); }
+    }
   ' "$old_plist" "$OLD_LABEL"; then
-    echo "apply failed: old plist in LaunchAgents does not match label $OLD_LABEL: $old_plist" >&2
+    echo "apply failed: old plist in LaunchAgents is missing valid Label or Program/ProgramArguments: $old_plist" >&2
     return 1
   fi
 
@@ -383,6 +578,28 @@ apply_create_backup() {
     echo "backup verification failed: empty ls-lR.txt" >&2
     return 1
   }
+
+  # Snapshot pre-existing entries so rollback only cleans temp artifacts created by this run (F12).
+  node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const [outFile, oldd, scriptsDir, agentsDir] = process.argv.slice(1);
+    const listNames = (dir) => {
+      try { return fs.readdirSync(dir).sort(); } catch { return []; }
+    };
+    const data = {
+      dispatcher: {
+        "": listNames(oldd),
+        "lib": listNames(path.join(oldd, "lib")),
+        "prompts": listNames(path.join(oldd, "prompts")),
+        "test": listNames(path.join(oldd, "test")),
+        "bin": listNames(path.join(oldd, "bin")),
+      },
+      scripts: listNames(scriptsDir),
+      agents: listNames(agentsDir),
+    };
+    fs.writeFileSync(outFile, JSON.stringify(data, null, 2) + "\n");
+  ' "$backup_dir/preexisting-files.json" "$OLDD" "$OPENBOT_SCRIPTS" "$LAUNCH_AGENTS" || return 1
 
   if [ -d "$OLDD/bin" ] && [ ! -L "$OLDD/bin" ]; then
     : > "$backup_dir/meta-bin-existed" || return 1
@@ -450,16 +667,25 @@ apply_record_written_hashes() {
   ' "$backup_dir/written-hashes.sha256" "$NEWD" "${files[@]}"
 }
 
-# Removes temporary artifacts left by a mid-flight patcher or atomic copy failure under $OLDD (F9).
+# Removes temporary artifacts created by this run's patchers or atomic swaps, never deleting
+# files that already existed before apply (F9, F12).
 apply_clean_partial_artifacts() {
+  local backup_dir="$1"
   node -e '
     const fs = require("fs");
     const path = require("path");
-    const [oldd, newLabel, scriptsDir, agentsDir] = process.argv.slice(1);
+    const [oldd, newLabel, scriptsDir, agentsDir, preFile] = process.argv.slice(1);
 
-    const unlinkMatch = (dir, pred) => {
+    let pre = { dispatcher: {}, scripts: [], agents: [] };
+    if (preFile && fs.existsSync(preFile)) {
+      pre = JSON.parse(fs.readFileSync(preFile, "utf8"));
+    }
+
+    const unlinkMatch = (dir, preNames, pred) => {
       if (!fs.existsSync(dir)) return;
+      const keep = new Set(preNames || []);
       for (const name of fs.readdirSync(dir)) {
+        if (keep.has(name)) continue;
         if (!pred(name)) continue;
         fs.unlinkSync(path.join(dir, name));
       }
@@ -472,21 +698,25 @@ apply_clean_partial_artifacts() {
       name.endsWith(".cf486-orig");
 
     for (const sub of ["", "lib", "prompts", "test"]) {
-      unlinkMatch(sub ? path.join(oldd, sub) : oldd, isPatchTmp);
+      const dir = sub ? path.join(oldd, sub) : oldd;
+      unlinkMatch(dir, pre.dispatcher && pre.dispatcher[sub], isPatchTmp);
     }
     unlinkMatch(
       path.join(oldd, "bin"),
+      pre.dispatcher && pre.dispatcher.bin,
       (name) =>
         isPatchTmp(name) ||
         /^(?:slot-run\.sh|graphify-card\.sh|slots\.conf)\.tmp-[0-9]+$/.test(name),
     );
-    const newTplTmp = path.join(oldd, `${newLabel}.plist.cf486-tmp`);
-    if (fs.existsSync(newTplTmp)) fs.unlinkSync(newTplTmp);
-    const isAtomicTmp = (name) => /^\..*\.remove-openbot-tmp\.[0-9]+$/.test(name);
-    for (const dir of [scriptsDir, agentsDir]) {
-      unlinkMatch(dir, isAtomicTmp);
+    const newTplTmpName = `${newLabel}.plist.cf486-tmp`;
+    if (!(pre.dispatcher && pre.dispatcher[""] && pre.dispatcher[""].includes(newTplTmpName))) {
+      const newTplTmp = path.join(oldd, newTplTmpName);
+      if (fs.existsSync(newTplTmp)) fs.unlinkSync(newTplTmp);
     }
-  ' "$OLDD" "$NEW_LABEL" "$OPENBOT_SCRIPTS" "$LAUNCH_AGENTS"
+    const isAtomicTmp = (name) => /^\..*\.remove-openbot-tmp\.[0-9]+$/.test(name);
+    unlinkMatch(scriptsDir, pre.scripts, isAtomicTmp);
+    unlinkMatch(agentsDir, pre.agents, isAtomicTmp);
+  ' "$OLDD" "$NEW_LABEL" "$OPENBOT_SCRIPTS" "$LAUNCH_AGENTS" "$backup_dir/preexisting-files.json"
 }
 
 apply_rollback_fail() {
@@ -564,7 +794,7 @@ rollback() {
   # Steps 3-6 restore files only when the backup finished verification; if apply failed
   # before the backup completed, nothing on disk was modified yet.
   if [ -n "$backup_dir" ] && [ -f "$backup_dir/.backup-complete" ]; then
-    # 3. Remove files added by the kit and any partial patcher temp artifacts under OLDD (F9).
+    # 3. Remove files added by the kit and temp artifacts created by this run under OLDD (F9, F12).
     if [ -f "$backup_dir/added-files.txt" ]; then
       while IFS= read -r rel; do
         [ -n "$rel" ] || continue
@@ -582,7 +812,7 @@ rollback() {
         return 2
       fi
     fi
-    if ! apply_clean_partial_artifacts; then
+    if ! apply_clean_partial_artifacts "$backup_dir"; then
       apply_rollback_fail "$backup_dir" "rollback error: could not clean partial patch artifacts in $OLDD"
       return 2
     fi
@@ -667,7 +897,7 @@ rollback() {
     apply_rollback_fail "$backup_dir" "rollback error: launchctl bootstrap $OLD_LABEL failed"
     return 2
   fi
-  if ! apply_wait_job_running "$OLD_LABEL" "" "0" "$wait_s"; then
+  if ! apply_wait_job_running "$OLD_LABEL" "" "" "$wait_s" ""; then
     apply_rollback_fail "$backup_dir"
     return 2
   fi
@@ -676,7 +906,7 @@ rollback() {
 
 apply_post_bootout_steps() {
   local wait_s="$1"
-  local tf h threshold_ns real_launchctl wrap_dir boot_ts_file
+  local tf h real_launchctl wrap_dir boot_meta_file
 
   # 1. Disable old label so it cannot restart on login.
   "$LAUNCHCTL" disable "$DOMAIN/$OLD_LABEL" || return 1
@@ -727,62 +957,132 @@ apply_post_bootout_steps() {
   # 10. Remove old plist from LaunchAgents (preserved in backup).
   rm -f "$LAUNCH_AGENTS/$OLD_LABEL.plist" || return 1
 
-  # 11. Run install.sh live through a tiny launchctl shim that timestamps the exact moment
-  #     of `launchctl bootstrap` so state.json mtime verification is tied to the actual bootstrap (F6).
+  # 11. Run install.sh live through a single-process Node launchctl shim that:
+  #     - starts the shared monotonic readiness deadline at bootstrap (F5)
+  #     - records pre/post-bootstrap filesystem timestamps and state/lock mtimes (F6)
+  #     - bounds bootstrap itself with SIGKILL on timeout or signal (F3, F5)
   APPLY_NEW_JOB_TOUCHED=1
   real_launchctl="$(command -v "$LAUNCHCTL")" || return 1
   wrap_dir="$APPLY_WORK_DIR/lc-wrap"
-  boot_ts_file="$APPLY_WORK_DIR/bootstrap-ts.txt"
+  boot_meta_file="$APPLY_WORK_DIR/bootstrap-meta.json"
   mkdir -p "$wrap_dir" || return 1
-  rm -f "$boot_ts_file" || return 1
+  rm -f "$boot_meta_file" || return 1
   cat <<'WRAP' > "$wrap_dir/launchctl" || return 1
-#!/usr/bin/env bash
-if [ "${1:-}" = "bootstrap" ] && [ -n "${APPLY_BOOT_TS_FILE:-}" ]; then
-  node -e '
-    const fs = require("fs");
-    const [outFile, marker, stateFile] = process.argv.slice(1);
-    fs.writeFileSync(marker, "");
-    const markNs = fs.statSync(marker, { bigint: true }).mtimeNs;
-    fs.unlinkSync(marker);
-    let stateNs = 0n;
-    if (stateFile && fs.existsSync(stateFile)) {
-      stateNs = fs.statSync(stateFile, { bigint: true }).mtimeNs;
-    }
-    fs.writeFileSync(outFile, String(markNs > stateNs ? markNs : stateNs));
-  ' "$APPLY_BOOT_TS_FILE" "${APPLY_BOOT_TS_FILE}.marker.$$" "${APPLY_STATE_FILE:-}" || exit 1
-fi
-exec "$APPLY_REAL_LAUNCHCTL" "$@"
+#!/usr/bin/env node
+const fs = require("fs");
+const { spawn } = require("child_process");
+
+const realLaunchctl = process.env.APPLY_REAL_LAUNCHCTL;
+const metaFile = process.env.APPLY_BOOT_META_FILE;
+const stateFile = process.env.APPLY_STATE_FILE || "";
+const lockFile = process.env.APPLY_LOCK_FILE || "";
+const waitMs = Number(process.env.APPLY_WAIT_S || "90") * 1000;
+const args = process.argv.slice(2);
+
+const statNs = (p) => {
+  if (!p) return 0n;
+  try { return fs.statSync(p, { bigint: true }).mtimeNs; } catch { return 0n; }
+};
+
+const fsNowNs = (marker) => {
+  fs.writeFileSync(marker, "");
+  const ns = fs.statSync(marker, { bigint: true }).mtimeNs;
+  fs.unlinkSync(marker);
+  return ns;
+};
+
+const isBootstrap = args[0] === "bootstrap" && Boolean(metaFile);
+let bootMonoNs = 0n;
+let markBeforeNs = 0n;
+let preStateNs = 0n;
+let preLockNs = 0n;
+
+if (isBootstrap) {
+  bootMonoNs = process.hrtime.bigint();
+  preStateNs = statNs(stateFile);
+  preLockNs = statNs(lockFile);
+  markBeforeNs = fsNowNs(`${metaFile}.pre.${process.pid}`);
+}
+
+const child = spawn(realLaunchctl, args, { detached: true, stdio: "inherit" });
+let timer = null;
+const killGroup = () => {
+  try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  try { child.kill("SIGKILL"); } catch {}
+};
+
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.on(sig, () => {
+    if (timer) clearTimeout(timer);
+    killGroup();
+  });
+}
+
+if (isBootstrap) {
+  timer = setTimeout(killGroup, waitMs);
+}
+
+child.on("close", (code, signal) => {
+  if (timer) clearTimeout(timer);
+  if (isBootstrap && code === 0) {
+    const markAfterNs = fsNowNs(`${metaFile}.post.${process.pid}`);
+    const payload = {
+      bootMonoNs: String(bootMonoNs),
+      markBeforeNs: String(markBeforeNs),
+      markAfterNs: String(markAfterNs),
+      preStateNs: String(preStateNs),
+      preLockNs: String(preLockNs),
+    };
+    fs.writeFileSync(metaFile, JSON.stringify(payload));
+  }
+  if (signal) process.exit(128);
+  process.exit(code == null ? 1 : code);
+});
 WRAP
   chmod 755 "$wrap_dir/launchctl" || return 1
 
   CF_DISPATCHER_WAIT_S="$wait_s" \
     APPLY_REAL_LAUNCHCTL="$real_launchctl" \
-    APPLY_BOOT_TS_FILE="$boot_ts_file" \
+    APPLY_BOOT_META_FILE="$boot_meta_file" \
     APPLY_STATE_FILE="$NEWD/state.json" \
+    APPLY_LOCK_FILE="$NEWD/dispatcher.lock" \
+    APPLY_WAIT_S="$wait_s" \
     PATH="$wrap_dir:$PATH" \
     bash "$NEWD/install.sh" live || return 1
 
-  if [ ! -s "$boot_ts_file" ]; then
-    echo "apply failed: install.sh live did not invoke launchctl bootstrap" >&2
+  if [ ! -s "$boot_meta_file" ]; then
+    echo "apply failed: install.sh live did not complete launchctl bootstrap" >&2
     return 1
   fi
-  threshold_ns="$(cat "$boot_ts_file")" || return 1
 
   # Refresh written hashes to include post-live config.json and the rendered LaunchAgents plist (F10).
   apply_record_written_hashes "$APPLY_BACKUP_DIR" || return 1
 
-  # 12. Wait until the new job is running and NEWD/state.json mtime advanced after bootstrap.
-  apply_wait_job_running "$NEW_LABEL" "$NEWD/state.json" "$threshold_ns" "$wait_s" || return 1
+  # 12. Wait until the new job is running and NEWD/state.json mtime advanced after bootstrap,
+  #     sharing the exact monotonic deadline started at bootstrap (F5, F6).
+  apply_wait_job_running "$NEW_LABEL" "$NEWD/state.json" "$boot_meta_file" "$wait_s" "$NEWD/dispatcher.lock" || return 1
 }
 
+# Serializes concurrent apply invocations for the same dispatcher regardless of TMPDIR (F1).
 apply_acquire_lock() {
   local key lock_dir holder_pid="" tries=0
   key="$(node -e '
+    const fs = require("fs");
+    const path = require("path");
     const crypto = require("crypto");
-    const h = crypto.createHash("sha256").update(process.argv.slice(1).join("\0")).digest("hex").slice(0, 24);
-    process.stdout.write(h);
+    const canonParent = (p) => {
+      const abs = path.resolve(p);
+      const dir = path.dirname(abs);
+      const base = path.basename(abs);
+      let realDir = dir;
+      try { realDir = fs.realpathSync(dir); } catch {}
+      return path.join(realDir, base);
+    };
+    const [oldd, cfSupport, domain] = process.argv.slice(1);
+    const id = [canonParent(oldd), canonParent(cfSupport), domain].join("\0");
+    process.stdout.write(crypto.createHash("sha256").update(id).digest("hex").slice(0, 24));
   ' "$OLDD" "$CF_SUPPORT" "$DOMAIN")" || return 1
-  lock_dir="${TMPDIR:-/tmp}/remove-openbot-apply-${key}.lock"
+  lock_dir="/tmp/remove-openbot-apply-${key}.lock"
 
   while [ "$tries" -lt 2 ]; do
     if mkdir "$lock_dir" 2>/dev/null; then
@@ -796,7 +1096,6 @@ apply_acquire_lock() {
     fi
     holder_pid="$(tr -d '[:space:]' < "$lock_dir/pid" 2>/dev/null || true)"
     if [[ "$holder_pid" =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$holder_pid" 2>/dev/null; then
-      # Stale lock from a dead process: move it aside atomically and retry once.
       local stale="${lock_dir}.stale.$$"
       if mv "$lock_dir" "$stale" 2>/dev/null; then
         rm -rf "$stale" 2>/dev/null || true
@@ -827,15 +1126,16 @@ apply_cleanup() {
 
 apply_on_signal() {
   trap '' INT TERM HUP
+  if [ "${APPLY_IN_ROLLBACK:-0}" = "1" ]; then
+    return 0
+  fi
   if [ -n "${APPLY_CHILD_PID:-}" ]; then
+    # Signal the active Node wait child so it kills and reaps its launchctl process group before exiting (F3).
     kill -TERM "$APPLY_CHILD_PID" 2>/dev/null || true
     wait "$APPLY_CHILD_PID" 2>/dev/null || true
     APPLY_CHILD_PID=""
   fi
   if [ "${APPLY_PAST_BOOTOUT:-0}" = "1" ]; then
-    if [ "${APPLY_IN_ROLLBACK:-0}" = "1" ]; then
-      return 0
-    fi
     APPLY_IN_ROLLBACK=1
     echo "apply interrupted; rolling back" >&2
     if rollback "${APPLY_BACKUP_DIR:-}"; then
@@ -873,11 +1173,11 @@ apply_main() {
   APPLY_PAST_BOOTOUT=1
   apply_launchctl_stop_wait "bootout-wait" "$OLD_LABEL" "$OLDD/dispatcher.lock" "$wait_s" "1" || stop_rc=$?
   if [ "$stop_rc" -eq 2 ]; then
-    # Bootout was rejected and old job is still loaded: nothing was changed.
+    # Bootout was rejected and old job is confirmed still loaded: nothing was changed.
     APPLY_PAST_BOOTOUT=0
     exit 1
   elif [ "$stop_rc" -ne 0 ]; then
-    # Bootout was accepted (or timed out): run single-attempt recovery (F2).
+    # Bootout was accepted or confirmation timed out: run single-attempt recovery (F2).
     APPLY_IN_ROLLBACK=1
     if rollback ""; then
       exit 1

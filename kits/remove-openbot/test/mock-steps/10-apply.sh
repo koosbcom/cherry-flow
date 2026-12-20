@@ -528,3 +528,198 @@ if grep -q "\"bootstrap\".*\"$LAUNCH_AGENTS/$OLD_LABEL.plist\"" "$FAKE_LAUNCHCTL
   exit 1
 fi
 step_ok "F9 partial patch artifacts cleaned and rmdir failure stops with exit 2"
+
+# --- F1 (Round 2): concurrent apply calls with different TMPDIR share the same dispatcher lock ---
+new_tree
+start_old_job
+f1b_tmp_a="$MOCK_ROOT/f1b-tmp-a"
+f1b_tmp_b="$MOCK_ROOT/f1b-tmp-b"
+mkdir -p "$f1b_tmp_a" "$f1b_tmp_b"
+TMPDIR="$f1b_tmp_a" FAKE_SLOW_BOOTOUT=1 APPLY_WAIT=10 bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f1b-a.out" 2>&1 &
+f1b_pid_a=$!
+sleep 0.2
+f1b_rc_b=0
+f1b_out_b="$(TMPDIR="$f1b_tmp_b" APPLY_WAIT=10 bash "$KIT/apply.sh" apply 2>&1)" || f1b_rc_b=$?
+f1b_rc_a=0
+wait "$f1b_pid_a" || f1b_rc_a=$?
+assert_eq "$f1b_rc_a" "0" "F1 (R2) first apply succeeds: $(cat "$MOCK_ROOT/f1b-a.out")"
+[ "$f1b_rc_b" -ne 0 ] || { echo "FAIL: F1 (R2) second apply with different TMPDIR should fail" >&2; exit 1; }
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "ON" "F1 (R2) status stays ON"
+step_ok "F1 (R2) concurrent apply calls with different TMPDIR share lock"
+
+# --- F2 (Round 2): bootout unloads old job, returns error, and confirmation print times out ---
+new_tree
+start_old_job
+snapshot
+f2b_bin="$MOCK_ROOT/f2b-bin"
+f2b_state="$MOCK_ROOT/f2b-state"
+mkdir -p "$f2b_bin" "$f2b_state"
+cat <<'WRAP' > "$f2b_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootout" ] && [ "${2:-}" = "gui/$(id -u)/$OLD_LABEL" ] && [ ! -f "$F2B_STATE/booted" ]; then
+  "$MOCK_FAKE_BIN/launchctl" "$@" >/dev/null 2>&1 || true
+  : > "$F2B_STATE/booted"
+  exit 5
+fi
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$OLD_LABEL" ] && [ -f "$F2B_STATE/booted" ] && [ ! -f "$F2B_STATE/delayed" ]; then
+  : > "$F2B_STATE/delayed"
+  sleep 3
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f2b_bin/launchctl"
+f2b_rc=0
+f2b_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F2B_STATE="$f2b_state" APPLY_WAIT=1 LAUNCHCTL="$f2b_bin/launchctl" PATH="$f2b_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f2b_rc=$?
+assert_eq "$f2b_rc" "1" "F2 (R2) confirmation timeout triggers recovery and exits 1: $f2b_out"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F2 (R2) old job recovered to OFF (not UNKNOWN)"
+same_as_snapshot
+step_ok "F2 (R2) confirmation print timeout after bootout error triggers rollback"
+
+# --- F3 (Round 2): SIGTERM during bootout kills and reaps child launchctl before rollback ---
+new_tree
+start_old_job
+snapshot
+f3b_bin="$MOCK_ROOT/f3b-bin"
+f3b_state="$MOCK_ROOT/f3b-state"
+mkdir -p "$f3b_bin" "$f3b_state"
+cat <<'WRAP' > "$f3b_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootout" ] && [ "${2:-}" = "gui/$(id -u)/$OLD_LABEL" ]; then
+  : > "$F3B_STATE/in-bootout"
+  sleep 1.5
+  exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f3b_bin/launchctl"
+MOCK_FAKE_BIN="$MOCK_FAKE_BIN" F3B_STATE="$f3b_state" APPLY_WAIT=1 LAUNCHCTL="$f3b_bin/launchctl" PATH="$f3b_bin:$PATH" \
+  bash "$KIT/apply.sh" apply >"$MOCK_ROOT/f3b.out" 2>&1 &
+f3b_pid=$!
+i=0
+while [ "$i" -lt 60 ] && [ ! -f "$f3b_state/in-bootout" ]; do
+  sleep 0.05
+  i=$((i + 1))
+done
+[ -f "$f3b_state/in-bootout" ] || { echo "FAIL: F3 (R2) never entered bootout" >&2; exit 1; }
+kill -TERM "$f3b_pid"
+f3b_rc=0
+wait "$f3b_pid" || f3b_rc=$?
+[ "$f3b_rc" -ne 0 ] || { echo "FAIL: F3 (R2) interrupted apply should fail" >&2; exit 1; }
+# Wait past the 1.5s sleep in the bootout wrapper to verify no orphaned launchctl unloads the old job.
+sleep 2
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F3 (R2) old job stays OFF after bootout child is killed"
+same_as_snapshot
+step_ok "F3 (R2) SIGTERM during bootout kills and reaps launchctl child"
+
+# --- F5 (Round 2): monotonic deadline starts at bootstrap and rejects late state.json update ---
+new_tree
+start_old_job
+snapshot
+f5b_bin="$MOCK_ROOT/f5b-bin"
+mkdir -p "$f5b_bin"
+cat <<'WRAP' > "$f5b_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  # Spend 0.7s inside bootstrap (< APPLY_WAIT=1), then update state.json 0.8s later (1.5s after bootstrap start).
+  sleep 0.7
+  FAKE_NEVER_RUNS=1 "$MOCK_FAKE_BIN/launchctl" "$@"
+  rc=$?
+  node -e '
+    const { spawn } = require("child_process");
+    const c = spawn(process.execPath, ["-e", "setTimeout(() => { try { require(\"fs\").writeFileSync(process.argv[1], \"{}\"); } catch {} }, 800)", process.argv[1]], { detached: true, stdio: "ignore" });
+    c.unref();
+  ' "$NEWD/state.json"
+  exit "$rc"
+fi
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ -f "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  if grep -qxF "$NEW_LABEL" "$FAKE_LAUNCHCTL_DIR/loaded" 2>/dev/null; then
+    echo "state = running"
+    exit 0
+  fi
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f5b_bin/launchctl"
+f5b_rc=0
+f5b_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f5b_bin/launchctl" PATH="$f5b_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f5b_rc=$?
+sleep 1
+assert_eq "$f5b_rc" "1" "F5 (R2) state.json updated after shared bootstrap deadline must not return ON: $f5b_out"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F5 (R2) rolled back to OFF"
+step_ok "F5 (R2) shared monotonic deadline from bootstrap rejects late state.json"
+
+# --- F6 (Round 2): state.json written inside bootstrap before effective bootstrap is rejected ---
+new_tree
+start_old_job
+snapshot
+f6b_bin="$MOCK_ROOT/f6b-bin"
+mkdir -p "$f6b_bin"
+cat <<'WRAP' > "$f6b_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  # Write state.json AFTER the shim pre-mark and BEFORE delegating to actual bootstrap, with no write after.
+  touch "$NEWD/state.json"
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+if [ "${1:-}" = "print" ] && [ "${2:-}" = "gui/$(id -u)/$NEW_LABEL" ] && [ -f "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  if grep -qxF "$NEW_LABEL" "$FAKE_LAUNCHCTL_DIR/loaded" 2>/dev/null; then
+    echo "state = running"
+    exit 0
+  fi
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f6b_bin/launchctl"
+f6b_rc=0
+f6b_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f6b_bin/launchctl" PATH="$f6b_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f6b_rc=$?
+assert_eq "$f6b_rc" "1" "F6 (R2) state.json touched right before effective bootstrap must be rejected: $f6b_out"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F6 (R2) rolled back to OFF"
+same_as_snapshot
+step_ok "F6 (R2) pre-effective-bootstrap state.json touch rejected"
+
+# --- F7 (Round 2): old plist with Label but missing Program and ProgramArguments is refused before bootout ---
+new_tree
+start_old_job
+cat <<PLIST > "$LAUNCH_AGENTS/$OLD_LABEL.plist"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>${OLD_LABEL}</string>
+</dict></plist>
+PLIST
+: > "$FAKE_LAUNCHCTL_LOG"
+f7b_rc=0
+f7b_err="$(APPLY_WAIT=2 bash "$KIT/apply.sh" apply 2>&1 >/dev/null)" || f7b_rc=$?
+assert_eq "$f7b_rc" "1" "F7 (R2) plist without Program/ProgramArguments exits 1"
+if grep -q '"bootout"' "$FAKE_LAUNCHCTL_LOG"; then
+  echo "FAIL: F7 (R2) booted out old job despite plist missing Program/ProgramArguments" >&2
+  exit 1
+fi
+step_ok "F7 (R2) old plist missing Program/ProgramArguments refused before bootout"
+
+# --- F12: pre-existing bin/slot-run.sh.tmp-99999 is preserved across rollback ---
+new_tree
+start_old_job
+mkdir -p "$OLDD/bin"
+echo "pre-existing temp" > "$OLDD/bin/slot-run.sh.tmp-99999"
+snapshot
+f12_bin="$MOCK_ROOT/f12-bin"
+mkdir -p "$f12_bin"
+cat <<'WRAP' > "$f12_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "bootstrap" ] && [ "${3:-}" = "$LAUNCH_AGENTS/$NEW_LABEL.plist" ]; then
+  FAKE_NEVER_RUNS=1 exec "$MOCK_FAKE_BIN/launchctl" "$@"
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+chmod 755 "$f12_bin/launchctl"
+f12_rc=0
+f12_out="$(MOCK_FAKE_BIN="$MOCK_FAKE_BIN" APPLY_WAIT=1 LAUNCHCTL="$f12_bin/launchctl" PATH="$f12_bin:$PATH" \
+  bash "$KIT/apply.sh" apply 2>&1)" || f12_rc=$?
+assert_eq "$f12_rc" "1" "F12 rollback exits 1: $f12_out"
+assert_eq "$(bash "$KIT/apply.sh" status | head -n 1)" "OFF" "F12 rolls back to OFF"
+[ -f "$OLDD/bin/slot-run.sh.tmp-99999" ] || { echo "FAIL: F12 pre-existing temp file was deleted by rollback" >&2; exit 1; }
+same_as_snapshot
+step_ok "F12 pre-existing bin temp file preserved across rollback"
