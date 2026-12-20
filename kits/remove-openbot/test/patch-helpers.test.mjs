@@ -19,6 +19,12 @@ function copyFixture() {
 }
 
 const patch = (verb, scripts, bin) => spawnSync(process.execPath, [PATCH, verb, scripts, bin], { encoding: "utf8" });
+// A nested node --test reports to its parent when NODE_TEST_CONTEXT is set, so it is dropped.
+function childEnv(bin) {
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  return { ...env, CF_HELPERS_BIN: bin };
+}
+
 const lines = (p) => readFileSync(p, "utf8").split("\n");
 
 function snapshot(dir) {
@@ -106,7 +112,7 @@ test("dispatcher-test/slot-run.test.mjs passes against the patched helpers (B5â€
   const { scripts, bin } = copyFixture();
   assert.equal(patch("apply", scripts, bin).status, 0);
   const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(KIT, "dispatcher-test", "slot-run.test.mjs")], {
-    encoding: "utf8", env: { ...process.env, CF_HELPERS_BIN: bin } });
+    encoding: "utf8", env: childEnv(bin) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /# pass 3/);
 });
@@ -114,7 +120,7 @@ test("dispatcher-test/slot-run.test.mjs passes against the patched helpers (B5â€
 test("slot-run.test.mjs fails against the unpatched helpers", { timeout: 120_000 }, () => {
   const { scripts } = copyFixture();
   const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(KIT, "dispatcher-test", "slot-run.test.mjs")], {
-    encoding: "utf8", env: { ...process.env, CF_HELPERS_BIN: scripts } });
+    encoding: "utf8", env: childEnv(scripts) });
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /# fail 3/);
 });
