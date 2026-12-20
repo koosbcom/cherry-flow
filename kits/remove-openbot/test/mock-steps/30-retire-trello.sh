@@ -2,6 +2,8 @@
 # Mock integration tests for apply.sh retire-trello:
 #   B12  retire-trello drops the keychain key and the dispatcher still starts on cherry
 #   B12b retire-trello refuses before 2026-12-23 and while the item exists
+#   F1-F6 (round 1) store.kind trello, kickstart failure, overlapping runs, failed restore,
+#         big numbers in config.json, impossible TODAY
 # Runs its own apply to reach ON; it never uses another step's state.
 set -euo pipefail
 # shellcheck source=../mock-lib.sh
@@ -64,6 +66,23 @@ expect_refusal "trello-key present" "2026-12-23" "trello-key" "delete-generic-pa
 expect_refusal "trello-token present" "2026-12-23" "trello-token" "delete-generic-password -s openbot-dispatcher -a trello-token"
 expect_refusal "both present" "2026-12-24" "trello-key trello-token" "by hand"
 expect_refusal "bad TODAY" "23/12/2026" "" "TODAY"
+expect_refusal "impossible TODAY (F6)" "2026-12-32" "" "TODAY"
+expect_refusal "impossible TODAY Feb 30 (F6)" "2027-02-30" "" "TODAY"
+
+# F1: a dispatcher still on the trello store keeps its Keychain; refuse and do not restart it.
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  const t = fs.readFileSync(f, "utf8");
+  if (!t.includes("\"kind\": \"cherry\"")) process.exit(1);
+  fs.writeFileSync(f, t.replace("\"kind\": \"cherry\"", "\"kind\": \"trello\""));
+' "$NEWD/config.json"
+expect_refusal "store.kind trello (F1)" "2026-12-23" "" "store.kind"
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("\"kind\": \"trello\"", "\"kind\": \"cherry\""));
+' "$NEWD/config.json"
 grep -q '"-a","trello-key"' "$FAKE_SECURITY_LOG" || { echo "FAIL: B12b never looked up trello-key" >&2; exit 1; }
 grep -q '"-a","trello-token"' "$FAKE_SECURITY_LOG" || { echo "FAIL: B12b never looked up trello-token" >&2; exit 1; }
 assert_security_log_clean
@@ -83,8 +102,85 @@ assert_security_log_clean
 
 step_ok "B12b retire-trello refuses before 2026-12-23 and while the item exists"
 
+# A launchctl whose kickstart fails (and, with FAIL_KICK_LOCK, first makes that folder read-only).
+# Lives in the current tree, so it is rebuilt after every new_tree.
+make_fail_bin() {
+  fail_bin="$MOCK_ROOT/fail-kick-bin"
+  mkdir -p "$fail_bin"
+  cat <<'WRAP' > "$fail_bin/launchctl"
+#!/usr/bin/env bash
+if [ "${1:-}" = "kickstart" ]; then
+  [ -n "${FAIL_KICK_LOCK:-}" ] && chmod 555 "$FAIL_KICK_LOCK"
+  echo "fake: kickstart refused" >&2
+  exit 5
+fi
+exec "$MOCK_FAKE_BIN/launchctl" "$@"
+WRAP
+  chmod 755 "$fail_bin/launchctl"
+}
+
+# --- F2: a failed kickstart puts both files back, and the next run does everything, restart included ---
+tree_on
+cp "$NEWD/config.json" "$MOCK_ROOT/config.before.json"
+cp "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh"
+make_fail_bin
+f2_rc=0
+f2_out="$(TODAY=2026-12-23 MOCK_FAKE_BIN="$MOCK_FAKE_BIN" LAUNCHCTL="$fail_bin/launchctl" bash "$KIT/apply.sh" retire-trello 2>&1)" || f2_rc=$?
+[ "$f2_rc" -ne 0 ] || { echo "FAIL: F2 retire-trello exited 0 with a failing kickstart: $f2_out" >&2; exit 1; }
+assert_contains "$f2_out" "put back config.json install.sh" "F2 message"
+cmp -s "$NEWD/config.json" "$MOCK_ROOT/config.before.json" || { echo "FAIL: F2 config.json not put back" >&2; exit 1; }
+cmp -s "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh" || { echo "FAIL: F2 install.sh not put back" >&2; exit 1; }
+f2_kicks="$(kickstarts)"
+f2b_out="$(TODAY=2026-12-23 bash "$KIT/apply.sh" retire-trello 2>&1)" || { echo "FAIL: F2 second run: $f2b_out" >&2; exit 1; }
+assert_contains "$f2b_out" "restarted" "F2 second run restarts"
+assert_eq "$(kickstarts)" "$((f2_kicks + 1))" "F2 second run kickstarts once"
+step_ok "F2 a failed kickstart puts both files back and the next run restarts the job"
+
+# --- F4: a restore that fails is named, never claimed ---
+tree_on
+make_fail_bin
+f4_rc=0
+f4_out="$(TODAY=2026-12-23 MOCK_FAKE_BIN="$MOCK_FAKE_BIN" FAIL_KICK_LOCK="$NEWD" LAUNCHCTL="$fail_bin/launchctl" bash "$KIT/apply.sh" retire-trello 2>&1)" || f4_rc=$?
+chmod 755 "$NEWD"
+[ "$f4_rc" -ne 0 ] || { echo "FAIL: F4 retire-trello exited 0: $f4_out" >&2; exit 1; }
+assert_contains "$f4_out" "could NOT put back config.json install.sh" "F4 message names both files"
+case "$f4_out" in *"so the dispatcher files are as before"*) echo "FAIL: F4 claimed a restore: $f4_out" >&2; exit 1 ;; esac
+step_ok "F4 a failed restore names the files still to recover"
+
+# --- F3: overlapping runs are serialized; exactly one edits and restarts ---
+tree_on
+cp "$NEWD/config.json" "$MOCK_ROOT/config.before.json"
+f3_kicks="$(kickstarts)"
+f3_rc1=0; f3_rc2=0
+TODAY=2026-12-23 FAKE_SECURITY_SLEEP=0.5 bash "$KIT/apply.sh" retire-trello > "$MOCK_ROOT/f3-1.out" 2>&1 &
+f3_p1=$!
+TODAY=2026-12-23 FAKE_SECURITY_SLEEP=0.5 bash "$KIT/apply.sh" retire-trello > "$MOCK_ROOT/f3-2.out" 2>&1 &
+f3_p2=$!
+wait "$f3_p1" || f3_rc1=$?
+wait "$f3_p2" || f3_rc2=$?
+f3_out="$(cat "$MOCK_ROOT/f3-1.out" "$MOCK_ROOT/f3-2.out")"
+assert_eq "$(grep -c '^retire-trello: removed keychain' <<< "$f3_out" || true)" "1" "F3 exactly one run edits: $f3_out"
+assert_eq "$(kickstarts)" "$((f3_kicks + 1))" "F3 exactly one kickstart"
+# Each run sleeps 1 s in security while holding the lock, so the second one always meets it.
+{ { [ "$f3_rc1" -eq 0 ] && [ "$f3_rc2" -ne 0 ]; } || { [ "$f3_rc1" -ne 0 ] && [ "$f3_rc2" -eq 0 ]; }; } || { echo "FAIL: F3 expected one success and one refusal: $f3_out" >&2; exit 1; }
+assert_contains "$f3_out" "another remove-openbot apply, undo or retire-trello is running" "F3 the loser names the lock"
+node -e '
+  const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if ("keychain" in c) { console.error("FAIL: F3 keychain came back"); process.exit(1); }
+' "$NEWD/config.json"
+grep -q security "$NEWD/install.sh" && { echo "FAIL: F3 install.sh has security again" >&2; exit 1; }
+step_ok "F3 overlapping runs are serialized"
+
 # --- B12: retire-trello drops the keychain key and the dispatcher still starts on cherry ---
 tree_on
+# F5: a number JSON.parse cannot hold must come out byte for byte.
+node -e '
+  const fs = require("fs");
+  const f = process.argv[1];
+  const t = fs.readFileSync(f, "utf8");
+  fs.writeFileSync(f, t.replace("\"dryRun\": false,", "\"big\": 9223372036854775807,\n  \"dryRun\": false,"));
+' "$NEWD/config.json"
+grep -q '"big": 9223372036854775807,' "$NEWD/config.json" || { echo "FAIL: F5 setup" >&2; exit 1; }
 cp "$NEWD/config.json" "$MOCK_ROOT/config.before.json"
 cp "$NEWD/install.sh" "$MOCK_ROOT/install.before.sh"
 install_mode_before="$(node -e 'process.stdout.write((require("fs").statSync(process.argv[1]).mode & 0o777).toString(8))' "$NEWD/install.sh")"
@@ -108,7 +204,19 @@ node -e '
   if (a !== b) { console.error("FAIL: config.json changed beyond keychain\n" + a + "\n" + b); process.exit(1); }
   if (after.store?.kind !== "cherry") { console.error("FAIL: store.kind is not cherry"); process.exit(1); }
 ' "$MOCK_ROOT/config.before.json" "$NEWD/config.json"
-ls "$NEWD"/config.json.* >/dev/null 2>&1 && { echo "FAIL: temp file left next to config.json" >&2; exit 1; }
+# F5: the text is the original minus the three keychain lines, every other byte the same.
+node -e '
+  const fs = require("fs");
+  const [src, out] = process.argv.slice(1);
+  const lines = fs.readFileSync(src, "utf8").split("\n");
+  const i = lines.indexOf("  \"keychain\": {");
+  if (i < 0 || lines[i + 1] !== "    \"service\": \"openbot-dispatcher\"" || lines[i + 2] !== "  },") process.exit(1);
+  lines.splice(i, 3);
+  fs.writeFileSync(out, lines.join("\n"));
+' "$MOCK_ROOT/config.before.json" "$MOCK_ROOT/config.expected.json"
+assert_eq "$(( $(wc -l < "$MOCK_ROOT/config.before.json") - $(wc -l < "$MOCK_ROOT/config.expected.json") ))" "3" "F5 expected config drops three lines"
+cmp -s "$MOCK_ROOT/config.expected.json" "$NEWD/config.json" || { diff -u "$MOCK_ROOT/config.expected.json" "$NEWD/config.json" >&2; echo "FAIL: F5 config.json changed beyond keychain" >&2; exit 1; }
+ls "$NEWD"/config.json.* "$NEWD"/.config.json.* >/dev/null 2>&1 && { echo "FAIL: temp file left next to config.json" >&2; exit 1; }
 
 # install.sh: no security, still valid bash, same mode, the rest of check() kept.
 if grep -n 'security' "$NEWD/install.sh" >&2; then

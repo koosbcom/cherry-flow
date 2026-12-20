@@ -29,6 +29,9 @@ for a in "$@"; do
 done
 printf '%s]\n' "$line" >> "$LOG"
 
+# FAKE_SECURITY_SLEEP=<s> slows each call, so tests can overlap two runs.
+if [ -n "${FAKE_SECURITY_SLEEP:-}" ]; then sleep "$FAKE_SECURITY_SLEEP"; fi
+
 sub="${1:-}"
 case "$sub" in
   find-generic-password)
