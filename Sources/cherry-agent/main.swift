@@ -41,7 +41,7 @@ case "--version", "version":
     say(appVersion)
 case "serve":
     let socket = option("--socket") ?? support.appendingPathComponent("agent.sock").path
-    let folder = option("--dispatcher") ?? home.appendingPathComponent("OpenBot/scripts/dispatcher").path
+    let folder = option("--dispatcher") ?? DispatcherFolder.standard(home: home)
     // Off unless passed. The LaunchAgent passes --remote-port 47821 and `tailscale serve` points at http://127.0.0.1:47821.
     if args.contains("--remote-port") && option("--remote-port") == nil { fail("--remote-port takes a port, 0 to 65535 (0: any free port).") }
     let remotePort: Int? = option("--remote-port").map { text in

@@ -104,7 +104,7 @@ private func ask(_ s: Store) throws -> TrelloComment { try #require(latestAsk(tr
     }
 
     /// The two rules of the dispatcher's tick that decide whether a card waiting for Sergio resumes, as written in
-    /// ~/OpenBot/scripts/dispatcher/lib/engine.mjs (tick) and core.mjs (humanComments, SIGNED), read on 2026-12-16:
+    /// <dispatcher folder>/lib/engine.mjs (tick) and core.mjs (humanComments, SIGNED), read on 2026-12-16:
     /// a card in Done that the dispatcher did not finish stops being tracked; otherwise the newest unsigned comment after
     /// the ask is an answer that resumes an agent.
     private func tick(listSeen: String?, comments: Data, askAt: Date, phase: inout String) -> String {

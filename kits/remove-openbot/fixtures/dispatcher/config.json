@@ -1,0 +1,41 @@
+{
+  "dryRun": false,
+  "pollSeconds": 60,
+  "keychain": {
+    "service": "openbot-dispatcher"
+  },
+  "lists": {
+    "ready": "Ready",
+    "building": "Building",
+    "verifying": "Verifying",
+    "done": "Done"
+  },
+  "wip": {
+    "acme": 1
+  },
+  "repos": {
+    "acme/widgets": {
+      "t3Project": "widgets",
+      "baseBranch": "main",
+      "localPath": "/work/widgets",
+      "graphify": true,
+      "builder": {
+        "provider": "claudeAgent",
+        "model": "model-x"
+      },
+      "verifier": {
+        "provider": "codex",
+        "model": "model-y"
+      },
+      "repoRules": "- Widgets ship only from main.\n- `~/OpenBot/Shared/team-x/STOP` belongs to team X. Never create or remove it unless the card says so."
+    }
+  },
+  "store": {
+    "kind": "cherry",
+    "socket": "/tmp/cherry-fixture/agent.sock"
+  },
+  "graphify": {
+    "version": "0.9.129",
+    "script": "~/OpenBot/scripts/graphify-card.sh"
+  }
+}

@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# Fake launchctl for remove-openbot mock tests. Never talks to real launchd.
+# Logs each call's argv as a single atomic JSON-array line to $FAKE_LAUNCHCTL_DIR/log,
+# keeps loaded labels in $FAKE_LAUNCHCTL_DIR/loaded, and spawns/stops the dispatcher.mjs stand-in
+# from the plist's ProgramArguments. Active PIDs and their identity (lstart + command token)
+# are stored in $FAKE_LAUNCHCTL_DIR/meta/*.pid and checked before sending any signal.
+# Modes: FAKE_NO_GUI=1, FAKE_SLOW_BOOTOUT=<s>, FAKE_NEVER_RUNS=1.
+set -euo pipefail
+
+DIR="${FAKE_LAUNCHCTL_DIR:?FAKE_LAUNCHCTL_DIR must be set for fake launchctl}"
+META="$DIR/meta"
+LOG="$DIR/log"
+LOADED="$DIR/loaded"
+DISABLED="$DIR/disabled"
+mkdir -p "$META"
+touch "$LOG" "$LOADED" "$DISABLED"
+
+# Build the full JSON array line in memory and append in one write so concurrent calls never interleave (F13).
+log_argv() {
+  local first=1 a esc line="["
+  for a in "$@"; do
+    if [ "$first" -eq 0 ]; then line="${line},"; fi
+    first=0
+    esc="${a//\\/\\\\}"
+    esc="${esc//\"/\\\"}"
+    esc="${esc//$'\n'/\\n}"
+    esc="${esc//$'\r'/\\r}"
+    esc="${esc//$'\t'/\\t}"
+    line="${line}\"${esc}\""
+  done
+  line="${line}]"
+  printf '%s\n' "$line" >> "$LOG"
+}
+
+log_argv "$@"
+
+has_line() {
+  local file="$1" val="$2"
+  grep -qxF "$val" "$file" 2>/dev/null
+}
+
+add_line() {
+  local file="$1" val="$2"
+  has_line "$file" "$val" || printf '%s\n' "$val" >> "$file"
+}
+
+remove_line() {
+  local file="$1" val="$2" tmp
+  tmp="$file.tmp.$$"
+  grep -vxF "$val" "$file" > "$tmp" 2>/dev/null || true
+  mv "$tmp" "$file"
+}
+
+record_pid_identity() {
+  local pf="$1" pid="$2" token="$3" lstart
+  lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//;s/ *$//' || true)"
+  if [ -z "$lstart" ]; then
+    rm -f "$pf" "$pf.lstart" "$pf.token"
+    return 0
+  fi
+  printf '%s\n' "$pid" > "$pf"
+  printf '%s\n' "$lstart" > "$pf.lstart"
+  printf '%s\n' "$token" > "$pf.token"
+}
+
+pid_file_is_alive_and_ours() {
+  local pf="$1" pid want_lstart want_token cur_lstart cur_cmd
+  [ -f "$pf" ] || return 1
+  pid="$(cat "$pf" 2>/dev/null || true)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  cur_lstart="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//;s/ *$//' || true)"
+  [ -n "$cur_lstart" ] || return 1
+  if [ -f "$pf.lstart" ]; then
+    want_lstart="$(cat "$pf.lstart" 2>/dev/null || true)"
+    [ -n "$want_lstart" ] && [ "$cur_lstart" = "$want_lstart" ] || return 1
+  fi
+  cur_cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
+  if [ -f "$pf.token" ]; then
+    want_token="$(cat "$pf.token" 2>/dev/null || true)"
+    case "$cur_cmd" in
+      *"$want_token"*) ;;
+      *) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+kill_pid_file() {
+  local pf="$1" pid i=0
+  if ! pid_file_is_alive_and_ours "$pf"; then
+    rm -f "$pf" "$pf.lstart" "$pf.token"
+    return 0
+  fi
+  pid="$(cat "$pf" 2>/dev/null || true)"
+  kill -TERM "$pid" 2>/dev/null || true
+  while [ "$i" -lt 20 ] && pid_file_is_alive_and_ours "$pf"; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if pid_file_is_alive_and_ours "$pf"; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$pf" "$pf.lstart" "$pf.token"
+}
+
+unload_now() {
+  local label="$1"
+  kill_pid_file "$META/$label.pid"
+  kill_pid_file "$META/$label.reaper.pid"
+  remove_line "$LOADED" "$label"
+  rm -f "$META/$label.plist" "$META/$label.until"
+}
+
+reap_if_expired() {
+  local label="$1" until
+  if [ -f "$META/$label.until" ]; then
+    until="$(cat "$META/$label.until" 2>/dev/null || true)"
+    if [ -n "$until" ] && node -e 'process.exit(Date.now() >= Number(process.argv[1]) ? 0 : 1)' "$until"; then
+      unload_now "$label"
+    fi
+  fi
+}
+
+parse_plist_label() {
+  local plist="$1"
+  node -e '
+    const fs = require("fs");
+    const unesc = (s) => s.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,"\"").replace(/&apos;/g,"\x27").replace(/&amp;/g,"&");
+    const xml = fs.readFileSync(process.argv[1], "utf8");
+    const m = xml.match(/<key>Label<\/key>\s*<string>([^<]*)<\/string>/);
+    if (!m) process.exit(1);
+    process.stdout.write(unesc(m[1]));
+  ' "$plist"
+}
+
+spawn_from_plist() {
+  local plist="$1" label="$2" info pid token
+  info="$(node -e '
+    const fs = require("fs");
+    const { spawn } = require("child_process");
+    const unesc = (s) => s.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,"\"").replace(/&apos;/g,"\x27").replace(/&amp;/g,"&");
+    const xml = fs.readFileSync(process.argv[1], "utf8");
+    const arrM = xml.match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/);
+    if (!arrM) { console.error("missing ProgramArguments"); process.exit(1); }
+    const args = [...arrM[1].matchAll(/<string>([^<]*)<\/string>/g)].map((m) => unesc(m[1]));
+    if (args.length === 0) { console.error("empty ProgramArguments"); process.exit(1); }
+    const wdM = xml.match(/<key>WorkingDirectory<\/key>\s*<string>([^<]*)<\/string>/);
+    const cwd = wdM ? unesc(wdM[1]) : undefined;
+    const outFd = fs.openSync(process.argv[2], "a");
+    const errFd = fs.openSync(process.argv[3], "a");
+    const child = spawn(args[0], args.slice(1), { cwd, detached: true, stdio: ["ignore", outFd, errFd] });
+    child.unref();
+    fs.closeSync(outFd);
+    fs.closeSync(errFd);
+    const token = args[1] || args[0];
+    process.stdout.write(`${child.pid}\n${token}`);
+  ' "$plist" "$META/$label.out" "$META/$label.err")"
+  pid="$(printf '%s\n' "$info" | sed -n '1p')"
+  token="$(printf '%s\n' "$info" | sed -n '2p')"
+  record_pid_identity "$META/$label.pid" "$pid" "$token"
+}
+
+extract_label() {
+  local target="$1"
+  case "$target" in
+    gui/*/*) printf '%s' "${target#gui/*/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+verb="${1:-}"
+if [ "${FAKE_NO_GUI:-0}" = "1" ]; then
+  echo "Could not find domain for ${2:-gui}" >&2
+  exit 113
+fi
+
+case "$verb" in
+  print)
+    target="${2:-}"
+    case "$target" in
+      gui/*/*)
+        label="$(extract_label "$target")"
+        reap_if_expired "$label"
+        if ! has_line "$LOADED" "$label"; then
+          echo "Could not find service \"$label\" in domain" >&2
+          exit 113
+        fi
+        if pid_file_is_alive_and_ours "$META/$label.pid"; then
+          echo "state = running"
+          exit 0
+        fi
+        echo "state = waiting"
+        exit 0
+        ;;
+      gui/*)
+        echo "$target = {"
+        echo "  type = user gui"
+        echo "}"
+        exit 0
+        ;;
+      *)
+        echo "Unrecognized target specifier: $target" >&2
+        exit 64
+        ;;
+    esac
+    ;;
+
+  bootstrap)
+    domain="${2:-}"
+    plist="${3:-}"
+    if [ -z "$domain" ] || [ -z "$plist" ] || [ ! -f "$plist" ]; then
+      echo "Bootstrap failed: plist not found: $plist" >&2
+      exit 2
+    fi
+    label="$(parse_plist_label "$plist")" || { echo "Bootstrap failed: invalid plist" >&2; exit 2; }
+    if has_line "$DISABLED" "$label"; then
+      echo "Bootstrap failed: 5: Input/output error (disabled)" >&2
+      exit 5
+    fi
+    reap_if_expired "$label"
+    if has_line "$LOADED" "$label"; then
+      echo "Bootstrap failed: 37: Operation already in progress" >&2
+      exit 37
+    fi
+    add_line "$LOADED" "$label"
+    printf '%s\n' "$plist" > "$META/$label.plist"
+    rm -f "$META/$label.until" "$META/$label.pid" "$META/$label.pid.lstart" "$META/$label.pid.token" \
+          "$META/$label.reaper.pid" "$META/$label.reaper.pid.lstart" "$META/$label.reaper.pid.token"
+    if [ "${FAKE_NEVER_RUNS:-0}" != "1" ]; then
+      spawn_from_plist "$plist" "$label"
+    fi
+    exit 0
+    ;;
+
+  bootout)
+    target="${2:-}"
+    plist="${3:-}"
+    if label="$(extract_label "$target")"; then
+      :
+    elif [ -n "$plist" ] && [ -f "$plist" ]; then
+      label="$(parse_plist_label "$plist")" || exit 2
+    else
+      echo "Boot-out refused: missing label or plist" >&2
+      exit 64
+    fi
+    reap_if_expired "$label"
+    if ! has_line "$LOADED" "$label"; then
+      echo "Boot-out failed: 3: No such process" >&2
+      exit 3
+    fi
+    slow="${FAKE_SLOW_BOOTOUT:-0}"
+    if [[ "$slow" =~ ^[1-9][0-9]*$ ]]; then
+      if [ -f "$META/$label.until" ]; then
+        exit 0
+      fi
+      until="$(node -e 'process.stdout.write(String(Date.now() + Number(process.argv[1]) * 1000))' "$slow")"
+      printf '%s\n' "$until" > "$META/$label.until"
+      # Detached background reaper via node so stdout/stderr pipes are never held open.
+      reaper_pid="$(node -e '
+        const { spawn } = require("child_process");
+        const [delay, label, until, meta, loaded] = process.argv.slice(1);
+        const script = `
+          const fs = require("fs");
+          const path = require("path");
+          const { execFileSync } = require("child_process");
+          const [delay, label, until, meta, loaded] = process.argv.slice(1);
+          setTimeout(() => {
+            const uf = path.join(meta, label + ".until");
+            if (!fs.existsSync(uf) || fs.readFileSync(uf, "utf8").trim() !== until) return;
+            const pf = path.join(meta, label + ".pid");
+            if (fs.existsSync(pf)) {
+              const pid = Number(fs.readFileSync(pf, "utf8").trim());
+              const wantStart = fs.existsSync(pf + ".lstart") ? fs.readFileSync(pf + ".lstart", "utf8").trim() : "";
+              const wantToken = fs.existsSync(pf + ".token") ? fs.readFileSync(pf + ".token", "utf8").trim() : "";
+              let ok = Boolean(pid);
+              if (ok) {
+                try {
+                  const curStart = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8" }).trim();
+                  const curCmd = execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
+                  if (wantStart && curStart !== wantStart) ok = false;
+                  if (wantToken && !curCmd.includes(wantToken)) ok = false;
+                } catch { ok = false; }
+              }
+              if (ok) {
+                try { process.kill(pid, "SIGTERM"); } catch {}
+                setTimeout(() => { try { process.kill(pid, "SIGKILL"); } catch {} }, 500);
+              }
+            }
+            if (fs.existsSync(loaded)) {
+              const lines = fs.readFileSync(loaded, "utf8").split("\\n").filter((l) => l && l !== label);
+              fs.writeFileSync(loaded, lines.length ? lines.join("\\n") + "\\n" : "");
+            }
+            for (const ext of [".pid", ".pid.lstart", ".pid.token", ".reaper.pid", ".reaper.pid.lstart", ".reaper.pid.token", ".plist", ".until"]) {
+              try { fs.unlinkSync(path.join(meta, label + ext)); } catch {}
+            }
+          }, Number(delay) * 1000);
+        `;
+        const c = spawn(process.execPath, ["-e", script, delay, label, until, meta, loaded], { detached: true, stdio: "ignore" });
+        c.unref();
+        process.stdout.write(String(c.pid));
+      ' "$slow" "$label" "$until" "$META" "$LOADED")"
+      record_pid_identity "$META/$label.reaper.pid" "$reaper_pid" "$META"
+      exit 0
+    fi
+    unload_now "$label"
+    exit 0
+    ;;
+
+  kickstart)
+    shift
+    kill_first=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -k) kill_first=1; shift ;;
+        -kp|-pk) kill_first=1; shift ;;
+        -p) shift ;;
+        *) break ;;
+      esac
+    done
+    target="${1:-}"
+    label="$(extract_label "$target")" || { echo "Unrecognized target specifier: $target" >&2; exit 64; }
+    reap_if_expired "$label"
+    if ! has_line "$LOADED" "$label"; then
+      echo "Could not find service \"$label\" in domain" >&2
+      exit 113
+    fi
+    plist="$(cat "$META/$label.plist" 2>/dev/null || true)"
+    [ -n "$plist" ] && [ -f "$plist" ] || { echo "Missing plist for $label" >&2; exit 2; }
+    if [ "$kill_first" -eq 1 ] || ! pid_file_is_alive_and_ours "$META/$label.pid"; then
+      kill_pid_file "$META/$label.pid"
+      if [ "${FAKE_NEVER_RUNS:-0}" != "1" ]; then
+        spawn_from_plist "$plist" "$label"
+      fi
+    fi
+    exit 0
+    ;;
+
+  enable)
+    target="${2:-}"
+    label="$(extract_label "$target")" || { echo "Unrecognized target specifier: $target" >&2; exit 64; }
+    remove_line "$DISABLED" "$label"
+    exit 0
+    ;;
+
+  disable)
+    target="${2:-}"
+    label="$(extract_label "$target")" || { echo "Unrecognized target specifier: $target" >&2; exit 64; }
+    add_line "$DISABLED" "$label"
+    exit 0
+    ;;
+
+  *)
+    echo "Unsupported fake launchctl subcommand: $verb" >&2
+    exit 64
+    ;;
+esac

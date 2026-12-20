@@ -1,0 +1,8 @@
+{
+  "cards": {
+    "EX-101": { "shortLink": "EX-101", "phase": "building", "phaseAt": 1796000000000, "repo": "example/widgets", "business": "example", "startedAt": 1796000000000 },
+    "EX-102": { "shortLink": "EX-102", "phase": "verifying", "phaseAt": 1796000600000, "repo": "example/widgets", "business": "example", "startedAt": 1795990000000 }
+  },
+  "depleted": {},
+  "groom": {}
+}
