@@ -122,21 +122,29 @@ struct TaskListView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let tasks = model.snapshot.tasks(in: kind, project: model.project)
-        let emptyBacklog = kind == .backlog && tasks.isEmpty
+        let isBacklog = kind == .backlog
+        let emptyBacklog = isBacklog && tasks.isEmpty
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            if isBacklog {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                        if emptyBacklog {
+                            Text("The backlog is empty. Ideas and work waiting on someone else show up here.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
+                        } else {
+                            Text(hint).foregroundStyle(Color.soft)
+                        }
+                    }
+                    Spacer()
                     if emptyBacklog {
-                        Text("The backlog is empty. Ideas and work waiting on someone else show up here.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
-                    } else {
-                        Text(tasks.isEmpty ? String(localized: "Nothing here.", table: "Shell", bundle: .cherry) : hint).foregroundStyle(Color.soft)
+                        Button { model.screen = .board } label: { Text("Open the board", tableName: "Shell", bundle: .cherry) }
+                            .buttonStyle(.glass).controlSize(.large)
                     }
                 }
-                Spacer()
-                if emptyBacklog {
-                    Button { model.screen = .board } label: { Text("Open the board", tableName: "Shell", bundle: .cherry) }
-                        .buttonStyle(.glass).controlSize(.large)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(kind.title).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    Text(tasks.isEmpty ? String(localized: "Nothing here.", table: "Shell", bundle: .cherry) : hint).foregroundStyle(Color.soft)
                 }
             }
             if !tasks.isEmpty {
@@ -163,7 +171,7 @@ struct TaskListView: View {
                 BacklogEmptyView()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: isBacklog ? .infinity : nil, maxHeight: isBacklog ? .infinity : nil, alignment: .topLeading)
         .padding(.leading, 20).padding(.trailing, 30).padding(.vertical, 26)
     }
 }
@@ -293,12 +301,14 @@ private struct BacklogEmptyView: View {
             if summary.doneRecentTotal == 0 {
                 Text("No finished tasks in the last 7 days.", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
             } else if let c = model.cycle {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Median time to complete", tableName: "Shell", bundle: .cherry)
-                    Text(verbatim: "·")
+                    Spacer(minLength: 4)
                     Text(verbatim: duration(c.median)).foregroundStyle(Color.white)
+                    Text(verbatim: "·")
+                    Text("Last 30 days", tableName: "Shell", bundle: .cherry)
                 }
-                .font(.system(size: 13)).foregroundStyle(Color.soft)
+                .font(.system(size: 12)).foregroundStyle(Color.soft)
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 20)

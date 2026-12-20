@@ -107,7 +107,7 @@ struct RootView: View {
         let fits = width.map { $0 <= room + 0.5 } ?? true
         return ScrollView(.horizontal) {
             content
-                .frame(width: fits ? (zone > 0 ? room : nil) : width, alignment: .topLeading)
+                .frame(width: fits ? (zone > 0 ? room : nil) : width)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)

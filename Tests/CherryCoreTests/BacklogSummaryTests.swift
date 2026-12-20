@@ -15,7 +15,8 @@ import Testing
         list: ListKind,
         running: Bool = false,
         since: Date? = noon,
-        cardActivity: Date? = nil
+        cardActivity: Date? = nil,
+        doneAt: Date? = nil
     ) -> TaskItem {
         TaskItem(
             id: "id-\(id)",
@@ -33,7 +34,8 @@ import Testing
             lastActivity: nil,
             repo: nil,
             pr: nil,
-            cardActivity: cardActivity
+            cardActivity: cardActivity,
+            doneAt: doneAt
         )
     }
 
@@ -109,7 +111,53 @@ import Testing
         #expect(summary.dailyDone[4].count == 1) // 2 days ago (cardActivity fallback)
         #expect(summary.dailyDone[6].count == 2) // today
         #expect(summary.dailyDone[6].fraction == 1.0)
-        // Oldest to newest ordering.
         #expect(summary.dailyDone.first!.date < summary.dailyDone.last!.date)
+    }
+
+    @Test("CF-495 uses doneAt rather than phaseAt when they differ")
+    func usesDoneAtOverPhaseAt() {
+        let twoDaysAgo = ago(2 * 24 * 60)
+        let doneCard = card("c1", "[Storefront] Shipped feature", active: noon)
+        let state = CardState(
+            shortLink: doneCard.shortLink,
+            phase: .done,
+            phaseAt: noon,
+            doneAt: twoDaysAgo
+        )
+        let snapshot = buildSnapshot(
+            trello: [TrelloList(name: "Done", cards: [doneCard])],
+            dispatcher: DispatcherData(cards: [doneCard.id: state]),
+            t3: nil,
+            now: noon
+        )
+
+        let summary = BacklogSummary(snapshot: snapshot, project: "Storefront", now: noon, calendar: Self.utc)
+        #expect(summary.doneRecentTotal == 1)
+        #expect(summary.dailyDone[4].count == 1) // 2 days ago (doneAt)
+        #expect(summary.dailyDone[6].count == 0) // not today (phaseAt)
+    }
+
+    @Test("CF-495 card finished 6 days and 18 hours ago matches both 7-day indicators")
+    func sixDaysEighteenHoursAgreesAcrossIndicators() {
+        let sixDaysEighteenHoursAgo = ago((6 * 24 + 18) * 60)
+        let doneCard = card("c2", "[Storefront] Older done card", active: sixDaysEighteenHoursAgo)
+        let state = CardState(
+            shortLink: doneCard.shortLink,
+            phase: .done,
+            phaseAt: sixDaysEighteenHoursAgo,
+            doneAt: sixDaysEighteenHoursAgo
+        )
+        let snapshot = buildSnapshot(
+            trello: [TrelloList(name: "Done", cards: [doneCard])],
+            dispatcher: DispatcherData(cards: [doneCard.id: state]),
+            t3: nil,
+            now: noon
+        )
+
+        let summary = BacklogSummary(snapshot: snapshot, project: "Storefront", now: noon, calendar: Self.utc)
+        let boardDone = summary.lists.first { $0.kind == .done }?.count ?? 0
+        #expect(boardDone == 1)
+        #expect(summary.doneRecentTotal == 1)
+        #expect(summary.dailyDone[0].count == 1)
     }
 }

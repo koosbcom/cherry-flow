@@ -46,14 +46,21 @@ public struct BacklogSummary: Equatable, Sendable {
         needsYouCount = snapshot.tasks(in: .needsYou, project: project).count
 
         let windowDays = max(1, days)
+        let windowSeconds = Double(windowDays) * 86_400
         let today = calendar.startOfDay(for: now)
         let bucketDates = (0..<windowDays).compactMap { offset in
             calendar.date(byAdding: .day, value: -(windowDays - 1 - offset), to: today)
         }
         var perDay = Array(repeating: 0, count: bucketDates.count)
         for task in snapshot.tasks(in: .done, project: project) {
-            guard let completed = task.since ?? task.cardActivity else { continue }
-            if let index = bucketDates.firstIndex(where: { calendar.isDate(completed, inSameDayAs: $0) }) {
+            // Match BoardSnapshot's Done completion timestamp (`doneAt ?? card.lastActivity`), falling back to `since`.
+            guard let completed = task.doneAt ?? task.cardActivity ?? task.since else { continue }
+            let elapsed = now.timeIntervalSince(completed)
+            // Same rolling 7x24h period as BoardSnapshot's Done column so both 7-day totals never diverge.
+            guard elapsed <= windowSeconds else { continue }
+            let daysAgo = elapsed <= 0 ? 0 : min(windowDays - 1, Int(elapsed / 86_400))
+            let index = bucketDates.count - 1 - daysAgo
+            if perDay.indices.contains(index) {
                 perDay[index] += 1
             }
         }
