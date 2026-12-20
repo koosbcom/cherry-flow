@@ -55,7 +55,6 @@ public func estimateSentence(_ e: FeatureEstimate) -> String {
     return parts.joined(separator: " · ")
 }
 
-
 /// The locale the app's Feature catalog names for numbers (`pt_BR` in pt-BR). Nil with no catalog or in English, where numbers
 /// keep their old form (`8013`, `1.5`).
 func shownNumberLocale() -> Locale? {

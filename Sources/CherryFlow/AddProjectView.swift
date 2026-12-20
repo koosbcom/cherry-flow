@@ -1011,7 +1011,6 @@ private struct AddProjectActionBar: View {
     }
 }
 
-
 /// What stops the lock, beside the Lock button: each problem in his words.
 private struct ProblemsPopover: View {
     let problems: [String]

@@ -104,7 +104,6 @@ public func hasSaid(_ talk: HelperTalk) -> Bool {
     return talk.brief != nil || talk.briefText != nil
 }
 
-
 /// Whether to start a decision's brief: once per decision, only when nothing has started its thread. His question started first wins,
 /// and a brief that failed is not tried again (he can still ask).
 public func shouldBrief(canAsk: Bool, talk: HelperTalk?, hasThread: Bool, starting: Bool) -> Bool {

@@ -698,7 +698,6 @@ struct SinglePRMode: View {
     }
 }
 
-
 /// CF-279: shown on the deliverable after the single PR is merged and deployed (`Merged:` and `Pinned:` deploy commit).
 private struct SinglePRMergedBox: View {
     let merged: SinglePRMergedView
