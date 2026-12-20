@@ -22,7 +22,7 @@ enum Motion {
     static let snap  = Animation.spring(duration: 0.28, bounce: 0)      // hover, press, dim, pills, symbols
     static let move  = Animation.spring(duration: 0.42, bounce: 0.18)   // cards, questions, rows
     static let morph = Animation.spring(duration: 0.55, bounce: 0.12)   // glass morphs, open and close
-    static let land  = Animation.spring(duration: 0.5,  bounce: 0.28)   // a chip landing, cards into To Do
+    static let land  = Animation.spring(duration: 0.5, bounce: 0.28)   // a chip landing, cards into To Do
     static let drift = Animation.smooth(duration: 1.1)                  // the backdrop
     /// `x`, or a 0.2 s crossfade when he asked for reduced motion.
     static func a(_ x: Animation, _ still: Bool) -> Animation { still ? .easeInOut(duration: 0.2) : x }

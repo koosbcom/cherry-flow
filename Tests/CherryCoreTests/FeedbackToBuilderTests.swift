@@ -6,7 +6,6 @@ import Testing
 // an answer's text to nobody, but it reads `override:` in building, ci and verifying. So the app sends the answer, and once the
 // dispatcher has picked it up, the same text as an override. Every sample is invented.
 
-
 @Suite struct FeedbackToBuilderTests {
     let ci = AnswerWindow(askAt: noon, phaseAt: noon, resumeTo: "ci")
 

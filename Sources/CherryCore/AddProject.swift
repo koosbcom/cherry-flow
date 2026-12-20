@@ -305,7 +305,7 @@ public let defaultVerifierRules = """
 public func defaultPurpose(_ detected: [DetectedRepo]) -> String {
     let all = detected.flatMap { [$0] + $0.children }
     for d in all {
-        guard let ex = d.excerpts, let start = ex.range(of: ":\n") , ex.hasPrefix("README") else { continue }
+        guard let ex = d.excerpts, let start = ex.range(of: ":\n"), ex.hasPrefix("README") else { continue }
         let body = ex[start.upperBound...].components(separatedBy: "\n\n").first { p in
             let t = p.trimmingCharacters(in: .whitespacesAndNewlines)
             return !t.isEmpty && !t.hasPrefix("#") && !t.hasPrefix("[!") && !t.hasPrefix("![") && !t.hasPrefix("<") && !t.hasPrefix("```") && !t.hasPrefix("|")

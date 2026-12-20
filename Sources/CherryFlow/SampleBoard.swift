@@ -123,7 +123,6 @@ extension SampleBoard {
     }
 }
 
-
 /// Canned briefs and helper answers, so `--sample` shows the Decisions screen without T3. Invented and plain.
 enum SampleTalk {
     /// What each choice on the sample board leads to, by label.

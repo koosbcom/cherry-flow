@@ -24,7 +24,8 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 | Build | `swift build` | About 15 s. Builds every target, the SwiftUI app `CherryFlow` included |
 | Test | `swift test` | About 30 s. Two Swift Testing runs: 168 tests in 28 suites (CherryStoreTests) and 1890 tests in 205 suites (CherryCoreTests). Run the whole suite before you push |
 | One suite | `swift test --filter StuckTests` | Use while you work on one area |
-| Lint | `scripts/check-private.sh` | The only lint gate: it fails if a tracked file contains a word from `.private-words`. Run it before every commit and push. No Swift style linter is configured |
+| Lint | `scripts/lint.sh` | SwiftLint with `.swiftlint.yml` at the root, strict, so any violation fails. Needs `swiftlint` (`brew install swiftlint`, version 0.65.1 as in CI). CI's `lint` job runs the same script on every pull request; `README.md` names it too |
+| Private words | `scripts/check-private.sh` | Fails if a tracked file contains a word from `.private-words`. Run it before every commit and push |
 | App bundle | `scripts/build-app.sh` | Release build, signed ad hoc, installed into `~/Applications` (`--dest <dir>` builds elsewhere). Only when a card asks for the app; `swift build` is enough to prove a change compiles |
 | CLI | `"$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow"` | `scripts/build-app.sh` puts the CLI in `Cherry Flow.app/Contents/MacOS/cherry-flow`; the app, when it opens, links it at that absolute path. Agents call the CLI by the absolute path, not by PATH. No link is made in `/usr/local/bin` or `~/.local/bin` |
 
@@ -79,4 +80,4 @@ Project credentials (the secure-credentials feature) use the Security framework 
 - **Generated files.** `Assets/AppIcon.png` and `Assets/AppIcon.icns` come from `Assets/AppIcon-source.png` through `scripts/make-icon.py` (needs Pillow). Regenerate them; don't edit them by hand. `.build/` and `.swiftpm/` are build output.
 - **Untracked folders that stay untracked.** `vault/`, `docs/`, `specs/` and `HANDOFF.md` name clients and are kept out of git. Some source comments point at `specs/…` files you won't find in a clone. Stage files by name rather than `git add -A`, so tool output such as `graphify-out/` stays out of commits.
 - **No network in tests.** The suite needs no network or account. The app and tools reach T3, Trello, GitHub (`gh`) and `~/Library/Application Support/Cherry Flow/` only when run, so leave `scripts/build-app.sh --open` and `cherry-agent` to cards that ask for them: they act on live data.
-- **No CI.** There are no CI workflows, so the commands above, run locally, are the only check before review.
+- **CI.** `.github/workflows/tests.yml` (`swift test` on Linux, on pull requests into `main`) and `.github/workflows/lint.yml` (`lint`, on every pull request) run in CI. Neither builds the SwiftUI app, so a change to `Sources/CherryFlow/` still needs `swift build` on the Mac.
