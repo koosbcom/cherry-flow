@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -289,4 +289,37 @@ test("a failed apply puts every file back and the next apply finishes", () => {
   const again = patch("apply", t.dir);
   assert.equal(again.status, 0, again.stderr);
   assert.ok(existsSync(join(t.dir, `${NEW}.plist`)) && !existsSync(join(t.dir, `${OLD}.plist`)));
+});
+
+test("a print slower than the time left does not count, and live stops", () => {
+  const t = patched();
+  loadNew(t);
+  const started = Date.now();
+  // The label is gone at once, but print takes 3 s to say so: past a 1 s deadline.
+  const r = install(t, "live", { FAKE_LC_PRINT_DELAY: "3", CF_DISPATCHER_WAIT_S: "1" });
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.ok(Date.now() - started < 2500, `took ${Date.now() - started} ms`);
+  assert.ok(!lcLog(t).some((l) => /^(enable|bootstrap) /.test(l)), lcLog(t).join("\n"));
+});
+
+test("a failed apply restores read-only files and an existing target template by rename", () => {
+  const t = home();
+  const readme = join(t.dir, "README.md");
+  chmodSync(readme, 0o444);
+  writeFileSync(join(t.dir, `${NEW}.plist`), "left from before\n");
+  const before = snapshot(t.dir);
+  mkdirSync(join(t.dir, "dispatcher.mjs.cf486-tmp")); // fails after README.md was replaced
+  const r = patch("apply", t.dir);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /^apply failed, every file put back/m);
+  assert.ok(!/could not put back/.test(r.stderr), r.stderr);
+  rmSync(join(t.dir, "dispatcher.mjs.cf486-tmp"), { recursive: true });
+  const after = snapshot(t.dir);
+  assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
+  for (const k of Object.keys(before)) assert.equal(after[k].bytes, before[k].bytes, k);
+  assert.equal(statSync(readme).mode & 0o777, 0o444);
+  const again = patch("apply", t.dir);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(readFileSync(readme, "utf8").split("\n")[0], "# Cherry Flow dispatcher");
+  assert.ok(!readdirSync(t.dir).some((n) => n.endsWith(".cf486-orig")));
 });

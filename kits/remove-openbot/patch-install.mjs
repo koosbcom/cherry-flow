@@ -5,7 +5,7 @@
 //   patch-install.mjs apply <dir> --label <new> --old-label <old>   writes all files or none, then deletes the old template
 // check and apply print one stderr line per failure and exit 1; the dispatcher reads those lines, so they stay English.
 // The kit's backup keeps the old files; this script has no undo of its own.
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const NEWD = `$HOME/Library/Application Support/Cherry Flow/dispatcher`;
@@ -33,16 +33,27 @@ const LAUNCHD = [
   `# Fills the template with plain text, escaped for XML: no sed, so a & # or \\ in a path reaches the plist as it is.`,
   `RENDER='const fs=require("fs"),[t,...v]=process.argv.slice(1),x=(s)=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");let o=fs.readFileSync(t,"utf8");["__NODE__","__PATH__","__DIR__"].forEach((k,i)=>{o=o.split(k).join(x(v[i]))});process.stdout.write(o)'`,
   ``,
-  `# launchctl print exits 113 once the label is gone.`,
-  `label_gone() { local rc=0; launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?; [[ $rc -eq 113 ]]; }`,
+  `# launchctl print exits 113 once the label is gone. Each print is cut off when the deadline (end, set by stop_job)`,
+  `# passes, and a 113 that comes after the deadline does not count.`,
+  `label_gone() {`,
+  `  (( SECONDS < end )) || return 1`,
+  `  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 &`,
+  `  local pid=$! rc=0`,
+  `  while kill -0 "$pid" 2>/dev/null; do`,
+  `    if (( SECONDS >= end )); then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 1; fi`,
+  `    sleep 0.1`,
+  `  done`,
+  `  wait "$pid" 2>/dev/null || rc=$?`,
+  `  (( SECONDS < end )) && [[ $rc -eq 113 ]]`,
+  `}`,
   ``,
   `# bootout can return while the job is still registered (a job may take up to 60 s to exit), and a bootstrap`,
-  `# then fails with error 5 or 37. So poll print once a second until the label is gone, for up to WAIT_S seconds of`,
-  `# elapsed time (SECONDS counts the time print takes too).`,
+  `# then fails with error 5 or 37. So poll print once a second until the label is gone, within WAIT_S seconds of`,
+  `# elapsed time from the bootout on; print's own time counts.`,
   `# A failed bootout counts as done only when the label is not there.`,
   `stop_job() {`,
-  `  if ! launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null && ! label_gone; then echo "bootout $LABEL failed" >&2; return 1; fi`,
   `  local end=$((SECONDS + WAIT_S))`,
+  `  if ! launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null && ! label_gone; then echo "bootout $LABEL failed" >&2; return 1; fi`,
   `  while (( SECONDS < end )); do label_gone && return 0; sleep 1; done`,
   `  echo "$LABEL still loaded after $WAIT_S s" >&2; return 1`,
   `}`,
@@ -182,6 +193,8 @@ function main(argv) {
   if (existsSync(join(dir, files.install)) && text("install").includes("Cherry Flow/dispatcher")) {
     fail(["already patched (the Cherry Flow folder in install.sh present)"]);
   }
+  const leftovers = readdirSync(dir).filter((n) => n.endsWith(".cf486-orig"));
+  if (leftovers.length) fail(leftovers.map((n) => `an earlier apply stopped halfway: rename ${n} back to ${n.slice(0, -".cf486-orig".length)} first`));
   if (missing.length) fail(missing.map((f) => `${f} not found in ${dir}`));
 
   const next = {
@@ -195,28 +208,31 @@ function main(argv) {
     console.log(`install.sh, ${files.template}, README.md and dispatcher.mjs anchors found once each in ${dir}`);
     return;
   }
-  // The new template first and install.sh last. On any failure every file is put back as it was before this run.
+  // The new template first and install.sh last. Every file this run replaces (the new template too, when it is
+  // already there) is first copied to <file>.cf486-orig; on any failure those copies are renamed back, which works
+  // whatever the file's mode, and a new template this run made is removed.
   const newPlist = join(dir, `${label}.plist`);
-  const hadNewPlist = existsSync(newPlist);
-  const before = Object.fromEntries(Object.entries(files).map(([k, f]) => [k, readFileSync(join(dir, f))]));
-  const steps = [
-    () => put(newPlist, next.template, join(dir, files.template)),
-    () => put(join(dir, files.readme), next.readme, join(dir, files.readme)),
-    () => put(join(dir, files.main), next.main, join(dir, files.main)),
-    () => put(join(dir, files.install), next.install, join(dir, files.install)),
-    () => unlinkSync(join(dir, files.template)),
-  ];
-  try {
-    for (const step of steps) step();
-  } catch (e) {
+  const touched = [...Object.values(files).map((f) => join(dir, f)), ...(existsSync(newPlist) ? [newPlist] : [])];
+  const orig = (p) => `${p}.cf486-orig`;
+  const saved = [];
+  const restore = () => {
     const left = [];
-    for (const [k, f] of Object.entries(files)) {
-      try { writeFileSync(join(dir, f), before[k]); } catch (e2) { left.push(`${f}: ${e2.message}`); }
-      try { rmSync(`${join(dir, f)}.cf486-tmp`, { force: true }); } catch { /* a directory in the way stays */ }
-    }
-    if (!hadNewPlist) rmSync(newPlist, { force: true });
-    fail([`apply failed, every file put back: ${e.message}`, ...left.map((l) => `could not put back ${l}`)]);
+    for (const p of saved) { try { renameSync(orig(p), p); } catch (e) { left.push(`could not put back ${p}: ${e.message} (the original is ${orig(p)})`); } }
+    if (!touched.includes(newPlist)) rmSync(newPlist, { force: true });
+    for (const p of [...touched, newPlist]) { try { rmSync(`${p}.cf486-tmp`, { force: true }); } catch { /* a directory in the way stays */ } }
+    return left;
+  };
+  try {
+    for (const p of touched) { copyFileSync(p, orig(p)); chmodSync(orig(p), statSync(p).mode & 0o7777); saved.push(p); }
+    put(newPlist, next.template, join(dir, files.template));
+    put(join(dir, files.readme), next.readme, join(dir, files.readme));
+    put(join(dir, files.main), next.main, join(dir, files.main));
+    put(join(dir, files.install), next.install, join(dir, files.install));
+    unlinkSync(join(dir, files.template));
+  } catch (e) {
+    fail([`apply failed, every file put back: ${e.message}`, ...restore()]);
   }
+  for (const p of saved) rmSync(orig(p), { force: true });
   console.log(`patched ${dir}: install.sh, README.md, dispatcher.mjs, ${label}.plist (old template removed)`);
 }
 
