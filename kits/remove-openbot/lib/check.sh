@@ -5,15 +5,24 @@ check_fail() {
   check_reasons+=("$1")
 }
 
+check_resolve_dir() {
+  [ -d "$1" ] || return 1
+  ( cd -P "$1" 2>/dev/null && pwd -P )
+}
+
 # 1. GUI launchd domain must exist (R2.f).
 if ! "$LAUNCHCTL" print "$DOMAIN" >/dev/null 2>&1; then
   check_fail "no GUI session ($DOMAIN unavailable; run from Terminal on the Mac)"
 fi
 
-# 2. OLDD and NEWD layout checks (R1.c).
+# 2. OLDD, CF_SUPPORT, and NEWD layout checks (R1.c).
 oldd_is_symlink_to_newd=0
-if [ -L "$OLDD" ] && [ "$(readlink "$OLDD")" = "$NEWD" ]; then
-  oldd_is_symlink_to_newd=1
+if [ -L "$OLDD" ] && [ -d "$NEWD" ] && [ ! -L "$NEWD" ]; then
+  oldd_resolved="$(check_resolve_dir "$OLDD" || true)"
+  newd_resolved="$(check_resolve_dir "$NEWD" || true)"
+  if [ -n "$oldd_resolved" ] && [ "$oldd_resolved" = "$newd_resolved" ]; then
+    oldd_is_symlink_to_newd=1
+  fi
 fi
 
 if [ ! -e "$OLDD" ] && [ ! -L "$OLDD" ]; then
@@ -32,52 +41,92 @@ if [ -e "$NEWD" ] || [ -L "$NEWD" ]; then
   fi
 fi
 
-# 3. OLDD and CF_SUPPORT must be on the same volume so mv is atomic (R1.b).
-if [ -e "$OLDD" ]; then
-  old_dev="$("$STAT" -f %d "$OLDD" 2>/dev/null || true)"
-  if ! cf_dev="$("$STAT" -f %d "$CF_SUPPORT" 2>/dev/null)"; then
-    cf_probe="$CF_SUPPORT"
-    while [ ! -e "$cf_probe" ] && [ "$cf_probe" != "/" ]; do
-      cf_probe="$(dirname "$cf_probe")"
-    done
-    cf_dev="$("$STAT" -f %d "$cf_probe" 2>/dev/null || true)"
+# CF_SUPPORT (or its nearest existing ancestor if absent) must resolve to a directory able to hold NEWD.
+cf_dir=""
+if [ -e "$CF_SUPPORT" ] || [ -L "$CF_SUPPORT" ]; then
+  if [ -d "$CF_SUPPORT" ]; then
+    cf_dir="$(check_resolve_dir "$CF_SUPPORT" || true)"
+  else
+    check_fail "CF_SUPPORT is not a directory and cannot contain NEWD: $CF_SUPPORT"
   fi
+else
+  cf_probe="$(dirname "$CF_SUPPORT")"
+  while [ ! -e "$cf_probe" ] && [ ! -L "$cf_probe" ] && [ "$cf_probe" != "/" ]; do
+    cf_probe="$(dirname "$cf_probe")"
+  done
+  if [ -d "$cf_probe" ]; then
+    cf_dir="$(check_resolve_dir "$cf_probe" || true)"
+  else
+    check_fail "CF_SUPPORT parent is not a directory and cannot contain NEWD: $cf_probe"
+  fi
+fi
+
+# 3. Resolved OLDD and resolved CF_SUPPORT must be on the same volume so mv is atomic (R1.b).
+if [ -d "$OLDD" ] && [ ! -L "$OLDD" ] && [ -n "$cf_dir" ]; then
+  old_dir="$(check_resolve_dir "$OLDD" || true)"
+  old_dev="$("$STAT" -L -f %d "$old_dir" 2>/dev/null || true)"
+  cf_dev="$("$STAT" -L -f %d "$cf_dir" 2>/dev/null || true)"
   if [ -z "$old_dev" ] || [ -z "$cf_dev" ] || [ "$old_dev" != "$cf_dev" ]; then
     check_fail "OLDD and CF_SUPPORT are on different volumes ($OLDD dev=${old_dev:-?}, $CF_SUPPORT dev=${cf_dev:-?})"
   fi
 fi
 
-# 4. slot-run.sh --status must show every slot free and 0 waiting (R4.e).
+# 4. Slots must be all free and queue empty, checked without creating any directories (R4.e).
 if [ -f "$OPENBOT_SCRIPTS/slot-run.sh" ]; then
-  slot_rc=0
-  slot_out="$(bash "$OPENBOT_SCRIPTS/slot-run.sh" --status 2>&1)" || slot_rc=$?
-  if [ "$slot_rc" -ne 0 ]; then
-    check_fail "slot-run.sh --status failed (exit $slot_rc)"
+  slot_base="$HOME/.openbot-slots"
+  if grep -qE '^BASE="\$\{?HOME\}?/Library/Application Support/Cherry Flow/slots"' "$OPENBOT_SCRIPTS/slot-run.sh" 2>/dev/null; then
+    slot_base="$HOME/Library/Application Support/Cherry Flow/slots"
+  fi
+
+  if [ ! -e "$slot_base" ] && [ ! -L "$slot_base" ]; then
+    : # Legacy slot dir does not exist yet -> no slots taken or queued; do not create it.
+  elif [ ! -d "$slot_base" ]; then
+    check_fail "slot directory is not a directory: $slot_base"
+  elif [ -d "$slot_base/queue" ]; then
+    # Both $slot_base and $slot_base/queue already exist, so slot-run.sh --status creates nothing.
+    slot_rc=0
+    slot_out="$(bash "$OPENBOT_SCRIPTS/slot-run.sh" --status 2>&1)" || slot_rc=$?
+    if [ "$slot_rc" -ne 0 ]; then
+      check_fail "slot-run.sh --status failed (exit $slot_rc)"
+    else
+      slot_busy=""
+      slot_saw_slot=0
+      slot_saw_waiting=0
+      while IFS= read -r sline; do
+        if [[ "$sline" =~ ^slot\ [1-9][0-9]*:\ free$ ]]; then
+          slot_saw_slot=1
+        elif [[ "$sline" =~ ^slot\ [1-9][0-9]*: ]]; then
+          slot_saw_slot=1
+          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
+        elif [[ "$sline" =~ ^waiting:\ 0$ ]]; then
+          slot_saw_waiting=1
+        elif [[ "$sline" =~ ^waiting:\ [1-9][0-9]*$ ]]; then
+          slot_saw_waiting=1
+          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
+        elif [[ "$sline" == waiting:* ]]; then
+          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
+        fi
+      done <<< "$slot_out"
+      if [ "$slot_saw_slot" -eq 0 ] || [ "$slot_saw_waiting" -eq 0 ]; then
+        check_fail "unexpected slot-run.sh --status output"
+      elif [ -n "$slot_busy" ]; then
+        check_fail "slots busy (wait until slot-run.sh --status shows all free): $slot_busy"
+      fi
+    fi
   else
+    # $slot_base exists without queue/: inspect read-only without calling slot-run.sh (which runs mkdir -p).
+    if [ -e "$slot_base/queue" ] || [ -L "$slot_base/queue" ]; then
+      check_fail "slot queue path is not a directory: $slot_base/queue"
+    fi
     slot_busy=""
-    slot_saw_slot=0
-    slot_saw_waiting=0
-    while IFS= read -r sline; do
-      case "$sline" in
-        "slot "*": free")
-          slot_saw_slot=1
-          ;;
-        "slot "*)
-          slot_saw_slot=1
-          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
-          ;;
-        "waiting: 0")
-          slot_saw_waiting=1
-          ;;
-        "waiting: "*)
-          slot_saw_waiting=1
-          slot_busy="${slot_busy:+${slot_busy}; }${sline}"
-          ;;
-      esac
-    done <<< "$slot_out"
-    if [ "$slot_saw_slot" -eq 0 ] || [ "$slot_saw_waiting" -eq 0 ]; then
-      check_fail "unexpected slot-run.sh --status output"
-    elif [ -n "$slot_busy" ]; then
+    for sdir in "$slot_base"/slot-*; do
+      [ -e "$sdir" ] || [ -L "$sdir" ] || continue
+      sname="$(basename "$sdir")"
+      sinfo=""
+      [ -f "$sdir/info" ] && sinfo="$(cat "$sdir/info" 2>/dev/null || true)"
+      slot_busy="${slot_busy:+${slot_busy}; }${sname}${sinfo:+: $sinfo}"
+    done
+    if [ -n "$slot_busy" ]; then
       check_fail "slots busy (wait until slot-run.sh --status shows all free): $slot_busy"
     fi
   fi

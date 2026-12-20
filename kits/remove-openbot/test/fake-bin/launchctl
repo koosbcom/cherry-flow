@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fake launchctl for remove-openbot mock tests. Never talks to real launchd.
-# Logs every call's argv to $FAKE_LAUNCHCTL_DIR/log, keeps loaded labels in $FAKE_LAUNCHCTL_DIR/loaded,
-# and spawns/stops the dispatcher.mjs stand-in from the plist's ProgramArguments.
+# Logs each call's argv as a JSON array (one per line) to $FAKE_LAUNCHCTL_DIR/log,
+# keeps loaded labels in $FAKE_LAUNCHCTL_DIR/loaded, and spawns/stops the dispatcher.mjs stand-in
+# from the plist's ProgramArguments. Active PIDs are kept only in $FAKE_LAUNCHCTL_DIR/meta/*.pid.
 # Modes: FAKE_NO_GUI=1, FAKE_SLOW_BOOTOUT=<s>, FAKE_NEVER_RUNS=1.
 set -euo pipefail
 
@@ -10,11 +11,26 @@ META="$DIR/meta"
 LOG="$DIR/log"
 LOADED="$DIR/loaded"
 DISABLED="$DIR/disabled"
-PIDS="$DIR/pids"
 mkdir -p "$META"
-touch "$LOG" "$LOADED" "$DISABLED" "$PIDS"
+touch "$LOG" "$LOADED" "$DISABLED"
 
-printf '%s\n' "$*" >> "$LOG"
+log_argv() {
+  local first=1 a esc
+  printf '[' >> "$LOG"
+  for a in "$@"; do
+    if [ "$first" -eq 0 ]; then printf ',' >> "$LOG"; fi
+    first=0
+    esc="${a//\\/\\\\}"
+    esc="${esc//\"/\\\"}"
+    esc="${esc//$'\n'/\\n}"
+    esc="${esc//$'\r'/\\r}"
+    esc="${esc//$'\t'/\\t}"
+    printf '"%s"' "$esc" >> "$LOG"
+  done
+  printf ']\n' >> "$LOG"
+}
+
+log_argv "$@"
 
 has_line() {
   local file="$1" val="$2"
@@ -51,8 +67,11 @@ unload_now() {
   if [ -f "$META/$label.pid" ]; then
     kill_pid "$(cat "$META/$label.pid" 2>/dev/null || true)"
   fi
+  if [ -f "$META/$label.reaper.pid" ]; then
+    kill_pid "$(cat "$META/$label.reaper.pid" 2>/dev/null || true)"
+  fi
   remove_line "$LOADED" "$label"
-  rm -f "$META/$label.pid" "$META/$label.plist" "$META/$label.until"
+  rm -f "$META/$label.pid" "$META/$label.reaper.pid" "$META/$label.plist" "$META/$label.until"
 }
 
 reap_if_expired() {
@@ -99,7 +118,6 @@ spawn_from_plist() {
     process.stdout.write(String(child.pid));
   ' "$plist" "$META/$label.out" "$META/$label.err")"
   printf '%s\n' "$pid" > "$META/$label.pid"
-  printf '%s\n' "$pid" >> "$PIDS"
 }
 
 extract_label() {
@@ -127,10 +145,7 @@ case "$verb" in
           echo "Could not find service \"$label\" in domain" >&2
           exit 113
         fi
-        if [ -f "$META/$label.until" ]; then
-          echo "state = running"
-          exit 0
-        fi
+        # Derive running state from an actual live process, even during slow bootout.
         if [ -f "$META/$label.pid" ]; then
           pid="$(cat "$META/$label.pid" 2>/dev/null || true)"
           if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -173,7 +188,7 @@ case "$verb" in
     fi
     add_line "$LOADED" "$label"
     printf '%s\n' "$plist" > "$META/$label.plist"
-    rm -f "$META/$label.until" "$META/$label.pid"
+    rm -f "$META/$label.until" "$META/$label.pid" "$META/$label.reaper.pid"
     if [ "${FAKE_NEVER_RUNS:-0}" != "1" ]; then
       spawn_from_plist "$plist" "$label"
     fi
@@ -204,7 +219,7 @@ case "$verb" in
       until="$(node -e 'process.stdout.write(String(Date.now() + Number(process.argv[1]) * 1000))' "$slow")"
       printf '%s\n' "$until" > "$META/$label.until"
       # Detached background reaper via node so stdout/stderr pipes are never held open.
-      node -e '
+      reaper_pid="$(node -e '
         const { spawn } = require("child_process");
         const [delay, label, until, meta, loaded] = process.argv.slice(1);
         const script = `
@@ -223,12 +238,14 @@ case "$verb" in
               const lines = fs.readFileSync(loaded, "utf8").split("\\n").filter((l) => l && l !== label);
               fs.writeFileSync(loaded, lines.length ? lines.join("\\n") + "\\n" : "");
             }
-            for (const ext of [".pid", ".plist", ".until"]) { try { fs.unlinkSync(path.join(meta, label + ext)); } catch {} }
+            for (const ext of [".pid", ".reaper.pid", ".plist", ".until"]) { try { fs.unlinkSync(path.join(meta, label + ext)); } catch {} }
           }, Number(delay) * 1000);
         `;
         const c = spawn(process.execPath, ["-e", script, delay, label, until, meta, loaded], { detached: true, stdio: "ignore" });
         c.unref();
-      ' "$slow" "$label" "$until" "$META" "$LOADED"
+        process.stdout.write(String(c.pid));
+      ' "$slow" "$label" "$until" "$META" "$LOADED")"
+      printf '%s\n' "$reaper_pid" > "$META/$label.reaper.pid"
       exit 0
     fi
     unload_now "$label"

@@ -6,6 +6,11 @@ status_is_running() {
   printf '%s\n' "$out" | grep -q 'state = running'
 }
 
+status_resolve_dir() {
+  [ -d "$1" ] || return 1
+  ( cd -P "$1" 2>/dev/null && pwd -P )
+}
+
 status_gui_ok=0
 "$LAUNCHCTL" print "$DOMAIN" >/dev/null 2>&1 && status_gui_ok=1
 
@@ -18,8 +23,12 @@ fi
 
 status_oldd_link_to_newd=0
 status_oldd_real_dir=0
-if [ -L "$OLDD" ] && [ "$(readlink "$OLDD")" = "$NEWD" ] && [ -d "$NEWD" ] && [ ! -L "$NEWD" ]; then
-  status_oldd_link_to_newd=1
+if [ -L "$OLDD" ] && [ -d "$NEWD" ] && [ ! -L "$NEWD" ]; then
+  status_oldd_resolved="$(status_resolve_dir "$OLDD" || true)"
+  status_newd_resolved="$(status_resolve_dir "$NEWD" || true)"
+  if [ -n "$status_oldd_resolved" ] && [ "$status_oldd_resolved" = "$status_newd_resolved" ]; then
+    status_oldd_link_to_newd=1
+  fi
 elif [ -d "$OLDD" ] && [ ! -L "$OLDD" ]; then
   status_oldd_real_dir=1
 fi
@@ -39,8 +48,8 @@ else
     echo "UNKNOWN $OLDD is a real folder, but $OLD_LABEL is not running"
   elif [ ! -e "$OLDD" ] && [ ! -L "$OLDD" ]; then
     echo "UNKNOWN $OLDD does not exist"
-  elif [ -L "$OLDD" ] && [ "$(readlink "$OLDD")" = "$NEWD" ] && [ ! -d "$NEWD" ]; then
-    echo "UNKNOWN $OLDD links to missing $NEWD"
+  elif [ -L "$OLDD" ] && [ ! -e "$OLDD" ]; then
+    echo "UNKNOWN $OLDD is a broken symlink to $(readlink "$OLDD")"
   elif [ -L "$OLDD" ]; then
     echo "UNKNOWN $OLDD links to $(readlink "$OLDD") (expected $NEWD)"
   else
@@ -62,7 +71,7 @@ if [ -d "$CF_SUPPORT/backups" ]; then
         process.stdout.write(d.toISOString().slice(0, 10));
       } else {
         const st = fs.statSync(dir);
-        const d = new Date(st.mtimeMs + 7 * 86400 * 1000);
+        d = new Date(st.mtimeMs + 7 * 86400 * 1000);
         const pad = (n) => String(n).padStart(2, "0");
         process.stdout.write(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
       }

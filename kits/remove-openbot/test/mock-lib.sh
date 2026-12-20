@@ -4,26 +4,32 @@ set -euo pipefail
 KIT="${KIT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 MOCK_FAKE_BIN="$KIT/test/fake-bin"
 ORIG_PATH="${ORIG_PATH:-$PATH}"
-MOCK_ROOT="${MOCK_ROOT:-}"
+
+# Non-exported ownership state: never inherit MOCK_ROOT or FAKE_LAUNCHCTL_DIR from outside the step.
+_MOCK_OWNED_ROOT=""
+_MOCK_OWNED_LC_DIR=""
 
 cleanup_tree() {
-  if [ -n "${FAKE_LAUNCHCTL_DIR:-}" ] && [ -d "$FAKE_LAUNCHCTL_DIR" ]; then
-    local pid
-    if [ -f "$FAKE_LAUNCHCTL_DIR/pids" ]; then
-      while IFS= read -r pid; do
-        [ -n "$pid" ] || continue
-        kill -TERM "$pid" 2>/dev/null || true
-      done < "$FAKE_LAUNCHCTL_DIR/pids"
-      sleep 0.1
-      while IFS= read -r pid; do
-        [ -n "$pid" ] || continue
-        kill -KILL "$pid" 2>/dev/null || true
-      done < "$FAKE_LAUNCHCTL_DIR/pids"
-    fi
+  if [ -n "$_MOCK_OWNED_LC_DIR" ] && [ -d "$_MOCK_OWNED_LC_DIR/meta" ]; then
+    local pf pid
+    for pf in "$_MOCK_OWNED_LC_DIR"/meta/*.pid; do
+      [ -f "$pf" ] || continue
+      pid="$(cat "$pf" 2>/dev/null || true)"
+      [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
+    done
+    sleep 0.1
+    for pf in "$_MOCK_OWNED_LC_DIR"/meta/*.pid; do
+      [ -f "$pf" ] || continue
+      pid="$(cat "$pf" 2>/dev/null || true)"
+      [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
+      rm -f "$pf"
+    done
   fi
-  if [ -n "${MOCK_ROOT:-}" ] && [ -d "$MOCK_ROOT" ]; then
-    rm -rf "$MOCK_ROOT"
+  if [ -n "$_MOCK_OWNED_ROOT" ] && [ -d "$_MOCK_OWNED_ROOT" ]; then
+    rm -rf "$_MOCK_OWNED_ROOT"
   fi
+  _MOCK_OWNED_ROOT=""
+  _MOCK_OWNED_LC_DIR=""
   MOCK_ROOT=""
 }
 
@@ -32,6 +38,7 @@ new_tree() {
   unset FAKE_OTHER_VOLUME FAKE_SLOW_BOOTOUT FAKE_NEVER_RUNS FAKE_NO_GUI
 
   MOCK_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cf remove-openbot mock.XXXXXX")"
+  _MOCK_OWNED_ROOT="$MOCK_ROOT"
   trap cleanup_tree EXIT
 
   export HOME="$MOCK_ROOT/fake home"
@@ -46,6 +53,7 @@ new_tree() {
   export OLD_LABEL="com.__USER__.openbot-dispatcher"
   export NEW_LABEL="com.__USER__.cherry-flow-dispatcher"
   export FAKE_LAUNCHCTL_DIR="$MOCK_ROOT/fake-launchctl"
+  _MOCK_OWNED_LC_DIR="$FAKE_LAUNCHCTL_DIR"
   export FAKE_LAUNCHCTL_LOG="$FAKE_LAUNCHCTL_DIR/log"
   export PATH="$MOCK_FAKE_BIN:$ORIG_PATH"
 
@@ -96,19 +104,24 @@ _write_manifest() {
     const isIgnoredDir = (full) => IGNORE_DIRS.some((d) => full === d || full.startsWith(d + path.sep));
 
     function walk(tag, root, skipTopEntry) {
-      if (!fs.existsSync(root)) {
-        try {
-          const target = fs.readlinkSync(root);
-          lines.push(`${tag}: SYMLINK -> ${target}`);
-          return;
-        } catch {
-          lines.push(`${tag}: ABSENT`);
-          return;
-        }
+      let rootSt;
+      try {
+        rootSt = fs.lstatSync(root);
+      } catch {
+        lines.push(`${tag}: ABSENT`);
+        return;
       }
-      const rootSt = fs.lstatSync(root);
       if (rootSt.isSymbolicLink()) {
         lines.push(`${tag}: SYMLINK -> ${fs.readlinkSync(root)}`);
+        return;
+      }
+      if (!rootSt.isDirectory()) {
+        if (rootSt.isFile()) {
+          const hash = crypto.createHash("sha256").update(fs.readFileSync(root)).digest("hex");
+          lines.push(`${tag}: FILE ${(rootSt.mode & 0o777).toString(8)} ${hash}`);
+        } else {
+          lines.push(`${tag}: OTHER ${(rootSt.mode & 0o777).toString(8)}`);
+        }
         return;
       }
       lines.push(`${tag}: DIR`);
@@ -126,9 +139,11 @@ _write_manifest() {
           } else if (st.isDirectory()) {
             lines.push(`${tag}/${rel}: DIR`);
             rec(full, rel);
-          } else {
+          } else if (st.isFile()) {
             const hash = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
             lines.push(`${tag}/${rel}: FILE ${(st.mode & 0o777).toString(8)} ${hash}`);
+          } else {
+            lines.push(`${tag}/${rel}: OTHER ${(st.mode & 0o777).toString(8)}`);
           }
         }
       }
@@ -145,13 +160,13 @@ _write_manifest() {
 
 snapshot() {
   local name="${1:-default}"
-  _write_manifest "$MOCK_ROOT/snapshot-${name}.txt"
+  _write_manifest "$_MOCK_OWNED_ROOT/snapshot-${name}.txt"
 }
 
 same_as_snapshot() {
   local name="${1:-default}"
-  local before="$MOCK_ROOT/snapshot-${name}.txt"
-  local after="$MOCK_ROOT/snapshot-${name}.now.txt"
+  local before="$_MOCK_OWNED_ROOT/snapshot-${name}.txt"
+  local after="$_MOCK_OWNED_ROOT/snapshot-${name}.now.txt"
   if [ ! -f "$before" ]; then
     echo "FAIL: snapshot '$name' does not exist" >&2
     return 1

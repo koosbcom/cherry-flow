@@ -1,10 +1,11 @@
 // Tests for dispatcher-test/no-openbot.test.mjs (B1):
 // passes on the fixture patched by all three patchers, fails with file:line hits on the unpatched fixture,
-// and drops the keychain/security allowlist once config.json no longer has keychain.
+// restricts the install.sh security exception to the Trello loop and exact service name,
+// and requires the new plist template (following symlinks).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -84,7 +85,6 @@ test("B1 enforces keychain allowlist only while config.json has keychain", (t) =
   const { dir, scripts } = makeFixture(t);
   applyAllPatchers(dir, scripts);
 
-  // Drop keychain from config.json while leaving the security loop in install.sh -> must fail on install.sh.
   const cfgPath = join(dir, "config.json");
   const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
   delete cfg.keychain;
@@ -94,7 +94,6 @@ test("B1 enforces keychain allowlist only while config.json has keychain", (t) =
   assert.notEqual(failRes.status, 0, failRes.stdout);
   assert.match(failRes.stdout + failRes.stderr, /install\.sh:\d+/);
 
-  // Also remove the security loop from install.sh -> must pass (only ~/OpenBot/Shared/ remains).
   const installPath = join(dir, "install.sh");
   const cleaned = readFileSync(installPath, "utf8")
     .split("\n")
@@ -104,6 +103,52 @@ test("B1 enforces keychain allowlist only while config.json has keychain", (t) =
 
   const passRes = runB1(dir);
   assert.equal(passRes.status, 0, passRes.stdout + passRes.stderr);
+});
+
+test("B1 rejects security calls outside the Trello loop or with another service name (F5)", (t) => {
+  const { dir, scripts } = makeFixture(t);
+  applyAllPatchers(dir, scripts);
+
+  const installPath = join(dir, "install.sh");
+  const original = readFileSync(installPath, "utf8");
+
+  // 1. security call outside the Trello keychain loop with exact service name.
+  writeFileSync(installPath, original + '\nsecurity find-generic-password -s openbot-dispatcher -a extra >/dev/null 2>&1 || true\n');
+  const rOutside = runB1(dir);
+  assert.notEqual(rOutside.status, 0, rOutside.stdout);
+  assert.match(rOutside.stdout + rOutside.stderr, /install\.sh:\d+/);
+
+  // 2. security call inside the Trello loop with service prefix openbot-dispatcher-extra.
+  writeFileSync(installPath, original.replace("-s openbot-dispatcher -a", "-s openbot-dispatcher-extra -a"));
+  const rExtra = runB1(dir);
+  assert.notEqual(rExtra.status, 0, rExtra.stdout);
+  assert.match(rExtra.stdout + rExtra.stderr, /install\.sh:\d+/);
+});
+
+test("B1 requires the new plist template and scans symlinked plists (F6)", (t) => {
+  const { root, dir, scripts } = makeFixture(t);
+  applyAllPatchers(dir, scripts);
+  const plistPath = join(dir, `${NEW_LABEL}.plist`);
+
+  // 1. Missing plist fails B1.
+  rmSync(plistPath);
+  const rMissing = runB1(dir);
+  assert.notEqual(rMissing.status, 0, rMissing.stdout);
+  assert.match(rMissing.stdout + rMissing.stderr, /missing expected plist template/);
+
+  // 2. Symlinked plist pointing to a file with OpenBot fails B1 with file:line.
+  const outside = join(root, "rogue.plist");
+  writeFileSync(outside, "<plist>\n  <string>~/OpenBot/scripts/dispatcher</string>\n</plist>\n");
+  symlinkSync(outside, plistPath);
+  const rSymlink = runB1(dir);
+  assert.notEqual(rSymlink.status, 0, rSymlink.stdout);
+  assert.match(rSymlink.stdout + rSymlink.stderr, new RegExp(`${NEW_LABEL}\\.plist:2`));
+
+  // 3. Broken symlink plist fails B1.
+  rmSync(outside);
+  const rBroken = runB1(dir);
+  assert.notEqual(rBroken.status, 0, rBroken.stdout);
+  assert.match(rBroken.stdout + rBroken.stderr, /broken symlink/);
 });
 
 test("B1 scans card-tokens.mjs and bin/** when present", (t) => {
