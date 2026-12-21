@@ -184,6 +184,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             #expect(flagValue(args, "--sandbox") == "read-only")
             #expect(flagValue(args, "--model") == "codex-sample")
             #expect(args.contains("model_reasoning_effort=\"medium\""))
+            #expect(!args.contains { $0.hasPrefix("include_apply_patch_tool=") })
             for setting in ["--ignore-user-config", "--ignore-rules", "--ephemeral", "--no-subagents", "approval_policy=\"never\"",
                             "features.shell_tool=false", "features.unified_exec=false", "features.apps=false", "web_search=\"disabled\""] {
                 #expect(args.contains(setting))
@@ -213,6 +214,12 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(primary.calls.count == 2)
         session.newChat()
         #expect(!session.usingBackup)
+    }
+
+    @Test("Codex startup errors identify rejected options without exposing the diagnostic")
+    func rejectedBackupOption() {
+        let rejected = CommandResult(status: 1, out: "", err: "Error: unknown configuration field `example` for -c/--config.")
+        #expect(ChatBackup.failureMessage(rejected) == "Codex rejected one of Cherry Flow's backup launch options.")
     }
 
     @Test("An ordinary Claude error restores the draft without launching the backup")

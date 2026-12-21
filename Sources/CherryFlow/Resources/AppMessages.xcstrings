@@ -669,6 +669,16 @@
         }
       }
     },
+    "Codex rejected one of Cherry Flow's backup launch options.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Codex rejeitou uma das opções que o Cherry Flow usa para iniciar o provedor reserva."
+          }
+        }
+      }
+    },
     "Comment added": {
       "localizations": {
         "pt-BR": {
