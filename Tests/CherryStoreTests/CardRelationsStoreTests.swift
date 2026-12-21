@@ -122,4 +122,75 @@ private func route(_ router: Router, _ request: URLRequest) throws -> HTTPRespon
         #expect(draft.repos == ["acme/web", "acme/api"])
         #expect(draft.dependencies == ["CF-1"])
     }
+
+    @Test("F4 conditional PUT rejects concurrent description or list changes with HTTP 409 without overwriting")
+    func conditionalPutRejectsConcurrentChange() throws {
+        let store = try Store(path: ":memory:", now: RelationsClock().tick)
+        _ = try store.importBoard(Data("""
+        {"id":"b1","lists":[{"id":"l-backlog","name":"Backlog","pos":1},{"id":"l-todo","name":"To Do","pos":2}],
+         "cards":[
+          {"id":"\(relationsTID(60, "aaaaaaaaaaaaaaaa"))","shortLink":"Aaaa1111","name":"[Shop] Web","desc":"Repo: sample/web\\nDepends on: none","idList":"l-todo","pos":1}]}
+        """.utf8), actions: Data("[]".utf8))
+        let router = Router(store: store, dispatcher: { nil })
+
+        let initial = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-1" }!
+        let concurrentDesc = "Repo: sample/web\nRepos: sample/web, sample/worker\nDepends on: none"
+        let first = try route(router, CherryWriter().edit(card: "CF-1", desc: concurrentDesc, ifList: "l-todo", ifDesc: initial.desc))
+        #expect(first.status == 200)
+
+        // A stale write conditioned on the old description must fail with 409 and leave concurrentDesc intact.
+        let staleDescWrite = try route(router, CherryWriter().edit(card: "CF-1", desc: "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none", ifList: "l-todo", ifDesc: initial.desc))
+        #expect(staleDescWrite.status == 409)
+        let afterStale = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-1" }!
+        #expect(afterStale.desc == concurrentDesc)
+
+        // A write conditioned on the wrong list must also fail with 409.
+        let staleListWrite = try route(router, CherryWriter().edit(card: "CF-1", desc: "Repo: sample/api\nDepends on: none", ifList: "l-backlog", ifDesc: concurrentDesc))
+        #expect(staleListWrite.status == 409)
+        let afterListStale = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-1" }!
+        #expect(afterListStale.desc == concurrentDesc)
+    }
+
+    @Test("F7 & F8 CherryAgent GET /1/cards/<id> resolves archived cards and enforces case-sensitive short links")
+    func agentResolvesArchivedCardsAndCaseSensitiveShortLinks() throws {
+        let store = try Store(path: ":memory:", now: RelationsClock().tick)
+        _ = try store.importBoard(Data("""
+        {"id":"b1","lists":[{"id":"l-todo","name":"To Do","pos":1}],
+         "cards":[
+          {"id":"\(relationsTID(90, "aaaaaaaaaaaaaaaa"))","shortLink":"aBcD1234","name":"[Shop] Archived prereq","desc":"Repo: sample/web\\nDepends on: none","idList":"l-todo","pos":1,"closed":true},
+          {"id":"\(relationsTID(60, "bbbbbbbbbbbbbbbb"))","shortLink":"xYzW5678","name":"[Shop] Open card","desc":"Repo: sample/web\\nDepends on: none","idList":"l-todo","pos":2}]}
+        """.utf8), actions: Data("[]".utf8))
+        let router = Router(store: store, dispatcher: { nil })
+
+        // CF-1 is absent from open lists.
+        let openLists = try decodeLists(store.lists(shown: true))
+        #expect(openLists.flatMap(\.cards).map(\.id) == ["CF-2"])
+
+        // Exact-case shortLink resolves the archived card via GET /1/cards/<id>, while wrong case returns 404.
+        let exactReply = try route(router, CherryWriter().card("aBcD1234"))
+        #expect(exactReply.status == 200)
+        let info = try JSONDecoder().decode(ResolvedCardInfo.self, from: exactReply.body)
+        #expect(info.id == "CF-1")
+        #expect(info.shortLink == "aBcD1234")
+        #expect(info.closed == true)
+        #expect(info.idBoard == "b1")
+
+        let wrongCaseReply = try route(router, CherryWriter().card("AbCd1234"))
+        #expect(wrongCaseReply.status == 404)
+
+        // Using the resolved archived card info allows validating and saving the dependency on CF-2.
+        let context = CardDependencyContext(cardID: "CF-2", cardShortLink: "xYzW5678", lists: openLists, resolvedCards: [info])
+        var draft = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        let ok_1 = draft.addDependency("aBcD1234", context: context)
+        #expect(ok_1)
+        let prepared = draft.prepareSave(desc: "Repo: sample/web\nDepends on: none", list: .toDo, context: context)
+        guard case .success(let updatedDesc) = prepared else {
+            Issue.record("Expected saving archived dependency via resolved CherryAgent info to succeed")
+            return
+        }
+        let saveReply = try route(router, CherryWriter().edit(card: "CF-2", desc: updatedDesc, ifList: "l-todo", ifDesc: "Repo: sample/web\nDepends on: none"))
+        #expect(saveReply.status == 200)
+        let reopened = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-2" }!
+        #expect(cardDependencies(reopened.desc) == ["CF-1"])
+    }
 }

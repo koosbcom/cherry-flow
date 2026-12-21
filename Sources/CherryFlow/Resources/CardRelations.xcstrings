@@ -31,6 +31,16 @@
         }
       }
     },
+    "%@ is not configured for the dispatcher, so cards in %@ cannot use it as the primary repository.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não está configurado no dispatcher, portanto cards em %@ não podem usá-lo como repositório principal."
+          }
+        }
+      }
+    },
     "A card cannot depend on itself.": {
       "localizations": {
         "pt-BR": {
@@ -311,12 +321,42 @@
         }
       }
     },
+    "This card changed while saving. Review your changes and try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card mudou durante o salvamento. Revise suas alterações e tente novamente."
+          }
+        }
+      }
+    },
     "This card is no longer on the board.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Este card não está mais no quadro."
+          }
+        }
+      }
+    },
+    "This card's dependencies changed on the board while you were editing. Your pending changes were kept — review and try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As dependências deste card mudaram no quadro enquanto você editava. Suas alterações pendentes foram mantidas — revise e tente novamente."
+          }
+        }
+      }
+    },
+    "This card's repositories changed on the board while you were editing. Your pending changes were kept — review and try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os repositórios deste card mudaram no quadro enquanto você editava. Suas alterações pendentes foram mantidas — revise e tente novamente."
           }
         }
       }

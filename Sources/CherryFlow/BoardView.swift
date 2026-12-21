@@ -402,7 +402,7 @@ struct TaskDetail: View {
             isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
             kind: .overlay,
             zOrder: PanelLayer.taskDetail,
-            canDismiss: { model.cardRelationsDrafts[task.id]?.saving != true }
+            canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }
         ) {
             model.openTask = nil
         }

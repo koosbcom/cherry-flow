@@ -21,13 +21,30 @@ public func topic(desc: String, labels: [String], title: String = "") -> String?
 
 /// Cards on the `Depends on:` line, in the format the dispatcher understands: an id, then a CF id or an 8-character short link.
 public func dependencies(_ desc: String) -> [String] {
-    guard let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
+    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
+    guard let line = header.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
     return line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/).map { String($0.1) }
+}
+
+/// Every card reference named on the card header's `Depends on:` line(s), deduplicated with case-sensitive short links (CF-504).
+public func cardDependencies(_ desc: String) -> [String] {
+    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
+    var out: [String] = []
+    var seen: Set<String> = []
+    for m in header.matches(of: /(?m)^Depends on:([^\r\n]*)/) {
+        let line = m.output.1
+        if line.prefixMatch(of: /\s*none\b/.ignoresCase()) != nil { continue }
+        for dm in line.matches(of: /\b[A-Z]\d+[a-z]?\s+((?i:cf)-\d+|[A-Za-z0-9]{8})\b/) {
+            let ref = cardDependencyKey(String(dm.output.1))
+            if seen.insert(ref).inserted { out.append(ref) }
+        }
+    }
+    return out
 }
 
 /// The card's `Repo:` line, which decides whether the dispatcher takes it.
 public func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
-/// Every repository named on the card's `Repo:` and `Repos:` lines, primary first, deduplicated without case.
+/// Every repository named on the card header's `Repo:` and `Repos:` lines, primary first, deduplicated without case.
 public func cardRepos(_ desc: String) -> [String] {
     let body = withoutProjectRulesBlock(desc)
     let header = cardMetadataHeader(body)
@@ -44,9 +61,6 @@ public func cardRepos(_ desc: String) -> [String] {
     }
     for m in header.matches(of: /(?m)^Repo:([^\r\n]*)/) { collect(m.output.1) }
     for m in header.matches(of: /(?m)^Repos:([^\r\n]*)/) { collect(m.output.1) }
-    if out.isEmpty, let single = repoLine(body), isValidCardRepo(single) {
-        out.append(single)
-    }
     return out
 }
 /// CF-414: the stage on a stage card's `Stage:` line (`local`, `dev` or `prod`).

@@ -12,7 +12,7 @@ struct CardRelationsSection: View {
                 Text("Repositories & dependencies", tableName: "CardRelations", bundle: .cherry)
                     .font(.system(size: 14, weight: .semibold))
                 Spacer()
-                if model.onCherry, model.cardRelationsDrafts[task.id] == nil {
+                if model.canEditCardRelations, model.cardRelationsDraft(for: task.id) == nil {
                     Button(String(localized: "Edit", table: "CardRelations", bundle: .cherry)) {
                         model.beginEditingCardRelations(for: task)
                     }
@@ -20,7 +20,7 @@ struct CardRelationsSection: View {
                     .controlSize(.small)
                 }
             }
-            if let draft = model.cardRelationsDrafts[task.id] {
+            if let draft = model.cardRelationsDraft(for: task.id) {
                 editor(draft)
             } else {
                 summary
@@ -77,7 +77,7 @@ struct CardRelationsSection: View {
 
     @ViewBuilder
     private func readDependencyRow(_ dep: String) -> some View {
-        let title = model.cardDependencyTitle(for: dep)
+        let title = model.cardDependencyTitle(for: dep, task: task)
         let known = model.isKnownCardDependency(dep, for: task)
         let row = HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: dep)
@@ -99,7 +99,7 @@ struct CardRelationsSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 8))
 
-        if let targetID = model.cardDependencyTaskID(for: dep) {
+        if let targetID = model.cardDependencyTaskID(for: dep, task: task) {
             Button { model.openTask = targetID } label: { row }
                 .buttonStyle(.plain)
         } else {
@@ -211,7 +211,7 @@ struct CardRelationsSection: View {
             HStack(spacing: 6) {
                 TextField(
                     text: Binding(
-                        get: { model.cardRelationsDrafts[task.id]?.repoInput ?? "" },
+                        get: { model.cardRelationsDraft(for: task.id)?.repoInput ?? "" },
                         set: { model.updateCardRelationRepoInput($0, for: task.id) }
                     ),
                     prompt: Text(verbatim: "owner/repo")
@@ -287,7 +287,7 @@ struct CardRelationsSection: View {
             } else {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(draft.dependencies, id: \.self) { dep in
-                        let title = model.cardDependencyTitle(for: dep)
+                        let title = model.cardDependencyTitle(for: dep, task: task)
                         let known = model.isKnownCardDependency(dep, for: task)
                         HStack(spacing: 6) {
                             Text(verbatim: dep)
@@ -323,7 +323,7 @@ struct CardRelationsSection: View {
             HStack(spacing: 6) {
                 TextField(
                     text: Binding(
-                        get: { model.cardRelationsDrafts[task.id]?.dependencyInput ?? "" },
+                        get: { model.cardRelationsDraft(for: task.id)?.dependencyInput ?? "" },
                         set: { model.updateCardRelationDependencyInput($0, for: task.id) }
                     ),
                     prompt: Text(verbatim: "CF-12")

@@ -24,12 +24,15 @@ public enum StoreError: Error, Equatable, Sendable {
     case noCard(String), noList(String), notAllowed(String), notEmpty, sqlite(String)
     /// CF-287: a conditional move found the card in another list than the caller expected.
     case moved(String)
+    /// CF-504: a conditional edit found the card's description changed since the caller read it.
+    case conflict(String)
     /// CF-304: a move to Doing for a card whose `Needs access:` names a credential the project has not saved yet.
     case waitsForAccess(project: String, names: [String])
     public var message: String {
         switch self {
         case .waitsForAccess(let project, let names): "Waits for access: \(names.joined(separator: ", ")) (a Cherry Flow credential not saved for \(project) yet)."
         case .moved(let id): "Card \(id) is no longer in the list it was expected in, so it was not moved."
+        case .conflict(let id): "Card \(id) changed before the edit was saved."
         case .noCard(let id): "There is no card \(id)."
         case .noList(let id): "There is no list \(id)."
         case .notAllowed(let why): why
@@ -217,15 +220,21 @@ public final class Store {
     /// a card over a column the dispatcher just gave it). With `ifNoNewerThan` (a comment id, "c12"), nothing changes if the
     /// dispatcher commented on the card after that comment: the decision the change was made for is no longer the open one.
     /// With `comment` (CF-312), the comment is added in the same transaction as the move: both happen or neither does.
-    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
+    func updateCard(_ idOrAlias: String, name: String?, desc: String?, toList list: String?, ifList: String? = nil, ifDesc: String? = nil, ifNoNewerThan: String? = nil, comment: String? = nil, by: Author) throws {
         // SQLite keeps a text only up to its first NUL, so the credential check and the write both take that stored text.
         let desc = desc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
+        let expectedDesc = ifDesc.map { $0.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "" }
         var refused: String?, refusedCard: StoredCard?
         try db.transaction {
             let c = try need(idOrAlias)
             refusedCard = c
             try refuseOnDelivered(c, by: by)
-            if let ifList, try db.query("SELECT list FROM cards WHERE seq = ?", [.int(c.seq)]).first?[0].text != ifList { throw StoreError.moved(c.cf) }
+            if ifList != nil || expectedDesc != nil {
+                let row = try db.query("SELECT list, desc, closed FROM cards WHERE seq = ?", [.int(c.seq)]).first
+                let currentList = row?[0].text, currentDesc = row?[1].text ?? "", closed = row?[2].int == 1
+                if let ifList, closed || currentList != ifList { throw StoreError.moved(c.cf) }
+                if let expectedDesc, closed || currentDesc != expectedDesc { throw StoreError.conflict(c.cf) }
+            }
             if let ifNoNewerThan {
                 guard ifNoNewerThan.hasPrefix("c"), let since = Int64(ifNoNewerThan.dropFirst()) else { throw StoreError.notAllowed("ifNoNewerThan takes a comment id.") }
                 let newer = try db.query("SELECT 1 FROM comments WHERE card = ? AND author = ? AND id > ? LIMIT 1", [.int(c.seq), .text(Author.dispatcher.raw), .int(since)])

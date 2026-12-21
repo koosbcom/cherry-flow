@@ -3,6 +3,10 @@ import Testing
 @testable import CherryCore
 
 @Suite struct CardRelationsTests {
+    private func relationsCard(_ id: String, shortLink: String, name: String, desc: String = "Repo: sample/web\nDepends on: none") -> TrelloCard {
+        TrelloCard(id: id, shortLink: shortLink, name: name, desc: desc, lastActivity: noon)
+    }
+
     private func sampleLists() -> [TrelloList] {
         [
             TrelloList(name: "Backlog", cards: [
@@ -432,6 +436,418 @@ import Testing
     }
 
     // MARK: - Localization checks
+
+    @Test("F1 editing a card with CRLF line endings preserves the entire body, headings, and project rules")
+    func crlfPreservesFullBody() {
+        let desc = [
+            "Repo: sample/web",
+            "Depends on: none",
+            "",
+            "## Goal",
+            "Keep every single line of this body intact.",
+            "",
+            "## Acceptance criteria",
+            "- First item",
+            "- Second item",
+            "",
+            "## Project rules",
+            "",
+            "<project-rules version=\"1\">",
+            "Always keep rules.",
+            "</project-rules>",
+        ].joined(separator: "\r\n")
+
+        let lists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep"),
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] CRLF card", desc: desc),
+        ])]
+        let context = CardDependencyContext(cardID: "CF-2", cardShortLink: "bbbb2222", lists: lists)
+
+        var draft = CardRelationsDraft(desc: desc)
+        #expect(draft.repos == ["sample/web"])
+        #expect(draft.dependencies == [])
+        let ok_1 = draft.addRepo("sample/api")
+        #expect(ok_1)
+        let ok_2 = draft.addDependency("CF-1", context: context)
+        #expect(ok_2)
+
+        let prepared = draft.prepareSave(desc: desc, list: .toDo, context: context)
+        guard case .success(let updated) = prepared else {
+            Issue.record("Expected CRLF prepareSave to succeed")
+            return
+        }
+        #expect(updated.contains("## Goal"))
+        #expect(updated.contains("Keep every single line of this body intact."))
+        #expect(updated.contains("## Acceptance criteria"))
+        #expect(updated.contains("- Second item"))
+        #expect(updated.contains("<project-rules version=\"1\">"))
+        #expect(cardRepos(updated) == ["sample/web", "sample/api"])
+        #expect(cardDependencies(updated) == ["CF-1"])
+        #expect(dependencies(updated) == ["CF-1"])
+    }
+
+    @Test("F2 body Repo: examples and leading fenced Depends on: blocks never leak or hide header metadata")
+    func consistentHeaderBoundariesAcrossReadEditAndReopen() {
+        // Part A: Repo: example in body must not appear or reappear after removing the header repo in Backlog.
+        let bodyRepoExample = """
+        Repo: sample/web
+        Depends on: none
+
+        ## Goal
+        Example card format:
+        Repo: sample/example
+        """
+        #expect(cardRepos(bodyRepoExample) == ["sample/web"])
+        var draftA = CardRelationsDraft(desc: bodyRepoExample)
+        #expect(draftA.repos == ["sample/web"])
+        draftA.removeRepo("sample/web")
+        let ctxA = CardDependencyContext(cardID: "CF-20", cardShortLink: "CF-20", lists: [])
+        let savedA = draftA.prepareSave(desc: bodyRepoExample, list: .backlog, context: ctxA)
+        guard case .success(let updatedA) = savedA else {
+            Issue.record("Expected Backlog repo removal to succeed")
+            return
+        }
+        #expect(updatedA.contains("Repo: sample/example"))
+        #expect(cardRepos(updatedA) == [])
+        #expect(CardRelationsDraft(desc: updatedA).repos == [])
+
+        // Part B: Fenced code block before real header must not hide newly-saved Depends on: or Repo:.
+        let fencedBeforeHeader = """
+        ```
+        Repo: sample/fenced
+        Depends on: none
+        ```
+        Repo: sample/web
+        Depends on: none
+
+        ## Goal
+        Real body
+        """
+        let lists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Base"),
+            relationsCard("CF-21", shortLink: "bbbb2222", name: "[Demo] Fenced", desc: fencedBeforeHeader),
+        ])]
+        let ctxB = CardDependencyContext(cardID: "CF-21", cardShortLink: "bbbb2222", lists: lists)
+        #expect(cardRepos(fencedBeforeHeader) == ["sample/web"])
+        #expect(cardDependencies(fencedBeforeHeader) == [])
+        #expect(dependencies(fencedBeforeHeader) == [])
+
+        var draftB = CardRelationsDraft(desc: fencedBeforeHeader)
+        let ok_3 = draftB.addDependency("CF-10", context: ctxB)
+        #expect(ok_3)
+        let savedB = draftB.prepareSave(desc: fencedBeforeHeader, list: .toDo, context: ctxB)
+        guard case .success(let updatedB) = savedB else {
+            Issue.record("Expected fenced header edit to succeed")
+            return
+        }
+        #expect(updatedB.contains("```\nRepo: sample/fenced\nDepends on: none\n```"))
+        #expect(cardDependencies(updatedB) == ["CF-10"])
+        #expect(dependencies(updatedB) == ["CF-10"])
+        #expect(CardRelationsDraft(desc: updatedB).dependencies == ["CF-10"])
+        let reopenedLists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Base"),
+            relationsCard("CF-21", shortLink: "bbbb2222", name: "[Demo] Fenced", desc: updatedB),
+        ])]
+        let snap = buildSnapshot(trello: reopenedLists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let task = snap.tasks.first { $0.id == "CF-21" }
+        #expect(task?.cardRepos == ["sample/web"])
+        #expect(task?.dependsOn == ["CF-10"])
+    }
+
+    @Test("F3 multiple Repo: lines keep Path: and Spec: metadata for every retained repository")
+    func preservesPathAndSpecAcrossMultipleRepoLines() {
+        let desc = """
+        Repo: sample/web · Path: apps/web · Spec: specs/web.md
+        Repo: sample/api · Path: services/api · Spec: specs/api.md
+        Repo: sample/worker · Path: workers/jobs
+        Depends on: none
+
+        ## Goal
+        Multi-repo card
+        """
+        #expect(cardRepos(desc) == ["sample/web", "sample/api", "sample/worker"])
+
+        // Adding a fourth repo keeps Path:/Spec: on all three existing repos.
+        let added = updatingCardRelations(
+            in: desc,
+            repos: ["sample/web", "sample/api", "sample/worker", "sample/shared"],
+            dependencies: [],
+            reposChanged: true,
+            dependenciesChanged: false
+        )
+        #expect(added.contains("Repo: sample/web · Path: apps/web · Spec: specs/web.md"))
+        #expect(added.contains("Repo: sample/api · Path: services/api · Spec: specs/api.md"))
+        #expect(added.contains("Repo: sample/worker · Path: workers/jobs"))
+        #expect(added.contains("Repos: sample/web, sample/api, sample/worker, sample/shared"))
+        #expect(cardRepos(added) == ["sample/web", "sample/api", "sample/worker", "sample/shared"])
+
+        // Removing the first repo still preserves Path:/Spec: on the second and third repos.
+        let narrowed = updatingCardRelations(
+            in: desc,
+            repos: ["sample/api", "sample/worker"],
+            dependencies: [],
+            reposChanged: true,
+            dependenciesChanged: false
+        )
+        #expect(!narrowed.contains("sample/web"))
+        #expect(narrowed.contains("Repo: sample/api · Path: services/api · Spec: specs/api.md"))
+        #expect(narrowed.contains("Repo: sample/worker · Path: workers/jobs"))
+        #expect(cardRepos(narrowed) == ["sample/api", "sample/worker"])
+    }
+
+    @Test("F4 3-way reconciliation merges independent concurrent edits and keeps draft on conflicts")
+    func reconcilesConcurrentEditsAndDetectsConflicts() {
+        let initialDesc = "Repo: sample/web\nDepends on: none\n\n## Goal\nBody"
+        let lists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep 1"),
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Dep 2"),
+            relationsCard("CF-3", shortLink: "cccc3333", name: "[Demo] Target", desc: initialDesc),
+        ])]
+        let ctx = CardDependencyContext(cardID: "CF-3", cardShortLink: "cccc3333", lists: lists)
+
+        // Independent repo additions: draft adds sample/api while concurrent writer added sample/worker.
+        var draft = CardRelationsDraft(desc: initialDesc)
+        let ok_4 = draft.addRepo("sample/api")
+        #expect(ok_4)
+        let concurrentDesc = "Repo: sample/web\nRepos: sample/web, sample/worker\nDepends on: none\n\n## Goal\nBody"
+        let merged = draft.prepareSave(desc: concurrentDesc, list: .toDo, context: ctx, reconcile: true)
+        guard case .success(let updatedDesc) = merged else {
+            Issue.record("Expected independent repo additions to merge cleanly")
+            return
+        }
+        #expect(cardRepos(updatedDesc) == ["sample/web", "sample/worker", "sample/api"])
+
+        // Independent field edits: draft edits dependencies while remote added sample/worker.
+        var depDraft = CardRelationsDraft(desc: initialDesc)
+        let ok_5 = depDraft.addDependency("CF-1", context: ctx)
+        #expect(ok_5)
+        let depMerged = depDraft.prepareSave(desc: concurrentDesc, list: .toDo, context: ctx, reconcile: true)
+        guard case .success(let depUpdated) = depMerged else {
+            Issue.record("Expected independent dependency edit to preserve remote repo")
+            return
+        }
+        #expect(cardRepos(depUpdated) == ["sample/web", "sample/worker"])
+        #expect(cardDependencies(depUpdated) == ["CF-1"])
+
+        // Conflict: both sides change the primary repository to different values -> conflict & draft preserved.
+        var conflicting = CardRelationsDraft(desc: initialDesc)
+        conflicting.removeRepo("sample/web")
+        let ok_6 = conflicting.addRepo("sample/api")
+        #expect(ok_6)
+        let remotePrimaryChanged = "Repo: sample/worker\nDepends on: none\n\n## Goal\nBody"
+        let conflictResult = conflicting.prepareSave(desc: remotePrimaryChanged, list: .toDo, context: ctx, reconcile: true)
+        if case .failure(.conflict(let msg)) = conflictResult {
+            #expect(!msg.isEmpty)
+        } else {
+            Issue.record("Expected primary repository conflict, got \(conflictResult)")
+        }
+        #expect(conflicting.repos == ["sample/api"])
+        #expect(conflicting.saveError != nil)
+    }
+
+    @Test("F5 draft keys bind pending edits to board origin so identical card numbers never collide across boards")
+    func draftKeysIsolateSameCardNumberAcrossBoards() {
+        let originA = CardRelationsOrigin(
+            folder: "/tmp/board-a",
+            store: .cherry(socket: "/tmp/a.sock"),
+            trelloStore: .cherry(socket: "/tmp/a.sock"),
+            boardID: "board-a",
+            canonicalBoardID: "canon-a",
+            sample: false
+        )
+        let originB = CardRelationsOrigin(
+            folder: "/tmp/board-b",
+            store: .cherry(socket: "/tmp/b.sock"),
+            trelloStore: .cherry(socket: "/tmp/b.sock"),
+            boardID: "board-b",
+            canonicalBoardID: "canon-b",
+            sample: false
+        )
+        let keyA = CardRelationsDraftKey(origin: originA, cardID: "CF-12")
+        let keyB = CardRelationsDraftKey(origin: originB, cardID: "CF-12")
+        #expect(keyA != keyB)
+
+        var drafts: [CardRelationsDraftKey: CardRelationsDraft] = [:]
+        var draftA = CardRelationsDraft(desc: "Repo: board-a/app\nDepends on: none")
+        let ok_7 = draftA.addRepo("board-a/api")
+        #expect(ok_7)
+        drafts[keyA] = draftA
+
+        #expect(drafts[keyB] == nil)
+        #expect(drafts[keyA]?.repos == ["board-a/app", "board-a/api"])
+    }
+
+    @Test("F6 single-card update and board read reconciliation prevent stale polls from reverting saved edits")
+    func singleCardUpdateAndStalePollGuard() {
+        let origin = CardRelationsOrigin(
+            folder: "/tmp/board",
+            store: .cherry(socket: "/tmp/agent.sock"),
+            trelloStore: .cherry(socket: "/tmp/agent.sock"),
+            boardID: "b1",
+            canonicalBoardID: "b1",
+            sample: false
+        )
+        let currentBoard = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nDepends on: none"),
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Card 2", desc: "Repo: sample/other-newer\nDepends on: none"),
+        ])]
+        // Applying saved desc to CF-1 leaves CF-2's newer state untouched.
+        let updatedBoard = applyingCardDescription("Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none", to: currentBoard, cardID: "CF-1")
+        #expect(cardRepos(updatedBoard[0].cards[0].desc) == ["sample/web", "sample/api"])
+        #expect(cardRepos(updatedBoard[0].cards[1].desc) == ["sample/other-newer"])
+
+        // A stale poll started before the save (readSeq 0 < saved seq 1) must not revert CF-1.
+        let key = CardRelationsDraftKey(origin: origin, cardID: "CF-1")
+        var saved: [CardRelationsDraftKey: SavedCardDescription] = [
+            key: SavedCardDescription(origin: origin, cardID: "CF-1", desc: "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none", seq: 1)
+        ]
+        let stalePoll = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nDepends on: none"),
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Card 2", desc: "Repo: sample/other-newer\nDepends on: none"),
+        ])]
+        let afterStale = reconcileBoardRead(lists: stalePoll, readSeq: 0, origin: origin, saved: &saved)
+        #expect(afterStale.hadPendingNewerWrites == true)
+        #expect(cardRepos(afterStale.lists[0].cards[0].desc) == ["sample/web", "sample/api"])
+        #expect(saved[key] != nil)
+
+        // A fresh poll started after the save (readSeq 1 >= saved seq 1) supersedes and clears the overlay.
+        let freshPoll = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none"),
+        ])]
+        let afterFresh = reconcileBoardRead(lists: freshPoll, readSeq: 1, origin: origin, saved: &saved)
+        #expect(afterFresh.hadPendingNewerWrites == false)
+        #expect(saved[key] == nil)
+    }
+
+    @Test("F7 archived dependencies do not block repo-only edits and resolve cleanly when provided by CherryAgent")
+    func archivedDependenciesPreservedAndResolved() {
+        let desc = "Repo: sample/web\nDepends on: T1 CF-9\n\n## Goal\nCard depending on archived CF-9"
+        let openLists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Open peer"),
+            relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Current", desc: desc),
+        ])]
+        let ctxWithoutArchived = CardDependencyContext(cardID: "CF-20", cardShortLink: "bbbb2222", lists: openLists)
+        #expect(!ctxWithoutArchived.isKnown("CF-9"))
+
+        // Editing only repositories preserves untouched archived dependency CF-9 without blocking.
+        var repoOnlyDraft = CardRelationsDraft(desc: desc)
+        let ok_8 = repoOnlyDraft.addRepo("sample/api")
+        #expect(ok_8)
+        #expect(repoOnlyDraft.liveValidationProblem(desc: desc, list: .toDo, context: ctxWithoutArchived) == nil)
+        let repoSaved = repoOnlyDraft.prepareSave(desc: desc, list: .toDo, context: ctxWithoutArchived, reconcile: true)
+        guard case .success(let repoUpdated) = repoSaved else {
+            Issue.record("Expected repo-only edit with archived dependency to succeed")
+            return
+        }
+        #expect(cardRepos(repoUpdated) == ["sample/web", "sample/api"])
+        #expect(cardDependencies(repoUpdated) == ["CF-9"])
+
+        // Adding another open dependency CF-10 also preserves pre-existing archived CF-9.
+        var addPeerDraft = CardRelationsDraft(desc: desc)
+        let ok_9 = addPeerDraft.addDependency("CF-10", context: ctxWithoutArchived)
+        #expect(ok_9)
+        let peerSaved = addPeerDraft.prepareSave(desc: desc, list: .toDo, context: ctxWithoutArchived, reconcile: true)
+        guard case .success(let peerUpdated) = peerSaved else {
+            Issue.record("Expected adding open dependency alongside archived CF-9 to succeed")
+            return
+        }
+        #expect(cardDependencies(peerUpdated) == ["CF-9", "CF-10"])
+
+        // Adding a NEW archived dependency CF-8 requests lookup and succeeds once ResolvedCardInfo is supplied.
+        var newArchivedDraft = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        newArchivedDraft.dependencyInput = "CF-8"
+        #expect(newArchivedDraft.unresolvedDependenciesNeedingLookup(context: ctxWithoutArchived) == ["CF-8"])
+        let archivedInfo = ResolvedCardInfo(id: "CF-8", shortLink: "Arch8888", name: "[Demo] Archived prerequisite", closed: true, idBoard: "b1")
+        let ctxWithArchived = CardDependencyContext(cardID: "CF-20", cardShortLink: "bbbb2222", lists: openLists, resolvedCards: [archivedInfo])
+        #expect(ctxWithArchived.isKnown("CF-8"))
+        #expect(ctxWithArchived.isKnown("Arch8888"))
+        #expect(ctxWithArchived.resolve("Arch8888") == "CF-8")
+        let archivedSaved = newArchivedDraft.prepareSave(desc: "Repo: sample/web\nDepends on: none", list: .toDo, context: ctxWithArchived)
+        guard case .success(let archivedUpdated) = archivedSaved else {
+            Issue.record("Expected saving resolved archived dependency to succeed")
+            return
+        }
+        #expect(cardDependencies(archivedUpdated) == ["CF-8"])
+    }
+
+    @Test("F8 short links resolve with exact case sensitivity matching CherryAgent")
+    func shortLinksAreCaseSensitive() {
+        let lists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aBcD1234", name: "[Demo] Target"),
+            relationsCard("CF-20", shortLink: "xYzW5678", name: "[Demo] Editor", desc: "Repo: sample/web\nDepends on: none"),
+        ])]
+        let ctx = CardDependencyContext(cardID: "CF-20", cardShortLink: "xYzW5678", lists: lists)
+
+        // Exact case matches and resolves to CF-10.
+        #expect(ctx.isKnown("aBcD1234"))
+        #expect(ctx.resolve("aBcD1234") == "CF-10")
+        #expect(normalizeCardDependency("aBcD1234", context: ctx) == "CF-10")
+
+        // Wrong case must NOT match or normalize to CF-10.
+        #expect(!ctx.isKnown("AbCd1234"))
+        #expect(ctx.resolve("AbCd1234") == nil)
+        #expect(normalizeCardDependency("AbCd1234", context: ctx) == "AbCd1234")
+        #expect(cardDependencyProblem("AbCd1234", existing: [], context: ctx) != nil)
+
+        var draft = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        let ok_10 = draft.addDependency("AbCd1234", context: ctx)
+        #expect(!ok_10)
+        #expect(draft.dependencies.isEmpty)
+        let ok_11 = draft.addDependency("aBcD1234", context: ctx)
+        #expect(ok_11)
+        #expect(draft.dependencies == ["CF-10"])
+
+        // CF-N prefix remains case-insensitive.
+        #expect(ctx.isKnown("cf-10"))
+        #expect(ctx.resolve("cf-10") == "CF-10")
+    }
+
+    @Test("F9 changing primary repository to an unconfigured repo in To Do or Ready is blocked while keeping draft")
+    func unconfiguredPrimaryRepoBlockedInToDoAndReady() {
+        let served: Set<String> = ["sample/web", "sample/api"]
+        let desc = "Repo: sample/web\nDepends on: none\n\n## Goal\nBody"
+        let ctx = CardDependencyContext(cardID: "CF-30", cardShortLink: "CF-30", lists: [])
+
+        // Replacing primary repo with an unconfigured repo in Ready fails and preserves draft.
+        var readyDraft = CardRelationsDraft(desc: desc)
+        readyDraft.removeRepo("sample/web")
+        let ok_12 = readyDraft.addRepo("other/unconfigured")
+        #expect(ok_12)
+        #expect(readyDraft.liveValidationProblem(desc: desc, list: .ready, context: ctx, servedRepos: served) != nil)
+        let readyResult = readyDraft.prepareSave(desc: desc, list: .ready, context: ctx, servedRepos: served)
+        if case .failure(.validation(let msg)) = readyResult {
+            #expect(msg.contains("other/unconfigured"))
+        } else {
+            Issue.record("Expected Ready unconfigured primary repo to fail validation")
+        }
+        #expect(readyDraft.repos == ["other/unconfigured"])
+
+        // Same restriction applies in To Do.
+        var todoDraft = CardRelationsDraft(desc: desc)
+        todoDraft.removeRepo("sample/web")
+        let ok_13 = todoDraft.addRepo("other/unconfigured")
+        #expect(ok_13)
+        if case .success = todoDraft.prepareSave(desc: desc, list: .toDo, context: ctx, servedRepos: served) {
+            Issue.record("Expected To Do unconfigured primary repo to fail validation")
+        }
+
+        // Keeping a configured primary repo (even with an unconfigured secondary) is allowed in Ready.
+        var secondaryDraft = CardRelationsDraft(desc: desc)
+        let ok_14 = secondaryDraft.addRepo("other/unconfigured")
+        #expect(ok_14)
+        if case .failure(let err) = secondaryDraft.prepareSave(desc: desc, list: .ready, context: ctx, servedRepos: served) {
+            Issue.record("Expected configured primary + unconfigured secondary to succeed, got \(err)")
+        }
+
+        // Backlog cards are not blocked by dispatcher servedRepos.
+        var backlogDraft = CardRelationsDraft(desc: desc)
+        backlogDraft.removeRepo("sample/web")
+        let ok_15 = backlogDraft.addRepo("other/unconfigured")
+        #expect(ok_15)
+        if case .failure(let err) = backlogDraft.prepareSave(desc: desc, list: .backlog, context: ctx, servedRepos: served) {
+            Issue.record("Expected Backlog unconfigured repo to succeed, got \(err)")
+        }
+    }
 
     @Test("CF-504 new source files have no unlocalized SwiftUI literals or untranslated English sentences")
     func localizationChecks() throws {

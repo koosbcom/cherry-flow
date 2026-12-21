@@ -1,11 +1,12 @@
 import Foundation
 
-// CF-504: reading, validating, editing and rewriting a card's repositories (`Repo:` / `Repos:`)
+// CF-504: reading, validating, reconciling, editing and rewriting a card's repositories (`Repo:` / `Repos:`)
 // and dependencies (`Depends on:`) from the Cherry Flow interface.
 
 private let cardRelationsTable = "CardRelations"
 private let cardRelationsMaxLength = 16_384
 private let cardRelationsToDoMaxLength = 8_000
+private let cardRelationsProjectRulesCRLF = "\r\n\r\n## Project rules\r\n"
 
 /// True when `raw` is a clean `owner/repo` slug (not `.`, `..`, punctuation-only, or the literal placeholder `owner/repo`).
 public func isValidCardRepo(_ raw: String) -> Bool {
@@ -56,12 +57,131 @@ public func isValidCardDependencyID(_ id: String) -> Bool {
     id.wholeMatch(of: /CF-\d+|[A-Za-z0-9]{8}/) != nil
 }
 
+/// Canonical lookup key matching CherryAgent (`Store.resolve`): `CF-N` is normalized to uppercase `CF-`,
+/// while 8-character short links and Trello IDs remain strictly case-sensitive.
+public func cardDependencyKey(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let match = trimmed.wholeMatch(of: /(?i:cf)-(\d+)/) {
+        return "CF-\(match.output.1)"
+    }
+    return trimmed
+}
+
+/// Card metadata returned by CherryAgent's single-card lookup (`GET /1/cards/<id>`), including archived cards.
+public struct ResolvedCardInfo: Equatable, Sendable, Decodable {
+    public var id: String
+    public var shortLink: String
+    public var name: String
+    public var closed: Bool?
+    public var idBoard: String?
+
+    public init(id: String, shortLink: String, name: String, closed: Bool? = nil, idBoard: String? = nil) {
+        self.id = id
+        self.shortLink = shortLink
+        self.name = name
+        self.closed = closed
+        self.idBoard = idBoard
+    }
+
+    public var title: String { parseTitle(name).title }
+}
+
+/// Identifies the board and store a card belongs to so drafts and saves never cross boards (CF-504).
+public struct CardRelationsOrigin: Hashable, Sendable {
+    public var folder: String
+    public var store: CardStore
+    public var trelloStore: CardStore?
+    public var boardID: String?
+    public var canonicalBoardID: String?
+    public var sample: Bool
+
+    public init(
+        folder: String,
+        store: CardStore,
+        trelloStore: CardStore?,
+        boardID: String?,
+        canonicalBoardID: String?,
+        sample: Bool
+    ) {
+        self.folder = folder
+        self.store = store
+        self.trelloStore = trelloStore
+        self.boardID = boardID
+        self.canonicalBoardID = canonicalBoardID
+        self.sample = sample
+    }
+}
+
+/// Draft key bound to both a card's board origin and its ID.
+public struct CardRelationsDraftKey: Hashable, Sendable {
+    public var origin: CardRelationsOrigin
+    public var cardID: String
+
+    public init(origin: CardRelationsOrigin, cardID: String) {
+        self.origin = origin
+        self.cardID = cardID
+    }
+}
+
+/// A recently saved card description tracked with its monotonic write sequence so stale board polls never revert it.
+public struct SavedCardDescription: Equatable, Sendable {
+    public var origin: CardRelationsOrigin
+    public var cardID: String
+    public var desc: String
+    public var seq: UInt64
+
+    public init(origin: CardRelationsOrigin, cardID: String, desc: String, seq: UInt64) {
+        self.origin = origin
+        self.cardID = cardID
+        self.desc = desc
+        self.seq = seq
+    }
+}
+
+/// Replaces `desc` on a single card within `lists`, leaving every other card untouched.
+public func applyingCardDescription(_ desc: String, to lists: [TrelloList], cardID: String) -> [TrelloList] {
+    lists.map { list in
+        var copy = list
+        copy.cards = list.cards.map { card in
+            var c = card
+            if c.id == cardID { c.desc = desc }
+            return c
+        }
+        return copy
+    }
+}
+
+/// Overlays any card descriptions saved after a board read began (`entry.seq > readSeq`) and retires older entries
+/// whose saves are already reflected by the newer board read (`entry.seq <= readSeq`).
+public func reconcileBoardRead(
+    lists: [TrelloList],
+    readSeq: UInt64,
+    origin: CardRelationsOrigin,
+    saved: inout [CardRelationsDraftKey: SavedCardDescription]
+) -> (lists: [TrelloList], hadPendingNewerWrites: Bool) {
+    var result = lists
+    var pending = false
+    var retired: [CardRelationsDraftKey] = []
+
+    for (key, entry) in saved where key.origin == origin {
+        if entry.seq > readSeq {
+            result = applyingCardDescription(entry.desc, to: result, cardID: entry.cardID)
+            pending = true
+        } else {
+            retired.append(key)
+        }
+    }
+    for key in retired { saved.removeValue(forKey: key) }
+    return (result, pending)
+}
+
 /// Board knowledge used to validate dependency references and detect circular dependencies.
+/// Short-link matching is strictly case-sensitive to match CherryAgent (`Store.resolve`).
 public struct CardDependencyContext: Equatable, Sendable {
     public var cardID: String
     public var cardShortLink: String
     public var knownCards: Set<String>
-    /// Maps lowercased card IDs and short links to the canonical dependency reference (`CF-N`, else 8-char short link).
+    /// Maps canonical lookup keys (`CF-N` uppercase; short links and Trello IDs exact case) to canonical references.
     public var canonicalIDs: [String: String]
     /// Canonical dependency reference -> canonical dependency references that card depends on.
     public var dependenciesByCard: [String: [String]]
@@ -80,7 +200,13 @@ public struct CardDependencyContext: Equatable, Sendable {
         self.dependenciesByCard = dependenciesByCard
     }
 
-    public init(cardID: String, cardShortLink: String = "", lists: [TrelloList], dispatcher: DispatcherData? = nil) {
+    public init(
+        cardID: String,
+        cardShortLink: String = "",
+        lists: [TrelloList],
+        dispatcher: DispatcherData? = nil,
+        resolvedCards: [ResolvedCardInfo] = []
+    ) {
         self.cardID = cardID
         self.cardShortLink = cardShortLink
         var known: Set<String> = []
@@ -98,33 +224,41 @@ public struct CardDependencyContext: Equatable, Sendable {
             } else {
                 ref = nil
             }
-            if !id.isEmpty { known.insert(id) }
-            if !shortLink.isEmpty { known.insert(shortLink) }
             if let ref {
                 known.insert(ref)
-                if !id.isEmpty { canonical[id.lowercased()] = ref }
-                if !shortLink.isEmpty { canonical[shortLink.lowercased()] = ref }
-                canonical[ref.lowercased()] = ref
+                canonical[cardDependencyKey(ref)] = ref
+                if !id.isEmpty {
+                    known.insert(id)
+                    canonical[cardDependencyKey(id)] = ref
+                }
+                if !shortLink.isEmpty {
+                    known.insert(shortLink)
+                    canonical[cardDependencyKey(shortLink)] = ref
+                }
             }
             return ref
         }
 
         for list in lists {
             for card in list.cards {
-                let ref = register(card.id, shortLink: card.shortLink)
-                if let ref {
-                    rawDeps.append((ref: ref, deps: dependencies(card.desc)))
+                if let ref = register(card.id, shortLink: card.shortLink) {
+                    rawDeps.append((ref: ref, deps: cardDependencies(card.desc)))
                 }
             }
         }
+        for info in resolvedCards {
+            _ = register(info.id, shortLink: info.shortLink)
+        }
         if let dispatcher {
             for (key, state) in dispatcher.cards {
-                if canonical[key.lowercased()] == nil {
+                let idKey = cardDependencyKey(key)
+                if canonical[idKey] == nil {
                     _ = register(key, shortLink: state.shortLink)
                 } else if !state.shortLink.isEmpty {
+                    let shortKey = cardDependencyKey(state.shortLink)
                     known.insert(state.shortLink)
-                    if canonical[state.shortLink.lowercased()] == nil, let ref = canonical[key.lowercased()] {
-                        canonical[state.shortLink.lowercased()] = ref
+                    if canonical[shortKey] == nil, let ref = canonical[idKey] {
+                        canonical[shortKey] = ref
                     }
                 }
             }
@@ -132,7 +266,7 @@ public struct CardDependencyContext: Equatable, Sendable {
 
         var graph: [String: [String]] = [:]
         for item in rawDeps {
-            graph[item.ref] = item.deps.map { canonical[$0.lowercased()] ?? $0 }
+            graph[item.ref] = item.deps.map { canonical[cardDependencyKey($0)] ?? cardDependencyKey($0) }
         }
         self.knownCards = known
         self.canonicalIDs = canonical
@@ -141,39 +275,44 @@ public struct CardDependencyContext: Equatable, Sendable {
 
     /// The canonical dependency reference for this card itself, when it has one.
     public var selfReference: String {
-        canonicalIDs[cardID.lowercased()]
-            ?? (cardShortLink.isEmpty ? nil : canonicalIDs[cardShortLink.lowercased()])
+        canonicalIDs[cardDependencyKey(cardID)]
+            ?? (cardShortLink.isEmpty ? nil : canonicalIDs[cardDependencyKey(cardShortLink)])
             ?? (isValidCardDependencyID(cardID) ? cardID : (isValidCardDependencyID(cardShortLink) ? cardShortLink : cardID))
     }
 
-    /// Resolves an input token (such as `cf-12` or a short link) to its canonical reference when known.
+    /// Resolves an input token (such as `cf-12` or an exact-case short link) to its canonical reference when known.
     public func canonical(_ raw: String) -> String {
         let extracted = extractDependencyToken(raw)
-        if let mapped = canonicalIDs[extracted.lowercased()] { return mapped }
-        if let match = extracted.wholeMatch(of: /(?i:cf)-(\d+)/) {
-            return "CF-\(match.output.1)"
-        }
-        return extracted
+        let key = cardDependencyKey(extracted)
+        if let mapped = canonicalIDs[key] { return mapped }
+        return key
+    }
+
+    /// Returns the canonical reference when `raw` matches a known card (with exact case for short links), else nil.
+    public func resolve(_ raw: String) -> String? {
+        let extracted = extractDependencyToken(raw)
+        let key = cardDependencyKey(extracted)
+        if let mapped = canonicalIDs[key] { return mapped }
+        if knownCards.contains(key) { return key }
+        return nil
     }
 
     public func isSelf(_ candidate: String) -> Bool {
-        let lower = canonical(candidate).lowercased()
-        let selfKeys = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map { $0.lowercased() })
-        return selfKeys.contains(lower)
+        let key = cardDependencyKey(canonical(candidate))
+        let selfKeys = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map(cardDependencyKey))
+        return selfKeys.contains(key)
     }
 
     public func isKnown(_ candidate: String) -> Bool {
-        let normalized = canonical(candidate)
-        if canonicalIDs[normalized.lowercased()] != nil { return true }
-        return knownCards.contains(normalized) || knownCards.contains(where: { $0.lowercased() == normalized.lowercased() })
+        resolve(candidate) != nil
     }
 
     /// True when making this card depend on `candidate` would form a dependency cycle back to this card.
     public func wouldCycle(adding candidate: String) -> Bool {
         let start = canonical(candidate)
         if isSelf(start) { return true }
-        let targets = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map { $0.lowercased() })
-        var visited: Set<String> = [start.lowercased()]
+        let targets = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map(cardDependencyKey))
+        var visited: Set<String> = [cardDependencyKey(start)]
         var queue = [start]
         var index = 0
         while index < queue.count {
@@ -181,7 +320,7 @@ public struct CardDependencyContext: Equatable, Sendable {
             index += 1
             for next in dependenciesByCard[current] ?? [] {
                 let resolved = canonical(next)
-                let key = resolved.lowercased()
+                let key = cardDependencyKey(resolved)
                 if targets.contains(key) { return true }
                 if visited.insert(key).inserted { queue.append(resolved) }
             }
@@ -205,7 +344,14 @@ public func normalizeCardDependency(_ raw: String, context: CardDependencyContex
 }
 
 /// Why a dependency input cannot be added to a card, or nil when it is valid.
-public func cardDependencyProblem(_ raw: String, existing: [String] = [], context: CardDependencyContext) -> String? {
+/// Pass `allowUnknown: true` when validating a dependency that already existed on the card (e.g. an archived card)
+/// or when the caller is about to verify an unknown reference through CherryAgent.
+public func cardDependencyProblem(
+    _ raw: String,
+    existing: [String] = [],
+    context: CardDependencyContext,
+    allowUnknown: Bool = false
+) -> String? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty {
         return coreText("Enter a card ID (for example, CF-12).", table: cardRelationsTable)
@@ -217,10 +363,11 @@ public func cardDependencyProblem(_ raw: String, existing: [String] = [], contex
     if context.isSelf(normalized) {
         return coreText("A card cannot depend on itself.", table: cardRelationsTable)
     }
-    if existing.contains(where: { context.canonical($0).lowercased() == normalized.lowercased() }) {
+    let key = cardDependencyKey(normalized)
+    if existing.contains(where: { cardDependencyKey(context.canonical($0)) == key }) {
         return coreText("%@ is already listed as a dependency.", table: cardRelationsTable, normalized)
     }
-    if !context.isKnown(normalized) {
+    if !allowUnknown && !context.isKnown(normalized) {
         return coreText("Card %@ was not found on the board.", table: cardRelationsTable, normalized)
     }
     if context.wouldCycle(adding: normalized) {
@@ -230,7 +377,7 @@ public func cardDependencyProblem(_ raw: String, existing: [String] = [], contex
 }
 
 /// Rewrites the `Repo:` / `Repos:` and `Depends on:` lines of a card description while leaving the rest of the card
-/// (including any `Path:`/`Spec:` metadata after `·` and any appended `<project-rules>` block) untouched.
+/// (including per-repository `Path:`/`Spec:` metadata after `·`, CRLF line endings, and any appended `<project-rules>` block) untouched.
 public func updatingCardRelations(
     in desc: String,
     repos: [String],
@@ -255,36 +402,42 @@ public func updatingCardRelations(
 }
 
 private func splitProjectRulesBlock(_ desc: String) -> (body: String, suffix: String) {
-    guard let start = desc.range(of: projectRulesHeading + "<project-rules ", options: .backwards),
-          desc.range(of: "</project-rules>", range: start.upperBound..<desc.endIndex) != nil else {
-        return (desc, "")
+    let candidates = [projectRulesHeading + "<project-rules ", cardRelationsProjectRulesCRLF + "<project-rules "]
+    for marker in candidates {
+        if let start = desc.range(of: marker, options: .backwards),
+           desc.range(of: "</project-rules>", range: start.upperBound..<desc.endIndex) != nil {
+            return (String(desc[..<start.lowerBound]), String(desc[start.lowerBound...]))
+        }
     }
-    return (String(desc[..<start.lowerBound]), String(desc[start.lowerBound...]))
+    return (desc, "")
 }
 
+/// Splits text on `\r\n`, `\r`, or `\n` at the Unicode scalar level so Swift's CRLF grapheme cluster is always split cleanly.
 private func splitLinesPreservingStructure(_ text: String) -> [String] {
     var out: [String] = []
-    var start = text.startIndex
+    let scalars = text.unicodeScalars
+    var start = scalars.startIndex
     var index = start
-    while index < text.endIndex {
-        if text[index] == "\r" {
-            out.append(String(text[start..<index]))
-            let next = text.index(after: index)
-            if next < text.endIndex && text[next] == "\n" {
-                index = text.index(after: next)
+    while index < scalars.endIndex {
+        let scalar = scalars[index]
+        if scalar == "\r" {
+            out.append(String(scalars[start..<index]))
+            let next = scalars.index(after: index)
+            if next < scalars.endIndex && scalars[next] == "\n" {
+                index = scalars.index(after: next)
             } else {
                 index = next
             }
             start = index
-        } else if text[index] == "\n" {
-            out.append(String(text[start..<index]))
-            index = text.index(after: index)
+        } else if scalar == "\n" {
+            out.append(String(scalars[start..<index]))
+            index = scalars.index(after: index)
             start = index
         } else {
-            index = text.index(after: index)
+            index = scalars.index(after: index)
         }
     }
-    out.append(String(text[start..<text.endIndex]))
+    out.append(String(scalars[start..<scalars.endIndex]))
     return out
 }
 
@@ -326,30 +479,47 @@ private func rewriteRepoLines(in source: [String], repos: [String], isStageCard:
     let reposIndices = headerIndices.filter { lines[$0].firstMatch(of: /^Repos:/) != nil }
     let allIndices = Set(repoIndices + reposIndices)
 
-    // Keep any trailing ` · Path: ... · Spec: ...` suffix from the existing `Repo:` line.
-    var trailingSuffix = ""
-    if let firstRepo = repoIndices.first,
-       let value = lines[firstRepo].firstMatch(of: /^Repo:(.*)$/)?.output.1,
-       let dot = value.firstIndex(of: "·") {
+    // Keep any trailing ` · Path: ... · Spec: ...` suffix for every existing `Repo:` line so per-repo metadata survives edits.
+    var suffixByRepo: [String: String] = [:]
+    var orderedSuffixes: [String] = []
+    for idx in repoIndices {
+        guard let value = lines[idx].firstMatch(of: /^Repo:(.*)$/)?.output.1,
+              let dot = value.firstIndex(of: "·") else { continue }
         let rest = value[dot...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
-        if !rest.isEmpty { trailingSuffix = " " + rest }
+        guard !rest.isEmpty else { continue }
+        let formattedSuffix = " " + rest
+        if !orderedSuffixes.contains(formattedSuffix) { orderedSuffixes.append(formattedSuffix) }
+        let head = value[..<dot]
+        for part in head.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let repo = part.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            if isValidCardRepo(repo), suffixByRepo[repo.lowercased()] == nil {
+                suffixByRepo[repo.lowercased()] = formattedSuffix
+            }
+        }
     }
+    let singleLineFallbackSuffix = repoIndices.count == 1 ? (orderedSuffixes.first ?? "") : ""
 
     let replacement: [String]
     if repos.isEmpty {
-        if !trailingSuffix.isEmpty {
-            let stripped = trailingSuffix.trimmingCharacters(in: CharacterSet(charactersIn: " \t·"))
-            replacement = stripped.isEmpty ? [] : [stripped]
-        } else {
-            replacement = []
+        replacement = orderedSuffixes.compactMap { suffix in
+            let stripped = suffix.trimmingCharacters(in: CharacterSet(charactersIn: " \t·"))
+            return stripped.isEmpty ? nil : stripped
         }
     } else if repos.count == 1 {
-        let primary = "Repo: \(repos[0])\(trailingSuffix)"
+        let suffix = suffixByRepo[repos[0].lowercased()] ?? singleLineFallbackSuffix
+        let primary = "Repo: \(repos[0])\(suffix)"
         replacement = isStageCard ? [primary, "Repos: \(repos[0])"] : [primary]
     } else {
-        let primary = "Repo: \(repos[0])\(trailingSuffix)"
-        let all = "Repos: \(repos.joined(separator: ", "))"
-        replacement = [primary, all]
+        var out: [String] = []
+        let primarySuffix = suffixByRepo[repos[0].lowercased()] ?? singleLineFallbackSuffix
+        out.append("Repo: \(repos[0])\(primarySuffix)")
+        for repo in repos.dropFirst() {
+            if let suffix = suffixByRepo[repo.lowercased()], !suffix.isEmpty {
+                out.append("Repo: \(repo)\(suffix)")
+            }
+        }
+        out.append("Repos: \(repos.joined(separator: ", "))")
+        replacement = out
     }
 
     if let insertAt = allIndices.min() {
@@ -409,6 +579,7 @@ private func insertHeaderLines(_ inserted: [String], into source: [String], befo
 }
 
 /// Validates a full set of repositories and dependencies for a card before saving.
+/// Untouched relations (`reposChanged == false` or `dependenciesChanged == false`) are preserved without blocking unrelated edits.
 public func validateCardRelations(
     repos: [String],
     dependencies: [String],
@@ -416,22 +587,37 @@ public func validateCardRelations(
     currentDesc: String,
     reposChanged: Bool = true,
     dependenciesChanged: Bool = true,
+    preservedDependencies: Set<String> = [],
+    servedRepos: Set<String>? = nil,
     context: CardDependencyContext
 ) -> String? {
-    if repos.isEmpty && cardRelationsListRequiresRepo(list) {
-        return coreText("Cards in %@ need at least one repository.", table: cardRelationsTable, list.title)
-    }
-
     var seenRepos: [String] = []
-    for repo in repos {
-        if let problem = cardRepoProblem(repo, existing: seenRepos) { return problem }
-        seenRepos.append(normalizeCardRepo(repo))
+    if reposChanged {
+        if repos.isEmpty && cardRelationsListRequiresRepo(list) {
+            return coreText("Cards in %@ need at least one repository.", table: cardRelationsTable, list.title)
+        }
+        for repo in repos {
+            if let problem = cardRepoProblem(repo, existing: seenRepos) { return problem }
+            seenRepos.append(normalizeCardRepo(repo))
+        }
+        if (list == .toDo || list == .ready), let served = servedRepos, let primary = seenRepos.first, !served.contains(primary) {
+            return coreText("%@ is not configured for the dispatcher, so cards in %@ cannot use it as the primary repository.", table: cardRelationsTable, primary, list.title)
+        }
+    } else {
+        seenRepos = repos
     }
 
     var seenDeps: [String] = []
-    for dep in dependencies {
-        if let problem = cardDependencyProblem(dep, existing: seenDeps, context: context) { return problem }
-        seenDeps.append(normalizeCardDependency(dep, context: context))
+    if dependenciesChanged {
+        let preservedKeys = Set(preservedDependencies.map { cardDependencyKey(context.canonical($0)) })
+        for dep in dependencies {
+            let key = cardDependencyKey(context.canonical(dep))
+            let allowUnknown = preservedKeys.contains(key)
+            if let problem = cardDependencyProblem(dep, existing: seenDeps, context: context, allowUnknown: allowUnknown) { return problem }
+            seenDeps.append(normalizeCardDependency(dep, context: context))
+        }
+    } else {
+        seenDeps = dependencies
     }
 
     let updated = updatingCardRelations(
@@ -451,19 +637,168 @@ public func validateCardRelations(
     return nil
 }
 
-/// Validation or persistence error while editing a card's repositories and dependencies.
+/// Validation, conflict, or persistence error while editing a card's repositories and dependencies.
 public enum CardRelationsError: Error, Equatable, Sendable {
     case validation(String)
+    case conflict(String)
     case save(String)
 
     public var message: String {
         switch self {
-        case .validation(let text), .save(let text): text
+        case .validation(let text), .conflict(let text), .save(let text): text
         }
     }
 }
 
-/// Pending edits to a card's repositories and dependencies. Kept intact across validation and save failures.
+/// Result of 3-way reconciling a user's pending draft against the latest card description on the board.
+public struct ReconciledCardRelations: Equatable, Sendable {
+    public var repos: [String]
+    public var dependencies: [String]
+    public var reposChanged: Bool
+    public var dependenciesChanged: Bool
+    public var preservedDependencies: Set<String>
+}
+
+private enum ListMergeOutcome {
+    case merged([String], changed: Bool)
+    case conflict
+}
+
+private func mergeRelationList(
+    original: [String],
+    local: [String],
+    remote: [String],
+    preservePrimaryOrder: Bool,
+    key: (String) -> String
+) -> ListMergeOutcome {
+    let origKeys = original.map(key)
+    let localKeys = local.map(key)
+    let remoteKeys = remote.map(key)
+
+    if localKeys == origKeys {
+        return .merged(remote, changed: false)
+    }
+    if remoteKeys == origKeys {
+        return .merged(local, changed: true)
+    }
+
+    let origSet = Set(origKeys)
+    let localSet = Set(localKeys)
+    let remoteSet = Set(remoteKeys)
+
+    let userAddedKeys = Set(localKeys.filter { !origSet.contains($0) })
+    let userRemovedKeys = Set(origKeys.filter { !localSet.contains($0) })
+    let remoteAddedKeys = Set(remoteKeys.filter { !origSet.contains($0) })
+    let remoteRemovedKeys = Set(origKeys.filter { !remoteSet.contains($0) })
+
+    // Pure reorder on either side while the other side also edited conflicts.
+    if (userAddedKeys.isEmpty && userRemovedKeys.isEmpty) || (remoteAddedKeys.isEmpty && remoteRemovedKeys.isEmpty) {
+        return .conflict
+    }
+
+    // Overlapping modifications on the same element conflict.
+    if !userRemovedKeys.isDisjoint(with: remoteRemovedKeys)
+        || !userRemovedKeys.isDisjoint(with: remoteAddedKeys)
+        || !userAddedKeys.isDisjoint(with: remoteAddedKeys)
+        || !userAddedKeys.isDisjoint(with: remoteRemovedKeys) {
+        return .conflict
+    }
+
+    // For repositories, concurrent conflicting changes to the primary repository conflict.
+    if preservePrimaryOrder {
+        let origPrimary = origKeys.first
+        let localPrimary = localKeys.first
+        let remotePrimary = remoteKeys.first
+        if localPrimary != origPrimary && remotePrimary != origPrimary && localPrimary != remotePrimary {
+            return .conflict
+        }
+    }
+
+    var merged: [String] = []
+    var seen: Set<String> = []
+    for item in remote {
+        let k = key(item)
+        guard !userRemovedKeys.contains(k), seen.insert(k).inserted else { continue }
+        merged.append(item)
+    }
+    for item in local where userAddedKeys.contains(key(item)) {
+        let k = key(item)
+        if seen.insert(k).inserted { merged.append(item) }
+    }
+
+    // If the user explicitly changed the primary repo while the remote kept the original primary, preserve the user's primary.
+    if preservePrimaryOrder, localKeys.first != origKeys.first, remoteKeys.first == origKeys.first,
+       let desiredPrimary = localKeys.first,
+       let idx = merged.firstIndex(where: { key($0) == desiredPrimary }), idx > 0 {
+        let chosen = merged.remove(at: idx)
+        merged.insert(chosen, at: 0)
+    }
+
+    // Both sides kept at least one item, yet combining disjoint removals emptied the list: treat as a conflict.
+    if merged.isEmpty && !local.isEmpty && !remote.isEmpty {
+        return .conflict
+    }
+    return .merged(merged, changed: merged.map(key) != remoteKeys)
+}
+
+/// 3-way reconciles a pending `CardRelationsDraft` against the freshly fetched card description.
+/// Independent edits (e.g. local added repo A while remote added repo B, or remote edited another field) merge cleanly;
+/// conflicting edits return `.conflict` so the caller can keep the pending draft intact for the user.
+public func reconcileCardRelations(
+    draft: CardRelationsDraft,
+    freshDesc: String,
+    context: CardDependencyContext
+) -> Result<ReconciledCardRelations, CardRelationsError> {
+    let freshRepos = cardRepos(freshDesc)
+    let freshDeps = cardDependencies(freshDesc)
+
+    let repoMerge = mergeRelationList(
+        original: draft.originalRepos,
+        local: draft.repos,
+        remote: freshRepos,
+        preservePrimaryOrder: true,
+        key: { $0.lowercased() }
+    )
+    let mergedRepos: [String]
+    let reposChanged: Bool
+    switch repoMerge {
+    case .merged(let items, let changed):
+        mergedRepos = items
+        reposChanged = changed
+    case .conflict:
+        return .failure(.conflict(coreText("This card's repositories changed on the board while you were editing. Your pending changes were kept — review and try again.", table: cardRelationsTable)))
+    }
+
+    let depKey: (String) -> String = { cardDependencyKey(context.canonical($0)) }
+    let depMerge = mergeRelationList(
+        original: draft.originalDependencies,
+        local: draft.dependencies,
+        remote: freshDeps,
+        preservePrimaryOrder: false,
+        key: depKey
+    )
+    let mergedDeps: [String]
+    let depsChanged: Bool
+    switch depMerge {
+    case .merged(let items, let changed):
+        mergedDeps = items
+        depsChanged = changed
+    case .conflict:
+        return .failure(.conflict(coreText("This card's dependencies changed on the board while you were editing. Your pending changes were kept — review and try again.", table: cardRelationsTable)))
+    }
+
+    let preserved = Set((draft.originalDependencies + freshDeps).map(depKey))
+    return .success(ReconciledCardRelations(
+        repos: mergedRepos,
+        dependencies: mergedDeps,
+        reposChanged: reposChanged,
+        dependenciesChanged: depsChanged,
+        preservedDependencies: preserved
+    ))
+}
+
+/// Editable draft state for one card's repositories and dependencies.
+/// Keeps every pending edit intact across validation, conflict, and save failures until saved or cancelled.
 public struct CardRelationsDraft: Equatable, Sendable {
     public var originalRepos: [String]
     public var originalDependencies: [String]
@@ -471,10 +806,10 @@ public struct CardRelationsDraft: Equatable, Sendable {
     public var dependencies: [String]
     public var repoInput: String = ""
     public var dependencyInput: String = ""
-    public var repoError: String? = nil
-    public var dependencyError: String? = nil
-    public var validationError: String? = nil
-    public var saveError: String? = nil
+    public var repoError: String?
+    public var dependencyError: String?
+    public var validationError: String?
+    public var saveError: String?
     public var saving: Bool = false
 
     public init(repos: [String], dependencies: [String]) {
@@ -485,13 +820,7 @@ public struct CardRelationsDraft: Equatable, Sendable {
     }
 
     public init(desc: String) {
-        let initialRepos = cardRepos(desc)
-        var initialDeps: [String] = []
-        var seen: Set<String> = []
-        for dep in CherryCore.dependencies(desc) where seen.insert(dep.lowercased()).inserted {
-            initialDeps.append(dep)
-        }
-        self.init(repos: initialRepos, dependencies: initialDeps)
+        self.init(repos: cardRepos(desc), dependencies: cardDependencies(desc))
     }
 
     public var reposChanged: Bool { repos != originalRepos }
@@ -502,6 +831,32 @@ public struct CardRelationsDraft: Equatable, Sendable {
             || !dependencyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     public var canAttemptSave: Bool { !saving && (hasChanges || hasPendingInputs) }
+
+    /// Dependency references that need CherryAgent lookup because they are newly added (or typed) and absent from open lists.
+    public func unresolvedDependenciesNeedingLookup(context: CardDependencyContext) -> [String] {
+        var candidates: [String] = []
+        let origKeys = Set(originalDependencies.map { cardDependencyKey(context.canonical($0)) })
+        for dep in dependencies {
+            let norm = normalizeCardDependency(dep, context: context)
+            let key = cardDependencyKey(norm)
+            if !origKeys.contains(key), isValidCardDependencyID(norm), !context.isKnown(norm), !context.isSelf(norm) {
+                candidates.append(norm)
+            }
+        }
+        let pending = dependencyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pending.isEmpty {
+            let norm = normalizeCardDependency(pending, context: context)
+            if isValidCardDependencyID(norm), !context.isKnown(norm), !context.isSelf(norm) {
+                candidates.append(norm)
+            }
+        }
+        var out: [String] = []
+        var seen: Set<String> = []
+        for item in candidates where seen.insert(cardDependencyKey(item)).inserted {
+            out.append(item)
+        }
+        return out
+    }
 
     @discardableResult
     public mutating func addRepo(_ raw: String) -> Bool {
@@ -551,7 +906,8 @@ public struct CardRelationsDraft: Equatable, Sendable {
     }
 
     public mutating func removeDependency(_ dep: String) {
-        dependencies.removeAll { $0.lowercased() == dep.lowercased() }
+        let key = cardDependencyKey(dep)
+        dependencies.removeAll { cardDependencyKey($0) == key }
         dependencyError = nil
         validationError = nil
         saveError = nil
@@ -572,8 +928,14 @@ public struct CardRelationsDraft: Equatable, Sendable {
     }
 
     /// Card-level validation problem shown live before clicking Save, or nil.
-    public func liveValidationProblem(desc: String, list: ListKind, context: CardDependencyContext) -> String? {
+    public func liveValidationProblem(
+        desc: String,
+        list: ListKind,
+        context: CardDependencyContext,
+        servedRepos: Set<String>? = nil
+    ) -> String? {
         guard hasChanges else { return nil }
+        let preserved = Set(originalDependencies.map { cardDependencyKey(context.canonical($0)) })
         return validateCardRelations(
             repos: repos,
             dependencies: dependencies,
@@ -581,16 +943,20 @@ public struct CardRelationsDraft: Equatable, Sendable {
             currentDesc: desc,
             reposChanged: reposChanged,
             dependenciesChanged: dependenciesChanged,
+            preservedDependencies: preserved,
+            servedRepos: servedRepos,
             context: context
         )
     }
 
-    /// Validates all pending edits and returns the updated description ready to persist, or records the error while
-    /// keeping every pending edit intact.
+    /// Validates all pending edits (and optionally 3-way reconciles against `desc` when `reconcile == true`)
+    /// and returns the updated description ready to persist, or records the error while keeping every pending edit intact.
     public mutating func prepareSave(
         desc: String,
         list: ListKind,
-        context: CardDependencyContext
+        context: CardDependencyContext,
+        servedRepos: Set<String>? = nil,
+        reconcile: Bool = false
     ) -> Result<String, CardRelationsError> {
         saveError = nil
         validationError = nil
@@ -598,13 +964,42 @@ public struct CardRelationsDraft: Equatable, Sendable {
             let msg = repoError ?? dependencyError ?? coreText("Fix the highlighted errors before saving.", table: cardRelationsTable)
             return .failure(.validation(msg))
         }
+
+        let targetRepos: [String]
+        let targetDeps: [String]
+        let targetReposChanged: Bool
+        let targetDepsChanged: Bool
+        let preservedDeps: Set<String>
+
+        if reconcile {
+            switch reconcileCardRelations(draft: self, freshDesc: desc, context: context) {
+            case .success(let merged):
+                targetRepos = merged.repos
+                targetDeps = merged.dependencies
+                targetReposChanged = merged.reposChanged
+                targetDepsChanged = merged.dependenciesChanged
+                preservedDeps = merged.preservedDependencies
+            case .failure(let error):
+                saveError = error.message
+                return .failure(error)
+            }
+        } else {
+            targetRepos = repos
+            targetDeps = dependencies
+            targetReposChanged = reposChanged
+            targetDepsChanged = dependenciesChanged
+            preservedDeps = Set((originalDependencies + cardDependencies(desc)).map { cardDependencyKey(context.canonical($0)) })
+        }
+
         if let problem = validateCardRelations(
-            repos: repos,
-            dependencies: dependencies,
+            repos: targetRepos,
+            dependencies: targetDeps,
             list: list,
             currentDesc: desc,
-            reposChanged: reposChanged,
-            dependenciesChanged: dependenciesChanged,
+            reposChanged: targetReposChanged,
+            dependenciesChanged: targetDepsChanged,
+            preservedDependencies: preservedDeps,
+            servedRepos: servedRepos,
             context: context
         ) {
             validationError = problem
@@ -612,10 +1007,10 @@ public struct CardRelationsDraft: Equatable, Sendable {
         }
         let updated = updatingCardRelations(
             in: desc,
-            repos: repos,
-            dependencies: dependencies,
-            reposChanged: reposChanged,
-            dependenciesChanged: dependenciesChanged
+            repos: targetRepos,
+            dependencies: targetDeps,
+            reposChanged: targetReposChanged,
+            dependenciesChanged: targetDepsChanged
         )
         return .success(updated)
     }
@@ -675,7 +1070,7 @@ public func cardRelationDependencySuggestions(
     excluding current: [String],
     context: CardDependencyContext
 ) -> (project: [CardDependencyOption], other: [CardDependencyOption]) {
-    var seen = Set(current.map { context.canonical($0).lowercased() })
+    var seen = Set(current.map { cardDependencyKey(context.canonical($0)) })
     var projectOut: [CardDependencyOption] = []
     var otherOut: [CardDependencyOption] = []
 
@@ -685,7 +1080,7 @@ public func cardRelationDependencySuggestions(
         let candidate = isValidCardDependencyID(ref) ? ref : context.canonical(shortLink)
         guard isValidCardDependencyID(candidate) else { return }
         guard !context.isSelf(candidate), !context.wouldCycle(adding: candidate) else { return }
-        guard seen.insert(candidate.lowercased()).inserted else { return }
+        guard seen.insert(cardDependencyKey(candidate)).inserted else { return }
         let option = CardDependencyOption(id: candidate, cardID: id, title: title, project: cardProject, list: list)
         if sameName(cardProject, project) {
             projectOut.append(option)
