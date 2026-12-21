@@ -356,7 +356,7 @@ private func makeDecision(
         #expect(checkedToDo.snapshot == nil)
         #expect(staleness(checkedToDo, current: nil) == nil)
 
-        let okBacklog = ChatProposal(id: "p2", kind: .create, after: "Rough idea.", list: .backlog, title: "[Storefront] Later idea", why: "Park for later.")
+        let okBacklog = ChatProposal(id: "p2", kind: .create, after: "Repo: acme/storefront\nDepends on: none\n\nRough idea.", list: .backlog, title: "[Storefront] Later idea", why: "Park for later.")
         #expect((try? validate(okBacklog, project: "Storefront", cards: [existing], decisions: []).get()) != nil)
 
         // Refused: create in Ready (and other non-To-Do/Backlog lists)
@@ -849,5 +849,106 @@ private func makeDecision(
                                 context: ChatScreenContext(screen: "Decisions", project: "Storefront"), filesFolder: URL(fileURLWithPath: "/tmp/f"), question: "O que você faria, e por quê?", language: .ptBR)
         #expect(prompt.contains("the word `retry`, which stays exactly `retry`"))
         #expect(prompt.contains("except an `after` that must be one exact word, such as `retry`"))
+    }
+
+    @Test("CF-501 create requires Repo: and Depends on: in both Backlog and To Do")
+    func createRequiresRepoAndDependsOnInBacklogAndToDo() {
+        let existing = CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo)
+
+        // Backlog passes with Repo: + Depends on: none (and no ## Acceptance criteria required).
+        let backlogNone = ChatProposal(
+            id: "b1",
+            kind: .create,
+            after: "Repo: acme/storefront\nDepends on: none\n\nRough idea for later.",
+            list: .backlog,
+            title: "[Storefront] Backlog standalone",
+            why: "Confirmed no dependencies."
+        )
+        #expect((try? validate(backlogNone, project: "Storefront", cards: [existing], decisions: []).get()) != nil)
+
+        // Backlog passes with Repo: + real dependency (CF id and shortLink).
+        let backlogDep = ChatProposal(
+            id: "b2",
+            kind: .create,
+            after: "Repo: acme/storefront\nDepends on: D1 CF-10 merged\n\nFollow-up.",
+            list: .backlog,
+            title: "[Storefront] Backlog dependent",
+            why: "Waits for CF-10."
+        )
+        #expect((try? validate(backlogDep, project: "Storefront", cards: [existing], decisions: []).get()) != nil)
+
+        let backlogShortLinkDep = ChatProposal(
+            id: "b3",
+            kind: .create,
+            after: "Repo: acme/storefront\nDepends on: D1 Aaaa1111\n\nFollow-up.",
+            list: .backlog,
+            title: "[Storefront] Backlog shortLink dependent",
+            why: "Waits for imported card."
+        )
+        #expect((try? validate(backlogShortLinkDep, project: "Storefront", cards: [existing], decisions: []).get()) != nil)
+
+        // Backlog refused when Repo: is missing, blank, or none.
+        for (id, desc) in [
+            ("br1", "Depends on: none\n\nMissing repo."),
+            ("br2", "Repo:\nDepends on: none\n\nBlank repo."),
+            ("br3", "Repo: none\nDepends on: none\n\nLiteral none repo."),
+        ] {
+            let p = ChatProposal(id: id, kind: .create, after: desc, list: .backlog, title: "[Storefront] Bad backlog repo", why: "Test")
+            guard case .failure(let refusal) = validate(p, project: "Storefront", cards: [existing], decisions: []) else {
+                Issue.record("Expected Backlog create \(id) to be refused for Repo:")
+                continue
+            }
+            #expect(refusal.reason.contains("Repo:"))
+        }
+
+        // Backlog refused when Depends on: is missing, blank, invalid, or names an unknown card.
+        for (id, desc, expectedToken) in [
+            ("bd1", "Repo: acme/storefront\n\nNo depends line.", "Depends on:"),
+            ("bd2", "Repo: acme/storefront\nDepends on:\n\nBlank depends.", "Depends on:"),
+            ("bd3", "Repo: acme/storefront\nDepends on: nenhuma\n\nTranslated none.", "Depends on:"),
+            ("bd4", "Repo: acme/storefront\nDepends on: CF-10\n\nMissing D prefix.", "Depends on:"),
+            ("bd5", "Repo: acme/storefront\nDepends on: D1 CF-999\n\nUnknown card.", "CF-999"),
+        ] {
+            let p = ChatProposal(id: id, kind: .create, after: desc, list: .backlog, title: "[Storefront] Bad backlog dep", why: "Test")
+            guard case .failure(let refusal) = validate(p, project: "Storefront", cards: [existing], decisions: []) else {
+                Issue.record("Expected Backlog create \(id) to be refused for Depends on:")
+                continue
+            }
+            #expect(refusal.reason.contains(expectedToken))
+        }
+
+        // Backlog missing both Repo: and Depends on: reports both.
+        let backlogEmpty = ChatProposal(id: "b-both", kind: .create, after: "Just an idea.", list: .backlog, title: "[Storefront] Missing both", why: "Test")
+        guard case .failure(let bothRefusal) = validate(backlogEmpty, project: "Storefront", cards: [existing], decisions: []) else {
+            Issue.record("Expected Backlog create missing both Repo: and Depends on: to be refused")
+            return
+        }
+        #expect(bothRefusal.reason.contains("Repo:"))
+        #expect(bothRefusal.reason.contains("Depends on:"))
+
+        // To Do also refuses blank Repo:, Repo: none, blank Depends on:, and invalid Depends on:.
+        for (id, desc, expectedToken) in [
+            ("tr1", "Repo:\nDepends on: none\n\n## Acceptance criteria\n- tests pass", "Repo:"),
+            ("tr2", "Repo: none\nDepends on: none\n\n## Acceptance criteria\n- tests pass", "Repo:"),
+            ("td1", "Repo: acme/storefront\nDepends on:\n\n## Acceptance criteria\n- tests pass", "Depends on:"),
+            ("td2", "Repo: acme/storefront\nDepends on: nenhuma\n\n## Acceptance criteria\n- tests pass", "Depends on:"),
+        ] {
+            let p = ChatProposal(id: id, kind: .create, after: desc, list: .toDo, title: "[Storefront] Bad To Do", why: "Test")
+            guard case .failure(let refusal) = validate(p, project: "Storefront", cards: [existing], decisions: []) else {
+                Issue.record("Expected To Do create \(id) to be refused")
+                continue
+            }
+            #expect(refusal.reason.contains(expectedToken))
+        }
+
+        // chatFixRequest warns not to guess or assume Depends on: none when create is refused for Repo:/Depends on:.
+        let fix = chatFixRequest(problems: [], refusals: [bothRefusal])
+        #expect(fix.contains("do not guess or assume `Depends on: none`"))
+        #expect(fix.contains("drop the create proposal and ask the user for the missing information instead"))
+
+        // Non-metadata refusals do not append that note.
+        let nonMetaRefusal = ChatRefusal(proposalID: "m1", kind: .move, card: "CF-10", reason: "Chat cannot move a card into Done.")
+        let nonMetaFix = chatFixRequest(problems: [], refusals: [nonMetaRefusal])
+        #expect(!nonMetaFix.contains("do not guess or assume `Depends on: none`"))
     }
 }

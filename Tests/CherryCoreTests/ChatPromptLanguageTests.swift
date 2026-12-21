@@ -50,7 +50,7 @@ private func sampleChatPrompt(_ language: OutputLanguage?) -> String {
         // The verbatim list names everything the app parses.
         for item in ["`=== CHAT REPLY ===`", "`=== END ===`", "JSON keys", "block `type` values",
                      "`editTitle`", "`editText`", "`comment`", "`move`", "`create`", "`answerDecision`",
-                     "`Backlog`", "`To Do`", "`Ready`", "`Discarded`", "card ids", "each `before` value", "the `[Shop] ` title prefix"] {
+                     "`Backlog`", "`To Do`", "`Ready`", "`Discarded`", "card ids", "each `before` value", "the `[Shop] ` title prefix", "the `Depends on: none` value"] {
             #expect(block.contains(item), "verbatim list names \(item)")
         }
 

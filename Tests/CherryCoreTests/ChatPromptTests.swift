@@ -401,4 +401,33 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         #expect(args.contains("--no-ext-diff"))
         #expect(args.contains("--no-textconv"))
     }
+
+    @Test("CF-501 chatPrompt requires Repo: and Depends on: for Backlog and To Do creates and asks first without assuming none")
+    func createRequiresRepoAndDependsOnAndAsksFirst() {
+        let material = sampleMaterial(selected: "CF-12")
+        let prompts = [
+            chatPrompt(
+                material: material,
+                context: ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-12"),
+                filesFolder: filesURL,
+                question: "Create a card in Backlog."
+            ),
+            chatPrompt(
+                material: material,
+                context: ChatScreenContext(screen: "Backlog", project: "Storefront"),
+                filesFolder: filesURL,
+                question: "Cria um card no Backlog.",
+                language: .ptBR
+            ),
+        ]
+
+        for prompt in prompts {
+            #expect(prompt.contains("Every `create` proposal (in both Backlog and To Do)"))
+            #expect(prompt.contains("`Repo:` line naming the repository"))
+            #expect(prompt.contains("`Depends on:` line naming the cards it depends on"))
+            #expect(prompt.contains("`Depends on: none` once the user confirms there are no dependencies"))
+            #expect(prompt.contains(#"ask the user for the missing details first and return `"proposals": []` instead of proposing `create`"#))
+            #expect(prompt.contains("Never assume there are no dependencies (`Depends on: none`) without confirmation."))
+        }
+    }
 }

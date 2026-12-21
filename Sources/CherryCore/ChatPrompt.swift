@@ -195,6 +195,7 @@ public func chatPrompt(
     - For `editTitle`, `editText`, and `move`, copy `before` verbatim from the card's `.md` file so Apply can refuse if the card changed since you read it.
     - Allowed move lists: move cards only between Backlog, To Do, Ready, and Discarded. Never move a card into or out of Building, Verifying, Needs you, or Done.
     - Allowed create lists: create cards only in To Do or Backlog.
+    - Every `create` proposal (in both Backlog and To Do) is refused unless its description includes a `Repo:` line naming the repository and a `Depends on:` line naming the cards it depends on (such as `D1 CF-12`) or `Depends on: none` once the user confirms there are no dependencies. When the repository is not known or dependencies have not been informed or confirmed, ask the user for the missing details first and return `"proposals": []` instead of proposing `create`. Never assume there are no dependencies (`Depends on: none`) without confirmation.
     - Any proposal to create a card in To Do, move a card to To Do, or edit a card in To Do is refused unless it meets all of the To Do card contract rules:
     \(toDoContractRules)
 
@@ -243,6 +244,7 @@ private func chatVerbatim(project: String) -> [String] {
         "each `before` value, copied exactly from the card file",
         "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
         "the `[\(project)] ` title prefix",
+        "the `Depends on: none` value",
     ]
 }
 

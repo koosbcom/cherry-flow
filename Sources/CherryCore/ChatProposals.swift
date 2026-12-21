@@ -636,6 +636,10 @@ public func validate(
            let problem = toDoProblems(title: newTitle, desc: desc, new: true, cardExists: cardExists) {
             return refuse(problem)
         }
+        if destination == .backlog,
+           let problem = chatCreateMetadataProblems(desc: desc, cardExists: cardExists) {
+            return refuse(problem)
+        }
         var checked = proposal
         checked.card = nil
         checked.list = destination
@@ -746,10 +750,16 @@ public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> Strin
         sections.append("Refused proposals:\n\(lines)")
     }
     let details = sections.isEmpty ? "" : "\n\n" + sections.joined(separator: "\n\n")
+    let missingCreateMetadata = refusals.contains { r in
+        r.kind == .create && (r.reason.contains("Repo:") || r.reason.contains("Depends on:"))
+    }
+    let missingInfoNote = missingCreateMetadata
+        ? "\nIf the repository or dependencies were not provided or confirmed by the user, do not guess or assume `Depends on: none`: drop the create proposal and ask the user for the missing information instead."
+        : ""
     return """
     \(fixMarker)
     You only propose changes, so change nothing yourself.
-    Your last reply had problems that need fixing:\(details)
+    Your last reply had problems that need fixing:\(details)\(missingInfoNote)
 
     Send the same reply again with these fixed, as one JSON object between a line `\(chatReplyStart)` and a line `\(chatReplyEnd)`, in the same shape as before. Keep everything else as it was.
     """

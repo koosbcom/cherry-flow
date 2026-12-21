@@ -163,4 +163,31 @@ Depends on: D1 CF-10 merged
         #expect(desc.contains("Needs access: API_TESTE"))
         #expect(toDoProblems(title: validTitle, desc: desc, cardExists: { $0 == "CF-10" }) == nil)
     }
+
+    @Test("CF-501 chatCreateMetadataProblems checks Repo: and Depends on: without requiring To Do sections")
+    func chatCreateMetadataValidation() {
+        #expect(chatCreateMetadataProblems(desc: "Repo: acme/storefront\nDepends on: none\n\nRough idea.", cardExists: { _ in false }) == nil)
+        #expect(chatCreateMetadataProblems(desc: "Repo: acme/storefront · Path: Sources\nDepends on: D1 CF-10\n\nRough idea.", cardExists: { $0 == "CF-10" }) == nil)
+        #expect(chatCreateMetadataProblems(desc: "Repo: acme/storefront\nDepends on: D1 Aaaa1111 merged", cardExists: { $0 == "Aaaa1111" }) == nil)
+
+        // Blank Repo: followed by newline, Repo: none, and placeholder Repo: are rejected.
+        for badRepo in ["Depends on: none", "Repo:\nDepends on: none", "Repo:   \nDepends on: none", "Repo: none\nDepends on: none", "Repo: <owner/repo>\nDepends on: none", "Repo: TBD\nDepends on: none"] {
+            let problem = chatCreateMetadataProblems(desc: badRepo, cardExists: { _ in true })
+            #expect(problem?.contains("Repo:") == true, "Expected Repo: failure for: \(badRepo)")
+            #expect(toDoProblems(title: validTitle, desc: badRepo + "\n\n## Acceptance criteria\n- ok", cardExists: { _ in true })?.contains("Repo:") == true)
+        }
+
+        // Missing, blank, translated, unformatted, and unknown Depends on: values are rejected.
+        for badDep in ["Repo: acme/storefront", "Repo: acme/storefront\nDepends on:", "Repo: acme/storefront\nDepends on:   ", "Repo: acme/storefront\nDepends on: nenhuma", "Repo: acme/storefront\nDepends on: TBD", "Repo: acme/storefront\nDepends on: CF-10"] {
+            let problem = chatCreateMetadataProblems(desc: badDep, cardExists: { $0 == "CF-10" })
+            #expect(problem?.contains("Depends on:") == true, "Expected Depends on: failure for: \(badDep)")
+            #expect(toDoProblems(title: validTitle, desc: badDep + "\n\n## Acceptance criteria\n- ok", cardExists: { $0 == "CF-10" })?.contains("Depends on:") == true)
+        }
+
+        let unknown = chatCreateMetadataProblems(desc: "Repo: acme/storefront\nDepends on: D1 CF-99", cardExists: { $0 == "CF-10" })
+        #expect(unknown == "A new card needs a Depends on: line naming real cards (CF-99 is not one).")
+
+        let missingBoth = chatCreateMetadataProblems(desc: "Rough idea.", cardExists: { _ in false })
+        #expect(missingBoth == "A new card needs a Repo: line; a Depends on: line (or Depends on: none).")
+    }
 }
