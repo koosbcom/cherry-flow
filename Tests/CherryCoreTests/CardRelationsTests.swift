@@ -1033,6 +1033,146 @@ import Testing
         #expect(resolvedSnap.tasks.first { $0.id == "CF-2" }?.stuck == nil)
     }
 
+    @Test("F2 CommonMark tilde fences, longer fences, and mixed backtick/tilde blocks behave identically across read and write")
+    func commonMarkFencedCodeBlocksReadAndWrite() {
+        // 1. Tilde fence (~~~ with 2 leading spaces) before real header
+        let tildeDesc = """
+          ~~~markdown
+        Repo: sample/fenced-tilde
+        Depends on: D1 CF-99
+        ## Fake heading inside tilde fence
+          ~~~  \t
+        Repo: sample/web
+        Depends on: none
+
+        ## Goal
+        Real body
+        """
+        #expect(cardRepos(tildeDesc) == ["sample/web"])
+        #expect(cardDependencies(tildeDesc) == [])
+        #expect(dependencies(tildeDesc) == [])
+        let tildeUpdated = updatingCardRelations(
+            in: tildeDesc,
+            repos: ["sample/api"],
+            dependencies: ["CF-10"],
+            reposChanged: true,
+            dependenciesChanged: true
+        )
+        #expect(tildeUpdated.contains("Repo: sample/fenced-tilde"))
+        #expect(tildeUpdated.contains("Depends on: D1 CF-99"))
+        #expect(cardRepos(tildeUpdated) == ["sample/api"])
+        #expect(cardDependencies(tildeUpdated) == ["CF-10"])
+        #expect(dependencies(tildeUpdated) == ["CF-10"])
+
+        // 2. Longer 4-backtick fence containing inner 3-backtick fence and 3-backtick closer must not close early
+        let longerFenceDesc = """
+        ````markdown
+        ```
+        Repo: sample/inner-three
+        Depends on: D1 CF-88
+        ```
+        ## Still inside 4-backtick fence
+        Repo: sample/still-inside
+        ````
+        Repo: sample/web
+        Depends on: D1 CF-10
+
+        ## Goal
+        Keep me
+        """
+        #expect(cardRepos(longerFenceDesc) == ["sample/web"])
+        #expect(cardDependencies(longerFenceDesc) == ["CF-10"])
+        #expect(dependencies(longerFenceDesc) == ["CF-10"])
+        let longerUpdated = updatingCardRelations(
+            in: longerFenceDesc,
+            repos: ["sample/web", "sample/worker"],
+            dependencies: ["CF-10", "CF-11"],
+            reposChanged: true,
+            dependenciesChanged: true
+        )
+        #expect(longerUpdated.contains("Repo: sample/inner-three"))
+        #expect(longerUpdated.contains("Repo: sample/still-inside"))
+        #expect(cardRepos(longerUpdated) == ["sample/web", "sample/worker"])
+        #expect(cardDependencies(longerUpdated) == ["CF-10", "CF-11"])
+
+        // 3. Mixed ``` inside ~~~ and ~~~ inside ```, plus backtick inline-code line (backtick in info string is NOT a fence)
+        let mixedFenceDesc = """
+        ~~~
+        ```
+        Repo: sample/inside-tilde
+        Depends on: D1 CF-77
+        ```
+        ~~~
+        ```text
+        ~~~
+        Repo: sample/inside-backtick
+        Depends on: D1 CF-66
+        ~~~
+        ```
+        ```inline`code```
+        Repo: sample/web
+        Depends on: D1 CF-10
+
+        ## Goal
+        Mixed fences
+        """
+        #expect(cardRepos(mixedFenceDesc) == ["sample/web"])
+        #expect(cardDependencies(mixedFenceDesc) == ["CF-10"])
+        #expect(dependencies(mixedFenceDesc) == ["CF-10"])
+        let mixedUpdated = updatingCardRelations(
+            in: mixedFenceDesc,
+            repos: ["sample/core"],
+            dependencies: ["CF-12"],
+            reposChanged: true,
+            dependenciesChanged: true
+        )
+        #expect(mixedUpdated.contains("Repo: sample/inside-tilde"))
+        #expect(mixedUpdated.contains("Repo: sample/inside-backtick"))
+        #expect(mixedUpdated.contains("```inline`code```"))
+        #expect(cardRepos(mixedUpdated) == ["sample/core"])
+        #expect(cardDependencies(mixedUpdated) == ["CF-12"])
+        #expect(dependencies(mixedUpdated) == ["CF-12"])
+    }
+
+    @Test("F11 transitive dependency walk traverses open cards without network fetches and caps only fetches")
+    func transitiveGraphWalkTraversesOpenChainWithoutConsumingFetchCap() async {
+        // Chain of 6 open cards (by alternating id and shortLink) leading to 1 archived card CF-99 -> CF-10.
+        let openCards: [TrelloCard] = [
+            relationsCard("CF-10", shortLink: "Open0010", name: "[Demo] Start", desc: "Repo: sample/web\nDepends on: none"),
+            relationsCard("CF-11", shortLink: "Open0011", name: "[Demo] Hop 1", desc: "Repo: sample/web\nDepends on: D1 Open0012"),
+            relationsCard("CF-12", shortLink: "Open0012", name: "[Demo] Hop 2", desc: "Repo: sample/web\nDepends on: D1 CF-13"),
+            relationsCard("CF-13", shortLink: "Open0013", name: "[Demo] Hop 3", desc: "Repo: sample/web\nDepends on: D1 Open0014"),
+            relationsCard("CF-14", shortLink: "Open0014", name: "[Demo] Hop 4", desc: "Repo: sample/web\nDepends on: D1 CF-15"),
+            relationsCard("CF-15", shortLink: "Open0015", name: "[Demo] Hop 5", desc: "Repo: sample/web\nDepends on: D1 CF-99"),
+        ]
+        let lists = [TrelloList(name: "To Do", cards: openCards)]
+        // Even when archived CF-99 is present in dispatcher.cards, seeds still include CF-11 (known open card).
+        var dispatcher = DispatcherData()
+        dispatcher.cards["CF-99"] = CardState(shortLink: "Arch0099", phase: .done)
+        let preliminary = CardDependencyContext(cardID: "CF-10", cardShortLink: "Open0010", lists: lists, dispatcher: dispatcher)
+
+        var draft = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        draft.dependencyInput = "CF-11"
+        let seeds = cardDependencyTraversalSeeds(draft: draft, freshDesc: "Repo: sample/web\nDepends on: none", context: preliminary)
+        #expect(seeds == ["CF-11"])
+
+        var fetchedKeys: [String] = []
+        let resolved = await resolveTransitiveCardDependencies(seeds: seeds, lists: lists, maxFetches: 1) { key in
+            fetchedKeys.append(key)
+            if key == "CF-99" || key == "Arch0099" {
+                return ResolvedCardInfo(id: "CF-99", shortLink: "Arch0099", name: "[Demo] Archived tail", desc: "Depends on: D1 CF-10", closed: true, idBoard: "b1")
+            }
+            return nil
+        }
+
+        // Only the archived card was fetched; all 5 open hops used in-memory descriptions without consuming maxFetches=1.
+        #expect(fetchedKeys == ["CF-99"])
+        #expect(resolved.map(\.id) == ["CF-99"])
+
+        let finalContext = CardDependencyContext(cardID: "CF-10", cardShortLink: "Open0010", lists: lists, dispatcher: dispatcher, resolvedCards: resolved)
+        #expect(finalContext.wouldCycle(adding: "CF-11"))
+    }
+
     @Test("CF-504 new source files have no unlocalized SwiftUI literals or untranslated English sentences")
     func localizationChecks() throws {
         let files = [

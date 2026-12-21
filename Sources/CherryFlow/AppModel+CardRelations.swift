@@ -169,7 +169,8 @@ extension AppModel {
         }
     }
 
-    /// Resolves cards and their transitive non-open dependency graph via CherryAgent so archived cards and archived cycles are both detected.
+    /// Resolves cards and their transitive dependency graph across open and archived cards via CherryAgent
+    /// so archived cards and mixed open/archived cycles are both detected without stopping on open cards.
     private func lookupCardGraphOnAgent(
         _ refs: [String],
         origin: CardRelationsOrigin,
@@ -177,34 +178,14 @@ extension AppModel {
         recordMissing: Bool
     ) async -> [ResolvedCardInfo] {
         guard !origin.sample else { return [] }
-        let openKeys = Set(lists.flatMap { $0.cards.flatMap { [cardDependencyKey($0.id), cardDependencyKey($0.shortLink)] } })
-        var queue = refs.map(cardDependencyKey)
-        var visited: Set<String> = []
-        var collected: [ResolvedCardInfo] = []
-        var index = 0
-
-        while index < queue.count, visited.count < 64 {
-            let key = queue[index]
-            index += 1
-            guard !key.isEmpty, visited.insert(key).inserted, !openKeys.contains(key) else { continue }
-            guard origin == currentCardRelationsOrigin else { break }
-
-            let resolved: ResolvedCardInfo?
-            if let cached = resolvedCardInfo[origin]?[key], cached.desc != nil {
-                resolved = cached
-            } else {
-                resolved = await fetchCardFromAgent(key, origin: origin, recordMissing: recordMissing)
-            }
-            guard let info = resolved else { continue }
-            collected.append(info)
-            for dep in info.dependencies {
-                let depKey = cardDependencyKey(dep)
-                if !openKeys.contains(depKey), !visited.contains(depKey) {
-                    queue.append(depKey)
-                }
-            }
+        return await resolveTransitiveCardDependencies(
+            seeds: refs,
+            lists: lists,
+            cached: resolvedCardInfo[origin] ?? [:]
+        ) { key in
+            guard origin == currentCardRelationsOrigin else { return nil }
+            return await fetchCardFromAgent(key, origin: origin, recordMissing: recordMissing)
         }
-        return collected
     }
 
     private func fetchCardFromAgent(_ key: String, origin: CardRelationsOrigin, recordMissing: Bool) async -> ResolvedCardInfo? {
@@ -425,8 +406,11 @@ extension AppModel {
             guard var currentDraft = cardRelationsDrafts[draftKey] else { return }
 
             let preliminaryContext = cardDependencyContext(for: task, lists: freshLists, origin: origin)
-            let lookupTargets = currentDraft.unresolvedDependenciesNeedingLookup(context: preliminaryContext)
-                + cardDependencies(found.card.desc).filter { !preliminaryContext.isKnown($0) && !preliminaryContext.isSelf($0) }
+            let lookupTargets = cardDependencyTraversalSeeds(
+                draft: currentDraft,
+                freshDesc: found.card.desc,
+                context: preliminaryContext
+            )
             let extraResolved = await lookupCardGraphOnAgent(lookupTargets, origin: origin, lists: freshLists, recordMissing: false)
             guard origin == currentCardRelationsOrigin else {
                 cardRelationsDrafts[draftKey]?.recordSaveFailure(String(localized: "The board changed before saving finished. Try again.", table: "CardRelations", bundle: .cherry))

@@ -222,4 +222,74 @@ private func route(_ router: Router, _ request: URLRequest) throws -> HTTPRespon
             Issue.record("Expected archived cycle CF-2 -> CF-1 -> CF-2 to be rejected, got \(prepared)")
         }
     }
+
+    @Test("F11 transitive mixed open/archived cycles are rejected before PUT")
+    func mixedOpenArchivedCyclesRejectedBeforePut() async throws {
+        // Graph in SQLite:
+        // CF-1 (archived) -> CF-2 (open) -> CF-3 (archived) -> CF-4 (open)
+        let store = try Store(path: ":memory:", now: RelationsClock().tick)
+        _ = try store.importBoard(Data("""
+        {"id":"b1","lists":[{"id":"l-todo","name":"To Do","pos":1}],
+         "cards":[
+          {"id":"\(relationsTID(120, "1111111111111111"))","shortLink":"Arch1111","name":"[Shop] Archived CF-1","desc":"Repo: sample/web\\nDepends on: D1 Open2222","idList":"l-todo","pos":1,"closed":true},
+          {"id":"\(relationsTID(100, "2222222222222222"))","shortLink":"Open2222","name":"[Shop] Open CF-2","desc":"Repo: sample/web\\nDepends on: D1 Arch3333","idList":"l-todo","pos":2},
+          {"id":"\(relationsTID(80, "3333333333333333"))","shortLink":"Arch3333","name":"[Shop] Archived CF-3","desc":"Repo: sample/web\\nDepends on: D1 CF-4","idList":"l-todo","pos":3,"closed":true},
+          {"id":"\(relationsTID(60, "4444444444444444"))","shortLink":"Open4444","name":"[Shop] Open CF-4","desc":"Repo: sample/web\\nDepends on: none","idList":"l-todo","pos":4}]}
+        """.utf8), actions: Data("[]".utf8))
+        let router = Router(store: store, dispatcher: { nil })
+        let openLists = try decodeLists(store.lists(shown: true))
+        #expect(openLists.flatMap(\.cards).map(\.id) == ["CF-2", "CF-4"])
+
+        // Include archived CF-3 in dispatcher.cards to verify traversal still fetches its desc even though it is "known".
+        var dispatcher = DispatcherData()
+        dispatcher.cards["CF-3"] = CardState(shortLink: "Arch3333", phase: .done)
+        let cf4InitialDesc = "Repo: sample/web\nDepends on: none"
+        let preliminary = CardDependencyContext(cardID: "CF-4", cardShortLink: "Open4444", lists: openLists, dispatcher: dispatcher)
+
+        // Scenario A: CF-4 adds archived CF-1 -> CF-1 (archived) -> CF-2 (open) -> CF-3 (archived) -> CF-4 (open)
+        var draftA = CardRelationsDraft(desc: cf4InitialDesc)
+        draftA.dependencyInput = "CF-1"
+        let seedsA = cardDependencyTraversalSeeds(draft: draftA, freshDesc: cf4InitialDesc, context: preliminary)
+        #expect(seedsA == ["CF-1"])
+        var fetchedA: [String] = []
+        let resolvedA = await resolveTransitiveCardDependencies(seeds: seedsA, lists: openLists) { key in
+            fetchedA.append(key)
+            guard let reply = try? route(router, CherryWriter().card(key)), reply.status == 200 else { return nil }
+            return try? JSONDecoder().decode(ResolvedCardInfo.self, from: reply.body)
+        }
+        #expect(fetchedA == ["CF-1", "Arch3333"])
+        let contextA = CardDependencyContext(cardID: "CF-4", cardShortLink: "Open4444", lists: openLists, dispatcher: dispatcher, resolvedCards: resolvedA)
+        let preparedA = draftA.prepareSave(desc: cf4InitialDesc, list: .toDo, context: contextA, reconcile: true)
+        if case .failure(.validation) = preparedA {
+            // Rejected before any PUT.
+        } else {
+            Issue.record("Expected CF-4 -> CF-1 -> CF-2 -> CF-3 -> CF-4 cycle to be rejected, got \(preparedA)")
+        }
+
+        // Scenario B: CF-4 adds open CF-2 -> CF-4 -> CF-2 (open) -> CF-3 (archived) -> CF-4
+        var draftB = CardRelationsDraft(desc: cf4InitialDesc)
+        let addedOpen = draftB.addDependency("CF-2", context: preliminary)
+        #expect(addedOpen)
+        let seedsB = cardDependencyTraversalSeeds(draft: draftB, freshDesc: cf4InitialDesc, context: preliminary)
+        #expect(seedsB == ["CF-2"])
+        var fetchedB: [String] = []
+        let resolvedB = await resolveTransitiveCardDependencies(seeds: seedsB, lists: openLists) { key in
+            fetchedB.append(key)
+            guard let reply = try? route(router, CherryWriter().card(key)), reply.status == 200 else { return nil }
+            return try? JSONDecoder().decode(ResolvedCardInfo.self, from: reply.body)
+        }
+        // Open CF-2 is traversed without a fetch; archived CF-3 is fetched even though it is in dispatcher.cards.
+        #expect(fetchedB == ["Arch3333"])
+        let contextB = CardDependencyContext(cardID: "CF-4", cardShortLink: "Open4444", lists: openLists, dispatcher: dispatcher, resolvedCards: resolvedB)
+        let preparedB = draftB.prepareSave(desc: cf4InitialDesc, list: .toDo, context: contextB, reconcile: true)
+        if case .failure(.validation) = preparedB {
+            // Rejected before any PUT.
+        } else {
+            Issue.record("Expected CF-4 -> CF-2 -> CF-3 -> CF-4 cycle to be rejected, got \(preparedB)")
+        }
+
+        // CF-4 remains untouched in SQLite because neither cyclic edit reached PUT.
+        let storedCF4 = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-4" }
+        #expect(storedCF4?.desc == cf4InitialDesc)
+    }
 }

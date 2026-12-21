@@ -339,6 +339,111 @@ public struct CardDependencyContext: Equatable, Sendable {
     }
 }
 
+/// Collects every valid non-self dependency reference from the draft's dependencies, pending input,
+/// and optionally a fresh card description, deduplicated by `cardDependencyKey`.
+public func cardDependencyTraversalSeeds(
+    draft: CardRelationsDraft,
+    freshDesc: String? = nil,
+    context: CardDependencyContext
+) -> [String] {
+    var raw: [String] = draft.dependencies
+    let pending = draft.dependencyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !pending.isEmpty {
+        raw.append(pending)
+    }
+    if let freshDesc {
+        raw.append(contentsOf: cardDependencies(freshDesc))
+    }
+    var out: [String] = []
+    var seen: Set<String> = []
+    for item in raw {
+        let norm = normalizeCardDependency(item, context: context)
+        guard isValidCardDependencyID(norm), !context.isSelf(norm) else { continue }
+        let key = cardDependencyKey(norm)
+        if seen.insert(key).inserted { out.append(key) }
+    }
+    return out
+}
+
+/// Walks the transitive dependency graph starting from `seeds`.
+/// Open cards in `lists` are traversed in memory without network fetches (indexed by both `id` and `shortLink`);
+/// non-open cards without a cached `desc` are fetched via `fetch`, with `maxFetches` bounding only network fetches.
+public func resolveTransitiveCardDependencies(
+    seeds: [String],
+    lists: [TrelloList],
+    cached: [String: ResolvedCardInfo] = [:],
+    maxFetches: Int = 64,
+    fetch: (String) async -> ResolvedCardInfo?
+) async -> [ResolvedCardInfo] {
+    struct OpenNode {
+        let idKey: String
+        let shortKey: String
+        let dependencies: [String]
+    }
+    var openByKey: [String: OpenNode] = [:]
+    for list in lists {
+        for card in list.cards {
+            let idKey = cardDependencyKey(card.id)
+            let shortKey = cardDependencyKey(card.shortLink)
+            let node = OpenNode(idKey: idKey, shortKey: shortKey, dependencies: cardDependencies(card.desc))
+            if !idKey.isEmpty { openByKey[idKey] = node }
+            if !shortKey.isEmpty { openByKey[shortKey] = node }
+        }
+    }
+
+    var queue = seeds.map(cardDependencyKey)
+    var visited: Set<String> = []
+    var collected: [ResolvedCardInfo] = []
+    var collectedKeys: Set<String> = []
+    var fetchCount = 0
+    var index = 0
+
+    while index < queue.count {
+        let key = queue[index]
+        index += 1
+        guard !key.isEmpty, visited.insert(key).inserted else { continue }
+
+        if let open = openByKey[key] {
+            if !open.idKey.isEmpty { visited.insert(open.idKey) }
+            if !open.shortKey.isEmpty { visited.insert(open.shortKey) }
+            for dep in open.dependencies {
+                let depKey = cardDependencyKey(dep)
+                if !depKey.isEmpty && !visited.contains(depKey) {
+                    queue.append(depKey)
+                }
+            }
+            continue
+        }
+
+        let resolved: ResolvedCardInfo?
+        if let hit = cached[key], hit.desc != nil {
+            resolved = hit
+        } else {
+            guard fetchCount < maxFetches else { continue }
+            fetchCount += 1
+            resolved = await fetch(key)
+        }
+        guard let info = resolved else { continue }
+
+        let idKey = cardDependencyKey(info.id)
+        let shortKey = cardDependencyKey(info.shortLink)
+        if !idKey.isEmpty { visited.insert(idKey) }
+        if !shortKey.isEmpty { visited.insert(shortKey) }
+        let dedupeKey = idKey.isEmpty ? shortKey : idKey
+        if !dedupeKey.isEmpty && collectedKeys.insert(dedupeKey).inserted {
+            collected.append(info)
+        }
+
+        for dep in info.dependencies {
+            let depKey = cardDependencyKey(dep)
+            if !depKey.isEmpty && !visited.contains(depKey) {
+                queue.append(depKey)
+            }
+        }
+    }
+    return collected
+}
+
 /// Accepts either a bare card ID (`CF-12`, `Aaaa1111`) or a pasted `Depends on:` entry (`D1 CF-12 merged`).
 private func extractDependencyToken(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -458,33 +563,72 @@ private func splitLinesPreservingStructure(_ text: String) -> [PreservedLine] {
     return out
 }
 
-/// The card header before the first markdown `## ` section heading (skipping fenced code blocks).
-func cardMetadataHeader(_ body: String) -> String {
-    let lines = splitLinesPreservingStructure(body)
-    var out: [String] = []
-    var inFence = false
-    for line in lines {
-        if line.text.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
-            inFence.toggle()
-            continue
-        }
-        if !inFence && line.text.firstMatch(of: /^##\s/) != nil { break }
-        if !inFence { out.append(line.text) }
-    }
-    return out.joined(separator: "\n")
+private struct CodeFence: Equatable {
+    let marker: Character
+    let length: Int
 }
 
-/// Line indices in the header area (before the first `## ` heading and outside fenced code blocks).
+/// CommonMark fenced code block opener: 0-3 leading spaces, 3+ backticks (with no backticks in info string) or 3+ tildes.
+private func openingCodeFence(in line: String) -> CodeFence? {
+    var idx = line.startIndex
+    var spaces = 0
+    while idx < line.endIndex && line[idx] == " " && spaces < 3 {
+        spaces += 1
+        idx = line.index(after: idx)
+    }
+    guard idx < line.endIndex else { return nil }
+    let marker = line[idx]
+    guard marker == "`" || marker == "~" else { return nil }
+    var count = 0
+    while idx < line.endIndex && line[idx] == marker {
+        count += 1
+        idx = line.index(after: idx)
+    }
+    guard count >= 3 else { return nil }
+    if marker == "`" && line[idx...].contains("`") { return nil }
+    return CodeFence(marker: marker, length: count)
+}
+
+/// CommonMark fenced code block closer: 0-3 leading spaces, same fence char with length >= opening length, trailing spaces/tabs only.
+private func isClosingCodeFence(_ line: String, for fence: CodeFence) -> Bool {
+    var idx = line.startIndex
+    var spaces = 0
+    while idx < line.endIndex && line[idx] == " " && spaces < 3 {
+        spaces += 1
+        idx = line.index(after: idx)
+    }
+    var count = 0
+    while idx < line.endIndex && line[idx] == fence.marker {
+        count += 1
+        idx = line.index(after: idx)
+    }
+    guard count >= fence.length else { return false }
+    return line[idx...].allSatisfy { $0 == " " || $0 == "\t" }
+}
+
+/// The card header before the first markdown `## ` section heading (skipping CommonMark fenced code blocks).
+func cardMetadataHeader(_ body: String) -> String {
+    let lines = splitLinesPreservingStructure(body)
+    return headerLineIndices(in: lines).map { lines[$0].text }.joined(separator: "\n")
+}
+
+/// Line indices in the header area (before the first `## ` heading and outside CommonMark fenced code blocks).
 private func headerLineIndices(in lines: [PreservedLine]) -> [Int] {
     var indices: [Int] = []
-    var inFence = false
+    var activeFence: CodeFence?
     for (i, line) in lines.enumerated() {
-        if line.text.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
-            inFence.toggle()
+        if let fence = activeFence {
+            if isClosingCodeFence(line.text, for: fence) {
+                activeFence = nil
+            }
             continue
         }
-        if !inFence && line.text.firstMatch(of: /^##\s/) != nil { break }
-        if !inFence { indices.append(i) }
+        if let opened = openingCodeFence(in: line.text) {
+            activeFence = opened
+            continue
+        }
+        if line.text.firstMatch(of: /^##\s/) != nil { break }
+        indices.append(i)
     }
     return indices
 }
