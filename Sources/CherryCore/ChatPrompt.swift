@@ -57,6 +57,7 @@ public struct ChatComment: Codable, Equatable, Sendable {
 /// One card supplied to the chat agent as a read-only markdown file.
 public struct ChatCard: Equatable, Sendable {
     public var id: String
+    public var shortLink: String?
     public var title: String
     public var list: ListKind
     public var repo: String?
@@ -71,9 +72,11 @@ public struct ChatCard: Equatable, Sendable {
         repo: String? = nil,
         pr: URL? = nil,
         desc: String = "",
-        comments: [ChatComment] = []
+        comments: [ChatComment] = [],
+        shortLink: String? = nil
     ) {
         self.id = id
+        self.shortLink = shortLink
         self.title = title
         self.list = list
         self.repo = repo
@@ -195,6 +198,7 @@ public func chatPrompt(
     - For `editTitle`, `editText`, and `move`, copy `before` verbatim from the card's `.md` file so Apply can refuse if the card changed since you read it.
     - Allowed move lists: move cards only between Backlog, To Do, Ready, and Discarded. Never move a card into or out of Building, Verifying, Needs you, or Done.
     - Allowed create lists: create cards only in To Do or Backlog.
+    - Every `create` proposal (in both Backlog and To Do) is refused unless its description includes a `Repo:` line naming the repository as `owner/repo` and a `Depends on:` line naming every card it depends on (such as `D1 CF-12`) or `Depends on: none` alone once the user confirms there are no dependencies. Both the repository and the dependencies (or the confirmation that there are none) must come from the conversation: when either is missing, ask the user first and return `"proposals": []` instead of proposing `create`. Never guess a repository or assume `Depends on: none` without confirmation.
     - Any proposal to create a card in To Do, move a card to To Do, or edit a card in To Do is refused unless it meets all of the To Do card contract rules:
     \(toDoContractRules)
 
@@ -243,6 +247,7 @@ private func chatVerbatim(project: String) -> [String] {
         "each `before` value, copied exactly from the card file",
         "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
         "the `[\(project)] ` title prefix",
+        "the `Depends on: none` value",
     ]
 }
 

@@ -1443,7 +1443,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
                 "kind": "create",
                 "list": "Backlog",
                 "title": "Add gift wrap",
-                "after": "Support gift wrap at checkout.",
+                "after": "Repo: acme/storefront\nDepends on: none\n\nSupport gift wrap at checkout.",
                 "why": "Customer request",
             ]],
         ])
@@ -1454,7 +1454,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
                 "kind": "create",
                 "list": "Backlog",
                 "title": "[Storefront] Add gift wrap option",
-                "after": "Support gift wrap at checkout.",
+                "after": "Repo: acme/storefront\nDepends on: none\n\nSupport gift wrap at checkout.",
                 "why": "Customer request",
             ]],
         ])
@@ -1490,7 +1490,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
                     "kind": "create",
                     "list": "Backlog",
                     "title": "  Add   gift wrap  ",
-                    "after": "Support gift wrap at checkout.",
+                    "after": "Repo: acme/storefront\nDepends on: none\n\nSupport gift wrap at checkout.",
                     "why": "Customer request",
                 ],
                 [
@@ -1509,7 +1509,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
                     "kind": "create",
                     "list": "Backlog",
                     "title": "[Storefront] Add gift wrap",
-                    "after": "Support gift wrap at checkout.",
+                    "after": "Repo: acme/storefront\nDepends on: none\n\nSupport gift wrap at checkout.",
                     "why": "Customer request",
                 ],
             ],
@@ -1569,6 +1569,357 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(items.allSatisfy { if case .refused = $0.state { true } else { false } })
         #expect(items.map(\.proposal.list) == [.done, .verifying])
         #expect(try ChatProposalStore(support: support).load() == items)
+    }
+
+    @Test("CF-501 asking for missing repo/dependencies returns no proposal, and a Backlog create missing them triggers fix warning not to assume none")
+    func createMissingRepoAndDependenciesFlow() async throws {
+        // Part 1: agent asks the user for repository and dependencies before proposing creation.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let askUser = replyEnvelope([
+                "answer": "Qual repositório esse card deve usar e ele depende de algum card existente?",
+                "proposals": [],
+            ])
+            let runner = FakeChatRunner([echoReply(askUser)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+            await session.ask("Cria um card no Backlog para gift wrap", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 1)
+            #expect(session.problem == nil)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.isEmpty)
+            #expect(session.turns[0].answer?.contains("repositório") == true)
+        }
+
+        // Part 2: agent forgets Repo: and Depends on: on a Backlog create; validation refuses and fix prompt warns not to assume none.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let missingMetadata = replyEnvelope([
+                "answer": "Creating a Backlog card.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Support gift wrap at checkout.",
+                    "why": "Customer request",
+                ]],
+            ])
+            let fixedWithInfo = replyEnvelope([
+                "answer": "Included the repository and dependency on CF-12.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Repo: acme/storefront\nDepends on: D1 CF-12\n\nSupport gift wrap at checkout.",
+                    "why": "Customer request",
+                ]],
+            ])
+
+            let runner = FakeChatRunner([echoReply(missingMetadata), echoReply(fixedWithInfo)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+            await session.ask("Create a Backlog card in acme/storefront depending on CF-12", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            let repairPrompt = runner.calls[1].args.last ?? ""
+            #expect(repairPrompt.contains("Repo:"))
+            #expect(repairPrompt.contains("Depends on:"))
+            #expect(repairPrompt.contains("do not guess or assume `Depends on: none`"))
+            #expect(session.problem == nil)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.count == 1)
+            #expect(session.turns[0].proposals[0].state == .ready)
+            #expect(session.turns[0].proposals[0].proposal.list == .backlog)
+        }
+    }
+
+    @Test("CF-501 F4 repair asking for missing metadata with proposals: [] withdraws incomplete creates (Backlog, To Do, bad title, omitted list) while keeping unrelated refusals")
+    func incompleteCreateWithdrawnOnClarificationAndOthersPreserved() async throws {
+        // Backlog, To Do, invalid title, and omitted list: all missing Repo:/Depends on: -> withdrawn when repair asks with proposals: [].
+        let incompleteCases: [(label: String, proposal: [String: Any])] = [
+            ("Backlog", [
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Add gift wrap",
+                "after": "Support gift wrap at checkout.",
+                "why": "Customer request",
+            ]),
+            ("To Do", [
+                "id": "p1",
+                "kind": "create",
+                "list": "To Do",
+                "title": "[Storefront] Add gift wrap",
+                "after": "## Acceptance criteria\n- tests pass",
+                "why": "Customer request",
+            ]),
+            ("Invalid title + missing metadata", [
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "Add gift wrap",
+                "after": "Missing repo and dependencies.",
+                "why": "Customer request",
+            ]),
+            ("Omitted list + missing metadata", [
+                "id": "p1",
+                "kind": "create",
+                "title": "[Storefront] Add gift wrap",
+                "after": "Missing list, repo, and dependencies.",
+                "why": "Customer request",
+            ]),
+        ]
+
+        for (label, proposal) in incompleteCases {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let incompleteFirst = replyEnvelope([
+                "answer": "Proposing card.",
+                "proposals": [proposal],
+            ])
+            let askForMissing = replyEnvelope([
+                "answer": "Qual repositório (owner/repo) e de quais cards ele depende?",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(incompleteFirst), echoReply(askForMissing)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+            await session.ask("Cria um card para gift wrap (\(label))", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            let repairPrompt = runner.calls[1].args.last ?? ""
+            #expect(repairPrompt.contains("Repo:"))
+            #expect(repairPrompt.contains("Depends on:"))
+            #expect(repairPrompt.contains("do not guess or assume `Depends on: none`"))
+            #expect(session.problem == nil)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.isEmpty)
+            #expect(session.turns[0].answer?.contains("repositório") == true)
+            #expect(try ChatProposalStore(support: support).load().isEmpty)
+        }
+
+        // Preservation check: withdrawing an incomplete create still keeps non-create refusals AND creates that already have valid Repo:/Depends on:.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let mixedFirst = replyEnvelope([
+                "answer": "Proposing changes.",
+                "proposals": [
+                    [
+                        "id": "p1",
+                        "kind": "create",
+                        "list": "Backlog",
+                        "title": "[Storefront] Missing metadata",
+                        "after": "No repo or deps.",
+                        "why": "Incomplete",
+                    ],
+                    [
+                        "id": "p2",
+                        "kind": "create",
+                        "list": "Backlog",
+                        "title": "Valid metadata bad title",
+                        "after": "Repo: acme/storefront\nDepends on: none\n\nComplete metadata.",
+                        "why": "Only title is wrong",
+                    ],
+                    [
+                        "id": "p3",
+                        "kind": "move",
+                        "card": "CF-12",
+                        "before": "Backlog",
+                        "list": "Done",
+                        "why": "Illegal move",
+                    ],
+                ],
+            ])
+            let clarifyOnly = replyEnvelope([
+                "answer": "Informe o repositório e as dependências para o card incompleto.",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(mixedFirst), echoReply(clarifyOnly)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Create cards and move CF-12", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            let remaining = session.turns[0].proposals
+            #expect(remaining.count == 2)
+            #expect(remaining.map(\.id) == ["p2", "p3"])
+            #expect(remaining.allSatisfy { if case .refused = $0.state { true } else { false } })
+        }
+    }
+
+    @Test("CF-501 F4 repair asking for missing metadata with proposals: [] and extra top-level why field withdraws incomplete creates and preserves format warning")
+    func incompleteCreateWithdrawnWhenClarificationHasExtraTopLevelField() async throws {
+        let incompleteCases: [(label: String, proposal: [String: Any])] = [
+            ("Backlog", [
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Add gift wrap",
+                "after": "Support gift wrap at checkout.",
+                "why": "Customer request",
+            ]),
+            ("To Do", [
+                "id": "p1",
+                "kind": "create",
+                "list": "To Do",
+                "title": "[Storefront] Add gift wrap",
+                "after": "## Acceptance criteria\n- tests pass",
+                "why": "Customer request",
+            ]),
+        ]
+
+        for (label, proposal) in incompleteCases {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let incompleteFirst = replyEnvelope([
+                "answer": "Proposing card.",
+                "proposals": [proposal],
+            ])
+            let askWithExtraWhy = replyEnvelope([
+                "answer": "Qual repositório (owner/repo) e de quais cards ele depende?",
+                "why": "Preciso desses dados antes de propor o card.",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(incompleteFirst), echoReply(askWithExtraWhy)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Cria um card para gift wrap (\(label))", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].answer?.contains("repositório") == true)
+            #expect(session.turns[0].proposals.isEmpty)
+            #expect(try ChatProposalStore(support: support).load().isEmpty)
+            #expect(session.problem?.contains("\"why\"") == true)
+            #expect(session.turns[0].problem?.contains("\"why\"") == true)
+        }
+
+        // If `proposals` itself failed shape parsing (so `proposals` ended up empty only because a broken
+        // proposal was dropped), keep the original refused proposal and surface the format warning.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let incompleteFirst = replyEnvelope([
+                "answer": "Proposing card.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Support gift wrap at checkout.",
+                    "why": "Customer request",
+                ]],
+            ])
+            let malformedProposalsFix = replyEnvelope([
+                "answer": "Updated proposal.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "NotAList",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Repo: acme/storefront\nDepends on: none",
+                    "why": "Customer request",
+                ]],
+            ])
+
+            let runner = FakeChatRunner([echoReply(incompleteFirst), echoReply(malformedProposalsFix)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Cria um card para gift wrap", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.count == 1)
+            #expect(session.problem?.contains("NotAList") == true)
+        }
+    }
+
+    @Test("CF-501 F5 real chat session preserves imported card shortLink aliases for Backlog create dependencies")
+    func backlogCreateWithImportedCardShortLinkPassesThroughSession() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let imported = TaskItem(
+            id: "CF-10",
+            shortLink: "Aaaa1111",
+            url: URL(string: "https://trello.com/c/Aaaa1111")!,
+            project: "Storefront",
+            title: "Imported base card",
+            list: .toDo,
+            status: "To Do",
+            running: false,
+            repo: "acme/storefront",
+            name: "[Storefront] Imported base card"
+        )
+        let material = chatMaterial(
+            project: "Storefront",
+            projectRepos: ["acme/storefront"],
+            tasks: [imported],
+            descs: ["CF-10": "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass"],
+            comments: [:],
+            repoFolders: [:],
+            history: [:],
+            vault: nil,
+            claude: URL(fileURLWithPath: "/usr/local/bin/claude"),
+            support: support,
+            selected: nil
+        )
+        #expect(material.cards.first?.shortLink == "Aaaa1111")
+
+        let reply = replyEnvelope([
+            "answer": "Proposed Backlog card depending on imported card Aaaa1111.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Follow-up on imported card",
+                "after": "Repo: acme/storefront\nDepends on: D1 Aaaa1111\n\nFollow-up work.",
+                "why": "Depends on imported card.",
+            ]],
+        ])
+
+        var session = ChatSession(support: support)
+        let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+        await session.ask(
+            "Cria um card no Backlog no repo acme/storefront dependendo de Aaaa1111",
+            context: context,
+            material: material,
+            run: FakeChatRunner([echoReply(reply)])
+        )
+
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].proposals.count == 1)
+        #expect(session.turns[0].proposals[0].state == .ready)
+        #expect(session.turns[0].proposals[0].proposal.list == .backlog)
     }
 }
 
