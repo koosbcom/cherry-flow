@@ -1768,6 +1768,100 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         }
     }
 
+    @Test("CF-501 F4 repair asking for missing metadata with proposals: [] and extra top-level why field withdraws incomplete creates and preserves format warning")
+    func incompleteCreateWithdrawnWhenClarificationHasExtraTopLevelField() async throws {
+        let incompleteCases: [(label: String, proposal: [String: Any])] = [
+            ("Backlog", [
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Add gift wrap",
+                "after": "Support gift wrap at checkout.",
+                "why": "Customer request",
+            ]),
+            ("To Do", [
+                "id": "p1",
+                "kind": "create",
+                "list": "To Do",
+                "title": "[Storefront] Add gift wrap",
+                "after": "## Acceptance criteria\n- tests pass",
+                "why": "Customer request",
+            ]),
+        ]
+
+        for (label, proposal) in incompleteCases {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let incompleteFirst = replyEnvelope([
+                "answer": "Proposing card.",
+                "proposals": [proposal],
+            ])
+            let askWithExtraWhy = replyEnvelope([
+                "answer": "Qual repositório (owner/repo) e de quais cards ele depende?",
+                "why": "Preciso desses dados antes de propor o card.",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(incompleteFirst), echoReply(askWithExtraWhy)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Cria um card para gift wrap (\(label))", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].answer?.contains("repositório") == true)
+            #expect(session.turns[0].proposals.isEmpty)
+            #expect(try ChatProposalStore(support: support).load().isEmpty)
+            #expect(session.problem?.contains("\"why\"") == true)
+            #expect(session.turns[0].problem?.contains("\"why\"") == true)
+        }
+
+        // If `proposals` itself failed shape parsing (so `proposals` ended up empty only because a broken
+        // proposal was dropped), keep the original refused proposal and surface the format warning.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let incompleteFirst = replyEnvelope([
+                "answer": "Proposing card.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "Backlog",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Support gift wrap at checkout.",
+                    "why": "Customer request",
+                ]],
+            ])
+            let malformedProposalsFix = replyEnvelope([
+                "answer": "Updated proposal.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": "NotAList",
+                    "title": "[Storefront] Add gift wrap",
+                    "after": "Repo: acme/storefront\nDepends on: none",
+                    "why": "Customer request",
+                ]],
+            ])
+
+            let runner = FakeChatRunner([echoReply(incompleteFirst), echoReply(malformedProposalsFix)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Cria um card para gift wrap", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.count == 1)
+            #expect(session.problem?.contains("NotAList") == true)
+        }
+    }
+
     @Test("CF-501 F5 real chat session preserves imported card shortLink aliases for Backlog create dependencies")
     func backlogCreateWithImportedCardShortLinkPassesThroughSession() async throws {
         let support = try makeTempSupport()

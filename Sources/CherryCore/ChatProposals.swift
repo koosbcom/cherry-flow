@@ -312,6 +312,14 @@ public func parseChatReply(_ reply: String, credentials: Set<String> = []) -> Ch
     return ChatReply(answer: answer, blocks: blocks, proposals: proposals, problems: problems)
 }
 
+/// True when `parseChatReply` reported a shape error while parsing `proposals`, so an empty
+/// `proposals` list may reflect a dropped malformed proposal rather than an intentional withdrawal.
+func replyHasProposalShapeProblem(_ reply: ChatReply) -> Bool {
+    reply.problems.contains { problem in
+        problem.hasPrefix("\"proposals\"") || problem.hasPrefix("proposal ")
+    }
+}
+
 private func chatReplyJSON(_ text: String) throws -> String {
     var body = try chatReplyBody(text)
     if body.hasPrefix("```") {

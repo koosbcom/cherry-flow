@@ -650,7 +650,7 @@ public struct ChatSession: Equatable, Sendable {
                 }
                 let replyHasMessage = !(fixedEval.reply.answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     || !(fixedEval.reply.blocks ?? []).isEmpty
-                let allowWithdraw = remainingShapeProblem == nil && replyHasMessage
+                let allowWithdraw = replyHasMessage && !replyHasProposalShapeProblem(fixedEval.reply)
                 chosenItems = mergeUnresolvedRefusals(
                     from: firstEval.items,
                     into: items,
