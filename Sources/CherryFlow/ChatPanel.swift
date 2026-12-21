@@ -34,6 +34,7 @@ struct ChatPanel: View {
     // CF-505: start at the newest messages on open, reopen, or once messages finish loading.
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var scrollTracker = ChatScrollTracker()
+    @State private var latestScrollViewport: ChatScrollViewport?
     @State private var scrollPinToken = 0
     @State private var scrollSettleTask: Task<Void, Never>?
 
@@ -234,11 +235,19 @@ struct ChatPanel: View {
             handleScroll(scrollTracker.update(newSnapshot, reduceMotion: still))
         }
         .onScrollGeometryChange(for: ChatScrollViewport.self) { geometry in
-            ChatScrollViewport(
+            let maxOffsetY = max(
+                -geometry.contentInsets.top,
+                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+            )
+            let gap = max(0, maxOffsetY - geometry.contentOffset.y)
+            return ChatScrollViewport(
                 containerHeight: Double(geometry.containerSize.height.rounded()),
-                contentHeight: Double(geometry.contentSize.height.rounded())
+                contentHeight: Double(geometry.contentSize.height.rounded()),
+                maxOffsetY: Double(maxOffsetY.rounded(.up)),
+                distanceFromBottom: gap <= 0.5 ? 0 : Double(gap.rounded(.up))
             )
         } action: { _, viewport in
+            latestScrollViewport = viewport
             handleScroll(scrollTracker.viewportChanged(viewport, reduceMotion: still))
         }
         .onScrollPhaseChange { _, newPhase in
@@ -266,9 +275,20 @@ struct ChatPanel: View {
         scrollSettleTask = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled, scrollTracker.isPinningToBottom, token == scrollPinToken else { return }
-            applyScroll(action)
-            try? await Task.sleep(for: .milliseconds(450))
+            if latestScrollViewport?.isAtBottom != true {
+                applyScroll(action)
+            }
+            // Wait past RootView's Motion.morph return spring so deferred layout and scrollbar widths settle.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, scrollTracker.isPinningToBottom, token == scrollPinToken else { return }
+            if action == .jumpToBottom, latestScrollViewport?.isAtBottom != true {
+                applyScroll(.jumpToBottom)
+            }
+            try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled, token == scrollPinToken else { return }
+            if scrollTracker.isPinningToBottom, latestScrollViewport?.isAtBottom != true {
+                applyScroll(.jumpToBottom)
+            }
             scrollTracker.finishPinning()
         }
     }
@@ -278,11 +298,30 @@ struct ChatPanel: View {
         case .none:
             break
         case .jumpToBottom:
-            scrollPosition.scrollTo(edge: .bottom)
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                scrollToBottom()
+            }
         case .animateToBottom:
             withAnimation(.cherrySpring) {
+                scrollToBottom()
+            }
+        }
+    }
+
+    private func scrollToBottom() {
+        // Prefer an explicit y offset once measured so repeated pin passes after layout growth
+        // still move the scroll view even when `scrollPosition` already holds `edge: .bottom`.
+        if let viewport = latestScrollViewport, viewport.overflows {
+            let targetY = CGFloat(viewport.maxOffsetY)
+            if scrollPosition.point?.y != targetY {
+                scrollPosition.scrollTo(y: targetY)
+            } else {
                 scrollPosition.scrollTo(edge: .bottom)
             }
+        } else {
+            scrollPosition.scrollTo(edge: .bottom)
         }
     }
 

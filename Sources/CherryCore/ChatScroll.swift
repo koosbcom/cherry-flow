@@ -92,19 +92,35 @@ public enum ChatScrollAction: Equatable, Sendable {
     case animateToBottom
 }
 
-/// The scroll view's container and content heights, used to re-align after deferred layout passes.
+/// The scroll view's container, content height, maximum offset, and bottom gap,
+/// used to re-align after deferred layout passes and return transitions.
 public struct ChatScrollViewport: Equatable, Sendable {
     public var containerHeight: Double
     public var contentHeight: Double
+    public var maxOffsetY: Double
+    public var distanceFromBottom: Double?
 
-    public init(containerHeight: Double, contentHeight: Double) {
+    public init(
+        containerHeight: Double,
+        contentHeight: Double,
+        maxOffsetY: Double = 0,
+        distanceFromBottom: Double? = nil
+    ) {
         self.containerHeight = containerHeight
         self.contentHeight = contentHeight
+        self.maxOffsetY = maxOffsetY
+        self.distanceFromBottom = distanceFromBottom
     }
 
     /// True when the viewport is measured and its content is taller than the visible area.
     public var overflows: Bool {
         containerHeight > 0 && contentHeight > containerHeight
+    }
+
+    /// True when the scroll offset is already resting at the bottom within half a point.
+    public var isAtBottom: Bool {
+        guard let distanceFromBottom else { return false }
+        return distanceFromBottom <= 0.5
     }
 }
 
@@ -203,17 +219,25 @@ public struct ChatScrollTracker: Equatable, Sendable {
         return reduceMotion ? .jumpToBottom : .animateToBottom
     }
 
-    /// Called when the scroll view's container or content height changes during layout.
+    /// Called when the scroll view's container, content height, or bottom gap changes during layout.
     public mutating func viewportChanged(_ viewport: ChatScrollViewport, reduceMotion: Bool) -> ChatScrollAction {
-        guard lastViewport != viewport else { return .none }
+        let previous = lastViewport
+        guard previous != viewport else { return .none }
         lastViewport = viewport
         guard isPinningToBottom,
               lastSnapshot?.isPresented == true,
               lastSnapshot?.hasContent == true,
-              viewport.overflows else {
+              viewport.overflows,
+              !viewport.isAtBottom else {
             return .none
         }
-        return (pinAnimated && !reduceMotion) ? .animateToBottom : .jumpToBottom
+        if pinAnimated && !reduceMotion {
+            let layoutChanged = previous?.containerHeight != viewport.containerHeight
+                || previous?.contentHeight != viewport.contentHeight
+                || previous?.maxOffsetY != viewport.maxOffsetY
+            return layoutChanged ? .animateToBottom : .none
+        }
+        return .jumpToBottom
     }
 
     /// Called when the user scrolls manually so the view never fights their scroll position.

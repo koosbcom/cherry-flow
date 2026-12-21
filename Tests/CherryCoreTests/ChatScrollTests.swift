@@ -199,4 +199,44 @@ import Testing
         #expect(!tracker.isPinningToBottom)
         #expect(tracker.awaitingInitialMessages)
     }
+
+    @Test("CF-505 viewportChanged re-aligns when short of bottom and stays quiet once at bottom") func viewportBottomGap() {
+        let chat = ChatSession(id: "sess-1", turns: [answeredTurn(id: "t1"), answeredTurn(id: "t2")])
+        var tracker = ChatScrollTracker()
+        #expect(tracker.appear(chat.scrollSnapshot(isPresented: true)) == .jumpToBottom)
+
+        // Still 33 pt short of the bottom after layout: must jump again.
+        let short = ChatScrollViewport(containerHeight: 700, contentHeight: 4200, maxOffsetY: 3500, distanceFromBottom: 33)
+        #expect(tracker.viewportChanged(short, reduceMotion: false) == .jumpToBottom)
+
+        // Settled at the bottom: no redundant scroll.
+        let settled = ChatScrollViewport(containerHeight: 700, contentHeight: 4200, maxOffsetY: 3500, distanceFromBottom: 0)
+        #expect(tracker.viewportChanged(settled, reduceMotion: false) == .none)
+
+        // Layout grows after return: must jump again to the new max offset.
+        let grown = ChatScrollViewport(containerHeight: 700, contentHeight: 4346, maxOffsetY: 3646, distanceFromBottom: 146)
+        #expect(tracker.viewportChanged(grown, reduceMotion: false) == .jumpToBottom)
+    }
+
+    @Test("CF-505 animated scroll does not restart on progress ticks when layout size is unchanged") func animatedProgressDoesNotRestart() {
+        var chat = ChatSession(id: "sess-1", turns: [answeredTurn(id: "t1")])
+        var tracker = ChatScrollTracker()
+        #expect(tracker.appear(chat.scrollSnapshot(isPresented: true)) == .jumpToBottom)
+        tracker.finishPinning()
+
+        _ = chat.begin("Follow-up?", context: context)
+        #expect(tracker.update(chat.scrollSnapshot(isPresented: true), reduceMotion: false) == .animateToBottom)
+
+        // New turn increases content height: starts the animated scroll once.
+        let grown = ChatScrollViewport(containerHeight: 700, contentHeight: 1400, maxOffsetY: 700, distanceFromBottom: 120)
+        #expect(tracker.viewportChanged(grown, reduceMotion: false) == .animateToBottom)
+
+        // Mid-animation progress ticks reduce distanceFromBottom without changing layout dimensions: do not restart animation.
+        let midAnimation = ChatScrollViewport(containerHeight: 700, contentHeight: 1400, maxOffsetY: 700, distanceFromBottom: 60)
+        #expect(tracker.viewportChanged(midAnimation, reduceMotion: false) == .none)
+
+        // Another deferred block grows content height further: retargets cleanly.
+        let grewAgain = ChatScrollViewport(containerHeight: 700, contentHeight: 1520, maxOffsetY: 820, distanceFromBottom: 180)
+        #expect(tracker.viewportChanged(grewAgain, reduceMotion: false) == .animateToBottom)
+    }
 }
