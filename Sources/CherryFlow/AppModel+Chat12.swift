@@ -5,8 +5,7 @@ import CherryCore
 // Every decision is a tested CherryCore function (ChatAppGlue): which screen and id the agent is told (`chatContext`),
 // what it reads (`chatMaterial`, `chatProjectRepos`), what a card looked like at Apply (`cardSnapshot`), how a write
 // leaves (`chatDispatch`) and how a decision answer settles (`ChatSession.settle`). This file gathers inputs and sends writes.
-// The only processes it starts: `claude` through `ChatSession.ask` (whose runner, `ChatReadyRunner`, checks that same
-// executable with `claudeReady` before each launch) and `git log` (`chatHistoryArguments`) in each repo clone.
+// ChatSession checks Claude before each launch and can use the restricted Codex backup for Decisions.
 
 extension AppModel {
     // MARK: Asking
@@ -51,7 +50,7 @@ extension AppModel {
             newChat()
             say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
         }
-        guard let claude = findClaude() else {
+        guard let claude = chat.usingBackup ? "claude" : findClaude() else {
             chat.problem = String(localized: "Claude Code was not found. Install it, then ask again.", table: "AppMessages", bundle: .cherry)
             if !pendingAttachments.isEmpty { chatAttachments = pendingAttachments }
             return
@@ -73,6 +72,7 @@ extension AppModel {
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
         var session = chat
+        let backup = chatBackup(for: shown.screen, project: project, continuing: session.usingBackup)
         let outcome = await session.ask(
             text,
             context: context,
@@ -80,6 +80,7 @@ extension AppModel {
             decisions: snapshot.decisions,
             attachments: pendingAttachments,
             language: .app, // the reply follows the app's language (CF-420)
+            backup: backup,
             run: ChatReadyRunner(ProcessRunner())
         )
         guard epoch == chatEpoch else {
@@ -111,6 +112,14 @@ extension AppModel {
             let restored = pendingAttachments.filter { !currentIDs.contains($0.id) }
             chatAttachments = restored + chatAttachments
         }
+    }
+
+    private func chatBackup(for screen: ChatAppScreen, project: String, continuing: Bool) -> ChatBackup? {
+        guard screen == .decisions || continuing,
+              let codex = ChatBackup.findCodex(),
+              let reader = Bundle.main.executableURL else { return nil }
+        let chain = modelChain(.question, settings: appSettings, project: step9(project), repo: nil)
+        return ChatBackup(chain: chain, executable: codex, materialReader: reader.path, run: ProcessRunner().run(_:in:input:))
     }
 
     /// The canned reply of `--sample`: no runner, no files. It edits the card on screen, else the first sample card.

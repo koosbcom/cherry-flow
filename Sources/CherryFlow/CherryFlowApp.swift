@@ -61,6 +61,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Launch {
     static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.count >= 3, arguments[1] == "--chat-read-material" {
+            let folder = URL(fileURLWithPath: arguments[2], isDirectory: true)
+            let reader = ChatMaterialReader(folder: folder, paths: Array(arguments.dropFirst(3)))
+            while let line = readLine() {
+                if let reply = reader.handle(line) {
+                    FileHandle.standardOutput.write(reply + Data([10]))
+                }
+            }
+            return
+        }
         Localization.installCoreText()
         // `--fly-probe-still`: Reduce Motion on for this process only, the way `-reduceMotion YES` does, before AppKit or SwiftUI
         // read it, so every view sees it as with the system setting on. The system setting itself is left alone (CF-335).

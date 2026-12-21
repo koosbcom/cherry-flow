@@ -21,6 +21,40 @@ public struct ProcessRunner: CommandRunner {
     public var environment: [String: String]?
     public init(environment: [String: String]? = nil) { self.environment = environment }
     public func run(_ args: [String], in dir: URL) -> CommandResult {
+        run(args, in: dir, stdin: .nullDevice, stderr: nil)
+    }
+
+    /// A file descriptor holds large prompts outside argv and feeds them to the child without pipe backpressure.
+    public func run(_ args: [String], in dir: URL, input: Data) -> CommandResult {
+        guard let stdin = anonymousProcessFile(), let stderr = anonymousProcessFile() else {
+            return CommandResult(status: 1, out: "", err: "Could not prepare process input.")
+        }
+        do {
+            try stdin.write(contentsOf: input)
+            try stdin.seek(toOffset: 0)
+        } catch {
+            return CommandResult(status: 1, out: "", err: "Could not prepare process input.")
+        }
+        return run(args, in: dir, stdin: stdin, stderr: stderr)
+    }
+
+    private func anonymousProcessFile() -> FileHandle? {
+        let template = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-process-XXXXXX").path
+        var name = template.utf8CString
+        let fd = name.withUnsafeMutableBufferPointer { buffer -> Int32 in
+            guard let path = buffer.baseAddress else { return -1 }
+            return mkstemp(path)
+        }
+        guard fd >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let removed = name.withUnsafeBufferPointer { buffer -> Bool in
+            guard let path = buffer.baseAddress else { return false }
+            return unlink(path) == 0
+        }
+        return removed ? handle : nil
+    }
+
+    private func run(_ args: [String], in dir: URL, stdin: FileHandle, stderr: FileHandle?) -> CommandResult {
         let p = Process(), out = Pipe(), err = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = args
@@ -28,10 +62,21 @@ public struct ProcessRunner: CommandRunner {
         var env = environment ?? ProcessInfo.processInfo.environment
         env["GIT_TERMINAL_PROMPT"] = "0"; env["GH_PROMPT_DISABLED"] = "1"
         p.environment = env
-        p.standardOutput = out; p.standardError = err; p.standardInput = FileHandle.nullDevice
+        p.standardOutput = out
+        p.standardError = stderr.map { $0 as Any } ?? err
+        p.standardInput = stdin
         do { try p.run() } catch { return CommandResult(status: 127, out: "", err: "\(error)") }
-        let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        let o = out.fileHandleForReading.readDataToEndOfFile()
+        let e: Data
+        if let stderr {
+            // A file lets this child write diagnostics while stdout is drained.
+            p.waitUntilExit()
+            try? stderr.seek(toOffset: 0)
+            e = (try? stderr.readToEnd()) ?? Data()
+        } else {
+            e = err.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+        }
         return CommandResult(status: p.terminationStatus, out: String(decoding: o, as: UTF8.self), err: String(decoding: e, as: UTF8.self))
     }
 }
