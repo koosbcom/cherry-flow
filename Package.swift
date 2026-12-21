@@ -23,6 +23,10 @@ targets.append(.executableTarget(
     name: "CherryFlow", dependencies: ["CherryCore"], resources: [.process("Resources")],
     swiftSettings: [.swiftLanguageMode(.v5)]
 ))
+targets.append(.testTarget(
+    name: "CherryFlowTests", dependencies: ["CherryFlow", "CherryCore"],
+    swiftSettings: [.swiftLanguageMode(.v5)]
+))
 #endif
 
 // CherryCore also builds for iOS so an iPad app can link it; the other targets stay Mac and Linux only.

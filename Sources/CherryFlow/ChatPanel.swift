@@ -31,6 +31,20 @@ struct ChatPanel: View {
     @State private var droppingFiles = false
     @State private var draftSelection: TextSelection?
     @State private var fieldHeight: Double = chatComposerMinHeight
+    // CF-505: start at the newest messages on open, reopen, or once messages finish loading.
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var scrollTracker = ChatScrollTracker()
+    @State private var latestScrollViewport: ChatScrollViewport?
+    @State private var scrollPinToken = 0
+    @State private var scrollSettleTask: Task<Void, Never>?
+
+    private var isChatPresented: Bool {
+        model.chatOpen && !model.featureOpen && !model.addingProject
+    }
+
+    private var scrollSnapshot: ChatScrollSnapshot {
+        model.chat.scrollSnapshot(isPresented: isChatPresented)
+    }
 
     private var draftBinding: Binding<String> {
         Binding(get: { model.chatDraft }, set: { model.chatDraft = $0 })
@@ -116,7 +130,7 @@ struct ChatPanel: View {
         }
         .dismissOnOutsideClick(
             id: "chat-panel",
-            isPresented: { model.chatOpen && !model.featureOpen && !model.addingProject },
+            isPresented: { isChatPresented },
             kind: .overlay,
             zOrder: PanelLayer.chat
         ) {
@@ -177,52 +191,137 @@ struct ChatPanel: View {
     }
 
     private var conversation: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    if model.chat.turns.isEmpty && !model.chat.working {
-                        emptyState
-                    }
-                    ForEach(model.chat.turns) { turn in
-                        ChatTurnView(turn: turn, entry: entry)
-                            .id(turn.id)
-                            .transition(entry)
-                    }
-                    if model.chat.working {
-                        HStack(spacing: 10) {
-                            ThinkingDots()
-                            Text(String(localized: "Thinking\u{2026}", table: "Shell", bundle: .cherry))
-                                .font(.system(size: 13))
-                                .foregroundStyle(Color.soft)
-                        }
-                        .padding(.horizontal, 4)
-                        .id("chat-working")
-                        .transition(entry)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(String(localized: "The agent is thinking", table: "Shell", bundle: .cherry))
-                    }
-                    Color.clear.frame(height: 1).id("chat-bottom")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if model.chat.turns.isEmpty && !model.chat.working {
+                    emptyState
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // CF-356: questions, answers and the thinking row come in with the app's spring (a fade with Reduce Motion).
-                .animation(Motion.a(.cherrySpring, still), value: model.chat.turnMarks)
-                .animation(Motion.a(.cherrySpring, still), value: model.chat.working)
+                ForEach(model.chat.turns) { turn in
+                    ChatTurnView(turn: turn, entry: entry)
+                        .id(turn.id)
+                        .transition(entry)
+                }
+                if model.chat.working {
+                    HStack(spacing: 10) {
+                        ThinkingDots()
+                        Text(String(localized: "Thinking\u{2026}", table: "Shell", bundle: .cherry))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Color.soft)
+                    }
+                    .padding(.horizontal, 4)
+                    .id("chat-working")
+                    .transition(entry)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(String(localized: "The agent is thinking", table: "Shell", bundle: .cherry))
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .onChange(of: model.chat.turns.count) { _, _ in scrollToBottom(proxy) }
-            .onChange(of: model.chat.working) { _, _ in scrollToBottom(proxy) }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // CF-356: questions, answers and the thinking row come in with the app's spring (a fade with Reduce Motion).
+            .animation(Motion.a(.cherrySpring, still), value: model.chat.turnMarks)
+            .animation(Motion.a(.cherrySpring, still), value: model.chat.working)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .scrollPosition($scrollPosition)
+        .onAppear {
+            handleScroll(scrollTracker.appear(scrollSnapshot))
+        }
+        .onDisappear {
+            scrollSettleTask?.cancel()
+            scrollSettleTask = nil
+        }
+        .onChange(of: scrollSnapshot) { _, newSnapshot in
+            handleScroll(scrollTracker.update(newSnapshot, reduceMotion: still))
+        }
+        .onScrollGeometryChange(for: ChatScrollViewport.self) { geometry in
+            let maxOffsetY = max(
+                -geometry.contentInsets.top,
+                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+            )
+            let gap = max(0, maxOffsetY - geometry.contentOffset.y)
+            return ChatScrollViewport(
+                containerHeight: Double(geometry.containerSize.height.rounded()),
+                contentHeight: Double(geometry.contentSize.height.rounded()),
+                maxOffsetY: Double(maxOffsetY.rounded(.up)),
+                distanceFromBottom: gap <= 0.5 ? 0 : Double(gap.rounded(.up))
+            )
+        } action: { _, viewport in
+            latestScrollViewport = viewport
+            handleScroll(scrollTracker.viewportChanged(viewport, reduceMotion: still))
+        }
+        .onScrollPhaseChange { _, newPhase in
+            if newPhase == .interacting || newPhase == .tracking {
+                scrollTracker.userDidScroll()
+                scrollSettleTask?.cancel()
+                scrollSettleTask = nil
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        if still {
-            proxy.scrollTo("chat-bottom", anchor: .bottom)
-        } else {
-            withAnimation(.cherrySpring) {
-                proxy.scrollTo("chat-bottom", anchor: .bottom)
+    private func handleScroll(_ action: ChatScrollAction) {
+        guard action != .none else {
+            if !scrollTracker.isPinningToBottom {
+                scrollSettleTask?.cancel()
+                scrollSettleTask = nil
             }
+            return
+        }
+        scrollPinToken += 1
+        let token = scrollPinToken
+        applyScroll(action)
+        scrollSettleTask?.cancel()
+        scrollSettleTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, scrollTracker.isPinningToBottom, token == scrollPinToken else { return }
+            if latestScrollViewport?.isAtBottom != true {
+                applyScroll(action)
+            }
+            // Wait past RootView's Motion.morph return spring so deferred layout and scrollbar widths settle.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, scrollTracker.isPinningToBottom, token == scrollPinToken else { return }
+            if action == .jumpToBottom, latestScrollViewport?.isAtBottom != true {
+                applyScroll(.jumpToBottom)
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, token == scrollPinToken else { return }
+            if scrollTracker.isPinningToBottom, latestScrollViewport?.isAtBottom != true {
+                applyScroll(.jumpToBottom)
+            }
+            scrollTracker.finishPinning()
+        }
+    }
+
+    private func applyScroll(_ action: ChatScrollAction) {
+        switch action {
+        case .none:
+            break
+        case .jumpToBottom:
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                scrollToBottom()
+            }
+        case .animateToBottom:
+            withAnimation(.cherrySpring) {
+                scrollToBottom()
+            }
+        }
+    }
+
+    private func scrollToBottom() {
+        // Prefer an explicit y offset once measured so repeated pin passes after layout growth
+        // still move the scroll view even when `scrollPosition` already holds `edge: .bottom`.
+        if let viewport = latestScrollViewport, viewport.overflows {
+            let targetY = CGFloat(viewport.maxOffsetY)
+            if scrollPosition.point?.y != targetY {
+                scrollPosition.scrollTo(y: targetY)
+            } else {
+                scrollPosition.scrollTo(edge: .bottom)
+            }
+        } else {
+            scrollPosition.scrollTo(edge: .bottom)
         }
     }
 
