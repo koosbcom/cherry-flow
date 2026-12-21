@@ -951,4 +951,177 @@ private func makeDecision(
         let nonMetaFix = chatFixRequest(problems: [], refusals: [nonMetaRefusal])
         #expect(!nonMetaFix.contains("do not guess or assume `Depends on: none`"))
     }
+
+    @Test("CF-501 F2/F3 create enforces owner/repo format and strict Depends on: parsing in Backlog and To Do")
+    func createEnforcesOwnerRepoAndStrictDependsOn() {
+        let existing = [
+            CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
+            CardSnapshot(card: "CF-11", shortLink: "Bbbb2222", title: "[Storefront] Second card", desc: standaloneContractDesc, list: .backlog),
+        ]
+
+        // Valid owner/repo (including Cherry Flow's `· Path:` suffix) and multiple strict dependencies.
+        let validBacklog = ChatProposal(
+            id: "v1",
+            kind: .create,
+            after: "Repo: acme/storefront · Path: Sources/Cart\nDepends on: D1 CF-10 merged, D2 Aaaa1111\n\nFollow-up.",
+            list: .backlog,
+            title: "[Storefront] Valid backlog create",
+            why: "Valid."
+        )
+        #expect((try? validate(validBacklog, project: "Storefront", cards: existing, decisions: []).get()) != nil)
+
+        // F2: Repo: must be owner/repo as the dispatcher reads it.
+        let badRepos = [
+            "Repo: storefront",
+            "Repo: https://github.com/acme/storefront",
+            "Repo: github.com/acme/storefront",
+            "Repo: ./storefront",
+            "Repo: acme/..",
+            "Repo: acme/storefront\nRepo: acme/other",
+        ]
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nNotes."
+            for (idx, repoHeader) in badRepos.enumerated() {
+                let p = ChatProposal(
+                    id: "f2-\(list.rawValue)-\(idx)",
+                    kind: .create,
+                    after: "\(repoHeader)\nDepends on: none\(suffix)",
+                    list: list,
+                    title: "[Storefront] Bad repo",
+                    why: "Test"
+                )
+                guard case .failure(let refusal) = validate(p, project: "Storefront", cards: existing, decisions: []) else {
+                    Issue.record("Expected \(list.rawValue) create with '\(repoHeader)' to be refused")
+                    continue
+                }
+                #expect(refusal.reason.contains("Repo:"))
+            }
+        }
+
+        // F3: Depends on: accepts none only as whole value and validates every entry.
+        let badDeps = [
+            "Depends on: none, D1 CF-10",
+            "Depends on: D1 CF-10, none",
+            "Depends on: D1 CF-10, CF-11",
+            "Depends on: D1 CF-10 CF-11",
+            "Depends on: D1 CF-10,",
+            "Depends on: d1 CF-10",
+            "Depends on: D1 CF-10\nDepends on: D2 CF-11",
+        ]
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nNotes."
+            for (idx, depHeader) in badDeps.enumerated() {
+                let p = ChatProposal(
+                    id: "f3-\(list.rawValue)-\(idx)",
+                    kind: .create,
+                    after: "Repo: acme/storefront\n\(depHeader)\(suffix)",
+                    list: list,
+                    title: "[Storefront] Bad deps",
+                    why: "Test"
+                )
+                guard case .failure(let refusal) = validate(p, project: "Storefront", cards: existing, decisions: []) else {
+                    Issue.record("Expected \(list.rawValue) create with '\(depHeader)' to be refused")
+                    continue
+                }
+                #expect(refusal.reason.contains("Depends on:"))
+            }
+        }
+    }
+
+    @Test("CF-501 F1 ChatCreateContext requires conversation grounding for Repo: and Depends on:")
+    func createRequiresConversationGrounding() {
+        let existing = [
+            CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
+        ]
+        let screen = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+        // Guessing both Repo: and Depends on: none is refused in both Backlog and To Do.
+        let emptyCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card para melhorar o checkout",
+            screenContext: screen,
+            knownRepos: ["acme/storefront"],
+            cards: existing
+        )
+        #expect(emptyCtx.establishedRepos.isEmpty)
+        #expect(!emptyCtx.confirmedNoDependencies)
+
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let desc = list == .toDo
+                ? "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass"
+                : "Repo: acme/storefront\nDepends on: none\n\nCheckout improvement."
+            let p = ChatProposal(id: "g1", kind: .create, after: desc, list: list, title: "[Storefront] Checkout", why: "Test")
+            guard case .failure(let refusal) = validate(p, project: "Storefront", cards: existing, createContext: emptyCtx) else {
+                Issue.record("Expected unconfirmed \(list.rawValue) create to be refused")
+                continue
+            }
+            #expect(refusal.reason.contains("Repo:"))
+            #expect(refusal.reason.contains("Depends on:"))
+        }
+
+        // Repo given, dependencies NOT confirmed -> Depends on: none still refused.
+        let repoOnlyCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no repo acme/storefront para melhorar o checkout",
+            screenContext: screen,
+            knownRepos: ["acme/storefront"],
+            cards: existing
+        )
+        #expect(repoOnlyCtx.establishedRepos == ["acme/storefront"])
+        #expect(!repoOnlyCtx.confirmedNoDependencies)
+
+        let guessedNone = ChatProposal(
+            id: "g2",
+            kind: .create,
+            after: "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass",
+            list: .toDo,
+            title: "[Storefront] Checkout",
+            why: "Test"
+        )
+        guard case .failure(let depRefusal) = validate(guessedNone, project: "Storefront", cards: existing, createContext: repoOnlyCtx) else {
+            Issue.record("Expected unconfirmed Depends on: none to be refused")
+            return
+        }
+        #expect(depRefusal.reason.contains("Depends on:"))
+
+        // Multi-turn clarification establishes repo + confirmed no dependencies (including short negative reply).
+        let askTurn = ChatTurn(
+            question: "Cria um card no Backlog para melhorar o checkout",
+            context: screen,
+            blocks: [.note("Qual repositório (owner/repo) devo usar e esse card depende de algum outro card?")]
+        )
+        let clarifiedCtx = ChatCreateContext.from(
+            turns: [askTurn],
+            question: "acme/storefront, não",
+            screenContext: screen,
+            knownRepos: ["acme/storefront"],
+            cards: existing
+        )
+        #expect(clarifiedCtx.establishedRepos == ["acme/storefront"])
+        #expect(clarifiedCtx.confirmedNoDependencies)
+        #expect((try? validate(guessedNone, project: "Storefront", cards: existing, createContext: clarifiedCtx).get()) != nil)
+
+        // Prior unrelated card lookup does not falsely establish that card as a dependency.
+        let lookupTurn = ChatTurn(question: "O que o CF-10 faz?", context: screen, answer: "CF-10 trata do carrinho.")
+        let unrelatedCtx = ChatCreateContext.from(
+            turns: [lookupTurn],
+            question: "Cria um card no acme/storefront para logs",
+            screenContext: screen,
+            knownRepos: ["acme/storefront"],
+            cards: existing
+        )
+        #expect(unrelatedCtx.establishedDependencies.isEmpty)
+
+        // GitHub URL + shortLink alias dependency grounds both CF id and shortLink.
+        let depCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no https://github.com/acme/storefront dependendo de Aaaa1111",
+            screenContext: screen,
+            knownRepos: ["acme/storefront"],
+            cards: existing
+        )
+        #expect(depCtx.establishedRepos == ["acme/storefront"])
+        #expect(depCtx.establishedDependencies.contains("Aaaa1111"))
+        #expect(depCtx.establishedDependencies.contains("CF-10"))
+    }
 }

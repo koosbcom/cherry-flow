@@ -1464,7 +1464,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         let material = sampleMaterial(support: support)
         let context = ChatScreenContext(screen: "Board", project: "Storefront")
 
-        await session.ask("Create a gift wrap card", context: context, material: material, run: runner)
+        await session.ask("Create a gift wrap card in acme/storefront with no dependencies", context: context, material: material, run: runner)
 
         #expect(runner.calls.count == 2)
         #expect(session.problem == nil)
@@ -1520,7 +1520,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         let material = sampleMaterial(support: support)
         let context = ChatScreenContext(screen: "Board", project: "Storefront")
 
-        await session.ask("Create two cards", context: context, material: material, run: runner)
+        await session.ask("Create two cards in acme/storefront with no dependencies", context: context, material: material, run: runner)
 
         #expect(runner.calls.count == 2)
         #expect(session.problem == nil)
@@ -1642,6 +1642,176 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             #expect(session.turns[0].proposals[0].state == .ready)
             #expect(session.turns[0].proposals[0].proposal.list == .backlog)
         }
+    }
+
+    @Test("CF-501 F1/F4 unconfirmed Depends on: none is refused in Backlog and To Do; fix asking with proposals: [] removes the incomplete card")
+    func unconfirmedCreateRefusedAndWithdrawnOnClarification() async throws {
+        // Backlog & To Do: agent guesses Depends on: none without user confirmation; repair drops create and asks user -> proposals == [].
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let desc = list == .toDo
+                ? "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass"
+                : "Repo: acme/storefront\nDepends on: none\n\nSupport gift wrap."
+            let guessedCreate = replyEnvelope([
+                "answer": "Proposing the card.",
+                "proposals": [[
+                    "id": "p1",
+                    "kind": "create",
+                    "list": list.rawValue,
+                    "title": "[Storefront] Add gift wrap",
+                    "after": desc,
+                    "why": "Customer request",
+                ]],
+            ])
+            let askForMissing = replyEnvelope([
+                "answer": "Esse card depende de algum outro card ou posso confirmar que não há dependências?",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(guessedCreate), echoReply(askForMissing)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+            await session.ask("Cria um card no repo acme/storefront para gift wrap", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.problem == nil)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.isEmpty)
+            #expect(session.turns[0].answer?.contains("depende") == true)
+            #expect(try ChatProposalStore(support: support).load().isEmpty)
+
+            // Turn 2: user confirms no dependencies -> Apply is now unlocked (.ready).
+            let readyReply = replyEnvelope([
+                "answer": "Pronto, aqui está a proposta confirmada.",
+                "proposals": [[
+                    "id": "p2",
+                    "kind": "create",
+                    "list": list.rawValue,
+                    "title": "[Storefront] Add gift wrap",
+                    "after": desc,
+                    "why": "Confirmed no dependencies.",
+                ]],
+            ])
+            await session.ask("Não tem dependências", context: context, material: material, run: FakeChatRunner([echoReply(readyReply)]))
+
+            #expect(session.problem == nil)
+            #expect(session.turns.count == 2)
+            #expect(session.turns[1].proposals.count == 1)
+            #expect(session.turns[1].proposals[0].state == .ready)
+        }
+
+        // F4 preservation check: withdrawing a create for missing metadata still keeps unrelated illegal refusals.
+        do {
+            let support = try makeTempSupport()
+            defer { try? FileManager.default.removeItem(at: support) }
+
+            let mixedFirst = replyEnvelope([
+                "answer": "Creating a card and moving CF-12 to Done.",
+                "proposals": [
+                    [
+                        "id": "p1",
+                        "kind": "create",
+                        "list": "Backlog",
+                        "title": "[Storefront] Add gift wrap",
+                        "after": "Repo: acme/storefront\nDepends on: none\n\nGift wrap.",
+                        "why": "New card",
+                    ],
+                    [
+                        "id": "p2",
+                        "kind": "move",
+                        "card": "CF-12",
+                        "before": "Backlog",
+                        "list": "Done",
+                        "why": "Illegal move",
+                    ],
+                ],
+            ])
+            let clarifyOnly = replyEnvelope([
+                "answer": "Confirme se o novo card tem dependências antes de eu propor a criação.",
+                "proposals": [],
+            ])
+
+            let runner = FakeChatRunner([echoReply(mixedFirst), echoReply(clarifyOnly)])
+            var session = ChatSession(support: support)
+            let material = sampleMaterial(support: support)
+            let context = ChatScreenContext(screen: "Board", project: "Storefront")
+
+            await session.ask("Create gift wrap in acme/storefront and move CF-12 to Done", context: context, material: material, run: runner)
+
+            #expect(runner.calls.count == 2)
+            #expect(session.turns.count == 1)
+            #expect(session.turns[0].proposals.count == 1)
+            #expect(session.turns[0].proposals[0].proposal.kind == .move)
+            if case .refused = session.turns[0].proposals[0].state {
+                // Expected: unrelated move refusal stays visible.
+            } else {
+                Issue.record("Expected unrelated illegal move refusal to remain visible")
+            }
+        }
+    }
+
+    @Test("CF-501 F5 real chat session preserves imported card shortLink aliases for Backlog create dependencies")
+    func backlogCreateWithImportedCardShortLinkPassesThroughSession() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let imported = TaskItem(
+            id: "CF-10",
+            shortLink: "Aaaa1111",
+            url: URL(string: "https://trello.com/c/Aaaa1111")!,
+            project: "Storefront",
+            title: "Imported base card",
+            list: .toDo,
+            status: "To Do",
+            running: false,
+            repo: "acme/storefront",
+            name: "[Storefront] Imported base card"
+        )
+        let material = chatMaterial(
+            project: "Storefront",
+            projectRepos: ["acme/storefront"],
+            tasks: [imported],
+            descs: ["CF-10": "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass"],
+            comments: [:],
+            repoFolders: [:],
+            history: [:],
+            vault: nil,
+            claude: URL(fileURLWithPath: "/usr/local/bin/claude"),
+            support: support,
+            selected: nil
+        )
+        #expect(material.cards.first?.shortLink == "Aaaa1111")
+
+        let reply = replyEnvelope([
+            "answer": "Proposed Backlog card depending on imported card Aaaa1111.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "create",
+                "list": "Backlog",
+                "title": "[Storefront] Follow-up on imported card",
+                "after": "Repo: acme/storefront\nDepends on: D1 Aaaa1111\n\nFollow-up work.",
+                "why": "Depends on imported card.",
+            ]],
+        ])
+
+        var session = ChatSession(support: support)
+        let context = ChatScreenContext(screen: "Backlog", project: "Storefront")
+        await session.ask(
+            "Cria um card no Backlog no repo acme/storefront dependendo de Aaaa1111",
+            context: context,
+            material: material,
+            run: FakeChatRunner([echoReply(reply)])
+        )
+
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].proposals.count == 1)
+        #expect(session.turns[0].proposals[0].state == .ready)
+        #expect(session.turns[0].proposals[0].proposal.list == .backlog)
     }
 }
 

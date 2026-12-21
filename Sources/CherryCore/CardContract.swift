@@ -20,57 +20,20 @@ public let toDoContractRules: String = """
 - \(credentialRunRule)
 """
 
-/// Missing or invalid `Repo:` line problem, or nil when `Repo:` names a repository on that same line.
-func repoLineProblem(in desc: String) -> String? {
-    guard let match = desc.firstMatch(of: /(?m)^Repo:[ \t]*(\S[^\r\n]*)/) else { return "a Repo: line" }
-    let firstToken = String(match.output.1).split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
-    let lower = firstToken.lowercased()
-    if lower == "none" || lower == "tbd" || lower == "unknown" || lower == "?" || (firstToken.hasPrefix("<") && firstToken.hasSuffix(">")) {
-        return "a Repo: line"
-    }
-    return nil
-}
-
-/// Missing or invalid `Depends on:` line problems.
-/// Accepts `Depends on: none` (case-insensitive) or at least one real card reference (such as `D1 CF-12`).
-func dependsOnProblems(in desc: String, cardExists: (String) throws -> Bool) rethrows -> [String] {
-    guard let line = desc.firstMatch(of: /(?m)^Depends on:([^\r\n]*)/)?.output.1 else {
-        return ["a Depends on: line (or Depends on: none)"]
-    }
-    let trimmed = line.trimmingCharacters(in: .whitespaces)
-    if trimmed.isEmpty {
-        return ["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"]
-    }
-    if trimmed.firstMatch(of: /^none\b/.ignoresCase()) != nil {
-        return []
-    }
-    let refs = trimmed.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/)
-    if refs.isEmpty {
-        return ["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"]
-    }
-    var problems: [String] = []
-    for m in refs where try !cardExists(String(m.output.1)) {
-        problems.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
-    }
-    return problems
-}
-
-/// Why a card created by chat (in Backlog as well as To Do) is missing required `Repo:` or `Depends on:` metadata, or nil.
-public func chatCreateMetadataProblems(desc: String, cardExists: (String) throws -> Bool) rethrows -> String? {
-    var missing: [String] = []
-    if let repoProblem = repoLineProblem(in: desc) { missing.append(repoProblem) }
-    missing += try dependsOnProblems(in: desc, cardExists: cardExists)
-    return missing.isEmpty ? nil : "A new card needs " + missing.joined(separator: "; ") + "."
-}
-
 /// Why a card can't go to To Do, or nil when the dispatcher can work from it. `new`: the text is for a card being created, so
 /// it counts whole; for a card that exists, the rules block CherryAgent appended doesn't count (`withoutProjectRulesBlock`).
 public func toDoProblems(title: String, desc: String, new: Bool = false, cardExists: (String) throws -> Bool) rethrows -> String? {
     var missing: [String] = []
     if title.wholeMatch(of: /\[[^\]\n]+\]\s+\S.*/) == nil { missing.append("a title that starts with [Project]") }
-    if let repoProblem = repoLineProblem(in: desc) { missing.append(repoProblem) }
+    if desc.firstMatch(of: /(?m)^Repo:\s*\S/) == nil { missing.append("a Repo: line") }
     if desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil { missing.append("an ## Acceptance criteria section") }
-    missing += try dependsOnProblems(in: desc, cardExists: cardExists)
+    if let line = desc.firstMatch(of: /(?m)^Depends on:(.*)$/)?.output.1 {
+        if line.firstMatch(of: /^\s*none\b/.ignoresCase()) == nil {
+            for m in line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/) where try !cardExists(String(m.output.1)) {
+                missing.append("a Depends on: line naming real cards (\(m.output.1) is not one)")
+            }
+        }
+    } else { missing.append("a Depends on: line (or Depends on: none)") }
     if (new ? desc : withoutProjectRulesBlock(desc)).utf16.count > 8_000 { missing.append("a description of at most 8,000 characters") }
     return missing.isEmpty ? nil : "A task in To Do needs " + missing.joined(separator: "; ") + "."
 }

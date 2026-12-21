@@ -602,13 +602,31 @@ public struct ChatSession: Equatable, Sendable {
         sessionStarted = true
 
         let snapshots = material.cards.map {
-            CardSnapshot(card: $0.id, title: $0.title, desc: $0.desc, list: $0.list)
+            CardSnapshot(card: $0.id, shortLink: $0.shortLink, title: $0.title, desc: $0.desc, list: $0.list)
         }
+        var knownRepos = Set(material.repoFolders.keys)
+        knownRepos.formUnion(material.history.keys)
+        var cardRepos: [String: String] = [:]
+        for card in material.cards {
+            if let repo = card.repo, !repo.isEmpty {
+                knownRepos.insert(repo)
+                cardRepos[card.id] = repo
+            }
+        }
+        let createContext = ChatCreateContext.from(
+            turns: previousTurns,
+            question: question,
+            screenContext: context,
+            knownRepos: knownRepos,
+            cards: snapshots,
+            cardRepos: cardRepos
+        )
         let firstEval = evaluateReply(
             firstDecoded.result,
             project: material.project,
             cards: snapshots,
-            decisions: decisions
+            decisions: decisions,
+            createContext: createContext
         )
 
         var chosenReply = firstEval.reply
@@ -635,7 +653,8 @@ public struct ChatSession: Equatable, Sendable {
                 fixDecoded.result,
                 project: material.project,
                 cards: snapshots,
-                decisions: decisions
+                decisions: decisions,
+                createContext: createContext
             )
 
             if !fixedEval.reply.problems.isEmpty {
@@ -648,7 +667,13 @@ public struct ChatSession: Equatable, Sendable {
                 if let shapeProblem = remainingShapeProblem {
                     items = withholdForShapeErrors(items, reason: shapeProblem)
                 }
-                chosenItems = mergeUnresolvedRefusals(from: firstEval.items, into: items)
+                let replyHasMessage = !(fixedEval.reply.answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    || !(fixedEval.reply.blocks ?? []).isEmpty
+                chosenItems = mergeUnresolvedRefusals(
+                    from: firstEval.items,
+                    into: items,
+                    allowWithdrawnCreateClarification: remainingShapeProblem == nil && replyHasMessage
+                )
             } else if firstEval.hasContent {
                 chosenReply = firstEval.reply
                 var items = firstEval.items
@@ -837,14 +862,15 @@ private func evaluateReply(
     _ text: String,
     project: String,
     cards: [CardSnapshot],
-    decisions: [Decision]
+    decisions: [Decision],
+    createContext: ChatCreateContext
 ) -> EvaluatedReply {
     let reply = parseChatReply(text, credentials: Set(cards.flatMap { credentialNeeds(desc: $0.desc) }))
     var items: [ChatProposalItem] = []
     var refusals: [ChatRefusal] = []
 
     for proposal in reply.proposals {
-        switch validate(proposal, project: project, cards: cards, decisions: decisions) {
+        switch validate(proposal, project: project, cards: cards, decisions: decisions, createContext: createContext) {
         case .success(let checked):
             items.append(ChatProposalItem(checked: checked, state: .ready))
         case .failure(let refusal):
@@ -916,9 +942,15 @@ private func proposalTargetKey(_ p: ChatProposal) -> String? {
 /// Keeps original refused proposals that the fix reply dropped or left ambiguously unmatched.
 /// Matches corrections by kind and target as well as ID so positional ID shifts (`p2` -> `p1`)
 /// never hide an unresolved refusal.
+private func isCreateMetadataRefusal(_ item: ChatProposalItem) -> Bool {
+    guard item.proposal.kind == .create, case .refused(let reason) = item.state else { return false }
+    return reason.contains("Repo:") || reason.contains("Depends on:")
+}
+
 private func mergeUnresolvedRefusals(
     from firstItems: [ChatProposalItem],
-    into fixedItems: [ChatProposalItem]
+    into fixedItems: [ChatProposalItem],
+    allowWithdrawnCreateClarification: Bool = false
 ) -> [ChatProposalItem] {
     var claimedFixedIndices: Set<Int> = []
 
@@ -1008,6 +1040,9 @@ private func mergeUnresolvedRefusals(
 
     var result = fixedItems
     for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
+        if allowWithdrawnCreateClarification && isCreateMetadataRefusal(orig) {
+            continue
+        }
         result.append(orig)
     }
     return result

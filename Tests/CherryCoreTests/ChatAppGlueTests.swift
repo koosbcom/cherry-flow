@@ -170,7 +170,7 @@ import Testing
         #expect(m.project == "Storefront")
         #expect(m.cards.map(\.id) == ["CF-1", "CF-2"])
         #expect(m.cards[0] == ChatCard(id: "CF-1", title: "[Storefront] Fix checkout totals", list: .backlog, repo: "acme/shop",
-                                        desc: "Shop text.", comments: [ChatComment(at: noon, text: "Looks stuck.")]))
+                                        desc: "Shop text.", comments: [ChatComment(at: noon, text: "Looks stuck.")], shortLink: "s-CF-1"))
         #expect(m.cards[1].desc == "")
         #expect(m.repoFolders == ["acme/shop": URL(fileURLWithPath: "/src/shop")])
         #expect(m.history == ["acme/shop": "commit a"])

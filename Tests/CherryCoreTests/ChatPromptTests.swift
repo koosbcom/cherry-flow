@@ -423,11 +423,11 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
 
         for prompt in prompts {
             #expect(prompt.contains("Every `create` proposal (in both Backlog and To Do)"))
-            #expect(prompt.contains("`Repo:` line naming the repository"))
-            #expect(prompt.contains("`Depends on:` line naming the cards it depends on"))
-            #expect(prompt.contains("`Depends on: none` once the user confirms there are no dependencies"))
-            #expect(prompt.contains(#"ask the user for the missing details first and return `"proposals": []` instead of proposing `create`"#))
-            #expect(prompt.contains("Never assume there are no dependencies (`Depends on: none`) without confirmation."))
+            #expect(prompt.contains("`Repo:` line naming the repository as `owner/repo`"))
+            #expect(prompt.contains("`Depends on:` line naming every card it depends on"))
+            #expect(prompt.contains("`Depends on: none` alone once the user confirms there are no dependencies"))
+            #expect(prompt.contains(#"ask the user first and return `"proposals": []` instead of proposing `create`"#))
+            #expect(prompt.contains("Never guess a repository or assume `Depends on: none` without confirmation."))
         }
     }
 }

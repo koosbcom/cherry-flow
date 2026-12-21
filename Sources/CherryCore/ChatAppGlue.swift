@@ -87,7 +87,8 @@ public func chatMaterial(
             repo: chatCardRepo(task, desc: descs[task.id] ?? "", projectRepos: projectRepos),
             pr: task.pr,
             desc: descs[task.id] ?? "",
-            comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) }
+            comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) },
+            shortLink: task.shortLink.isEmpty ? nil : task.shortLink
         )
     }
     return ChatMaterial(
