@@ -2091,6 +2091,26 @@
         }
       }
     },
+    "The read-only chat backup could not answer. Check that Codex is available and signed in, then try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O provedor reserva do chat não conseguiu responder. Confira se o Codex está disponível e se você está conectado à sua conta. Depois, tente novamente."
+          }
+        }
+      }
+    },
+    "The read-only chat backup is unavailable.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O provedor reserva do chat somente leitura está indisponível."
+          }
+        }
+      }
+    },
     "The reason was not saved, so nothing was approved.": {
       "localizations": {
         "pt-BR": {

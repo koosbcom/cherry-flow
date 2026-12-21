@@ -158,6 +158,114 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
 }
 
 @Suite struct ChatSessionTests {
+    @Test("Decisions chat retries a weekly limit with its transcript and attachment copies")
+    func weeklyLimitUsesReadOnlyBackup() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let original = support.appendingPathComponent("note.txt")
+        try "Example deployment notes".write(to: original, atomically: true, encoding: .utf8)
+        let attachment = ChatAttachment(name: "note.txt", path: original.path, bytes: 24)
+        let context = ChatScreenContext(screen: "decisions", project: "Storefront", decisionCard: "CF-12")
+        let material = sampleMaterial(support: support)
+        let limit = "You've hit your weekly limit · resets Dec 22 at 11am (America/Sao_Paulo)"
+        let primary = FakeChatRunner([
+            echoReply(replyEnvelope(["answer": "Earlier reply", "proposals": []])),
+            echoReply(limit, isError: true),
+        ])
+        var session = ChatSession()
+        let first = await session.ask("Earlier question", context: context, material: material, attachments: [attachment], run: primary)
+        #expect(first == .answered)
+        let earlierCopy = try #require(session.turns.first?.attachments.first?.path)
+        let priorID = session.id
+        let pick = ModelPick(provider: "codex", model: "codex-sample", effort: .medium)
+        let backup = try #require(ChatBackup(chain: [pick], executable: "/fake/codex", materialReader: "/fake/cherry") { args, dir, input in
+            let prompt = String(decoding: input, as: UTF8.self)
+            #expect(args.first == "/fake/codex")
+            #expect(flagValue(args, "--sandbox") == "read-only")
+            #expect(flagValue(args, "--model") == "codex-sample")
+            #expect(args.contains("model_reasoning_effort=\"medium\""))
+            for setting in ["--ignore-user-config", "--ignore-rules", "--ephemeral", "--no-subagents", "approval_policy=\"never\"",
+                            "features.shell_tool=false", "features.unified_exec=false", "features.apps=false", "web_search=\"disabled\""] {
+                #expect(args.contains(setting))
+            }
+            #expect(prompt.contains("Earlier question"))
+            #expect(prompt.contains("Earlier reply"))
+            #expect(prompt.contains(earlierCopy))
+            #expect(args.contains { $0.hasPrefix("mcp_servers=") && $0.contains(earlierCopy) })
+            let copies = (try? FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("attachments").path)) ?? []
+            #expect(copies.count == 2)
+            let reply = replyEnvelope(["answer": "Backup reply", "proposals": []])
+            let event = "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\(chatJSON(reply))}}"
+            return CommandResult(status: 0, out: event + "\n{\"type\":\"turn.completed\"}\n", err: "")
+        })
+        let pending = session.begin("Retry this decision", context: context, attachments: [attachment])
+        let retried = await session.ask("Retry this decision", context: context, material: material, attachments: [attachment], backup: backup, run: primary)
+        #expect(retried == .answered)
+        #expect(session.id == priorID)
+        #expect(session.turns.count == 2)
+        #expect(session.turns.last?.id == pending)
+        #expect(session.turns.last?.answer == "Backup reply")
+        #expect(session.turns.last?.backupProvider == "Codex")
+        #expect(session.turns.last?.attachments.first?.path != original.path)
+        #expect(session.usingBackup)
+        let followUp = await session.ask("Continue", context: context, material: material, backup: backup, run: primary)
+        #expect(followUp == .answered)
+        #expect(primary.calls.count == 2)
+        session.newChat()
+        #expect(!session.usingBackup)
+    }
+
+    @Test("An ordinary Claude error restores the draft without launching the backup")
+    func ordinaryChatErrorDoesNotRetry() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let context = ChatScreenContext(screen: "decisions", project: "Storefront")
+        let primary = FakeChatRunner([echoReply("Context window exceeded", isError: true)])
+        let pick = ModelPick(provider: "codex", model: "codex-sample")
+        let backup = try #require(ChatBackup(chain: [pick], executable: "/fake/codex", materialReader: "/fake/cherry") { _, _, _ in
+            Issue.record("An ordinary error must never use another provider.")
+            return CommandResult(status: 1, out: "", err: "")
+        })
+        var session = ChatSession()
+        let outcome = await session.ask("Try this", context: context, material: sampleMaterial(support: support), backup: backup, run: primary)
+        #expect(outcome == .failed(question: "Try this"))
+        #expect(session.problem == "Context window exceeded")
+        #expect(session.turns.isEmpty)
+    }
+
+    @Test("The backup material reader serves only approved regular files and has no write tool")
+    func backupReadsOnlyPreparedMaterial() throws {
+        let folder = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let approved = folder.appendingPathComponent("approved.txt")
+        let other = folder.appendingPathComponent("other.txt")
+        let symbolic = folder.appendingPathComponent("shortcut.txt")
+        try "approved content".write(to: approved, atomically: true, encoding: .utf8)
+        try "other content".write(to: other, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symbolic, withDestinationURL: other)
+        let reader = ChatMaterialReader(folder: folder, paths: [approved.path, symbolic.path])
+        func call(_ tool: String, path: String) throws -> String {
+            let params = "{\"name\":\(chatJSON(tool)),\"arguments\":{\"path\":\(chatJSON(path))}}"
+            let request = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":\(params)}"
+            return String(decoding: try #require(reader.handle(request)), as: UTF8.self)
+        }
+        #expect(try call("read", path: approved.path).contains("approved content"))
+        #expect(try call("read", path: other.path).contains("isError"))
+        #expect(try call("read", path: symbolic.path).contains("isError"))
+        #expect(try call("write", path: approved.path).contains("isError"))
+    }
+
+    @Test("A large backup transcript travels on stdin")
+    func backupTranscriptStdin() throws {
+        let folder = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let prompt = String(repeating: "Earlier turn\n", count: 24_000)
+        let result = ProcessRunner().run(["/bin/cat"], in: folder, input: Data(prompt.utf8))
+        try #require(result.status == 0, Comment(rawValue: result.err))
+        let matched = result.out == prompt
+        #expect(matched)
+    }
+
     @Test("S4 turn 1 uses --session-id with Board context, turn 2 uses --resume with Deliverables context and replaces files")
     func keepsSameSessionAndReplacesFilesAcrossTurns() async throws {
         let support = try makeTempSupport()

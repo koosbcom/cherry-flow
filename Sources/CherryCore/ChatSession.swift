@@ -6,7 +6,7 @@ import Glibc
 #endif
 
 // Holds one in-app chat conversation until New chat: writes fresh card and history files per turn,
-// keeps one Claude session across screens, asks for at most one fix on a bad shape or refused proposal,
+// keeps the conversation across screens, asks for at most one fix on a bad shape or refused proposal,
 // and saves every checked proposal to disk before the caller can show an Apply button.
 
 /// Lifecycle state of one proposal inside a chat turn.
@@ -193,6 +193,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
     public var answer: String?
     public var blocks: [ExplainBlock]?
     public var proposals: [ChatProposalItem]
+    public var backupProvider: String?
     public var pending: Bool
     /// Set when the turn got a reply but reported a problem (a proposal withheld for a bad shape): the turn shows as failed.
     public var problem: String?
@@ -205,6 +206,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         answer: String? = nil,
         blocks: [ExplainBlock]? = nil,
         proposals: [ChatProposalItem] = [],
+        backupProvider: String? = nil,
         pending: Bool = false,
         problem: String? = nil
     ) {
@@ -215,6 +217,7 @@ public struct ChatTurn: Equatable, Identifiable, Sendable {
         self.answer = answer
         self.blocks = blocks
         self.proposals = proposals
+        self.backupProvider = backupProvider
         self.pending = pending
         self.problem = problem
     }
@@ -242,7 +245,7 @@ public func chatDraft(after outcome: ChatTurnOutcome, current: String) -> String
     return question + " " + typed
 }
 
-/// One in-app chat conversation, kept on a single agent session until `newChat()`.
+/// One in-app chat conversation, kept until `newChat()`.
 public struct ChatSession: Equatable, Sendable {
     public var id: String?
     public var turns: [ChatTurn]
@@ -252,6 +255,7 @@ public struct ChatSession: Equatable, Sendable {
     public var store: ChatProposalStore?
     /// The conversation's write permission for `proposals.json`, given to every store this session makes. Nil: always.
     public var owner: ChatOwner?
+    public private(set) var usingBackup = false
 
     private var sessionStarted: Bool
     private var sessionTag: String
@@ -348,6 +352,7 @@ public struct ChatSession: Equatable, Sendable {
         maxFileBytes: Int64 = ChatAttachmentLimits.maxFileBytes,
         maxFilesPerMessage: Int = ChatAttachmentLimits.maxFilesPerMessage,
         language: OutputLanguage = .en,
+        backup: ChatBackup? = nil,
         run: any CommandRunner
     ) async -> ChatTurnOutcome {
         // The pending bubble must be the question asked: one that does not match is replaced, so no answer lands on another question.
@@ -366,6 +371,7 @@ public struct ChatSession: Equatable, Sendable {
             maxFileBytes: maxFileBytes,
             maxFilesPerMessage: maxFilesPerMessage,
             language: language,
+            backup: backup,
             run: run
         ) else {
             return .failed(question: dropPending() ?? question)
@@ -406,6 +412,7 @@ public struct ChatSession: Equatable, Sendable {
         turns[index].answer = reply.answer
         turns[index].blocks = reply.blocks
         turns[index].proposals = reply.proposals
+        turns[index].backupProvider = reply.backupProvider
         turns[index].problem = reply.problem
         turns[index].pending = false
     }
@@ -426,6 +433,7 @@ public struct ChatSession: Equatable, Sendable {
         maxFileBytes: Int64,
         maxFilesPerMessage: Int,
         language: OutputLanguage,
+        backup: ChatBackup?,
         run: any CommandRunner
     ) async -> ChatTurn? {
         let supportChanged = store?.support.standardizedFileURL != material.support.standardizedFileURL
@@ -491,8 +499,9 @@ public struct ChatSession: Equatable, Sendable {
         }
 
         let sessionExistedBefore = pathExistsWithoutFollowingSymlinks(sessionDir)
+        let preparedFiles = chatFiles(material)
         do {
-            try writeTurnFiles(chatFiles(material), to: filesDir, support: material.support, session: activeSessionID)
+            try writeTurnFiles(preparedFiles, to: filesDir, support: material.support, session: activeSessionID)
             validatedSessionDir = true
             createdSessionFolder = !sessionExistedBefore
         } catch {
@@ -543,21 +552,44 @@ public struct ChatSession: Equatable, Sendable {
             attachments: copiedAttachments,
             language: language
         )
-        let args = [material.claude.path] + chatArguments(
-            session: activeSessionID,
-            resume: isResume,
-            model: model,
-            dirs: dirs,
-            prompt: prompt
-        )
+        let previousTurns = turns
+        let claudeModel = model
+        let activeOwner = owner
+        var onBackup = usingBackup
+        func askAgent(_ request: String, resume: Bool, isRepair: Bool = false) async -> Result<ChatResult, ChatCommandError> {
+            if !onBackup {
+                let args = [material.claude.path] + chatArguments(
+                    session: activeSessionID, resume: resume, model: claudeModel, dirs: dirs, prompt: request
+                )
+                let result = await execute(run, args: args, in: filesDir)
+                let decoded = extractChatResult(result, expectedSessionID: activeSessionID)
+                guard case .failure(let failure) = decoded, isQuotaProblem(failure.message), backup != nil else { return decoded }
+                onBackup = true
+            }
+            guard activeOwner?.isCurrent != false, !Task.isCancelled, let backup else {
+                return .failure(ChatCommandError(message: coreText("The read-only chat backup is unavailable.", table: "AppMessages")))
+            }
+            let visibleFiles = preparedFiles.keys.sorted().map { filesDir.appendingPathComponent($0).path }
+            let earlier = previousTurns.filter { !$0.pending }.flatMap(\.attachments)
+            let paths = visibleFiles + (earlier + copiedAttachments).map(\.path)
+            let repair = isRepair ? "\n\nPrepare a complete replacement reply.\n\(request)" : ""
+            let backupPrompt = chatBackupPrompt(prompt + repair, history: previousTurns, paths: paths)
+            let args = backup.arguments(folder: filesDir, paths: paths)
+            let input = Data(backupPrompt.utf8)
+            let result = await Task.detached { backup.run(args, filesDir, input) }.value
+            guard let reply = ChatBackup.reply(result) else {
+                return .failure(ChatCommandError(message: coreText("The read-only chat backup could not answer. Check that Codex is available and signed in, then try again.", table: "AppMessages")))
+            }
+            return .success(ChatResult(sessionID: activeSessionID, result: reply, isError: false))
+        }
 
-        let firstResult = await execute(run, args: args, in: filesDir)
+        let firstResult = await askAgent(prompt, resume: isResume)
         if owner?.isCurrent == false {
             problem = "This chat was replaced by a new one."
             return nil
         }
         let firstDecoded: ChatResult
-        switch extractChatResult(firstResult, expectedSessionID: activeSessionID) {
+        switch firstResult {
         case .success(let decoded):
             firstDecoded = decoded
         case .failure(let failure):
@@ -585,20 +617,13 @@ public struct ChatSession: Equatable, Sendable {
 
         if firstEval.needsFix {
             let fixPrompt = chatFixRequest(problems: firstEval.reply.problems, refusals: firstEval.refusals)
-            let fixArgs = [material.claude.path] + chatArguments(
-                session: activeSessionID,
-                resume: true,
-                model: model,
-                dirs: dirs,
-                prompt: fixPrompt
-            )
-            let fixResult = await execute(run, args: fixArgs, in: filesDir)
+            let fixResult = await askAgent(fixPrompt, resume: true, isRepair: true)
             if owner?.isCurrent == false {
                 problem = "This chat was replaced by a new one."
                 return nil
             }
             let fixDecoded: ChatResult
-            switch extractChatResult(fixResult, expectedSessionID: activeSessionID) {
+            switch fixResult {
             case .success(let decoded):
                 fixDecoded = decoded
             case .failure(let failure):
@@ -662,6 +687,7 @@ public struct ChatSession: Equatable, Sendable {
         }
 
         turnCommitted = true
+        usingBackup = onBackup
         problem = remainingShapeProblem
         return ChatTurn(
             question: question,
@@ -670,6 +696,7 @@ public struct ChatSession: Equatable, Sendable {
             answer: chosenReply.answer,
             blocks: chosenReply.blocks,
             proposals: turnItems,
+            backupProvider: onBackup ? "Codex" : nil,
             problem: remainingShapeProblem
         )
     }
@@ -685,6 +712,7 @@ public struct ChatSession: Equatable, Sendable {
         turns = []
         id = nil
         sessionStarted = false
+        usingBackup = false
         working = false
 
         sessionTag = UUID().uuidString.lowercased()

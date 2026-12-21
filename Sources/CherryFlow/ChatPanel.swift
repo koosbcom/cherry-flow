@@ -538,7 +538,7 @@ private struct ChatTurnView: View {
                 .accessibilityElement(children: .combine)
             }
             if !answerBlocks.isEmpty {
-                MessageRow(speaker: .helper, spoken: spokenAnswer) {
+                MessageRow(speaker: .helper, detail: turn.backupProvider, spoken: spokenAnswer) {
                     ExplainBlocksView(blocks: answerBlocks)
                 }
                 .transition(entry)

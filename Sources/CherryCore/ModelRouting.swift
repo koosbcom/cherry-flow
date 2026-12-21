@@ -331,7 +331,7 @@ public struct QuotaRouter: Equatable, Sendable {
 /// True when a failed start says the provider's usage, rate or quota limit is spent. Never context, token, size, turn or time
 /// limits. In line with the dispatcher's RAN_OUT (providers.mjs), plus rate limits, 429 and a low credit balance.
 public func isQuotaProblem(_ message: String) -> Bool {
-    message.contains(/(?i)usage limit|hit your limit|quota|resource.?exhausted|out of credits|credit balance|\brate.?limit|\b429\b/)
+    message.contains(/(?i)usage limit|hit your (?:(?:weekly|daily|monthly|[0-9]+[- ]hour) )?limit|quota|resource.?exhausted|out of credits|credit balance|\brate.?limit|\b429\b/)
 }
 
 // MARK: - t3ctl models
