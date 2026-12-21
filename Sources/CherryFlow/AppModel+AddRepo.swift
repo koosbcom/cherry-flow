@@ -175,13 +175,17 @@ extension AppModel {
     /// Problems that hold back Add for every row: no builder or verifier model to give the new repos.
     var repoPickProblems: [String] { sample ? [] : addedPicksProblems(settings: appSettings, configPicks: configPicks()) }
 
+    /// Live project list for the window hosting Add repo…: sidebar projects for hover/context-menu (including older Done-only
+    /// projects while still excluding deleted projects), and `knownProjects` for Settings (CF-500 F6).
+    var addRepoKnownProjects: [String] { repoDraftHost == .main ? sidebarProjects : knownProjects }
+
     // MARK: Add and the checklist
 
     /// Add: saves plain folders and plans the per-repo steps, running every one that needs no approval. Empty: started; else why not.
     @discardableResult func addRepos() async -> [String] {
         guard let d = repoDraft, d.steps.isEmpty, !d.foldersSaved, repoBusy == nil else { return [] }
         guard !d.repos.isEmpty || !d.plainFolders.isEmpty else { return [] }
-        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: knownProjects) {
+        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: addRepoKnownProjects) {
             return [missing]
         }
         let allowUnregistered = repoDraftHost == .main
@@ -217,7 +221,7 @@ extension AppModel {
             unpushed = Set(answers.filter { $0.1 == false }.map(\.0))
         }
         guard let d = repoDraft, d.steps.isEmpty else { return [] }
-        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: knownProjects) {
+        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: addRepoKnownProjects) {
             return [missing]
         }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
@@ -354,7 +358,7 @@ extension AppModel {
             let notPushed = await Task.detached { check.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) != true }.map { "\($0.0) (\($0.2))" } }.value
             // Closed (or closed and opened again) while Git answered: this run no longer writes anything.
             guard repoRun == token, let current = repoDraft, current.id == draft else { throw Problem(description: String(localized: "Add repo… was closed", table: "AddRepo", bundle: .cherry)) }
-            if let missing = addRepoMissingProjectRefusal(current.project, knownProjects: knownProjects) {
+            if let missing = addRepoMissingProjectRefusal(current.project, knownProjects: addRepoKnownProjects) {
                 throw Problem(description: missing)
             }
             if !notPushed.isEmpty {

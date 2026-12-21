@@ -494,6 +494,20 @@ import Testing
                                             ownFolders: projectLinkedFolders(s9Insensitive, ignoresCase: insensitive),
                                             ignoresCase: insensitive)
         #expect(caseDup["/vol/notes"]?.contains { $0.contains("already one of Orchard's folders") } == true)
+
+        // Unmounted volume: path does not exist, so volume case-sensitivity is unknown; saved paths must not collapse
+        // when read for the hover card or when merging a folder from another mounted volume.
+        let unmountedRoot = "/Volumes/CF500-Unmounted-\(UUID().uuidString)"
+        let unmountedA = "\(unmountedRoot)/Notes"
+        let unmountedB = "\(unmountedRoot)/notes"
+        #expect(!linkedFolderIgnoresCase(unmountedA))
+        #expect(!linkedFolderIgnoresCase(unmountedB))
+        var s9Unmounted = ProjectStep9()
+        s9Unmounted.folders = [unmountedA, unmountedB]
+        #expect(projectLinkedFolders(s9Unmounted) == [unmountedA, unmountedB])
+        let otherVol = normalizeLinkedFolder(FileManager.default.temporaryDirectory.path)
+        s9Unmounted.folders = mergedProjectFolders([otherVol], into: s9Unmounted.folders)
+        #expect(projectLinkedFolders(s9Unmounted) == [unmountedA, unmountedB, otherVol])
     }
 
     @Test("CF-500 F5 renaming a project updates in-flight and open Add repo… targets and stale targets are refused")
@@ -515,8 +529,11 @@ import Testing
         renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "meadow", to: "Garden")
         #expect(draft?.project == "Garden")
 
-        // Stale/deleted target is refused before writing; existing project (any case) is allowed.
+        // Stale/deleted target is refused before writing; existing sidebar project (including Done-only >7d projects) is allowed.
         #expect(addRepoMissingProjectRefusal("Orchard", knownProjects: ["Garden"]) != nil)
         #expect(addRepoMissingProjectRefusal("Garden", knownProjects: ["garden"]) == nil)
+        let sidebarWithOldDoneOnly = ["ArchiveProj", "Garden"]
+        #expect(addRepoMissingProjectRefusal("ArchiveProj", knownProjects: sidebarWithOldDoneOnly) == nil)
+        #expect(addRepoMissingProjectRefusal("DeletedProj", knownProjects: sidebarWithOldDoneOnly) != nil)
     }
 }

@@ -113,13 +113,22 @@ public func normalizeLinkedFolder(_ path: String) -> String {
     return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
 }
 
+/// True only when `path` currently exists on a mounted volume that ignores case (CF-500 F4).
+/// If `path` is missing (for example on an unmounted volume), walking up to `/Volumes` or `/` would read the root volume's
+/// case-insensitivity and silently collapse distinct saved paths; returning false preserves saved links until remounted.
+public func linkedFolderIgnoresCase(_ path: String) -> Bool {
+    let normalized = normalizeLinkedFolder(path)
+    guard FileManager.default.fileExists(atPath: normalized) else { return false }
+    return folderIgnoresCase(normalized)
+}
+
 /// Comparison key for a normalized folder path: lowercased only when its volume ignores case (CF-500 F4).
 private func folderMatchKey(_ path: String, ignoresCase: (String) -> Bool) -> String {
     ignoresCase(path) ? path.lowercased() : path
 }
 
 /// Picked folders that are neither git repos nor parents of git repos (CF-500): linked directly to the project without Git.
-public func addRepoPlainFolders(detected: [DetectedRepo], ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
+public func addRepoPlainFolders(detected: [DetectedRepo], ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
     var seen: Set<String> = []
     var out: [String] = []
     for d in detected where !d.isGit && !d.children.contains(where: \.isGit) {
@@ -131,7 +140,7 @@ public func addRepoPlainFolders(detected: [DetectedRepo], ignoresCase: (String) 
 
 /// Problems per plain folder, keyed by normalized path. Refuses folders already linked to this project.
 public func addRepoFolderProblems(_ folders: [String], project: String, ownFolders: [String] = [],
-                                  ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String: [String]] {
+                                  ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String: [String]] {
     let own = Set(ownFolders.map { folderMatchKey(normalizeLinkedFolder($0), ignoresCase: ignoresCase) })
     var out: [String: [String]] = [:]
     for raw in folders {
@@ -144,7 +153,7 @@ public func addRepoFolderProblems(_ folders: [String], project: String, ownFolde
 }
 
 /// The project's linked plain folders, deduplicated and normalized.
-public func projectLinkedFolders(_ step9: ProjectStep9?, ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
+public func projectLinkedFolders(_ step9: ProjectStep9?, ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
     var seen: Set<String> = []
     var out: [String] = []
     for raw in step9?.folders ?? [] where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -156,7 +165,7 @@ public func projectLinkedFolders(_ step9: ProjectStep9?, ignoresCase: (String) -
 
 /// Merges newly picked plain folders into the project's existing linked folders without dropping or duplicating any.
 public func mergedProjectFolders(_ newFolders: [String], into existing: [String]?,
-                                 ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
+                                 ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
     var out: [String] = []
     var seen: Set<String> = []
     for raw in (existing ?? []) + newFolders where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

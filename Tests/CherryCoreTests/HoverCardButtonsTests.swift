@@ -214,6 +214,9 @@ import CoreText
         #expect(addRepoModel.contains(#"Finish adding items to \(open.project) first."#))
         #expect(addRepoModel.contains("repoReadingProject = project"))
         #expect(addRepoModel.contains("addRepoMissingProjectRefusal("))
+        // F6: hover validates against sidebarProjects (keeps older Done-only projects, refuses deleted ones).
+        #expect(addRepoModel.contains("var addRepoKnownProjects: [String] { repoDraftHost == .main ? sidebarProjects : knownProjects }"))
+        #expect(addRepoModel.contains("knownProjects: addRepoKnownProjects)"))
 
         let appModel = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
         #expect(appModel.contains("renameAddRepoProject(from: from, to: to)"))
