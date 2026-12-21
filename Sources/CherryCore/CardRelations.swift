@@ -72,18 +72,21 @@ public struct ResolvedCardInfo: Equatable, Sendable, Decodable {
     public var id: String
     public var shortLink: String
     public var name: String
+    public var desc: String?
     public var closed: Bool?
     public var idBoard: String?
 
-    public init(id: String, shortLink: String, name: String, closed: Bool? = nil, idBoard: String? = nil) {
+    public init(id: String, shortLink: String, name: String, desc: String? = nil, closed: Bool? = nil, idBoard: String? = nil) {
         self.id = id
         self.shortLink = shortLink
         self.name = name
+        self.desc = desc
         self.closed = closed
         self.idBoard = idBoard
     }
 
     public var title: String { parseTitle(name).title }
+    public var dependencies: [String] { cardDependencies(desc ?? "") }
 }
 
 /// Identifies the board and store a card belongs to so drafts and saves never cross boards (CF-504).
@@ -239,15 +242,22 @@ public struct CardDependencyContext: Equatable, Sendable {
             return ref
         }
 
+        var openDepRefs: Set<String> = []
         for list in lists {
             for card in list.cards {
                 if let ref = register(card.id, shortLink: card.shortLink) {
+                    openDepRefs.insert(ref)
                     rawDeps.append((ref: ref, deps: cardDependencies(card.desc)))
                 }
             }
         }
         for info in resolvedCards {
-            _ = register(info.id, shortLink: info.shortLink)
+            if let ref = register(info.id, shortLink: info.shortLink), !openDepRefs.contains(ref) {
+                let deps = info.dependencies
+                if !deps.isEmpty {
+                    rawDeps.append((ref: ref, deps: deps))
+                }
+            }
         }
         if let dispatcher {
             for (key, state) in dispatcher.cards {
@@ -377,7 +387,7 @@ public func cardDependencyProblem(
 }
 
 /// Rewrites the `Repo:` / `Repos:` and `Depends on:` lines of a card description while leaving the rest of the card
-/// (including per-repository `Path:`/`Spec:` metadata after `·`, CRLF line endings, and any appended `<project-rules>` block) untouched.
+/// (including per-repository `Path:`/`Spec:` metadata after `·`, per-line LF/CRLF endings, and any appended `<project-rules>` block) untouched.
 public func updatingCardRelations(
     in desc: String,
     repos: [String],
@@ -387,57 +397,64 @@ public func updatingCardRelations(
 ) -> String {
     guard reposChanged || dependenciesChanged else { return desc }
     let (body, rulesSuffix) = splitProjectRulesBlock(desc)
-    let lineEnding = body.contains("\r\n") ? "\r\n" : "\n"
-    var lines = body.isEmpty ? [] : splitLinesPreservingStructure(body)
+    var lines = splitLinesPreservingStructure(body)
+    let defaultEnding = lines.first(where: { !$0.ending.isEmpty })?.ending ?? "\n"
 
     if reposChanged {
-        lines = rewriteRepoLines(in: lines, repos: repos, isStageCard: stageLine(body) != nil)
+        lines = rewriteRepoLines(in: lines, repos: repos, isStageCard: stageLine(body) != nil, defaultEnding: defaultEnding)
     }
     if dependenciesChanged {
-        lines = rewriteDependsOnLines(in: lines, dependencies: dependencies)
+        lines = rewriteDependsOnLines(in: lines, dependencies: dependencies, defaultEnding: defaultEnding)
     }
 
-    let rebuiltBody = lines.joined(separator: lineEnding)
+    let rebuiltBody = lines.map { $0.text + $0.ending }.joined()
     return rebuiltBody + rulesSuffix
 }
 
+private struct PreservedLine {
+    var text: String
+    var ending: String
+}
+
 private func splitProjectRulesBlock(_ desc: String) -> (body: String, suffix: String) {
-    let candidates = [projectRulesHeading + "<project-rules ", cardRelationsProjectRulesCRLF + "<project-rules "]
-    for marker in candidates {
-        if let start = desc.range(of: marker, options: .backwards),
-           desc.range(of: "</project-rules>", range: start.upperBound..<desc.endIndex) != nil {
-            return (String(desc[..<start.lowerBound]), String(desc[start.lowerBound...]))
-        }
+    let matches = desc.matches(of: #/(?:\r\n|\r|\n){2}## Project rules(?:\r\n|\r|\n){2}<project-rules /#)
+    for match in matches.reversed() where desc.range(of: "</project-rules>", range: match.range.upperBound..<desc.endIndex) != nil {
+        return (String(desc[..<match.range.lowerBound]), String(desc[match.range.lowerBound...]))
     }
     return (desc, "")
 }
 
-/// Splits text on `\r\n`, `\r`, or `\n` at the Unicode scalar level so Swift's CRLF grapheme cluster is always split cleanly.
-private func splitLinesPreservingStructure(_ text: String) -> [String] {
-    var out: [String] = []
+/// Splits text on `\r\n`, `\r`, or `\n` at the Unicode scalar level while keeping each line's exact original line ending.
+private func splitLinesPreservingStructure(_ text: String) -> [PreservedLine] {
+    guard !text.isEmpty else { return [] }
+    var out: [PreservedLine] = []
     let scalars = text.unicodeScalars
     var start = scalars.startIndex
     var index = start
     while index < scalars.endIndex {
         let scalar = scalars[index]
         if scalar == "\r" {
-            out.append(String(scalars[start..<index]))
+            let lineText = String(scalars[start..<index])
             let next = scalars.index(after: index)
             if next < scalars.endIndex && scalars[next] == "\n" {
+                out.append(PreservedLine(text: lineText, ending: "\r\n"))
                 index = scalars.index(after: next)
             } else {
+                out.append(PreservedLine(text: lineText, ending: "\r"))
                 index = next
             }
             start = index
         } else if scalar == "\n" {
-            out.append(String(scalars[start..<index]))
+            out.append(PreservedLine(text: String(scalars[start..<index]), ending: "\n"))
             index = scalars.index(after: index)
             start = index
         } else {
             index = scalars.index(after: index)
         }
     }
-    out.append(String(scalars[start..<scalars.endIndex]))
+    if start < scalars.endIndex {
+        out.append(PreservedLine(text: String(scalars[start..<scalars.endIndex]), ending: ""))
+    }
     return out
 }
 
@@ -447,43 +464,48 @@ func cardMetadataHeader(_ body: String) -> String {
     var out: [String] = []
     var inFence = false
     for line in lines {
-        if line.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
+        if line.text.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
             inFence.toggle()
             continue
         }
-        if !inFence && line.firstMatch(of: /^##\s/) != nil { break }
-        if !inFence { out.append(line) }
+        if !inFence && line.text.firstMatch(of: /^##\s/) != nil { break }
+        if !inFence { out.append(line.text) }
     }
     return out.joined(separator: "\n")
 }
 
 /// Line indices in the header area (before the first `## ` heading and outside fenced code blocks).
-private func headerLineIndices(in lines: [String]) -> [Int] {
+private func headerLineIndices(in lines: [PreservedLine]) -> [Int] {
     var indices: [Int] = []
     var inFence = false
     for (i, line) in lines.enumerated() {
-        if line.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
+        if line.text.trimmingCharacters(in: CharacterSet(charactersIn: " \t")).hasPrefix("```") {
             inFence.toggle()
             continue
         }
-        if !inFence && line.firstMatch(of: /^##\s/) != nil { break }
+        if !inFence && line.text.firstMatch(of: /^##\s/) != nil { break }
         if !inFence { indices.append(i) }
     }
     return indices
 }
 
-private func rewriteRepoLines(in source: [String], repos: [String], isStageCard: Bool) -> [String] {
+private func rewriteRepoLines(
+    in source: [PreservedLine],
+    repos: [String],
+    isStageCard: Bool,
+    defaultEnding: String
+) -> [PreservedLine] {
     var lines = source
     let headerIndices = headerLineIndices(in: lines)
-    let repoIndices = headerIndices.filter { lines[$0].firstMatch(of: /^Repo:/) != nil }
-    let reposIndices = headerIndices.filter { lines[$0].firstMatch(of: /^Repos:/) != nil }
+    let repoIndices = headerIndices.filter { lines[$0].text.firstMatch(of: /^Repo:/) != nil }
+    let reposIndices = headerIndices.filter { lines[$0].text.firstMatch(of: /^Repos:/) != nil }
     let allIndices = Set(repoIndices + reposIndices)
 
-    // Keep any trailing ` · Path: ... · Spec: ...` suffix for every existing `Repo:` line so per-repo metadata survives edits.
-    var suffixByRepo: [String: String] = [:]
+    // Preserve every distinct ` · Path: ... · Spec: ...` metadata pair per repository, including multiple lines for the same repo.
+    var suffixesByRepo: [String: [String]] = [:]
     var orderedSuffixes: [String] = []
     for idx in repoIndices {
-        guard let value = lines[idx].firstMatch(of: /^Repo:(.*)$/)?.output.1,
+        guard let value = lines[idx].text.firstMatch(of: /^Repo:(.*)$/)?.output.1,
               let dot = value.firstIndex(of: "·") else { continue }
         let rest = value[dot...].trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
         guard !rest.isEmpty else { continue }
@@ -492,51 +514,82 @@ private func rewriteRepoLines(in source: [String], repos: [String], isStageCard:
         let head = value[..<dot]
         for part in head.split(whereSeparator: { $0 == "," || $0 == ";" }) {
             let repo = part.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
-            if isValidCardRepo(repo), suffixByRepo[repo.lowercased()] == nil {
-                suffixByRepo[repo.lowercased()] = formattedSuffix
+            guard isValidCardRepo(repo) else { continue }
+            let key = repo.lowercased()
+            if !(suffixesByRepo[key] ?? []).contains(formattedSuffix) {
+                suffixesByRepo[key, default: []].append(formattedSuffix)
             }
         }
     }
     let singleLineFallbackSuffix = repoIndices.count == 1 ? (orderedSuffixes.first ?? "") : ""
 
-    let replacement: [String]
+    let replacementTexts: [String]
     if repos.isEmpty {
-        replacement = orderedSuffixes.compactMap { suffix in
+        replacementTexts = orderedSuffixes.compactMap { suffix in
             let stripped = suffix.trimmingCharacters(in: CharacterSet(charactersIn: " \t·"))
             return stripped.isEmpty ? nil : stripped
         }
     } else if repos.count == 1 {
-        let suffix = suffixByRepo[repos[0].lowercased()] ?? singleLineFallbackSuffix
-        let primary = "Repo: \(repos[0])\(suffix)"
-        replacement = isStageCard ? [primary, "Repos: \(repos[0])"] : [primary]
+        let primary = repos[0]
+        let primarySuffixes = suffixesByRepo[primary.lowercased()] ?? []
+        var out: [String] = []
+        if !primarySuffixes.isEmpty {
+            for suffix in primarySuffixes {
+                out.append("Repo: \(primary)\(suffix)")
+            }
+        } else {
+            out.append("Repo: \(primary)\(singleLineFallbackSuffix)")
+        }
+        if isStageCard { out.append("Repos: \(primary)") }
+        replacementTexts = out
     } else {
         var out: [String] = []
-        let primarySuffix = suffixByRepo[repos[0].lowercased()] ?? singleLineFallbackSuffix
-        out.append("Repo: \(repos[0])\(primarySuffix)")
+        let primary = repos[0]
+        let primarySuffixes = suffixesByRepo[primary.lowercased()] ?? []
+        if !primarySuffixes.isEmpty {
+            for suffix in primarySuffixes {
+                out.append("Repo: \(primary)\(suffix)")
+            }
+        } else {
+            out.append("Repo: \(primary)\(singleLineFallbackSuffix)")
+        }
         for repo in repos.dropFirst() {
-            if let suffix = suffixByRepo[repo.lowercased()], !suffix.isEmpty {
+            for suffix in suffixesByRepo[repo.lowercased()] ?? [] {
                 out.append("Repo: \(repo)\(suffix)")
             }
         }
         out.append("Repos: \(repos.joined(separator: ", "))")
-        replacement = out
+        replacementTexts = out
     }
 
     if let insertAt = allIndices.min() {
+        let sortedRemoved = allIndices.sorted()
+        let firstNonEmptyEnding = sortedRemoved.lazy.map { lines[$0].ending }.first(where: { !$0.isEmpty }) ?? defaultEnding
+        let lastRemovedEnding = sortedRemoved.last.map { lines[$0].ending } ?? firstNonEmptyEnding
         lines = lines.enumerated().compactMap { allIndices.contains($0.offset) ? nil : $0.element }
         let clamped = min(insertAt, lines.count)
+        let isAtEnd = clamped == lines.count
+        let replacement = replacementTexts.enumerated().map { offset, lineText in
+            let isLast = offset == replacementTexts.count - 1
+            let ending = (isAtEnd && isLast) ? lastRemovedEnding : firstNonEmptyEnding
+            return PreservedLine(text: lineText, ending: ending)
+        }
         lines.insert(contentsOf: replacement, at: clamped)
         if replacement.isEmpty, clamped == 0 {
-            while lines.first == "" && lines.count > 1 { lines.removeFirst() }
+            while lines.first?.text == "" && lines.count > 1 { lines.removeFirst() }
         }
         return lines
     }
 
-    guard !replacement.isEmpty else { return lines }
-    return insertHeaderLines(replacement, into: lines, beforeDependsOn: true)
+    guard !replacementTexts.isEmpty else { return lines }
+    return insertHeaderLines(replacementTexts, into: lines, beforeDependsOn: true, defaultEnding: defaultEnding)
 }
 
-private func rewriteDependsOnLines(in source: [String], dependencies: [String]) -> [String] {
+private func rewriteDependsOnLines(
+    in source: [PreservedLine],
+    dependencies: [String],
+    defaultEnding: String
+) -> [PreservedLine] {
     var lines = source
     let formatted: String
     if dependencies.isEmpty {
@@ -545,35 +598,67 @@ private func rewriteDependsOnLines(in source: [String], dependencies: [String]) 
         let entries = dependencies.enumerated().map { "D\($0.offset + 1) \($0.element)" }.joined(separator: ", ")
         formatted = "Depends on: \(entries)"
     }
-    let indices = headerLineIndices(in: lines).filter { lines[$0].firstMatch(of: /^Depends on:/) != nil }
+    let indices = headerLineIndices(in: lines).filter { lines[$0].text.firstMatch(of: /^Depends on:/) != nil }
     if let first = indices.first {
-        lines[first] = formatted
+        let lastRemovedWasTerminalWithoutNewline = indices.last == lines.count - 1 && lines[indices.last!].ending.isEmpty
+        lines[first].text = formatted
         for i in indices.dropFirst().reversed() { lines.remove(at: i) }
+        if lastRemovedWasTerminalWithoutNewline && first == lines.count - 1 {
+            lines[first].ending = ""
+        }
         return lines
     }
-    return insertHeaderLines([formatted], into: lines, beforeDependsOn: false)
+    return insertHeaderLines([formatted], into: lines, beforeDependsOn: false, defaultEnding: defaultEnding)
 }
 
-private func insertHeaderLines(_ inserted: [String], into source: [String], beforeDependsOn: Bool) -> [String] {
+private func insertHeaderLines(
+    _ insertedTexts: [String],
+    into source: [PreservedLine],
+    beforeDependsOn: Bool,
+    defaultEnding: String
+) -> [PreservedLine] {
     var lines = source
-    if lines.isEmpty { return inserted }
+    guard !insertedTexts.isEmpty else { return lines }
+    if lines.isEmpty {
+        return insertedTexts.enumerated().map { offset, text in
+            PreservedLine(text: text, ending: offset == insertedTexts.count - 1 ? "" : defaultEnding)
+        }
+    }
+
+    func insertBlock(_ texts: [String], at index: Int, preferredEnding: String) {
+        let blockEnding = preferredEnding.isEmpty ? defaultEnding : preferredEnding
+        if index < lines.count {
+            let block = texts.map { PreservedLine(text: $0, ending: blockEnding) }
+            lines.insert(contentsOf: block, at: index)
+        } else {
+            let tailEnding = lines.last?.ending ?? ""
+            if let lastIdx = lines.indices.last, lines[lastIdx].ending.isEmpty {
+                lines[lastIdx].ending = blockEnding
+            }
+            let block = texts.enumerated().map { offset, text in
+                PreservedLine(text: text, ending: offset == texts.count - 1 ? tailEnding : blockEnding)
+            }
+            lines.append(contentsOf: block)
+        }
+    }
+
     let headerIndices = headerLineIndices(in: lines)
-    if beforeDependsOn, let depIndex = headerIndices.first(where: { lines[$0].firstMatch(of: /^Depends on:/) != nil }) {
-        lines.insert(contentsOf: inserted, at: depIndex)
+    if beforeDependsOn, let depIndex = headerIndices.first(where: { lines[$0].text.firstMatch(of: /^Depends on:/) != nil }) {
+        insertBlock(insertedTexts, at: depIndex, preferredEnding: lines[depIndex].ending)
         return lines
     }
-    if !beforeDependsOn, let repoIndex = headerIndices.last(where: { lines[$0].firstMatch(of: /^Repos?:/) != nil }) {
-        lines.insert(contentsOf: inserted, at: repoIndex + 1)
+    if !beforeDependsOn, let repoIndex = headerIndices.last(where: { lines[$0].text.firstMatch(of: /^Repos?:/) != nil }) {
+        insertBlock(insertedTexts, at: repoIndex + 1, preferredEnding: lines[repoIndex].ending)
         return lines
     }
-    if let headerEnd = headerIndices.last(where: { lines[$0].firstMatch(of: /^(?:Topic|Type|Stage|Executor|Base|Branch|Single PR):/) != nil }) {
-        lines.insert(contentsOf: inserted, at: headerEnd + 1)
+    if let headerEnd = headerIndices.last(where: { lines[$0].text.firstMatch(of: /^(?:Topic|Type|Stage|Executor|Base|Branch|Single PR):/) != nil }) {
+        insertBlock(insertedTexts, at: headerEnd + 1, preferredEnding: lines[headerEnd].ending)
         return lines
     }
-    if lines[0].hasPrefix("#") {
-        lines.insert(contentsOf: inserted + [""], at: 0)
+    if lines[0].text.hasPrefix("#") {
+        insertBlock(insertedTexts + [""], at: 0, preferredEnding: lines[0].ending)
     } else {
-        lines.insert(contentsOf: inserted, at: 0)
+        insertBlock(insertedTexts, at: 0, preferredEnding: lines[0].ending)
     }
     return lines
 }
@@ -704,12 +789,18 @@ private func mergeRelationList(
         return .conflict
     }
 
-    // For repositories, concurrent conflicting changes to the primary repository conflict.
+    // For repositories, concurrent conflicting changes to the primary repository (including removing a newly promoted primary) conflict.
     if preservePrimaryOrder {
         let origPrimary = origKeys.first
         let localPrimary = localKeys.first
         let remotePrimary = remoteKeys.first
         if localPrimary != origPrimary && remotePrimary != origPrimary && localPrimary != remotePrimary {
+            return .conflict
+        }
+        if let remotePrimary, remotePrimary != origPrimary, userRemovedKeys.contains(remotePrimary) {
+            return .conflict
+        }
+        if let localPrimary, localPrimary != origPrimary, remoteRemovedKeys.contains(localPrimary) {
             return .conflict
         }
     }
@@ -732,6 +823,13 @@ private func mergeRelationList(
        let idx = merged.firstIndex(where: { key($0) == desiredPrimary }), idx > 0 {
         let chosen = merged.remove(at: idx)
         merged.insert(chosen, at: 0)
+    }
+
+    // Never silently promote a third repository to primary when both sides still had an explicit primary repository.
+    if preservePrimaryOrder, let localPrimary = localKeys.first, let remotePrimary = remoteKeys.first,
+       let mergedPrimary = merged.first.map(key),
+       mergedPrimary != localPrimary && mergedPrimary != remotePrimary {
+        return .conflict
     }
 
     // Both sides kept at least one item, yet combining disjoint removals emptied the list: treat as a conflict.

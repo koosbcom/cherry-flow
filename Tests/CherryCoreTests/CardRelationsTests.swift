@@ -849,6 +849,190 @@ import Testing
         }
     }
 
+    @Test("F1 mixed LF and CRLF card preserves the exact original line separator of every line outside edited fields")
+    func mixedLineEndingsPreservePerLineSeparators() {
+        let desc = "Repo: sample/web\r\nDepends on: none\n\n## Goal\r\nFirst body line with LF\nSecond body line with CRLF\r\nThird body line without trailing newline"
+        let lists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep"),
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Mixed", desc: desc),
+        ])]
+        let ctx = CardDependencyContext(cardID: "CF-2", cardShortLink: "bbbb2222", lists: lists)
+
+        var draft = CardRelationsDraft(desc: desc)
+        let addedRepo = draft.addRepo("sample/api")
+        #expect(addedRepo)
+        let addedDep = draft.addDependency("CF-1", context: ctx)
+        #expect(addedDep)
+        let prepared = draft.prepareSave(desc: desc, list: .toDo, context: ctx)
+        guard case .success(let updated) = prepared else {
+            Issue.record("Expected mixed-ending prepareSave to succeed")
+            return
+        }
+        let expectedBodySuffix = "\n## Goal\r\nFirst body line with LF\nSecond body line with CRLF\r\nThird body line without trailing newline"
+        #expect(updated.hasSuffix(expectedBodySuffix))
+        #expect(cardRepos(updated) == ["sample/web", "sample/api"])
+        #expect(cardDependencies(updated) == ["CF-1"])
+    }
+
+    @Test("F2 multiple Depends on: header lines produce identical dependencies in editor and board logic")
+    func multipleDependsOnHeaderLinesMatchInEditorAndBoard() {
+        let desc = """
+        Repo: sample/web
+        Depends on: D1 CF-10
+        Depends on: D2 CF-11
+
+        ## Goal
+        Depends on two cards across two header lines.
+        """
+        #expect(cardDependencies(desc) == ["CF-10", "CF-11"])
+        #expect(dependencies(desc) == ["CF-10", "CF-11"])
+        #expect(CardRelationsDraft(desc: desc).dependencies == ["CF-10", "CF-11"])
+
+        // Board snapshot stuckReason must see CF-11 from the second Depends on: line too.
+        let listsMissingSecond = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] First"),
+            relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Target", desc: desc),
+        ])]
+        let snapMissing = buildSnapshot(trello: listsMissingSecond, dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(snapMissing.tasks.first { $0.id == "CF-20" }?.stuck != nil)
+
+        let listsWithBoth = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] First"),
+            relationsCard("CF-11", shortLink: "cccc3333", name: "[Demo] Second"),
+            relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Target", desc: desc),
+        ])]
+        let snapBoth = buildSnapshot(trello: listsWithBoth, dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(snapBoth.tasks.first { $0.id == "CF-20" }?.stuck == nil)
+        #expect(snapBoth.tasks.first { $0.id == "CF-20" }?.dependsOn == ["CF-10", "CF-11"])
+    }
+
+    @Test("F3 duplicate Repo: lines for the same repo with distinct Path: and Spec: preserve both pairs")
+    func preservesMultiplePathSpecPairsForSameRepo() {
+        let desc = """
+        Repo: sample/web · Path: apps/admin · Spec: specs/admin.md
+        Repo: sample/web · Path: apps/store · Spec: specs/store.md
+        Depends on: none
+
+        ## Goal
+        Keep both Path/Spec pairs.
+        """
+        #expect(cardRepos(desc) == ["sample/web"])
+
+        let added = updatingCardRelations(
+            in: desc,
+            repos: ["sample/web", "sample/api"],
+            dependencies: [],
+            reposChanged: true,
+            dependenciesChanged: false
+        )
+        #expect(added.contains("Repo: sample/web · Path: apps/admin · Spec: specs/admin.md"))
+        #expect(added.contains("Repo: sample/web · Path: apps/store · Spec: specs/store.md"))
+        #expect(added.contains("Repos: sample/web, sample/api"))
+        #expect(cardRepos(added) == ["sample/web", "sample/api"])
+
+        // Even when sample/web becomes a secondary repo, both Path/Spec pairs are preserved.
+        let secondary = updatingCardRelations(
+            in: desc,
+            repos: ["sample/api", "sample/web"],
+            dependencies: [],
+            reposChanged: true,
+            dependenciesChanged: false
+        )
+        #expect(secondary.contains("Repo: sample/api"))
+        #expect(secondary.contains("Repo: sample/web · Path: apps/admin · Spec: specs/admin.md"))
+        #expect(secondary.contains("Repo: sample/web · Path: apps/store · Spec: specs/store.md"))
+        #expect(secondary.contains("Repos: sample/api, sample/web"))
+    }
+
+    @Test("F4 removing a repository concurrently promoted to primary conflicts instead of promoting a third repo")
+    func removingConcurrentlyPromotedPrimaryConflicts() {
+        let initialDesc = """
+        Repo: sample/web
+        Repos: sample/web, sample/api, sample/worker
+        Depends on: none
+        """
+        let ctx = CardDependencyContext(cardID: "CF-40", cardShortLink: "CF-40", lists: [])
+
+        // Draft removes sample/api while remote removed sample/web (promoting sample/api to primary).
+        var draft = CardRelationsDraft(desc: initialDesc)
+        draft.removeRepo("sample/api")
+        let remotePromoted = """
+        Repo: sample/api
+        Repos: sample/api, sample/worker
+        Depends on: none
+        """
+        let result = draft.prepareSave(desc: remotePromoted, list: .ready, context: ctx, reconcile: true)
+        if case .failure(.conflict(let msg)) = result {
+            #expect(!msg.isEmpty)
+        } else {
+            Issue.record("Expected conflict when draft removes newly promoted primary repo, got \(result)")
+        }
+        #expect(draft.repos == ["sample/web", "sample/worker"])
+        #expect(draft.saveError != nil)
+    }
+
+    @Test("F10 removing the only local repo in Ready succeeds when reconciled with a concurrent valid repo addition")
+    func removingOnlyLocalRepoInReadyReconcilesWithConcurrentAddition() {
+        let served: Set<String> = ["sample/web", "sample/api"]
+        let initialDesc = "Repo: sample/web\nDepends on: none\n\n## Goal\nBody"
+        let freshDesc = "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none\n\n## Goal\nBody"
+        let ctx = CardDependencyContext(cardID: "CF-41", cardShortLink: "CF-41", lists: [])
+
+        var draft = CardRelationsDraft(desc: initialDesc)
+        draft.removeRepo("sample/web")
+        #expect(draft.repos.isEmpty)
+        // Reconciling with the fresh board before validating Ready's repo requirement succeeds with sample/api.
+        let prepared = draft.prepareSave(desc: freshDesc, list: .ready, context: ctx, servedRepos: served, reconcile: true)
+        guard case .success(let updated) = prepared else {
+            Issue.record("Expected reconciled Ready edit to succeed with concurrently added sample/api, got \(prepared)")
+            return
+        }
+        #expect(cardRepos(updated) == ["sample/api"])
+    }
+
+    @Test("F11 archived card dependencies participate in direct and transitive cycle detection")
+    func archivedCardDependenciesDetectCycles() {
+        let openLists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Open card", desc: "Repo: sample/web\nDepends on: none"),
+        ])]
+        // Direct cycle: archived CF-1 depends on CF-2.
+        let archivedDirect = ResolvedCardInfo(
+            id: "CF-1",
+            shortLink: "aaaa1111",
+            name: "[Demo] Archived card",
+            desc: "Repo: sample/web\nDepends on: D1 CF-2",
+            closed: true,
+            idBoard: "b1"
+        )
+        let ctxDirect = CardDependencyContext(cardID: "CF-2", cardShortLink: "bbbb2222", lists: openLists, resolvedCards: [archivedDirect])
+        #expect(ctxDirect.isKnown("CF-1"))
+        #expect(ctxDirect.wouldCycle(adding: "CF-1"))
+        var draftDirect = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        let addedDirect = draftDirect.addDependency("CF-1", context: ctxDirect)
+        #expect(!addedDirect)
+        #expect(draftDirect.dependencyError != nil)
+
+        // Transitive cycle through two archived cards: CF-2 -> CF-10(archived) -> CF-9(archived) -> CF-2.
+        let archivedHop1 = ResolvedCardInfo(id: "CF-10", shortLink: "cccc1010", name: "[Demo] Hop 1", desc: "Depends on: D1 CF-9", closed: true, idBoard: "b1")
+        let archivedHop2 = ResolvedCardInfo(id: "CF-9", shortLink: "dddd0909", name: "[Demo] Hop 2", desc: "Depends on: D1 CF-2", closed: true, idBoard: "b1")
+        let ctxTransitive = CardDependencyContext(cardID: "CF-2", cardShortLink: "bbbb2222", lists: openLists, resolvedCards: [archivedHop1, archivedHop2])
+        #expect(ctxTransitive.wouldCycle(adding: "CF-10"))
+    }
+
+    @Test("F12 buildSnapshot treats CherryAgent-resolved archived cards as known and clears not-found stuck warning")
+    func boardSnapshotClearsNotFoundWarningForResolvedArchivedDependency() {
+        let openLists = [TrelloList(name: "To Do", cards: [
+            relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Open card", desc: "Repo: sample/web\nDepends on: D1 CF-1"),
+        ])]
+        // Without CherryAgent resolution, archived CF-1 is unknown and triggers the stuck warning.
+        let unresolvedSnap = buildSnapshot(trello: openLists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(unresolvedSnap.tasks.first { $0.id == "CF-2" }?.stuck != nil)
+
+        // With CherryAgent-resolved archived CF-1 passed via resolvedCards, the warning clears.
+        let resolvedSnap = buildSnapshot(trello: openLists, dispatcher: DispatcherData(), t3: nil, resolvedCards: ["CF-1", "aaaa1111"], now: noon)
+        #expect(resolvedSnap.tasks.first { $0.id == "CF-2" }?.stuck == nil)
+    }
+
     @Test("CF-504 new source files have no unlocalized SwiftUI literals or untranslated English sentences")
     func localizationChecks() throws {
         let files = [

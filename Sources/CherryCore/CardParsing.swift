@@ -19,11 +19,9 @@ public func topic(desc: String, labels: [String], title: String = "") -> String?
     return title.prefixMatch(of: /([A-Z][A-Z0-9]*-\d+)\b/).map { String($0.1) }
 }
 
-/// Cards on the `Depends on:` line, in the format the dispatcher understands: an id, then a CF id or an 8-character short link.
+/// Cards on the `Depends on:` line(s), in the format the dispatcher understands: an id, then a CF id or an 8-character short link.
 public func dependencies(_ desc: String) -> [String] {
-    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
-    guard let line = header.firstMatch(of: /(?m)^Depends on:(.*)$/)?.1, line.prefixMatch(of: /\s*none\b/.ignoresCase()) == nil else { return [] }
-    return line.matches(of: /\b[A-Z]\d+[a-z]?\s+(CF-\d+|[A-Za-z0-9]{8})\b/).map { String($0.1) }
+    cardDependencies(desc)
 }
 
 /// Every card reference named on the card header's `Depends on:` line(s), deduplicated with case-sensitive short links (CF-504).

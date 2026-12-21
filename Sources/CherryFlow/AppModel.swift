@@ -131,6 +131,7 @@ final class AppModel {
     var commentDrafts: [String: String] = [:]
     var cardRelationsDrafts: [CardRelationsDraftKey: CardRelationsDraft] = [:] // CF-504: pending repository & dependency edits bound to card origin
     var resolvedCardInfo: [CardRelationsOrigin: [String: ResolvedCardInfo]] = [:] // CF-504: archived/single-card lookups cached per board origin
+    @ObservationIgnored var unresolvedCardProbes: [CardRelationsOrigin: Set<String>] = [:] // CF-504: avoids re-polling truly missing deps every board tick
     @ObservationIgnored var savedCardDescriptions: [CardRelationsDraftKey: SavedCardDescription] = [:] // CF-504: guards saved edits against stale board polls
     @ObservationIgnored var boardWriteSeq: UInt64 = 0 // CF-504: monotonic write counter for board read reconciliation
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
@@ -396,6 +397,9 @@ final class AppModel {
             trelloBoardCanonical = canonicalBoard
             trelloStore = fromStore
             readBegun = begun; readFolder = from
+            if case .cherry = fromStore, !sample {
+                resolveUnknownBoardDependencies(in: lists, origin: readOrigin)
+            }
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from, store == fromStore else { return }
@@ -471,9 +475,10 @@ final class AppModel {
 
     // MARK: Meaning
 
-    private func rebuild() {
+    func rebuild() {
         let data = files.value ?? DispatcherData()
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, now: now)
+        let resolved = resolvedKnownCardReferences(for: currentCardRelationsOrigin)
+        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, resolvedCards: resolved, now: now)
         var index: [String: Int] = [:]
         let before = colors
         for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }

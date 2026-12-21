@@ -91,12 +91,15 @@ private let doneDays = 7.0
 /// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
 /// `features` were set by hand, by card id.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
-public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], now: Date) -> BoardSnapshot {
+public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], resolvedCards: Set<String> = [], now: Date) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
     let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
-    // A finished dependency may be archived, so cards the dispatcher remembers count as known too.
+    // A finished dependency may be archived, so cards the dispatcher remembers or CherryAgent resolved count as known too.
     // On Cherry Flow a card is also named by its CF id, which is the dispatcher's key.
-    let known = Set(lists.flatMap { $0.1.flatMap { [$0.shortLink, $0.id] } }).union(dispatcher.cards.values.map(\.shortLink)).union(dispatcher.cards.keys)
+    let known = Set(lists.flatMap { $0.1.flatMap { [$0.shortLink, $0.id] } })
+        .union(dispatcher.cards.values.map(\.shortLink))
+        .union(dispatcher.cards.keys)
+        .union(resolvedCards)
     var freedBy: [String: Int] = [:]
 
     for (list, cards) in lists {

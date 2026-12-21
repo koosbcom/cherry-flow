@@ -193,4 +193,33 @@ private func route(_ router: Router, _ request: URLRequest) throws -> HTTPRespon
         let reopened = try decodeLists(store.lists(shown: true)).flatMap(\.cards).first { $0.id == "CF-2" }!
         #expect(cardDependencies(reopened.desc) == ["CF-1"])
     }
+
+    @Test("F11 GET /1/cards/<id> returns archived card desc so saving a cycle back to an open card is rejected")
+    func agentArchivedCardLookupPreventsCycle() throws {
+        let store = try Store(path: ":memory:", now: RelationsClock().tick)
+        _ = try store.importBoard(Data("""
+        {"id":"b1","lists":[{"id":"l-todo","name":"To Do","pos":1}],
+         "cards":[
+          {"id":"\(relationsTID(90, "aaaaaaaaaaaaaaaa"))","shortLink":"aBcD1234","name":"[Shop] Archived card","desc":"Repo: sample/web\\nDepends on: D1 CF-2","idList":"l-todo","pos":1,"closed":true},
+          {"id":"\(relationsTID(60, "bbbbbbbbbbbbbbbb"))","shortLink":"xYzW5678","name":"[Shop] Open card","desc":"Repo: sample/web\\nDepends on: none","idList":"l-todo","pos":2}]}
+        """.utf8), actions: Data("[]".utf8))
+        let router = Router(store: store, dispatcher: { nil })
+
+        let openLists = try decodeLists(store.lists(shown: true))
+        let reply = try route(router, CherryWriter().card("CF-1"))
+        #expect(reply.status == 200)
+        let info = try JSONDecoder().decode(ResolvedCardInfo.self, from: reply.body)
+        #expect(info.dependencies == ["CF-2"])
+
+        let context = CardDependencyContext(cardID: "CF-2", cardShortLink: "xYzW5678", lists: openLists, resolvedCards: [info])
+        #expect(context.wouldCycle(adding: "CF-1"))
+        var draft = CardRelationsDraft(desc: "Repo: sample/web\nDepends on: none")
+        draft.dependencyInput = "CF-1"
+        let prepared = draft.prepareSave(desc: "Repo: sample/web\nDepends on: none", list: .toDo, context: context, reconcile: true)
+        if case .failure(.validation) = prepared {
+            // Rejected as cycle before any PUT is issued.
+        } else {
+            Issue.record("Expected archived cycle CF-2 -> CF-1 -> CF-2 to be rejected, got \(prepared)")
+        }
+    }
 }

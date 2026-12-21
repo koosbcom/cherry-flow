@@ -150,7 +150,7 @@ public final class Router: @unchecked Sendable {
             return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: waiting, options: [.sortedKeys]))
         }
         if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists(shown: app)) }
-        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app)) }
+        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app, includeDesc: r.query["includeDesc"] == "1")) }
         if let id = route("PUT", "1/cards/*")?.first {
             let a = try author(), list = field("idList"), name = form["name"] ?? r.query["name"], desc = form["desc"] ?? r.query["desc"]
             guard list != nil || name != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList, name or desc.") }

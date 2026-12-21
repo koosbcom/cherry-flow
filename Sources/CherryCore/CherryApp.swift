@@ -56,7 +56,7 @@ public struct CherryWriter: Sendable {
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
     /// Resolves one card (including archived cards) through CherryAgent.
-    public func card(_ id: String) -> URLRequest { request("GET", "/1/cards/\(id)", [], form: nil) }
+    public func card(_ id: String, includeDesc: Bool = true) -> URLRequest { request("GET", "/1/cards/\(id)", includeDesc ? [("includeDesc", "1")] : [], form: nil) }
     public func edit(card: String, name: String? = nil, desc: String? = nil, ifList: String? = nil, ifDesc: String? = nil) -> URLRequest {
         var form: [String: String] = [:]
         if let name { form["name"] = name }

@@ -31,6 +31,12 @@ extension AppModel {
         cardRelationsDrafts[cardRelationsDraftKey(for: cardID)]
     }
 
+    /// Card IDs and short links resolved via CherryAgent (including archived cards) for the given board origin.
+    func resolvedKnownCardReferences(for origin: CardRelationsOrigin) -> Set<String> {
+        guard let bucket = resolvedCardInfo[origin] else { return [] }
+        return Set(bucket.values.flatMap { [$0.id, $0.shortLink].filter { !$0.isEmpty } })
+    }
+
     private var currentServedRepos: Set<String>? {
         sample ? nil : repos
     }
@@ -116,47 +122,124 @@ extension AppModel {
         guard !origin.sample, onCherry else { return }
         let deps = cardDependencies(desc)
         guard !deps.isEmpty else { return }
+        let lists = trello.value ?? []
         let selfShort = trelloCard(cardID)?.shortLink ?? cardID
         let context = CardDependencyContext(
             cardID: cardID,
             cardShortLink: selfShort,
-            lists: trello.value ?? [],
+            lists: lists,
             dispatcher: files.value,
             resolvedCards: Array((resolvedCardInfo[origin] ?? [:]).values)
         )
         let missing = deps.filter { !context.isKnown($0) && !context.isSelf($0) }
         guard !missing.isEmpty else { return }
         Task {
-            for dep in missing {
-                guard origin == currentCardRelationsOrigin else { return }
-                _ = await lookupCardOnAgent(dep, origin: origin)
-            }
+            _ = await lookupCardGraphOnAgent(missing, origin: origin, lists: lists, recordMissing: false)
         }
     }
 
-    private func lookupCardOnAgent(_ ref: String, origin: CardRelationsOrigin) async -> ResolvedCardInfo? {
-        guard !origin.sample else { return nil }
-        let key = cardDependencyKey(ref)
-        if let cached = resolvedCardInfo[origin]?[key] { return cached }
+    /// Resolves dependency references on the loaded board absent from open lists and dispatcher state so board warnings stay accurate.
+    func resolveUnknownBoardDependencies(in lists: [TrelloList], origin: CardRelationsOrigin) {
+        guard !origin.sample else { return }
+        var known = Set(lists.flatMap { $0.cards.flatMap { [cardDependencyKey($0.id), cardDependencyKey($0.shortLink)] } })
+        if let dispatcher = files.value {
+            for (id, state) in dispatcher.cards {
+                known.insert(cardDependencyKey(id))
+                if !state.shortLink.isEmpty { known.insert(cardDependencyKey(state.shortLink)) }
+            }
+        }
+        for key in (resolvedCardInfo[origin] ?? [:]).keys { known.insert(key) }
+        let probed = unresolvedCardProbes[origin] ?? []
+
+        var missing: [String] = []
+        var seen: Set<String> = []
+        for list in lists {
+            for card in list.cards {
+                for dep in cardDependencies(card.desc) {
+                    let key = cardDependencyKey(dep)
+                    if !known.contains(key), !probed.contains(key), seen.insert(key).inserted {
+                        missing.append(key)
+                    }
+                }
+            }
+        }
+        guard !missing.isEmpty else { return }
+        Task {
+            _ = await lookupCardGraphOnAgent(missing, origin: origin, lists: lists, recordMissing: true)
+        }
+    }
+
+    /// Resolves cards and their transitive non-open dependency graph via CherryAgent so archived cards and archived cycles are both detected.
+    private func lookupCardGraphOnAgent(
+        _ refs: [String],
+        origin: CardRelationsOrigin,
+        lists: [TrelloList],
+        recordMissing: Bool
+    ) async -> [ResolvedCardInfo] {
+        guard !origin.sample else { return [] }
+        let openKeys = Set(lists.flatMap { $0.cards.flatMap { [cardDependencyKey($0.id), cardDependencyKey($0.shortLink)] } })
+        var queue = refs.map(cardDependencyKey)
+        var visited: Set<String> = []
+        var collected: [ResolvedCardInfo] = []
+        var index = 0
+
+        while index < queue.count, visited.count < 64 {
+            let key = queue[index]
+            index += 1
+            guard !key.isEmpty, visited.insert(key).inserted, !openKeys.contains(key) else { continue }
+            guard origin == currentCardRelationsOrigin else { break }
+
+            let resolved: ResolvedCardInfo?
+            if let cached = resolvedCardInfo[origin]?[key], cached.desc != nil {
+                resolved = cached
+            } else {
+                resolved = await fetchCardFromAgent(key, origin: origin, recordMissing: recordMissing)
+            }
+            guard let info = resolved else { continue }
+            collected.append(info)
+            for dep in info.dependencies {
+                let depKey = cardDependencyKey(dep)
+                if !openKeys.contains(depKey), !visited.contains(depKey) {
+                    queue.append(depKey)
+                }
+            }
+        }
+        return collected
+    }
+
+    private func fetchCardFromAgent(_ key: String, origin: CardRelationsOrigin, recordMissing: Bool) async -> ResolvedCardInfo? {
         let response = await Web.load(CherryWriter().card(key), store: origin.store)
+        guard origin == currentCardRelationsOrigin else { return nil }
         guard response.status == 200,
               let info = try? JSONDecoder().decode(ResolvedCardInfo.self, from: response.data) else {
+            if recordMissing, response.status == 404 {
+                unresolvedCardProbes[origin, default: []].insert(key)
+            }
             return nil
         }
         if let expectedBoard = origin.canonicalBoardID, let actualBoard = info.idBoard, actualBoard != expectedBoard {
+            if recordMissing {
+                unresolvedCardProbes[origin, default: []].insert(key)
+            }
             return nil
         }
-        guard origin == currentCardRelationsOrigin else { return nil }
         cacheResolvedCard(info, for: origin)
         return info
     }
 
     private func cacheResolvedCard(_ info: ResolvedCardInfo, for origin: CardRelationsOrigin) {
         var bucket = resolvedCardInfo[origin] ?? [:]
-        bucket[cardDependencyKey(info.id)] = info
+        let idKey = cardDependencyKey(info.id)
         let shortKey = cardDependencyKey(info.shortLink)
+        let changed = bucket[idKey] != info || (!shortKey.isEmpty && bucket[shortKey] != info)
+        bucket[idKey] = info
         if !shortKey.isEmpty { bucket[shortKey] = info }
         resolvedCardInfo[origin] = bucket
+        unresolvedCardProbes[origin]?.remove(idKey)
+        if !shortKey.isEmpty { unresolvedCardProbes[origin]?.remove(shortKey) }
+        if changed, origin == currentCardRelationsOrigin {
+            rebuild()
+        }
     }
 
     func cardRelationRepoPickerOptions(for task: TaskItem, excluding current: [String]) -> (project: [String], other: [String]) {
@@ -244,13 +327,15 @@ extension AppModel {
         // If the only error is that the card is absent from open lists/dispatcher (e.g. archived), ask CherryAgent.
         guard cardDependencyProblem(raw, existing: draft.dependencies, context: context, allowUnknown: true) == nil else { return }
         let candidate = normalizeCardDependency(raw, context: context)
+        let lists = trello.value ?? []
         Task {
-            guard let info = await lookupCardOnAgent(candidate, origin: origin) else { return }
+            let resolved = await lookupCardGraphOnAgent([candidate], origin: origin, lists: lists, recordMissing: false)
+            guard !resolved.isEmpty else { return }
             guard origin == currentCardRelationsOrigin,
                   var latest = cardRelationsDrafts[key],
                   !latest.saving,
                   normalizeCardDependency(latest.dependencyInput, context: context) == candidate else { return }
-            let updatedContext = cardDependencyContext(for: task, origin: origin, extraResolved: [info])
+            let updatedContext = cardDependencyContext(for: task, origin: origin, extraResolved: resolved)
             _ = latest.addDependencyFromInput(context: updatedContext)
             cardRelationsDrafts[key] = latest
         }
@@ -283,29 +368,26 @@ extension AppModel {
             cardRelationsDrafts[draftKey] = draft
             return
         }
-        if !sample { readServedRepos() }
-        let localDesc = cardDesc(for: task)
-        let localContext = cardDependencyContext(for: task, origin: origin)
-        let needsRemoteLookup = !sample && !draft.unresolvedDependenciesNeedingLookup(context: localContext).isEmpty
 
-        if sample || !needsRemoteLookup {
+        if sample {
+            let localDesc = cardDesc(for: task)
+            let localContext = cardDependencyContext(for: task, origin: origin)
             let localPrepared = draft.prepareSave(
                 desc: localDesc,
                 list: task.list,
                 context: localContext,
-                servedRepos: currentServedRepos
+                servedRepos: nil
             )
             cardRelationsDrafts[draftKey] = draft
             guard case .success(let localUpdated) = localPrepared else { return }
-
-            if sample {
-                applySavedCardDescription(task.id, desc: localUpdated, origin: origin)
-                cardRelationsDrafts[draftKey] = nil
-                say(String(localized: "Repositories and dependencies saved", table: "CardRelations", bundle: .cherry))
-                return
-            }
+            applySavedCardDescription(task.id, desc: localUpdated, origin: origin)
+            cardRelationsDrafts[draftKey] = nil
+            say(String(localized: "Repositories and dependencies saved", table: "CardRelations", bundle: .cherry))
+            return
         }
 
+        // On a live Cherry board, always fetch the latest card and 3-way reconcile before validating
+        // list/repository requirements so independent concurrent additions are never falsely blocked.
         let cardID = task.id
         cardRelationsDrafts[draftKey]?.saving = true
         setCardBusy(cardID, true)
@@ -342,13 +424,10 @@ extension AppModel {
             let freshListID = listIDs(fresh.data)[found.list]
             guard var currentDraft = cardRelationsDrafts[draftKey] else { return }
 
-            var extraResolved: [ResolvedCardInfo] = []
             let preliminaryContext = cardDependencyContext(for: task, lists: freshLists, origin: origin)
-            for ref in currentDraft.unresolvedDependenciesNeedingLookup(context: preliminaryContext) {
-                if let info = await lookupCardOnAgent(ref, origin: origin) {
-                    extraResolved.append(info)
-                }
-            }
+            let lookupTargets = currentDraft.unresolvedDependenciesNeedingLookup(context: preliminaryContext)
+                + cardDependencies(found.card.desc).filter { !preliminaryContext.isKnown($0) && !preliminaryContext.isSelf($0) }
+            let extraResolved = await lookupCardGraphOnAgent(lookupTargets, origin: origin, lists: freshLists, recordMissing: false)
             guard origin == currentCardRelationsOrigin else {
                 cardRelationsDrafts[draftKey]?.recordSaveFailure(String(localized: "The board changed before saving finished. Try again.", table: "CardRelations", bundle: .cherry))
                 return
