@@ -7,6 +7,20 @@ import Testing
 
     // MARK: The checklist while the plan is made
 
+    @Test func pendingCorrectionSurvivesReopeningTheDraft() throws {
+        var draft = FeatureDraft(id: "draft-check", project: "Shop", description: "Keep carts", at: noon)
+        draft.phase = .cards
+        draft.locked = true
+        draft.plan = FeaturePlan(cards: [.init(ref: "D1", title: "Keep carts", repo: "example/shop", desc: "Keep the existing plan.")])
+        let findings = [RefuterVerdict.Finding(card: "D1", problem: "Cover a returning shopper.")]
+        draft.verification = FeatureVerification(round: 2, correction: .init(findings: findings, displayedFindings: findings))
+        var restored = try JSONDecoder().decode(FeatureDraft.self, from: JSONEncoder().encode(draft))
+        #expect(restored == draft)
+        let unlocked = restored.unlock(now: noon)
+        #expect(unlocked)
+        #expect(restored.verification == nil)
+    }
+
     @Test("UI2.4 the checklist names four steps in order") func fourSteps() {
         let rows = planChecklist(phase: .research, current: .research, working: true, failed: false, round: 0)
         #expect(rows.map(\.step) == [.research, .cards, .check, .estimate])

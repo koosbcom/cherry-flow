@@ -25,6 +25,8 @@ public enum FeatureReplyKind {
 
 // MARK: - Reading replies
 
+private let checkChangeMaxLength = 400
+
 /// The reply in a helper's message: the last block between the markers, checked against the shape of its kind.
 public func parseFeatureReply(_ text: String, expecting: Set<String>) -> Result<FeatureReply, ReplyProblem> {
     Result { try readReply(text, expecting: expecting) }.mapError { $0 as? ReplyProblem ?? ReplyProblem("\($0)") }
@@ -219,7 +221,7 @@ private func plan(_ o: Obj) throws -> FeaturePlan {
                          size: try c.choice("size", FeatureSize.self), lookAlikes: try c.strings("lookAlikes", count: 0...5, max: 40))
     }
     let research = o.dict["research"] == nil ? [] : try o.objects("research", count: 0...15).map(note)
-    return FeaturePlan(cards: cards, research: research, checkChanges: try o.strings("checkChanges", count: 0...30, max: 400))
+    return FeaturePlan(cards: cards, research: research, checkChanges: try o.strings("checkChanges", count: 0...30, max: checkChangeMaxLength))
 }
 
 private func verdict(_ o: Obj) throws -> RefuterVerdict {
@@ -458,17 +460,20 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 /// `questionLimit` is his hard limit for this feature (CF-479); nil leaves the prompt as it was without it.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
                               stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil,
-                              questionLimit: Int? = nil) -> String {
+                              questionLimit: Int? = nil, resuming: Bool = false) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
         ? "For where it runs, label the options exactly \"production\" or the bare name of the environment, such as \"staging\", with no prefix: Cherry Flow fills the line from the label he picks."
         : "Ask about the stages only when this feature calls for a change from the defaults, with field `runsIn` and options labelled as stage lists, such as \"local, staging, production\". If he drops a stage, his typed words become the reason. In `proposeLock`, write `runsIn` as \"stages\": Cherry Flow keeps the stages he chose."
+    let firstReply = resuming
+        ? "Continue the saved interview. Keep its existing name and size and follow the next-turn instructions below."
+        : "Your first reply is `started`: a short name for the feature and its size. The name becomes every card's `Topic:` line; he can rename it when he locks. Judge the size from his description: small, medium or large. Cherry Flow then asks you for the first question, and each turn tells you the id to give the next one."
     let text = """
     Sergio wants a new feature in the project \(project). Interview him to settle the deliverable: what he will be able to do when it is done, and how he will check it. A planner writes the cards later from what you settle, so you do not plan the work.
 
     How the interview goes
-    - Your first reply is `started`: a short name for the feature and its size. The name becomes every card's `Topic:` line; he can rename it when he locks. Judge the size from his description: small, medium or large. Cherry Flow then asks you for the first question, and each turn tells you the id to give the next one.
+    - \(firstReply)
     - Ask one question per reply, and nothing else. He answers on a screen that shows one question at a time, so a second question in the same reply is lost.
     - Put your recommendation first, with 1 to 3 alternatives, each a short label he can pick with one key. Set `multiSelect` when the choices combine.
     - Say in one line why you ask, in `why`.
@@ -494,9 +499,22 @@ public func interviewerPrompt(project: String, description: String, attachments:
 
     \(filesSection(files))\(fenced("History of this project", history))
 
-    \(replyFormat(["started", "question", "proposeLock"]))
+    \(replyFormat(resuming ? ["question", "proposeLock"] : ["started", "question", "proposeLock"]))
     """
-    return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too.")
+    let naming = resuming ? "Write the feature name in `proposeLock` in \(language.promptName) too."
+        : "Propose the feature name, in `started` and in `proposeLock`, in \(language.promptName) too."
+    return inLanguage(text, language, alsoVerbatim: [runsInLabels], extra: naming)
+}
+
+/// Restore the saved interview in a new session before giving it the pending turn.
+public func interviewerResume(_ draft: FeatureDraft, start: String, turn: String) -> String {
+    let answers = draft.answers.map { answer in
+        let question = draft.asked.first { $0.id == answer.question }?.text ?? answer.question
+        let response = (answer.chosen + [answer.typed].compactMap { $0 }).joined(separator: "\n")
+        return "\(answer.question): \(question)\n\(response)"
+    }.joined(separator: "\n\n")
+    return [start, draft.size.map { "Saved feature size: \($0.rawValue)" },
+            fenced("Saved interview answers", answers), turn].compactMap { $0 }.joined(separator: "\n\n")
 }
 
 /// His hard limit on questions (CF-479), in the first prompt.
@@ -610,7 +628,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = [],
-                          language: OutputLanguage = .en, projectRules: String? = nil) -> String {
+                          language: OutputLanguage = .en, projectRules: String? = nil, revising: Bool = false) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let rolloutRule = deliverable.stages.map { stages in
         let local = stages.contains { $0.kind == .local && $0.on }
@@ -624,7 +642,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
         "\(c.id) · \(c.repo) · \(c.type) · \(c.done ? "done" : "not done") · \(hours(c.agents)) agents, \(hours(c.you)) waiting · \(c.title)"
     }.joined(separator: "\n")
     let text = """
-    Write every card that builds the feature "\(feature)". The deliverable below is locked: Sergio settled it in an interview. Cherry Flow shows him your plan, has it checked, estimates it from past cards and then creates all the cards at once. You create nothing yourself.
+    \(revising ? "Revise the saved plan for the feature" : "Write every card that builds the feature") "\(feature)". The deliverable below is locked: Sergio settled it in an interview. Cherry Flow shows him your plan, has it checked, estimates it from past cards and then creates all the cards at once. You create nothing yourself.
 
     How cards run
     Each card is built by one coding agent in one run, on an isolated branch of one repo, and becomes one pull request. A card starts only after the cards it depends on are merged. So:
@@ -667,7 +685,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     Rules
     - \(readOnly)
     - Read the repos' code, specs and history to make the cards concrete. Never read or print secrets.
-    - Leave `checkChanges` empty in this first plan.
+    \(revising ? "- Keep unchanged cards as they are and report your changes in `checkChanges`. Each change note must be at most \(checkChangeMaxLength) characters." : "- Leave `checkChanges` empty in this first plan.")
     - \(materialNote)
 
     \(projectRulesSection(projectRules, "Every card you write follows the project's rules below: \(plannerRulesNote)"))\(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
@@ -683,17 +701,30 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     return inLanguage(text, language)
 }
 
+private let verificationCorrectionOpening = "A separate check of your plan found the problems below."
+
 /// Sends the refuter's findings back to the planner.
-public func plannerRevision(findings: [RefuterVerdict.Finding], projectRules: String? = nil) -> String {
+public func plannerRevision(findings: [RefuterVerdict.Finding], plan: FeaturePlan? = nil, projectRules: String? = nil) -> String {
     let list = findings.map { "- \($0.card.map { "\($0): " } ?? "")\($0.problem)" }.joined(separator: "\n")
     return """
-    A separate check of your plan found the problems below. Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed.
+    \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed.
 
-    \(fenced("What the check found", list))
+    \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(fenced("What the check found", list))
 
     \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(turnNote)
     \(replyReminder("a `plan`"))
     """
+}
+
+/// Recovers the correction round from a thread written before drafts saved it.
+public func unfinishedVerificationRound(_ talk: HelperTalk) -> Int? {
+    guard let latest = talk.turns.last, latest.question.hasPrefix(verificationCorrectionOpening) else { return nil }
+    let completed = talk.turns.dropLast().reversed().prefix { $0.question.hasPrefix(verificationCorrectionOpening) }
+        .filter { turn in
+            guard let answer = turn.answer, case .success(.plan) = parseFeatureReply(answer, expecting: FeatureReplyKind.plan) else { return false }
+            return true
+        }.count
+    return min(completed + 1, FeatureVerification.lastRound - 1)
 }
 
 /// Sends Sergio's request, in his words, to the planner.

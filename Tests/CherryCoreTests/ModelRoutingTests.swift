@@ -169,6 +169,29 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
 
     // MARK: Quota
 
+    @Test(arguments: [FeatureRole.interviewer, .researcher, .planner, .refuter])
+    func featureHelperUsesTheConfiguredBackupAfterTheFailedProvider(_ role: FeatureRole) {
+        var settings = AppSettings()
+        settings.models[role.modelRole] = opus
+        #expect(modelBackup(role.modelRole, after: nil, settings: settings, project: nil) == nil)
+        settings.models.fallback[role.modelRole.rawValue] = [sol, neon]
+        #expect(modelBackup(role.modelRole, after: nil, settings: settings, project: nil) == sol)
+        #expect(modelBackup(role.modelRole, after: opus.provider, settings: settings, project: nil) == sol)
+        #expect(modelBackup(role.modelRole, after: opus.provider, settings: settings, project: nil, excluding: [sol.provider]) == neon)
+        #expect(modelBackup(role.modelRole, after: sol.provider, settings: settings, project: nil) == neon)
+        #expect(modelBackup(role.modelRole, after: neon.provider, settings: settings, project: nil) == nil)
+    }
+
+    @Test func decisionQuestionCanMoveOffTheBriefProvider() {
+        var settings = AppSettings()
+        settings.models[.question] = sonnet
+        settings.models.fallback[ModelRole.question.rawValue] = [sol]
+        #expect(modelBackup(.question, after: sonnet.provider, settings: settings, project: nil) == sol)
+        settings.models[.question] = sol
+        settings.models.fallback[ModelRole.question.rawValue] = []
+        #expect(modelBackup(.question, after: sonnet.provider, settings: settings, project: nil) == sol)
+    }
+
     @Test("M9 the router switches down below the band and comes back only above it, after the cool-down") func band2() {
         var q = QuotaRouter(); let band = QuotaBand() // 0.20 / 0.30 / 15 min
         let chain = [opus, sol, neon]

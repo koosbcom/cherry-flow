@@ -27,6 +27,14 @@ public func modelChain(_ role: ModelRole, settings: AppSettings, project: Projec
     return chain
 }
 
+/// Move forward through the configured chain after a provider hits its limit.
+public func modelBackup(_ role: ModelRole, after provider: String?, settings: AppSettings, project: ProjectStep9?,
+                        excluding depleted: Set<String> = []) -> ModelPick? {
+    let chain = modelChain(role, settings: settings, project: project, repo: nil)
+    let candidates = provider == nil ? chain.dropFirst() : chain.dropFirst((chain.firstIndex { $0.provider == provider } ?? -1) + 1)
+    return candidates.first { $0.provider != provider && !depleted.contains($0.provider) }
+}
+
 /// The t3ctl arguments that choose the model for a role: `--provider p --model id [--effort e]`.
 public func modelArguments(_ pick: ModelPick, effort: Bool = true) -> [String] {
     ["--provider", pick.provider, "--model", resolveModelID(pick)] + (effort ? (pick.effort.map { ["--effort", $0.rawValue] } ?? []) : [])

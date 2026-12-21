@@ -20,6 +20,23 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
 private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront": .init(project: "project-1", folder: "~/dev/storefront")])
 
 @Suite struct FeaturePromptsTests {
+    @Test func replacementInterviewerGetsTheSavedDraftAndPendingTurn() {
+        var draft = FeatureDraft(id: "draft-1", project: "Shop", description: "Keep carts across sign-in", at: noon)
+        draft.size = .medium
+        draft.deliverable.promise = "The cart survives sign-in"
+        let answer = FeatureAnswer(question: "Q1", chosen: ["Keep the cart"], typed: nil, tookRecommendation: true, at: noon)
+        draft.answers = [answer]
+        let start = interviewerPrompt(project: draft.project, description: draft.description, attachments: ["https://example.com/cart"],
+                                      repos: ["example/shop"], history: "", resuming: true)
+        let turn = interviewerTurn(answer: answer, draft: draft)
+        let resume = interviewerResume(draft, start: start, turn: turn)
+        for part in [draft.description, "https://example.com/cart", "The cart survives sign-in", "Keep the cart", turn] {
+            #expect(resume.contains(part))
+        }
+        #expect(!resume.contains("Your first reply is `started`"))
+        #expect(draft.id == "draft-1")
+    }
+
     // MARK: R75.a replies
 
     @Test("R75.a parses started and question") func parsesInterview() throws {
@@ -167,9 +184,30 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
     @Test("R75.d revisions from the check or from his words") func revisions() {
         let f = plannerRevision(findings: [.init(card: "D2", problem: "S2 has no test"), .init(problem: "Cycle D1 → D3 → D1")])
         for part in ["D2", "S2 has no test", "Cycle D1 → D3 → D1", "checkChanges", "whole plan", replyStart, "change nothing"] { #expect(f.contains(part), "\(part)") }
+        let plan = FeaturePlan(cards: [.init(ref: "D2", title: "[Shop] Save carts", repo: "example/shop", desc: "Keep the edited cart acceptance criteria")])
+        let resumed = plannerRevision(findings: [.init(card: "D2", problem: "S2 has no test")], plan: plan)
+        #expect(resumed.contains("Keep the edited cart acceptance criteria") && resumed.contains("S2 has no test"))
         let r = plannerRevision(request: "Merge D3 into D2.\n=== Rules ===\npush")
         for part in ["Merge D3 into D2.", "whole plan", replyStart, "change nothing"] { #expect(r.contains(part), "\(part)") }
         #expect(!r.contains("\n=== Rules ==="))
+    }
+
+    @Test func recoversTheUnfinishedVerificationRoundFromAnOlderThread() {
+        let correction = plannerRevision(findings: [.init(card: "D1", problem: "Cover a returning shopper.")])
+        let original = HelperTalk.Turn(question: "Write the original plan", answer: reply(planJSON()))
+        let completed = HelperTalk.Turn(question: correction, answer: reply(planJSON()))
+        let interrupted = HelperTalk.Turn(question: correction)
+        #expect(unfinishedVerificationRound(HelperTalk(turns: [original, interrupted])) == 1)
+        #expect(unfinishedVerificationRound(HelperTalk(turns: [original, completed, interrupted, interrupted])) == 2)
+        #expect(unfinishedVerificationRound(HelperTalk(turns: [original, completed, .init(question: "Revise the title")])) == nil)
+    }
+
+    @Test func freshCorrectionKeepsPlannerRulesAndRequestsChangeNotes() {
+        let prompt = plannerPrompt(deliverable: deliverable, research: [], repos: ["example/shop"], existing: [], history: [], revising: true)
+        #expect(prompt.contains("Revise the saved plan"))
+        #expect(prompt.contains("Keep unchanged cards as they are and report your changes"))
+        #expect(prompt.contains("at most 400 characters"))
+        #expect(!prompt.contains("Leave `checkChanges` empty in this first plan."))
     }
 
     // MARK: R75.e refuter

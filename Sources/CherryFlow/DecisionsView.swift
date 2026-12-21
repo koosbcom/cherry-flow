@@ -394,7 +394,14 @@ private struct HelperPanel: View {
                 }
             }
             if talk.briefing && !talk.working { Text("The helper is writing the brief. You can ask once it is done.", tableName: "Decisions", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true) }
-            if let problem = talk.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+            if let problem = talk.problem {
+                HStack {
+                    Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+                    if !busy, let last = talk.turns.last, last.answer == nil {
+                        Button(String(localized: "Try again", table: "Decisions", bundle: .cherry)) { model.retryHelper(about: decision) }.buttonStyle(.glass)
+                    }
+                }
+            }
             if talk.turns.isEmpty { HStack(spacing: 8) { ForEach(Array(ready.enumerated()), id: \.offset) { p, q in Button(q.shown) { model.askHelper(q.sent, preset: p, about: decision) }.buttonStyle(.glass).disabled(busy) } } }
             field
         }

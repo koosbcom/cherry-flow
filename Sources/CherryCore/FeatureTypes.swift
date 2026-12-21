@@ -169,6 +169,26 @@ public struct RefuterVerdict: Codable, Equatable, Sendable {
     public init(passed: Bool, findings: [Finding]) { self.passed = passed; self.findings = findings }
 }
 
+/// The round to resume and, when its verdict needs changes, the work still owed by the planner.
+public struct FeatureVerification: Codable, Equatable, Sendable {
+    public struct Correction: Codable, Equatable, Sendable {
+        public var findings: [RefuterVerdict.Finding]
+        public var displayedFindings: [RefuterVerdict.Finding]
+        public init(findings: [RefuterVerdict.Finding], displayedFindings: [RefuterVerdict.Finding]) {
+            self.findings = findings
+            self.displayedFindings = displayedFindings
+        }
+    }
+
+    public static let lastRound = 3
+    public let round: Int
+    public let correction: Correction?
+    public init(round: Int = 1, correction: Correction? = nil) {
+        self.round = round
+        self.correction = correction
+    }
+}
+
 /// What a helper may send back: one JSON object between the reply markers (see FeaturePrompts).
 public enum FeatureReply: Equatable, Sendable {
     /// The first reply: the proposed feature name and size.
@@ -235,6 +255,8 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var size: FeatureSize?
     public var phase: FeaturePhase
     public var threads: [FeatureRole: String]
+    /// The providers that started the saved helper threads.
+    public var threadProviders: [FeatureRole: String] = [:]
     public var deliverable: DeliverableDraft
     public var asked: [FeatureQuestion]
     public var answers: [FeatureAnswer]
@@ -242,6 +264,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var open: FeatureQuestion?
     public var locked: Bool
     public var plan: FeaturePlan?
+    public var verification: FeatureVerification?
     public var estimate: FeatureEstimate?
     /// Goes up on every change he makes. A helper reply written against an older revision is not applied.
     public var revision: Int
@@ -282,9 +305,15 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         description = try c.decode(String.self, forKey: .description); attachments = try c.decode([String].self, forKey: .attachments)
         size = try c.decodeIfPresent(FeatureSize.self, forKey: .size); phase = try c.decode(FeaturePhase.self, forKey: .phase)
         threads = try c.decode([FeatureRole: String].self, forKey: .threads); deliverable = try c.decode(DeliverableDraft.self, forKey: .deliverable)
+        threadProviders = try c.decodeIfPresent([FeatureRole: String].self, forKey: .threadProviders) ?? [:]
+        if threadProviders[.interviewer] == nil {
+            let legacy = try decoder.container(keyedBy: PreviousProviderKey.self)
+            threadProviders[.interviewer] = try legacy.decodeIfPresent(String.self, forKey: .interviewerProvider)
+        }
         asked = try c.decode([FeatureQuestion].self, forKey: .asked); answers = try c.decode([FeatureAnswer].self, forKey: .answers)
         open = try c.decodeIfPresent(FeatureQuestion.self, forKey: .open); locked = try c.decode(Bool.self, forKey: .locked)
         plan = try c.decodeIfPresent(FeaturePlan.self, forKey: .plan); estimate = try c.decodeIfPresent(FeatureEstimate.self, forKey: .estimate)
+        verification = try c.decodeIfPresent(FeatureVerification.self, forKey: .verification)
         revision = try c.decode(Int.self, forKey: .revision); createdAt = try c.decode(Date.self, forKey: .createdAt)
         touchedAt = try c.decode(Date.self, forKey: .touchedAt); archivedAt = try c.decodeIfPresent(Date.self, forKey: .archivedAt)
         reopened = try c.decodeIfPresent(Set<DeliverableField>.self, forKey: .reopened) ?? []
@@ -296,6 +325,8 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
         questionLimit = try c.decodeIfPresent(Int.self, forKey: .questionLimit)
     }
+
+    private enum PreviousProviderKey: String, CodingKey { case interviewerProvider }
 }
 
 /// A finished or running card as history for estimates and interview material.
