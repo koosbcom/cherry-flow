@@ -2,7 +2,7 @@ import Foundation
 
 /// What the project's hover card offers, in the order it shows them.
 public enum ProjectCardAction: Equatable, Sendable, CaseIterable {
-    case rules, credentials, rename, delete
+    case rules, credentials, rename, addRepo, delete
 }
 
 /// CF-427: what the card says about the project besides its rules, each shown only when the app knows it.
@@ -56,10 +56,17 @@ public enum HoverCardLayout {
 /// How many repos the card names before "+N more"; the rest would push the card wider or taller.
 public let hoverCardRepoLimit = 2
 
+/// Whether a project's hover card (and context menu) offers Add repo…. The sample board registers nothing, and
+/// "Other" holds cards with no project, so neither can take a repo.
+public func canAddRepoToProject(_ project: String, sample: Bool) -> Bool {
+    !sample && !sameName(project, "Other")
+}
+
 /// The card for `project`: the rules summary, or "No rules yet", then the actions the board allows.
-/// The sample board has no credentials; a project the owner cannot edit has no rename or delete.
+/// The sample board has no credentials or add-repo; a project the owner cannot edit has no rename or delete.
 /// `repos` and `activeCards` add a fact line each when known: no repo, or a nil count, leaves the line out.
 public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Bool, canCredentials: Bool,
+                             canAddRepo: Bool = false,
                              repos: [String] = [], activeCards: Int? = nil) -> HoverCardContent {
     let summary = projectRulesSummary(rules)
     let lines = summary.isEmpty ? [coreText("No rules yet", table: "ProjectRules")] : summary
@@ -67,6 +74,7 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
         switch action {
         case .rules: return true
         case .credentials: return canCredentials
+        case .addRepo: return canAddRepo
         case .rename, .delete: return canEdit
         }
     }
@@ -136,13 +144,14 @@ public func hoverCardTextScale(step: Int) -> Double {
 
 /// What choosing an action does, so the view only carries it out.
 public enum ProjectCardEffect: Equatable, Sendable {
-    case openRules(String), openCredentials(String), rename(String), delete(String)
+    case openRules(String), openCredentials(String), addRepo(String), rename(String), delete(String)
 }
 
 public func projectCardEffect(_ action: ProjectCardAction, project: String) -> ProjectCardEffect {
     switch action {
     case .rules: return .openRules(project)
     case .credentials: return .openCredentials(project)
+    case .addRepo: return .addRepo(project)
     case .rename: return .rename(project)
     case .delete: return .delete(project)
     }

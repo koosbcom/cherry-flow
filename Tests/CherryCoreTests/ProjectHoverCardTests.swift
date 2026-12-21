@@ -319,4 +319,66 @@ import Testing
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectHoverCard.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")
     }
+
+    @Test("CF-500 hover card offers Add repo… when allowed and maps it to its effect") func addRepoAction() {
+        let card = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true)
+        #expect(card.actions == [.rules, .credentials, .rename, .addRepo, .delete])
+        #expect(card.commonActions == [.rules, .credentials, .rename, .addRepo])
+        #expect(card.destructiveAction == .delete)
+        #expect(projectCardEffect(.addRepo, project: "Orchard") == .addRepo("Orchard"))
+
+        // Read-only boards still show Add repo… when allowed, without Rename or Delete.
+        let readOnly = projectHoverCard(project: "Orchard", rules: nil, canEdit: false, canCredentials: true, canAddRepo: true)
+        #expect(readOnly.actions == [.rules, .credentials, .addRepo])
+
+        // Sample board and Other never offer Add repo….
+        #expect(canAddRepoToProject("Orchard", sample: false))
+        #expect(!canAddRepoToProject("Orchard", sample: true))
+        #expect(!canAddRepoToProject("Other", sample: false))
+        #expect(!canAddRepoToProject(" other ", sample: false))
+        #expect(!projectHoverCard(project: "Other", rules: nil, canEdit: false, canCredentials: true,
+                                  canAddRepo: canAddRepoToProject("Other", sample: false)).actions.contains(.addRepo))
+    }
+
+    @Test("CF-500 folders and repos added to an existing project appear on its hover card") func addedReposAppearOnHoverCard() {
+        var settings = AppSettings()
+        settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
+        settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
+
+        // Existing project with one repo already added.
+        var initialSheet = ProjectSheet(name: "Orchard", business: "orchard")
+        initialSheet.repos = [SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
+                                        baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")]
+        var step9 = ProjectStep9()
+        step9.added = addedProject(from: initialSheet, settings: settings, configPicks: [:])
+
+        func cardRepos(_ projects: [String: ProjectStep9], served: Set<String>) -> [String] {
+            let sources = projectRepoSources(project: "Orchard", business: "orchard", served: served,
+                                             configRepos: [:], projects: projects, cardRepos: [])
+            return hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
+        }
+
+        let before = cardRepos(["Orchard": step9], served: ["example-org/orchard-api"])
+        #expect(before == ["example-org/orchard-api"])
+        let beforeCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: before)
+        #expect(beforeCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api", count: 1)])
+
+        // Pick a folder containing two repos (a multi-repo folder), detect rows, and merge into the existing project.
+        let picked = [DetectedRepo(folder: "/w/orchard-apps", children: [
+            DetectedRepo(folder: "/w/orchard-apps/web", github: "example-org/orchard-web", isGit: true),
+            DetectedRepo(folder: "/w/orchard-apps/cli", github: "example-org/orchard-cli", isGit: true),
+        ])]
+        var existing = ExistingProject()
+        existing.t3Projects["/w/orchard-apps"] = "t3-apps"
+        let newRows = addRepoRows(detected: picked, existing: existing, owner: "example-org")
+        #expect(newRows.map(\.github) == ["example-org/orchard-web", "example-org/orchard-cli"])
+
+        step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2,
+                                        existing: existing, settings: settings, configPicks: [:])
+        let served: Set<String> = ["example-org/orchard-api", "example-org/orchard-web", "example-org/orchard-cli"]
+        let after = cardRepos(["Orchard": step9], served: served)
+        #expect(after == ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"])
+        let afterCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: after)
+        #expect(afterCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api, example-org/orchard-cli +1 more", count: 3)])
+    }
 }

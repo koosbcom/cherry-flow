@@ -25,6 +25,7 @@ extension AppModel {
                                    business: projectBusiness()(project), addedElsewhere: elsewhere)
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
+                                canAddRepo: canAddRepo(project: project),
                                 repos: repos, activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
     }
 
@@ -33,6 +34,7 @@ extension AppModel {
         switch effect {
         case .openRules(let p): openProjectRules(project: p)
         case .openCredentials(let p): openCredentials(project: p)
+        case .addRepo(let p): openAddRepoFromMain(project: p)
         case .rename(let p): groupEdit = .renameProject(p)
         case .delete(let p): groupEdit = .deleteProject(p)
         }

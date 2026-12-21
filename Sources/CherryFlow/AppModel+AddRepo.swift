@@ -24,9 +24,30 @@ extension AppModel {
         return Set(configData.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.repos?.keys.map { $0 } ?? [])
     }
 
+    /// May Add repo… appear in the hover card and context menu for this project (CF-500).
+    func canAddRepo(project: String) -> Bool { canAddRepoToProject(project, sample: sample) }
+
     /// May Add repo… open for this project.
     func addRepoGate(_ project: String) -> AddRepoGate {
         CherryCore.addRepoGate(project: project, added: step9(project).added, configBusiness: sample ? nil : configBusiness(project), sample: sample)
+    }
+
+    /// CF-500: opens the folder picker and starts Add repo… from the main window (hover card or context menu).
+    func openAddRepoFromMain(project: String) {
+        if let refusal = addRepoRefusal(addRepoGate(project), project: project) {
+            say(refusal)
+            return
+        }
+        guard repoBusy == nil, repoDraft == nil else {
+            if let busy = repoBusy { say(busy) }
+            return
+        }
+        let folders = chooseRepoFolders(project)
+        guard !folders.isEmpty else { return }
+        Task {
+            await startAddRepo(project: project, folders: folders, host: .main)
+            if let problem = repoProblem { say(problem) }
+        }
     }
 
     /// Settings › Projects › Repos: the repos the plan check counts for the project, with where each comes from.
@@ -41,14 +62,20 @@ extension AppModel {
     // MARK: Start
 
     /// Detects the picked folders and opens the sheet with one row per repo. Refused (with `repoProblem`) when the gate is shut.
-    func startAddRepo(project: String, folders: [URL]) async {
+    func startAddRepo(project: String, folders: [URL], host: AddRepoHost = .settings) async {
         repoProblem = nil
         if let refusal = addRepoRefusal(addRepoGate(project), project: project) { repoProblem = refusal; return }
-        guard !folders.isEmpty, repoBusy == nil else { return }
+        guard !folders.isEmpty, repoBusy == nil, repoDraft == nil else { return }
         let token = UUID()
         repoRun = token
+        repoDraftHost = host
         repoBusy = String(localized: "Reading the folders", table: "AddRepo", bundle: .cherry)
-        defer { if repoRun == token { repoBusy = nil } }
+        defer {
+            if repoRun == token {
+                repoBusy = nil
+                if repoDraft == nil { repoDraftHost = nil }
+            }
+        }
         let paths = folders.map(\.path)
         var draft = RepoDraft(id: UUID().uuidString, project: project, folders: paths, created: Date())
         let runner = setupRunner
@@ -159,6 +186,7 @@ extension AppModel {
     func closeAddRepo() {
         repoRun = UUID()
         repoDraft = nil
+        repoDraftHost = nil
         repoBusy = nil
         repoProblem = nil
     }

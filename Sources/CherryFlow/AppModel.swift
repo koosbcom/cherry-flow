@@ -71,7 +71,9 @@ final class AppModel {
     var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
     // CF-422: Add repo… (AppModel+AddRepo.swift), apart from projectDraft so Add project… and Add repo… never share state.
+    enum AddRepoHost { case main, settings }
     var repoDraft: RepoDraft?
+    var repoDraftHost: AddRepoHost?            // which window presents AddRepoSheet (CF-500)
     var repoBusy: String?                      // what Add repo… is doing now
     var repoProblem: String?                   // why Add repo… did not open or could not read the folders
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.

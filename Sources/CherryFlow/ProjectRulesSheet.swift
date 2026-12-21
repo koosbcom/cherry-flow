@@ -324,6 +324,7 @@ private struct ProjectHoverCardView: View {
         case .rules: String(localized: "Rules…", table: "ProjectRules", bundle: .cherry)
         case .credentials: String(localized: "Credentials…", table: "Credentials", bundle: .cherry)
         case .rename: String(localized: "Rename…", table: "ProjectRules", bundle: .cherry)
+        case .addRepo: String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)
         case .delete: String(localized: "Delete…", table: "ProjectRules", bundle: .cherry)
         }
     }

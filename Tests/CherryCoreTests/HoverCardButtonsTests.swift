@@ -18,6 +18,7 @@ import CoreText
         #expect(HoverCardButtonRole.of(.rules) == .primary)
         #expect(HoverCardButtonRole.of(.credentials) == .secondary)
         #expect(HoverCardButtonRole.of(.rename) == .secondary)
+        #expect(HoverCardButtonRole.of(.addRepo) == .secondary)
         #expect(HoverCardButtonRole.of(.delete) == .destructive)
         #expect(HoverCardButtonPaint.of(.primary).semibold)
         #expect(HoverCardButtonPaint.of(.destructive).text == HoverCardButtonPaint.danger)
@@ -157,5 +158,52 @@ import CoreText
         #expect(card[deleteIdx + 2].contains("Button(role: .destructive)"))
         // Button label padding reads HoverCardLayout too.
         #expect(lines.contains { $0.contains("HoverCardLayout.buttonHorizontalPadding") })
+    }
+
+    #if canImport(CoreText)
+    @Test("CF-500 Add repo… button fits hover card without clipping in pt-BR and English and wraps cleanly")
+    func addRepoButtonFits() throws {
+        func catalogValue(_ key: String, table: String, language: String) throws -> String {
+            let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/\(table).xcstrings")
+            let strings = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any])
+            guard language != "en" else { return key }
+            let entry = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
+            return try #require(((entry?[language] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String)
+        }
+
+        let inner = HoverCardLayout.innerWidth
+        let gap = HoverCardLayout.buttonSpacing
+        for lang in ["pt-BR", "en"] {
+            let addLabel = try catalogValue("Add repo…", table: "AddRepo", language: lang)
+            let items = try Self.commonLabels(lang) + [(.addRepo, addLabel)]
+            for (sizeName, step, bold) in [("large", 3, false), ("xLarge", 4, false), ("large+bold", 3, true)] {
+                let widths = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: step, boldText: bold) }
+                #expect(widths.allSatisfy { $0 <= inner }, "\(lang) \(sizeName): \(widths) vs \(inner)")
+                #expect(FlowRows.arrange(widths, in: inner, spacing: gap).count <= 2, "\(lang) \(sizeName): \(widths) in \(inner)")
+            }
+            let maxNormal = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: 6) }
+            #expect(maxNormal.allSatisfy { $0 <= inner }, "\(lang) xxxLarge: \(maxNormal) vs \(inner)")
+        }
+    }
+    #endif
+
+    @Test("CF-500 hover card, context menu and main window wire Add repo… to AddRepoSheet without clashing with Settings")
+    func addRepoHoverWiring() throws {
+        let hover = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
+        #expect(hover.contains(#"case .addRepo: String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)"#))
+
+        let rulesModel = try sourceLines("Sources/CherryFlow/AppModel+ProjectRules.swift").joined(separator: "\n")
+        #expect(rulesModel.contains("canAddRepo: canAddRepo(project: project)"))
+        #expect(rulesModel.contains("case .addRepo(let p): openAddRepoFromMain(project: p)"))
+
+        let root = try sourceLines("Sources/CherryFlow/RootView.swift").joined(separator: "\n")
+        #expect(root.contains("model.repoDraftHost == .main && model.repoDraft != nil"))
+        #expect(root.contains("AddRepoSheet().environment(model).preferredColorScheme(.dark)"))
+
+        let settings = try sourceLines("Sources/CherryFlow/SettingsView.swift").joined(separator: "\n")
+        #expect(settings.contains("model.repoDraftHost == .settings && model.repoDraft?.project == project"))
+
+        let menu = try sourceLines("Sources/CherryFlow/GroupEditSheet.swift").joined(separator: "\n")
+        #expect(menu.contains("model.openAddRepoFromMain(project: project)"))
     }
 }

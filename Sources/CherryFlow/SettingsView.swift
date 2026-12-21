@@ -702,10 +702,10 @@ private struct ReposSection: View {
             }
             HStack {
                 Button(String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)) { addRepo(gate) }
-                    .disabled(gate == .sample || model.repoBusy != nil)
+                    .disabled(gate == .sample || model.repoBusy != nil || model.repoDraft != nil)
                     .help(addRepoRefusal(.sample, project: project).flatMap { gate == .sample ? $0 : nil }
                           ?? String(localized: "Pick the repo's local folder; only its own setup steps run", table: "AddRepo", bundle: .cherry))
-                if let busy = model.repoBusy, model.repoDraft == nil {
+                if let busy = model.repoBusy, model.repoDraft == nil, model.repoDraftHost == .settings {
                     ProgressView().controlSize(.small)
                     Text(busy).font(.callout).foregroundStyle(.secondary)
                 }
@@ -720,7 +720,7 @@ private struct ReposSection: View {
                 Caption(Text("Repos from config.json are changed by hand in config.json, as the Dispatcher Runbook says.", tableName: "AddRepo", bundle: .cherry))
             }
         }
-        .sheet(isPresented: Binding(get: { model.repoDraft?.project == project }, set: { if !$0 { model.closeAddRepo() } })) {
+        .sheet(isPresented: Binding(get: { model.repoDraftHost == .settings && model.repoDraft?.project == project }, set: { if !$0 { model.closeAddRepo() } })) {
             AddRepoSheet()
         }
     }

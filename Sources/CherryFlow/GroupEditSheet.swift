@@ -127,6 +127,9 @@ struct GroupEditMenu: View {
         } else {
             // CF-413: every project has rules, on any board; this is the way to them without hovering.
             Button(String(localized: "Rules…", table: "ProjectRules", bundle: .cherry)) { model.openProjectRules(project: project) }
+            if model.canAddRepo(project: project) {
+                Button(String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)) { model.openAddRepoFromMain(project: project) }
+            }
             if model.canEditGroup(project: project) { projectEditItems }
         }
     }
