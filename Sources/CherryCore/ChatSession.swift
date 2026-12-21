@@ -602,7 +602,7 @@ public struct ChatSession: Equatable, Sendable {
         sessionStarted = true
 
         let snapshots = material.cards.map {
-            CardSnapshot(card: $0.id, title: $0.title, desc: $0.desc, list: $0.list)
+            CardSnapshot(card: $0.id, shortLink: $0.shortLink, title: $0.title, desc: $0.desc, list: $0.list)
         }
         let firstEval = evaluateReply(
             firstDecoded.result,
@@ -648,7 +648,20 @@ public struct ChatSession: Equatable, Sendable {
                 if let shapeProblem = remainingShapeProblem {
                     items = withholdForShapeErrors(items, reason: shapeProblem)
                 }
-                chosenItems = mergeUnresolvedRefusals(from: firstEval.items, into: items)
+                let replyHasMessage = !(fixedEval.reply.answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                    || !(fixedEval.reply.blocks ?? []).isEmpty
+                let allowWithdraw = replyHasMessage && !replyHasProposalShapeProblem(fixedEval.reply)
+                chosenItems = mergeUnresolvedRefusals(
+                    from: firstEval.items,
+                    into: items,
+                    canWithdrawRefusal: { orig in
+                        allowWithdraw && createLacksRequiredMetadata(
+                            orig.proposal,
+                            cards: snapshots,
+                            decisions: decisions
+                        )
+                    }
+                )
             } else if firstEval.hasContent {
                 chosenReply = firstEval.reply
                 var items = firstEval.items
@@ -918,7 +931,8 @@ private func proposalTargetKey(_ p: ChatProposal) -> String? {
 /// never hide an unresolved refusal.
 private func mergeUnresolvedRefusals(
     from firstItems: [ChatProposalItem],
-    into fixedItems: [ChatProposalItem]
+    into fixedItems: [ChatProposalItem],
+    canWithdrawRefusal: (ChatProposalItem) -> Bool = { _ in false }
 ) -> [ChatProposalItem] {
     var claimedFixedIndices: Set<Int> = []
 
@@ -1008,6 +1022,9 @@ private func mergeUnresolvedRefusals(
 
     var result = fixedItems
     for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
+        if canWithdrawRefusal(orig) {
+            continue
+        }
         result.append(orig)
     }
     return result

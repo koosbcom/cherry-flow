@@ -163,4 +163,16 @@ Depends on: D1 CF-10 merged
         #expect(desc.contains("Needs access: API_TESTE"))
         #expect(toDoProblems(title: validTitle, desc: desc, cardExists: { $0 == "CF-10" }) == nil)
     }
+
+    @Test("CF-501 F6 shared toDoProblems keeps non-chat acceptance for Depends on: CF-12")
+    func sharedContractKeepsNonChatBehavior() {
+        let desc = """
+        Repo: acme/storefront
+        Depends on: CF-12
+
+        ## Acceptance criteria
+        - tests pass
+        """
+        #expect(toDoProblems(title: validTitle, desc: desc, cardExists: { _ in false }) == nil)
+    }
 }

@@ -312,6 +312,14 @@ public func parseChatReply(_ reply: String, credentials: Set<String> = []) -> Ch
     return ChatReply(answer: answer, blocks: blocks, proposals: proposals, problems: problems)
 }
 
+/// True when `parseChatReply` reported a shape error while parsing `proposals`, so an empty
+/// `proposals` list may reflect a dropped malformed proposal rather than an intentional withdrawal.
+func replyHasProposalShapeProblem(_ reply: ChatReply) -> Bool {
+    reply.problems.contains { problem in
+        problem.hasPrefix("\"proposals\"") || problem.hasPrefix("proposal ")
+    }
+}
+
 private func chatReplyJSON(_ text: String) throws -> String {
     var body = try chatReplyBody(text)
     if body.hasPrefix("```") {
@@ -449,17 +457,7 @@ public func validate(
         .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: reason))
     }
 
-    var knownCards: Set<String> = []
-    for c in cards {
-        knownCards.insert(c.card)
-        if let link = c.shortLink, !link.isEmpty { knownCards.insert(link) }
-    }
-    for d in decisions {
-        if let task = d.card {
-            knownCards.insert(task.id)
-            if !task.shortLink.isEmpty { knownCards.insert(task.shortLink) }
-        }
-    }
+    let knownCards = knownCardIDs(cards: cards, decisions: decisions)
     let cardExists: (String) -> Bool = { knownCards.contains($0) }
 
     func matches(_ decision: Decision, target: CardSnapshot) -> Bool {
@@ -612,29 +610,57 @@ public func validate(
         return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
 
     case .create:
+        let desc = proposal.after ?? ""
         guard let destination = proposal.list else {
-            return refuse("A create proposal needs a destination list (To Do or Backlog).")
+            let metadataIssues = chatCreateMetadataIssues(desc: desc, cardExists: cardExists)
+            if metadataIssues.isEmpty {
+                return refuse("A create proposal needs a destination list (To Do or Backlog).")
+            }
+            return refuse(
+                "A create proposal needs a destination list (To Do or Backlog). A new card also needs "
+                    + metadataIssues.joined(separator: "; ")
+                    + "."
+            )
         }
         guard destination == .toDo || destination == .backlog else {
             return refuse("Chat can create cards in To Do or Backlog only, not \(destination.rawValue).")
         }
-        guard let rawTitle = proposal.title else {
-            return refuse("A new card needs a title.")
+        var titleError: String?
+        let newTitle: String
+        if let rawTitle = proposal.title {
+            if rawTitle.contains(where: \.isNewline) {
+                titleError = "A card title must be a single line."
+                newTitle = rawTitle
+            } else {
+                let trimmed = rawTitle.trimmingCharacters(in: .whitespaces)
+                if !hasProjectPrefix(trimmed, project: project) {
+                    titleError = "A new card title must start with [\(project)] followed by what the card does."
+                }
+                newTitle = trimmed
+            }
+        } else {
+            titleError = "A new card needs a title."
+            newTitle = ""
         }
-        if rawTitle.contains(where: \.isNewline) {
-            return refuse("A card title must be a single line.")
+        let metadataError = chatCreateProblems(
+            destination: destination,
+            desc: desc,
+            cardExists: cardExists
+        )
+        if let titleError {
+            if let metadataError {
+                return refuse("\(titleError) \(metadataError)")
+            }
+            return refuse(titleError)
         }
-        let newTitle = rawTitle.trimmingCharacters(in: .whitespaces)
-        guard hasProjectPrefix(newTitle, project: project) else {
-            return refuse("A new card title must start with [\(project)] followed by what the card does.")
-        }
-        let desc = proposal.after ?? ""
         if desc.utf16.count > maxCardTextLength {
+            if let metadataError {
+                return refuse("Card text takes at most 16,384 characters. \(metadataError)")
+            }
             return refuse("Card text takes at most 16,384 characters.")
         }
-        if destination == .toDo,
-           let problem = toDoProblems(title: newTitle, desc: desc, new: true, cardExists: cardExists) {
-            return refuse(problem)
+        if let metadataError {
+            return refuse(metadataError)
         }
         var checked = proposal
         checked.card = nil
@@ -681,6 +707,167 @@ public func validate(
 private func titleProjectPrefix(_ title: String) -> String? {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.firstMatch(of: /^\[([^\]\n]+)\]/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+}
+
+private func knownCardIDs(
+    cards: [CardSnapshot],
+    decisions: [Decision]
+) -> Set<String> {
+    var knownCards: Set<String> = []
+    for c in cards {
+        knownCards.insert(c.card)
+        if let link = c.shortLink, !link.isEmpty {
+            knownCards.insert(link)
+        }
+    }
+    for d in decisions {
+        if let task = d.card {
+            knownCards.insert(task.id)
+            if !task.shortLink.isEmpty {
+                knownCards.insert(task.shortLink)
+            }
+        }
+    }
+    return knownCards
+}
+
+/// True when a `create` proposal targeting Backlog, To Do, or an omitted list lacks valid `Repo:` or `Depends on:`
+/// metadata, regardless of whether another field (such as `title` or `list`) also failed validation.
+func createLacksRequiredMetadata(
+    _ proposal: ChatProposal,
+    cards: [CardSnapshot],
+    decisions: [Decision] = []
+) -> Bool {
+    guard proposal.kind == .create,
+          proposal.list == nil || proposal.list == .backlog || proposal.list == .toDo else {
+        return false
+    }
+    let knownCards = knownCardIDs(cards: cards, decisions: decisions)
+    let desc = proposal.after ?? ""
+    return !chatCreateMetadataIssues(desc: desc, cardExists: { knownCards.contains($0) }).isEmpty
+}
+
+private enum ChatCreateRepoResult: Equatable {
+    case valid(String)
+    case invalid(String)
+}
+
+private enum ChatCreateDependenciesResult: Equatable {
+    case none
+    case cards([String])
+    case invalid([String])
+}
+
+private func chatCreateRepo(in desc: String) -> ChatCreateRepoResult {
+    let lines = desc.matches(of: /(?m)^Repo:([^\r\n]*)/)
+    guard !lines.isEmpty else {
+        return .invalid("a Repo: line in owner/repo format")
+    }
+    guard lines.count == 1 else {
+        return .invalid("a single Repo: line in owner/repo format")
+    }
+    let trimmed = String(lines[0].output.1).trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+    guard let match = trimmed.wholeMatch(of: /([\w.-]+)\/([\w.-]+)(?:$|[ \t]*·.*)/) else {
+        return .invalid("a Repo: line in owner/repo format")
+    }
+    let owner = String(match.output.1)
+    let name = String(match.output.2)
+    guard owner != ".", owner != "..", name != ".", name != "..",
+          owner.contains(where: { $0.isLetter || $0.isNumber }),
+          name.contains(where: { $0.isLetter || $0.isNumber }),
+          "\(owner)/\(name)".lowercased() != "owner/repo" else {
+        return .invalid("a Repo: line in owner/repo format")
+    }
+    return .valid("\(owner)/\(name)")
+}
+
+private func parseChatCreateDependencies(
+    in desc: String,
+    cardExists: (String) -> Bool
+) -> ChatCreateDependenciesResult {
+    let lines = desc.matches(of: /(?m)^Depends on:([^\r\n]*)/)
+    guard !lines.isEmpty else {
+        return .invalid(["a Depends on: line (naming real cards such as D1 CF-12, or Depends on: none)"])
+    }
+    guard lines.count == 1 else {
+        return .invalid(["a single Depends on: line"])
+    }
+    let raw = String(lines[0].output.1).trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+    guard !raw.isEmpty else {
+        return .invalid(["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"])
+    }
+    if raw.wholeMatch(of: /none/.ignoresCase()) != nil {
+        return .none
+    }
+
+    let segments = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == ";" })
+    var ids: [String] = []
+    var problems: [String] = []
+    let entryRegex = /^([A-Z]\d+[a-z]?)[ \t]+(CF-\d+|[A-Za-z0-9]{8})(?:[ \t]+(?i:merged|done))?(?:[ \t]+|$)/
+
+    for segment in segments {
+        let trimmed = segment.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        guard !trimmed.isEmpty else {
+            problems.append("a Depends on: line naming every dependency as D<n> CF-<id> or Depends on: none alone (invalid entry: empty entry)")
+            continue
+        }
+        var remaining = trimmed[...]
+        while !remaining.isEmpty {
+            guard let match = remaining.prefixMatch(of: entryRegex) else {
+                problems.append("a Depends on: line naming every dependency as D<n> CF-<id> or Depends on: none alone (invalid entry: \(remaining))")
+                break
+            }
+            let cardID = String(match.output.2)
+            if !cardExists(cardID) {
+                problems.append("a Depends on: line naming real cards (\(cardID) is not one)")
+            } else {
+                ids.append(cardID)
+            }
+            remaining = remaining[match.range.upperBound...]
+        }
+    }
+    guard problems.isEmpty else { return .invalid(problems) }
+    guard !ids.isEmpty else {
+        return .invalid(["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"])
+    }
+    return .cards(ids)
+}
+
+private func chatCreateMetadataIssues(
+    desc: String,
+    cardExists: (String) -> Bool
+) -> [String] {
+    var missing: [String] = []
+
+    if case .invalid(let problem) = chatCreateRepo(in: desc) {
+        missing.append(problem)
+    }
+
+    if case .invalid(let problems) = parseChatCreateDependencies(in: desc, cardExists: cardExists) {
+        missing.append(contentsOf: problems)
+    }
+
+    return missing
+}
+
+private func chatCreateProblems(
+    destination: ListKind,
+    desc: String,
+    cardExists: (String) -> Bool
+) -> String? {
+    var missing = chatCreateMetadataIssues(desc: desc, cardExists: cardExists)
+
+    if destination == .toDo, desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil {
+        missing.append("an ## Acceptance criteria section")
+    }
+
+    if destination == .toDo, desc.utf16.count > 8_000 {
+        missing.append("a description of at most 8,000 characters")
+    }
+
+    guard !missing.isEmpty else { return nil }
+    let target = destination == .toDo ? "A task in To Do" : "A new card in Backlog"
+    return "\(target) needs " + missing.joined(separator: "; ") + "."
 }
 
 private func hasProjectPrefix(_ title: String, project: String) -> Bool {
@@ -746,10 +933,16 @@ public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> Strin
         sections.append("Refused proposals:\n\(lines)")
     }
     let details = sections.isEmpty ? "" : "\n\n" + sections.joined(separator: "\n\n")
+    let missingCreateMetadata = refusals.contains { r in
+        r.kind == .create && (r.reason.contains("Repo:") || r.reason.contains("Depends on:"))
+    }
+    let missingInfoNote = missingCreateMetadata
+        ? "\nIf the repository or dependencies were not provided or confirmed by the user, do not guess or assume `Depends on: none`: drop the create proposal and ask the user for the missing information instead."
+        : ""
     return """
     \(fixMarker)
     You only propose changes, so change nothing yourself.
-    Your last reply had problems that need fixing:\(details)
+    Your last reply had problems that need fixing:\(details)\(missingInfoNote)
 
     Send the same reply again with these fixed, as one JSON object between a line `\(chatReplyStart)` and a line `\(chatReplyEnd)`, in the same shape as before. Keep everything else as it was.
     """
