@@ -1124,4 +1124,150 @@ private func makeDecision(
         #expect(depCtx.establishedDependencies.contains("Aaaa1111"))
         #expect(depCtx.establishedDependencies.contains("CF-10"))
     }
+
+    @Test("CF-501 Round 2 F7/F8/F9/F10: negated deps, exact dep set with aliases, numeric repo names, and space-separated deps")
+    func round2ValidationEdgeCases() {
+        let existing = [
+            CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
+            CardSnapshot(card: "CF-11", shortLink: "Bbbb2222", title: "[Storefront] Second card", desc: standaloneContractDesc, list: .backlog),
+        ]
+        let screen = ChatScreenContext(screen: "Backlog", project: "Storefront")
+
+        // F10: space-separated full dependency references are accepted; incomplete entries stay refused.
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
+            let spaced = ChatProposal(
+                id: "f10-ok-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: D1 CF-10 D2 CF-11\(suffix)",
+                list: list,
+                title: "[Storefront] Space-separated deps",
+                why: "Test"
+            )
+            #expect((try? validate(spaced, project: "Storefront", cards: existing).get()) != nil)
+
+            let spacedWithStatus = ChatProposal(
+                id: "f10-status-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: D1 CF-10 merged D2 Bbbb2222 done\(suffix)",
+                list: list,
+                title: "[Storefront] Space-separated deps with status",
+                why: "Test"
+            )
+            #expect((try? validate(spacedWithStatus, project: "Storefront", cards: existing).get()) != nil)
+
+            for bad in ["Depends on: D1 CF-10 CF-11", "Depends on: none D1 CF-10", "Depends on: D1 CF-10 none", "Depends on: D1 CF-10x"] {
+                let pBad = ChatProposal(
+                    id: "f10-bad",
+                    kind: .create,
+                    after: "Repo: acme/storefront\n\(bad)\(suffix)",
+                    list: list,
+                    title: "[Storefront] Bad spaced deps",
+                    why: "Test"
+                )
+                guard case .failure(let refusal) = validate(pBad, project: "Storefront", cards: existing) else {
+                    Issue.record("Expected '\(bad)' in \(list.rawValue) to be refused")
+                    continue
+                }
+                #expect(refusal.reason.contains("Depends on:"))
+            }
+        }
+
+        // F9: numeric repo names like acme/2026 are grounded; dates like 10/12 are not.
+        let numericRepoCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no Backlog no repo acme/2026 sem dependências, entrega 10/12.",
+            screenContext: screen,
+            cards: existing
+        )
+        #expect(numericRepoCtx.establishedRepos == ["acme/2026"])
+        #expect(numericRepoCtx.confirmedNoDependencies)
+        let numericProposal = ChatProposal(
+            id: "f9-ok",
+            kind: .create,
+            after: "Repo: acme/2026\nDepends on: none\n\nNumeric repo work.",
+            list: .backlog,
+            title: "[Storefront] Numeric repo card",
+            why: "Test"
+        )
+        #expect((try? validate(numericProposal, project: "Storefront", cards: existing, createContext: numericRepoCtx).get()) != nil)
+
+        // F7: negated dependency reference is excluded and does NOT confirm none.
+        let negatedCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no repo acme/storefront. Ainda vou informar as dependências. Não dependa do CF-10.",
+            screenContext: screen,
+            cards: existing
+        )
+        #expect(negatedCtx.establishedRepos == ["acme/storefront"])
+        #expect(negatedCtx.establishedDependencies.isEmpty)
+        #expect(!negatedCtx.confirmedNoDependencies)
+
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
+            let withExcluded = ChatProposal(
+                id: "f7-cf10-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: D1 CF-10\(suffix)",
+                list: list,
+                title: "[Storefront] Excluded dep",
+                why: "Test"
+            )
+            #expect((try? validate(withExcluded, project: "Storefront", cards: existing, createContext: negatedCtx).get()) == nil)
+
+            let withNone = ChatProposal(
+                id: "f7-none-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: none\(suffix)",
+                list: list,
+                title: "[Storefront] Assumed none",
+                why: "Test"
+            )
+            #expect((try? validate(withNone, project: "Storefront", cards: existing, createContext: negatedCtx).get()) == nil)
+        }
+
+        // F7 mixed positive + negated: keeps CF-11 and excludes CF-10.
+        let mixedCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no acme/storefront dependendo do CF-11, mas não do CF-10.",
+            screenContext: screen,
+            cards: existing
+        )
+        #expect(mixedCtx.establishedDependencies.contains("CF-11"))
+        #expect(!mixedCtx.establishedDependencies.contains("CF-10"))
+
+        // F8: partial dependency subset refused in both Backlog and To Do; full alias-resolved set passes.
+        let twoDepsCtx = ChatCreateContext.from(
+            turns: [],
+            question: "Cria um card no repo acme/storefront dependendo de CF-10 e CF-11.",
+            screenContext: screen,
+            cards: existing
+        )
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
+            let onlyOne = ChatProposal(
+                id: "f8-partial-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: D1 CF-10\(suffix)",
+                list: list,
+                title: "[Storefront] Missing second dep",
+                why: "Test"
+            )
+            guard case .failure(let partialRefusal) = validate(onlyOne, project: "Storefront", cards: existing, createContext: twoDepsCtx) else {
+                Issue.record("Expected partial dependency set in \(list.rawValue) to be refused")
+                continue
+            }
+            #expect(partialRefusal.reason.contains("CF-11"))
+
+            let fullViaAliases = ChatProposal(
+                id: "f8-full-\(list.rawValue)",
+                kind: .create,
+                after: "Repo: acme/storefront\nDepends on: D1 Aaaa1111 D2 Bbbb2222\(suffix)",
+                list: list,
+                title: "[Storefront] Full deps via aliases",
+                why: "Test"
+            )
+            #expect((try? validate(fullViaAliases, project: "Storefront", cards: existing, createContext: twoDepsCtx).get()) != nil)
+        }
+    }
 }

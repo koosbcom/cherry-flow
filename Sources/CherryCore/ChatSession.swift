@@ -669,10 +669,18 @@ public struct ChatSession: Equatable, Sendable {
                 }
                 let replyHasMessage = !(fixedEval.reply.answer?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     || !(fixedEval.reply.blocks ?? []).isEmpty
+                let allowWithdraw = remainingShapeProblem == nil && replyHasMessage
                 chosenItems = mergeUnresolvedRefusals(
                     from: firstEval.items,
                     into: items,
-                    allowWithdrawnCreateClarification: remainingShapeProblem == nil && replyHasMessage
+                    canWithdrawRefusal: { orig in
+                        allowWithdraw && createLacksEstablishedMetadata(
+                            orig.proposal,
+                            cards: snapshots,
+                            decisions: decisions,
+                            createContext: createContext
+                        )
+                    }
                 )
             } else if firstEval.hasContent {
                 chosenReply = firstEval.reply
@@ -942,15 +950,10 @@ private func proposalTargetKey(_ p: ChatProposal) -> String? {
 /// Keeps original refused proposals that the fix reply dropped or left ambiguously unmatched.
 /// Matches corrections by kind and target as well as ID so positional ID shifts (`p2` -> `p1`)
 /// never hide an unresolved refusal.
-private func isCreateMetadataRefusal(_ item: ChatProposalItem) -> Bool {
-    guard item.proposal.kind == .create, case .refused(let reason) = item.state else { return false }
-    return reason.contains("Repo:") || reason.contains("Depends on:")
-}
-
 private func mergeUnresolvedRefusals(
     from firstItems: [ChatProposalItem],
     into fixedItems: [ChatProposalItem],
-    allowWithdrawnCreateClarification: Bool = false
+    canWithdrawRefusal: (ChatProposalItem) -> Bool = { _ in false }
 ) -> [ChatProposalItem] {
     var claimedFixedIndices: Set<Int> = []
 
@@ -1040,7 +1043,7 @@ private func mergeUnresolvedRefusals(
 
     var result = fixedItems
     for (refIdx, orig) in firstRefusals where !resolvedRefusalIndices.contains(refIdx) {
-        if allowWithdrawnCreateClarification && isCreateMetadataRefusal(orig) {
+        if canWithdrawRefusal(orig) {
             continue
         }
         result.append(orig)
