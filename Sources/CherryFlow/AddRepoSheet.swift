@@ -12,7 +12,7 @@ import CherryCore
     panel.canChooseFiles = false
     panel.canCreateDirectories = false
     panel.allowsMultipleSelection = true
-    panel.message = String(localized: "Choose the local folder of the repo to add to \(project)", table: "AddRepo", bundle: .cherry)
+    panel.message = String(localized: "Choose local folders or repos to add to \(project)", table: "AddRepo", bundle: .cherry)
     panel.prompt = String(localized: "Choose", table: "AddRepo", bundle: .cherry)
     return panel.runModal() == .OK ? panel.urls : []
 }
@@ -24,13 +24,18 @@ struct AddRepoSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             if let d = model.repoDraft {
+                let started = !d.steps.isEmpty || d.foldersSaved
                 Form {
                     Section {
-                        Text("Add repos to \(d.project)", tableName: "AddRepo", bundle: .cherry).font(.headline)
-                        Text("Only the repo's own steps run: its project, vault and settings stay as they are.", tableName: "AddRepo", bundle: .cherry)
-                            .font(.callout).foregroundStyle(.secondary)
+                        sheetTitle(d).font(.headline)
+                        sheetSubtitle(d).font(.callout).foregroundStyle(.secondary)
                     }
-                    if d.steps.isEmpty { rows(d) } else { checklist(d) }
+                    if !started {
+                        rows(d)
+                    } else {
+                        if d.foldersSaved && !d.plainFolders.isEmpty { savedFolders(d) }
+                        if !d.steps.isEmpty { checklist(d) }
+                    }
                 }
                 .formStyle(.grouped)
                 bar(d)
@@ -39,12 +44,44 @@ struct AddRepoSheet: View {
         .frame(width: 620, height: 560)
     }
 
+    @ViewBuilder private func sheetTitle(_ d: RepoDraft) -> some View {
+        if d.repos.isEmpty && !d.plainFolders.isEmpty {
+            Text("Add folders to \(d.project)", tableName: "AddRepo", bundle: .cherry)
+        } else if !d.repos.isEmpty && !d.plainFolders.isEmpty {
+            Text("Add folders and repos to \(d.project)", tableName: "AddRepo", bundle: .cherry)
+        } else {
+            Text("Add repos to \(d.project)", tableName: "AddRepo", bundle: .cherry)
+        }
+    }
+
+    @ViewBuilder private func sheetSubtitle(_ d: RepoDraft) -> some View {
+        if d.repos.isEmpty && !d.plainFolders.isEmpty {
+            Text("These folders are linked to the project without Git.", tableName: "AddRepo", bundle: .cherry)
+        } else {
+            Text("Only the repo's own steps run: its project, vault and settings stay as they are.", tableName: "AddRepo", bundle: .cherry)
+        }
+    }
+
     // MARK: Before Add
 
     @ViewBuilder private func rows(_ d: RepoDraft) -> some View {
         let problems = model.repoRowProblems(d)
-        if d.repos.isEmpty {
+        let folderProblems = model.repoFolderProblems(d)
+        if d.repos.isEmpty && d.plainFolders.isEmpty {
             Section { Text("No git repo in the picked folders.", tableName: "AddRepo", bundle: .cherry).foregroundStyle(Color.amber) }
+        }
+        ForEach(d.plainFolders, id: \.self) { folder in
+            Section(URL(fileURLWithPath: folder).lastPathComponent) {
+                LabeledContent(String(localized: "Folder", table: "AddRepo", bundle: .cherry)) {
+                    Text(verbatim: folder).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                }
+                Text("Linked without Git; appears in \(d.project).", tableName: "AddRepo", bundle: .cherry)
+                    .font(.callout).foregroundStyle(.secondary)
+                ForEach(folderProblems[folder] ?? [], id: \.self) { p in
+                    Label(p, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Color.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         ForEach(d.repos, id: \.folder) { r in
             Section(URL(fileURLWithPath: r.folder).lastPathComponent) {
@@ -68,7 +105,7 @@ struct AddRepoSheet: View {
                 }
             }
         }
-        let general = model.repoPickProblems + refused
+        let general = (d.repos.isEmpty ? [] : model.repoPickProblems) + refused
         if !general.isEmpty {
             Section {
                 ForEach(general, id: \.self) { p in Text(p).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -94,6 +131,23 @@ struct AddRepoSheet: View {
 
     // MARK: After Add
 
+    private func savedFolders(_ d: RepoDraft) -> some View {
+        Section(String(localized: "Folders", table: "AddRepo", bundle: .cherry)) {
+            ForEach(d.plainFolders, id: \.self) { folder in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .accessibilityLabel(Text("Done", tableName: "AddRepo", bundle: .cherry))
+                        .frame(width: 20, height: 20)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: folder).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                        Text("Added to \(d.project).", tableName: "AddRepo", bundle: .cherry)
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
     private func checklist(_ d: RepoDraft) -> some View {
         Section(String(localized: "Steps", table: "AddRepo", bundle: .cherry)) {
             ForEach(d.steps) { step in RepoStepRow(step: step, sheet: shownSheet(d)) }
@@ -110,8 +164,14 @@ struct AddRepoSheet: View {
     // MARK: The bar
 
     private func bar(_ d: RepoDraft) -> some View {
-        let finished = !d.steps.isEmpty && d.steps.allSatisfy { if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } }
-        let blocked = model.repoRowProblems(d).values.contains { !$0.isEmpty } || !model.repoPickProblems.isEmpty || d.repos.isEmpty
+        let started = !d.steps.isEmpty || d.foldersSaved
+        let stepsDone = !d.steps.isEmpty && d.steps.allSatisfy { if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } }
+        let finished = (d.repos.isEmpty && d.foldersSaved) || stepsDone
+        let empty = d.repos.isEmpty && d.plainFolders.isEmpty
+        let blocked = empty
+            || model.repoRowProblems(d).values.contains { !$0.isEmpty }
+            || model.repoFolderProblems(d).values.contains { !$0.isEmpty }
+            || (!d.repos.isEmpty && !model.repoPickProblems.isEmpty)
         return HStack {
             if let busy = model.repoBusy {
                 ProgressView().controlSize(.small)
@@ -122,7 +182,7 @@ struct AddRepoSheet: View {
                 model.closeAddRepo()
             }
             .keyboardShortcut(.cancelAction)
-            if d.steps.isEmpty {
+            if !started {
                 Button(String(localized: "Add", table: "AddRepo", bundle: .cherry)) {
                     Task { refused = await model.addRepos() }
                 }

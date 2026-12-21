@@ -187,21 +187,31 @@ import CoreText
     }
     #endif
 
-    @Test("CF-500 hover card, context menu and main window wire Add repo… to AddRepoSheet without clashing with Settings")
+    @Test("CF-500 hover card, context menu, main window and Settings wire Add repo… without clashing or stranding drafts")
     func addRepoHoverWiring() throws {
         let hover = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
         #expect(hover.contains(#"case .addRepo: String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)"#))
+        #expect(hover.contains(#"case .folders: fact.count == 1 ? String(localized: "Folder", table: "ProjectRules", bundle: .cherry)"#))
 
         let rulesModel = try sourceLines("Sources/CherryFlow/AppModel+ProjectRules.swift").joined(separator: "\n")
         #expect(rulesModel.contains("canAddRepo: canAddRepo(project: project)"))
+        #expect(rulesModel.contains("folders: hoverCardFolders(projectFolders(project))"))
         #expect(rulesModel.contains("case .addRepo(let p): openAddRepoFromMain(project: p)"))
 
         let root = try sourceLines("Sources/CherryFlow/RootView.swift").joined(separator: "\n")
         #expect(root.contains("model.repoDraftHost == .main && model.repoDraft != nil"))
         #expect(root.contains("AddRepoSheet().environment(model).preferredColorScheme(.dark)"))
 
+        // F3: AddRepoSheet is mounted on SettingsView itself (not per-project ReposSection) and cleans up on window close.
         let settings = try sourceLines("Sources/CherryFlow/SettingsView.swift").joined(separator: "\n")
-        #expect(settings.contains("model.repoDraftHost == .settings && model.repoDraft?.project == project"))
+        #expect(settings.contains("model.repoDraftHost == .settings && model.repoDraft != nil"))
+        #expect(!settings.contains("model.repoDraft?.project == project"))
+        #expect(settings.contains("if model.repoDraftHost == .settings { model.closeAddRepo() }"))
+
+        // F2 & F3: hover allows unregistered projects and notifies instead of returning silently when a draft is open.
+        let addRepoModel = try sourceLines("Sources/CherryFlow/AppModel+AddRepo.swift").joined(separator: "\n")
+        #expect(addRepoModel.contains("addRepoGate(project, allowUnregistered: true)"))
+        #expect(addRepoModel.contains(#"Finish adding items to \(open.project) first."#))
 
         let menu = try sourceLines("Sources/CherryFlow/GroupEditSheet.swift").joined(separator: "\n")
         #expect(menu.contains("model.openAddRepoFromMain(project: project)"))

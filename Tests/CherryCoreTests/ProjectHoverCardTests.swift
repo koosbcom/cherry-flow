@@ -381,4 +381,82 @@ import Testing
         let afterCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: after)
         #expect(afterCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api, example-org/orchard-cli +1 more", count: 3)])
     }
+
+    @Test("CF-500 F1 plain non-git folders are accepted without git errors, persisted on the project, and shown on the hover card")
+    func plainFoldersLinkAndAppearOnHoverCard() throws {
+        // Picking a plain folder with no git repo produces plainFolders (not a broken SheetRepo row with "not a git repo").
+        let plainOnly = [DetectedRepo(folder: "/w/orchard-notes/", isGit: false)]
+        let rows = addRepoRows(detected: plainOnly, existing: ExistingProject(), owner: "example-org")
+        let plain = addRepoPlainFolders(detected: plainOnly)
+        #expect(rows.isEmpty)
+        #expect(plain == ["/w/orchard-notes"])
+        #expect(addRepoProblems(rows, project: "Orchard", detected: plainOnly, otherRepos: [:], configRepos: [], configTaken: []).isEmpty)
+        #expect(addRepoFolderProblems(plain, project: "Orchard", ownFolders: []).isEmpty)
+
+        // Mixing a plain folder and a multi-repo folder separates git repos from plain folders cleanly.
+        let mixed = [
+            DetectedRepo(folder: "/w/orchard-notes", isGit: false),
+            DetectedRepo(folder: "/w/orchard-apps", children: [
+                DetectedRepo(folder: "/w/orchard-apps/web", github: "example-org/orchard-web", isGit: true),
+            ]),
+        ]
+        #expect(addRepoPlainFolders(detected: mixed) == ["/w/orchard-notes"])
+        #expect(addRepoRows(detected: mixed, existing: ExistingProject(), owner: "example-org").map(\.github) == ["example-org/orchard-web"])
+
+        // Persist onto ProjectStep9, verify Codable backwards-compatibility, and refuse duplicates.
+        var s9 = ProjectStep9()
+        s9.folders = mergedProjectFolders(plain, into: s9.folders)
+        #expect(projectLinkedFolders(s9) == ["/w/orchard-notes"])
+        let encoded = try JSONEncoder().encode(s9)
+        let decoded = try JSONDecoder().decode(ProjectStep9.self, from: encoded)
+        #expect(projectLinkedFolders(decoded) == ["/w/orchard-notes"])
+        let legacy = try JSONDecoder().decode(ProjectStep9.self, from: Data("{}".utf8))
+        #expect(projectLinkedFolders(legacy).isEmpty)
+
+        let dup = addRepoFolderProblems(["/w/Orchard-Notes/"], project: "Orchard", ownFolders: projectLinkedFolders(s9))
+        #expect(dup["/w/Orchard-Notes"]?.contains { $0.contains("already one of Orchard's folders") } == true, "\(dup)")
+
+        // Adding more folders merges without dropping existing ones, disambiguates matching basenames, and folds on the hover card.
+        s9.folders = mergedProjectFolders(["/w/client/docs", "/w/server/docs"], into: s9.folders)
+        let names = hoverCardFolders(projectLinkedFolders(s9))
+        #expect(names == ["orchard-notes", "client/docs", "server/docs"])
+        let card = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true,
+                                    folders: names)
+        #expect(card.facts == [HoverCardFact(kind: .folders, value: "orchard-notes, client/docs +1 more", count: 3)])
+    }
+
+    @Test("CF-500 F2 hover allows first association for an unregistered project while preserving Stop building refusal")
+    func unregisteredHoverGatePreservesStopBuilding() {
+        // Default Settings gate keeps CF-422 behavior (.unregistered); hover gate (allowUnregistered: true) opens.
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: false) == .unregistered)
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: false, allowUnregistered: true) == .open)
+
+        // Stop building and sample board stay refused even with allowUnregistered: true.
+        var stopped = AddedProject(business: "orchard", wip: 2, repos: [:])
+        stopped.building = false
+        #expect(addRepoGate(project: "Orchard", added: stopped, configBusiness: nil, sample: false, allowUnregistered: true) == .stopped)
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: true, allowUnregistered: true) == .sample)
+
+        let firstRow = SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
+                                 baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")
+        let stoppedStart = addRepoStart([firstRow], project: "Orchard", added: stopped, configBusiness: nil, sample: false,
+                                        existing: ExistingProject(), allowUnregistered: true)
+        #expect(stoppedStart.refusal != nil && stoppedStart.steps.isEmpty)
+
+        let firstStart = addRepoStart([firstRow], project: "Orchard", added: nil, configBusiness: nil, sample: false,
+                                      existing: ExistingProject(), allowUnregistered: true)
+        #expect(firstStart.refusal == nil && !firstStart.steps.isEmpty)
+
+        // First git repo registration creates AddedProject and appears on the hover card.
+        var settings = AppSettings()
+        settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
+        settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
+        var s9 = ProjectStep9()
+        s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2,
+                                     existing: ExistingProject(), settings: settings, configPicks: [:])
+        let sources = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/orchard-api"],
+                                         configRepos: [:], projects: ["Orchard": s9], cardRepos: [])
+        let shown = hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
+        #expect(shown == ["example-org/orchard-api"])
+    }
 }

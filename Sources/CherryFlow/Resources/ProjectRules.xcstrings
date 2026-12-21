@@ -140,6 +140,26 @@
         }
       }
     },
+    "Folder" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasta"
+          }
+        }
+      }
+    },
+    "Folders" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pastas"
+          }
+        }
+      }
+    },
     "GitHub release on" : {
       "comment" : "Hover card line: the project's GitHub release rule is turned on.",
       "localizations" : {

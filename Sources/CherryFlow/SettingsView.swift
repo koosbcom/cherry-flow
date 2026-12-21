@@ -19,6 +19,7 @@ enum SettingsKeys {
 }
 
 struct SettingsView: View {
+    @Environment(AppModel.self) private var model
     @AppStorage(SettingsKeys.tab) private var tab: SettingsTab = .general
 
     var body: some View {
@@ -29,6 +30,15 @@ struct SettingsView: View {
             Tab(String(localized: "Dispatcher", table: "Settings", bundle: .cherry), systemImage: "arrow.triangle.branch", value: SettingsTab.dispatcher) { DispatcherTab() }
             Tab(String(localized: "iPad", table: "Settings", bundle: .cherry), systemImage: "ipad", value: SettingsTab.ipad) { IPadTab() }
             Tab(String(localized: "Advanced", table: "Settings", bundle: .cherry), systemImage: "wrench.and.screwdriver", value: SettingsTab.advanced) { AdvancedTab() }
+        }
+        // CF-500 F3: mounted on the Settings window rather than a single project's form so switching projects or tabs while
+        // folders are being read keeps the draft reachable, and closing Settings cancels any in-flight Settings read.
+        .sheet(isPresented: Binding(get: { model.repoDraftHost == .settings && model.repoDraft != nil },
+                                    set: { if !$0 { model.closeAddRepo() } })) {
+            AddRepoSheet()
+        }
+        .onDisappear {
+            if model.repoDraftHost == .settings { model.closeAddRepo() }
         }
     }
 }
@@ -690,14 +700,22 @@ private struct ReposSection: View {
 
     var body: some View {
         let repos = model.projectRepos(project)
+        let folders = model.projectFolders(project)
         let gate = model.addRepoGate(project)
         Section(String(localized: "Repos", table: "AddRepo", bundle: .cherry)) {
-            if repos.isEmpty { Caption(Text("No repo yet.", tableName: "AddRepo", bundle: .cherry)) }
+            if repos.isEmpty && folders.isEmpty { Caption(Text("No repo yet.", tableName: "AddRepo", bundle: .cherry)) }
             ForEach(repos, id: \.repo) { r in
                 LabeledContent {
                     Text(r.source.label).foregroundStyle(.secondary)
                 } label: {
                     Text(verbatim: r.repo).textSelection(.enabled)
+                }
+            }
+            ForEach(folders, id: \.self) { path in
+                LabeledContent {
+                    Text("linked folder", tableName: "AddRepo", bundle: .cherry).foregroundStyle(.secondary)
+                } label: {
+                    Text(verbatim: path).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
                 }
             }
             HStack {
@@ -719,9 +737,6 @@ private struct ReposSection: View {
             if repos.contains(where: { $0.source == .config }) {
                 Caption(Text("Repos from config.json are changed by hand in config.json, as the Dispatcher Runbook says.", tableName: "AddRepo", bundle: .cherry))
             }
-        }
-        .sheet(isPresented: Binding(get: { model.repoDraftHost == .settings && model.repoDraft?.project == project }, set: { if !$0 { model.closeAddRepo() } })) {
-            AddRepoSheet()
         }
     }
 

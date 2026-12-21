@@ -315,6 +315,8 @@ private struct ProjectHoverCardView: View {
         switch fact.kind {
         case .repos: fact.count == 1 ? String(localized: "Repo", table: "ProjectRules", bundle: .cherry)
                                      : String(localized: "Repos", table: "ProjectRules", bundle: .cherry)
+        case .folders: fact.count == 1 ? String(localized: "Folder", table: "ProjectRules", bundle: .cherry)
+                                       : String(localized: "Folders", table: "ProjectRules", bundle: .cherry)
         case .activeCards: String(localized: "Active cards", table: "ProjectRules", bundle: .cherry)
         }
     }

@@ -7,7 +7,7 @@ public enum ProjectCardAction: Equatable, Sendable, CaseIterable {
 
 /// CF-427: what the card says about the project besides its rules, each shown only when the app knows it.
 public enum HoverCardFactKind: Equatable, Sendable {
-    case repos, activeCards
+    case repos, folders, activeCards
 }
 
 /// One fact line: its kind (the view gives the label and icon), its value, and how many items it counts.
@@ -64,10 +64,10 @@ public func canAddRepoToProject(_ project: String, sample: Bool) -> Bool {
 
 /// The card for `project`: the rules summary, or "No rules yet", then the actions the board allows.
 /// The sample board has no credentials or add-repo; a project the owner cannot edit has no rename or delete.
-/// `repos` and `activeCards` add a fact line each when known: no repo, or a nil count, leaves the line out.
+/// `repos`, `folders` and `activeCards` add a fact line each when known: an empty list or nil count leaves the line out.
 public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Bool, canCredentials: Bool,
                              canAddRepo: Bool = false,
-                             repos: [String] = [], activeCards: Int? = nil) -> HoverCardContent {
+                             repos: [String] = [], folders: [String] = [], activeCards: Int? = nil) -> HoverCardContent {
     let summary = projectRulesSummary(rules)
     let lines = summary.isEmpty ? [coreText("No rules yet", table: "ProjectRules")] : summary
     let actions = ProjectCardAction.allCases.filter { action in
@@ -85,10 +85,30 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
         if named.count > hoverCardRepoLimit { value += " " + coreText("+%lld more", table: "ProjectRules", named.count - hoverCardRepoLimit) }
         facts.append(HoverCardFact(kind: .repos, value: value, count: named.count))
     }
+    let namedFolders = folders.filter { !$0.isEmpty }
+    if !namedFolders.isEmpty {
+        var value = namedFolders.prefix(hoverCardRepoLimit).joined(separator: ", ")
+        if namedFolders.count > hoverCardRepoLimit { value += " " + coreText("+%lld more", table: "ProjectRules", namedFolders.count - hoverCardRepoLimit) }
+        facts.append(HoverCardFact(kind: .folders, value: value, count: namedFolders.count))
+    }
     if let activeCards, activeCards >= 0 {
         facts.append(HoverCardFact(kind: .activeCards, value: String(activeCards), count: activeCards))
     }
     return HoverCardContent(project: project, facts: facts, lines: lines, actions: actions)
+}
+
+/// Display names for a project's linked plain folders on the hover card: last path component, or `parent/name` when two
+/// linked folders share the same last component.
+public func hoverCardFolders(_ folders: [String]) -> [String] {
+    let clean = folders.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(normalizeLinkedFolder)
+    let counts = Dictionary(grouping: clean) { URL(fileURLWithPath: $0).lastPathComponent.lowercased() }.mapValues(\.count)
+    return clean.map { path in
+        let url = URL(fileURLWithPath: path)
+        let name = url.lastPathComponent
+        guard (counts[name.lowercased()] ?? 0) > 1 else { return name.isEmpty ? path : name }
+        let parent = url.deletingLastPathComponent().lastPathComponent
+        return parent.isEmpty || parent == "/" ? path : "\(parent)/\(name)"
+    }
 }
 
 /// The repos the card names, only those tied to the project: added for it (Add repo…), owned in config.json by its

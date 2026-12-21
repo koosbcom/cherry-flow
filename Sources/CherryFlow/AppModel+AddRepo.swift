@@ -28,18 +28,38 @@ extension AppModel {
     func canAddRepo(project: String) -> Bool { canAddRepoToProject(project, sample: sample) }
 
     /// May Add repo… open for this project.
-    func addRepoGate(_ project: String) -> AddRepoGate {
-        CherryCore.addRepoGate(project: project, added: step9(project).added, configBusiness: sample ? nil : configBusiness(project), sample: sample)
+    func addRepoGate(_ project: String, allowUnregistered: Bool = false) -> AddRepoGate {
+        CherryCore.addRepoGate(project: project, added: step9(project).added,
+                               configBusiness: sample ? nil : configBusiness(project), sample: sample,
+                               allowUnregistered: allowUnregistered)
+    }
+
+    /// CF-500: plain (non-git) folders linked to this project.
+    func projectFolders(_ project: String) -> [String] { projectLinkedFolders(step9(project)) }
+
+    /// CF-500: persists plain (non-git) folders on the project without touching its dispatcher setup.
+    func saveLinkedFolders(_ folders: [String], to project: String) {
+        let merged = mergedProjectFolders(folders, into: step9(project).folders)
+        var settings = projectSettings(project)
+        var s9 = settings.step9 ?? ProjectStep9()
+        s9.folders = merged.isEmpty ? nil : merged
+        settings.step9 = s9
+        setProjectSettings(project, settings)
     }
 
     /// CF-500: opens the folder picker and starts Add repo… from the main window (hover card or context menu).
+    /// Allows unregistered sidebar projects to make their first association while keeping Stop building refused.
     func openAddRepoFromMain(project: String) {
-        if let refusal = addRepoRefusal(addRepoGate(project), project: project) {
+        if let refusal = addRepoRefusal(addRepoGate(project, allowUnregistered: true), project: project) {
             say(refusal)
             return
         }
         guard repoBusy == nil, repoDraft == nil else {
-            if let busy = repoBusy { say(busy) }
+            if let busy = repoBusy {
+                say(busy)
+            } else if let open = repoDraft {
+                say(String(localized: "Finish adding items to \(open.project) first.", table: "AddRepo", bundle: .cherry))
+            }
             return
         }
         let folders = chooseRepoFolders(project)
@@ -61,10 +81,13 @@ extension AppModel {
 
     // MARK: Start
 
-    /// Detects the picked folders and opens the sheet with one row per repo. Refused (with `repoProblem`) when the gate is shut.
+    /// Detects the picked folders and opens the sheet with git repos and plain folders. Refused (with `repoProblem`) when the gate is shut.
     func startAddRepo(project: String, folders: [URL], host: AddRepoHost = .settings) async {
         repoProblem = nil
-        if let refusal = addRepoRefusal(addRepoGate(project), project: project) { repoProblem = refusal; return }
+        if let refusal = addRepoRefusal(addRepoGate(project, allowUnregistered: host == .main), project: project) {
+            repoProblem = refusal
+            return
+        }
         guard !folders.isEmpty, repoBusy == nil, repoDraft == nil else { return }
         let token = UUID()
         repoRun = token
@@ -81,8 +104,15 @@ extension AppModel {
         let runner = setupRunner
         let detected = await Task.detached { paths.map { detectFolder(URL(fileURLWithPath: $0, isDirectory: true), runner: runner) } }.value
         guard repoRun == token else { return }
-        let existing = await existingHere(name: project, folders: detected.map(\.folder))
-        guard repoRun == token else { return }
+        let plainFolders = addRepoPlainFolders(detected: detected)
+        let hasGit = detected.contains { $0.isGit || $0.children.contains(where: \.isGit) }
+        let existing: ExistingProject
+        if hasGit {
+            existing = await existingHere(name: project, folders: detected.map(\.folder))
+            guard repoRun == token else { return }
+        } else {
+            existing = ExistingProject()
+        }
         // New repos go to the owner of the project's vault (named in Settings, else its vault repo's), else of its repos, else
         // the account gh is signed in as.
         let vaultRepoOwner = existing.vaultRepo.flatMap { r -> String? in let parts = r.split(separator: "/"); return parts.count >= 2 ? String(parts[parts.count - 2]) : nil }
@@ -101,6 +131,7 @@ extension AppModel {
         draft.detected = detected
         draft.existing = existing
         draft.repos = addRepoRows(detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
+        draft.plainFolders = plainFolders
         repoDraft = draft
     }
 
@@ -130,16 +161,34 @@ extension AppModel {
                                configRepos: configRepoNames(), configTaken: configTaken(data), ownRepos: own)
     }
 
+    /// Problems per plain folder (keyed by normalized path): already linked to this project.
+    func repoFolderProblems(_ d: RepoDraft) -> [String: [String]] {
+        guard !d.foldersSaved else { return [:] }
+        return addRepoFolderProblems(d.plainFolders, project: d.project, ownFolders: projectFolders(d.project))
+    }
+
     /// Problems that hold back Add for every row: no builder or verifier model to give the new repos.
     var repoPickProblems: [String] { sample ? [] : addedPicksProblems(settings: appSettings, configPicks: configPicks()) }
 
     // MARK: Add and the checklist
 
-    /// Add: plans the per-repo steps and runs every one that needs no approval. Empty: started; else why not.
+    /// Add: saves plain folders and plans the per-repo steps, running every one that needs no approval. Empty: started; else why not.
     @discardableResult func addRepos() async -> [String] {
-        guard let d = repoDraft, d.steps.isEmpty, repoBusy == nil else { return [] }
-        let problems = repoRowProblems(d).values.flatMap { $0 } + repoPickProblems
+        guard let d = repoDraft, d.steps.isEmpty, !d.foldersSaved, repoBusy == nil else { return [] }
+        guard !d.repos.isEmpty || !d.plainFolders.isEmpty else { return [] }
+        let allowUnregistered = repoDraftHost == .main
+        if let refusal = addRepoRefusal(addRepoGate(d.project, allowUnregistered: allowUnregistered), project: d.project) {
+            return [refusal]
+        }
+        let problems = repoRowProblems(d).values.flatMap { $0 }
+            + repoFolderProblems(d).values.flatMap { $0 }
+            + (d.repos.isEmpty ? [] : repoPickProblems)
         guard problems.isEmpty else { return problems }
+        if d.repos.isEmpty {
+            saveLinkedFolders(d.plainFolders, to: d.project)
+            changeRepoDraft(d.id) { $0.foldersSaved = true }
+            return []
+        }
         // The branches as he left them on the sheet (rows can't change while repoBusy is set): a branch GitHub confirms it
         // lacks gets the push step; one Git could not ask about (no network) is asked again on the next Add.
         var unpushed: Set<String> = []
@@ -161,9 +210,14 @@ extension AppModel {
         }
         guard let d = repoDraft, d.steps.isEmpty else { return [] }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
-                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed)
+                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed,
+                                 allowUnregistered: allowUnregistered)
         if let refusal = start.refusal { return [refusal] }
-        changeRepoDraft(d.id) { $0.steps = start.steps }
+        if !d.plainFolders.isEmpty { saveLinkedFolders(d.plainFolders, to: d.project) }
+        changeRepoDraft(d.id) {
+            if !$0.plainFolders.isEmpty { $0.foldersSaved = true }
+            $0.steps = start.steps
+        }
         await runRepoSteps()
         return []
     }

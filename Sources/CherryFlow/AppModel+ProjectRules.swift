@@ -26,7 +26,8 @@ extension AppModel {
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
                                 canAddRepo: canAddRepo(project: project),
-                                repos: repos, activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
+                                repos: repos, folders: hoverCardFolders(projectFolders(project)),
+                                activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
     }
 
     /// Carries out what the card's action decided.
