@@ -69,13 +69,29 @@ public func t3ThreadRequest(base: URL, token: String, thread: String) -> URLRequ
 struct T3Snapshot {
     var messages: [(user: Bool, text: String)]
     var runs: [String]
+    var latestRunHitQuota: Bool
     /// Kinds of the thread's requests still waiting for a person ("approval", "user_input", …), oldest first.
     var pending: [String] = []
 
     init?(_ data: Data) {
         struct File: Decodable { struct P: Decodable { var turnItems: [Item]; var runs: [Run]?; var runtimeRequests: [Request]? }; var projection: P }
         struct Request: Decodable { var kind: String?; var status: String? }
-        struct Run: Decodable { var status: String? }
+        struct Run: Decodable {
+            var status: String?
+            var quotaError: Bool
+
+            enum CodingKeys: CodingKey { case status, error, errorMessage }
+            struct Failure: Decodable { var message: String? }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                status = try c.decodeIfPresent(String.self, forKey: .status)
+                let message = (try? c.decode(String.self, forKey: .errorMessage))
+                    ?? (try? c.decode(String.self, forKey: .error))
+                    ?? (try? c.decode(Failure.self, forKey: .error))?.message
+                quotaError = message.map(isQuotaProblem) ?? false
+            }
+        }
         struct Item: Decodable {
             var role, kind, type, text: String?
             enum CodingKeys: CodingKey { case role, kind, type, text }
@@ -86,6 +102,7 @@ struct T3Snapshot {
         }
         guard let p = try? JSONDecoder().decode(File.self, from: data).projection else { return nil }
         runs = (p.runs ?? []).map { $0.status ?? "" }
+        latestRunHitQuota = p.runs?.last?.quotaError == true
         pending = (p.runtimeRequests ?? []).filter { $0.status == "pending" }.map { $0.kind ?? "request" }
         messages = p.turnItems.compactMap { i in
             guard let who = (i.role ?? i.kind ?? i.type)?.lowercased(), let text = i.text, !text.allSatisfy(\.isWhitespace), who.contains(/user|assistant|message/) else { return nil }

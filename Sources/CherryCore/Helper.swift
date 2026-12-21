@@ -127,6 +127,7 @@ public struct HelperTalk: Equatable, Sendable {
     /// working, so without this the screen just says "thinking".
     public var waitingFor: String?
     public var problem: String?
+    public var hitQuotaLimit = false
     /// The decision retold, from the thread's first turn. Nil until it is written, or for a thread from before briefs.
     public var brief: DecisionBrief?
     /// The brief's reply text and what was wrong with it, when it could not be read as a brief.
@@ -189,6 +190,12 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
         }
     }
     let busy: Set<String> = ["queued", "preparing", "starting", "running", "waiting"], broke: Set<String> = ["failed", "interrupted", "cancelled", "error"]
+    if t.runs.count >= said.count, let status = t.runs.last, broke.contains(status) {
+        // T3 can publish a provider limit as its own final message instead of a run error.
+        talk.hitQuotaLimit = t.latestRunHitQuota || said.last?.replies.contains {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).contains(/(?i)^(?:you've hit your (?:weekly|daily|monthly|[0-9]+[- ]hour) limit|usage limit reached\b)/)
+        } == true
+    }
     for (n, s) in said.enumerated() {
         let status = n < t.runs.count ? t.runs[n] : ""
         let reply = s.replies.last { hasReplyMarkers($0) } ?? s.replies.last

@@ -169,6 +169,19 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
 
     // MARK: Quota
 
+    @Test(arguments: [FeatureRole.interviewer, .researcher, .planner, .refuter])
+    func featureHelperUsesTheConfiguredBackupAfterTheFailedProvider(_ role: FeatureRole) {
+        var settings = AppSettings()
+        settings.models[role.modelRole] = opus
+        #expect(featureBackup(role, after: nil, settings: settings, project: nil) == nil)
+        settings.models.fallback[role.modelRole.rawValue] = [sol, neon]
+        #expect(featureBackup(role, after: nil, settings: settings, project: nil) == sol)
+        #expect(featureBackup(role, after: opus.provider, settings: settings, project: nil) == sol)
+        #expect(featureBackup(role, after: opus.provider, settings: settings, project: nil, excluding: [sol.provider]) == neon)
+        #expect(featureBackup(role, after: sol.provider, settings: settings, project: nil) == neon)
+        #expect(featureBackup(role, after: neon.provider, settings: settings, project: nil) == nil)
+    }
+
     @Test("M9 the router switches down below the band and comes back only above it, after the cool-down") func band2() {
         var q = QuotaRouter(); let band = QuotaBand() // 0.20 / 0.30 / 15 min
         let chain = [opus, sol, neon]

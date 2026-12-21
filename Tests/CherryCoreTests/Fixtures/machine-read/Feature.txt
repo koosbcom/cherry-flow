@@ -29,3 +29,11 @@ If it changes the deliverable, propose the lock again with the lines it changes 
 [NEEDS CLARIFICATION: the \() line was not settled before the question limit — default: \() — owner: Sergio] # open point for an empty line written into the lock by "That's enough" at the limit; parsed in English
 Needs clarification: # heading of the open points in the deliverable text sent to the interviewer, researcher and planner
 [NEEDS CLARIFICATION: <what is open> — default: <your default> — owner: Sergio] # shape named in the reply problem when an open point is malformed; the interviewer reads English
+Continue the saved interview. Keep its existing name and size and follow the next-turn instructions below. # prompt for an interviewer taking over a draft
+Saved feature size: \() # previously chosen size sent to the replacement interviewer
+Saved interview answers # heading for previous questions and answers in the replacement interviewer's prompt
+Write the feature name in `proposeLock` in \() too. # prompt rule for the replacement interviewer
+Revise the saved plan for the feature # opening for a new planner session continuing a saved plan
+Keep unchanged cards as they are and report your changes in `checkChanges`. # revision prompt rule for the planner
+Each change note must be at most \() characters. # planner revision reply limit enforced by the parser
+A separate check of your plan found the problems below. # planner correction prompt and marker for recovering older drafts

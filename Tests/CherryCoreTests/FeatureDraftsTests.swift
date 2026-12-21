@@ -51,6 +51,7 @@ private func temporaryFolder() throws -> URL {
         #expect(file.lastPathComponent == "feature-drafts-CherryFlowboard.json")
         var draft = asking(question("q1", .promise))
         draft.threads[.interviewer] = "thread-1"
+        draft.threadProviders[.interviewer] = "codex"
         _ = draft.answer(FeatureAnswer(question: "q1", chosen: ["Recommended q1"], tookRecommendation: true, at: noon), now: noon)
         var drafts = FeatureDrafts(); drafts.save(draft)
         try saveFeatureDrafts(drafts, to: file)
@@ -58,6 +59,17 @@ private func temporaryFolder() throws -> URL {
         #expect(back.drafts == drafts && back.keptAside == nil)
         let none = try loadFeatureDrafts(from: folder.appendingPathComponent("feature-drafts-missing.json"), now: noon)
         #expect(none.drafts == FeatureDrafts() && none.keptAside == nil)
+    }
+
+    @Test func loadsThePreviousInterviewerProviderKey() throws {
+        var draft = asking(question("q1", .promise))
+        draft.threads[.interviewer] = "thread-1"
+        var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(draft)) as? [String: Any])
+        object.removeValue(forKey: "threadProviders")
+        object["interviewerProvider"] = "codex"
+        let saved = try JSONSerialization.data(withJSONObject: object)
+        draft.threadProviders[.interviewer] = "codex"
+        #expect(try JSONDecoder().decode(FeatureDraft.self, from: saved) == draft)
     }
 
     @Test("R73.a a file that can't be read is kept aside, never overwritten") func unreadable() throws {

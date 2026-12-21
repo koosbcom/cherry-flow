@@ -82,6 +82,7 @@ extension FeatureDraft {
         locked = false
         phase = .deliverable
         plan = nil
+        verification = nil
         estimate = nil
         revision += 1
         touchedAt = now
