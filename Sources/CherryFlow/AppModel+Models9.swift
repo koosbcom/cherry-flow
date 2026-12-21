@@ -20,10 +20,10 @@ extension AppModel {
         quotaRouter.markDepleted(provider, until: Date().addingTimeInterval(Double(max(appSettings.quota.coolDownMinutes, 60)) * 60))
     }
 
-    func availableFeatureBackup(_ role: FeatureRole, after provider: String?, project: ProjectStep9) -> ModelPick? {
+    func availableAppBackup(_ role: ModelRole, after provider: String?, project: ProjectStep9) -> ModelPick? {
         let now = Date()
         let depleted = Set(quotaRouter.depletedUntil.keys.filter { quotaRouter.depleted($0, now: now) })
-        return featureBackup(role, after: provider, settings: appSettings, project: project, excluding: depleted)
+        return modelBackup(role, after: provider, settings: appSettings, project: project, excluding: depleted)
     }
 
     /// Starts a helper with the role's pick. A start refused for a usage limit marks that provider as spent for a while, so the

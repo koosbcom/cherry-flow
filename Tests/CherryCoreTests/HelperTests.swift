@@ -89,6 +89,22 @@ private func snapshot(_ items: [(String, String)], runs: [String]) throws -> Dat
         #expect(gone == ["t2"] && again.isEmpty)
     }
 
+    @Test func replacementDecisionThreadKeepsAnsweredTurnsAndRetriesTheFailedQuestionOnce() throws {
+        let earlier = HelperTalk(turns: [.init(question: "Why?", answer: "Because."), .init(question: "What would you do?")])
+        let saved = HelperHistory(earlier)
+        let d = decision("A", ask: ago(30))
+        var threads = HelperThreads()
+        threads.set(d, thread: "replacement", provider: "codex", history: saved)
+        let restored = try JSONDecoder().decode(HelperThreads.self, from: JSONEncoder().encode(threads))
+        let history = try #require(restored.history(d))
+        #expect(restored.provider(d) == "codex")
+        #expect(history.turnCount == 1)
+        let prompt = helperPrompt(context(), question: "What would you do?", history: history)
+        #expect(prompt.contains("Question: Why?\nAnswer: Because."))
+        let new = HelperTalk(turns: [.init(question: "What would you do?", answer: "Keep the cart.")])
+        #expect(history.followed(by: new).turns.map(\.question) == ["Why?", "What would you do?"])
+    }
+
     @Test func latestFailedRunShowsAProviderQuotaLimit() throws {
         let limited = [("user_message", "Start the interview"), ("assistant_message", "You've hit your weekly limit · resets 11am")]
         #expect(decodeTalk(try snapshot(limited, runs: ["failed"]))?.hitQuotaLimit == true)

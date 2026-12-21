@@ -33,6 +33,8 @@ leave them out of this task # part of the ledger reply posted to the card for th
 Explain this in plain words # question sent to the helper thread in T3
 What happens with each choice? # question sent to the helper thread in T3
 What would you do, and why? # question sent to the helper thread in T3
+Earlier questions and answers # heading for context sent to the replacement decision helper
+Question: \()\nAnswer: \() # earlier turns included as context in the replacement decision prompt
 
 # AnswerSender.swift
 OAuth oauth_consumer_key=\"\()\", oauth_token=\"\()\" # HTTP Authorization header sent to Trello

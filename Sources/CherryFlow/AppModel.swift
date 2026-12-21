@@ -579,11 +579,19 @@ final class AppModel {
                 guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
                 let prompt = briefPrompt(context, facts: facts(for: decision), options: optionLabels(of: decision), language: .app)
                 // Haiku at low effort, for speed. A T3 that refuses the effort setting gets the same request without it.
+                var provider: String?
                 let said: String
-                do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } } }
-                catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
+                do { said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in
+                    provider = pick?.provider
+                    return try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] }
+                } } catch where !isQuotaProblem("\(error)") {
+                    said = try await withAppPick(.brief, repo: repo, project: card.project) { pick in
+                        provider = pick?.provider
+                        return try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: card.shortLink, promptFile: $0, effort: nil, pick: pick) ?? [] }
+                    }
+                }
                 guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-                helperThreads.set(decision, thread: thread)
+                helperThreads.set(decision, thread: thread, provider: provider ?? "claudeAgent")
                 saveTalks()
                 await followTalk(decision, atLeast: 0)
             } catch {
@@ -596,11 +604,21 @@ final class AppModel {
         }
     }
 
+    func retryHelper(about decision: Decision) {
+        let key = choiceKey(decision)
+        guard let talk = talks[key], talk.problem != nil, let failed = talk.turns.last, failed.answer == nil else { return }
+        let preset = PresetTurn.shown(presetAsked[key], at: talk.turns.count - 1)
+        askHelper(failed.question, preset: preset, about: decision, replacingFailed: true)
+    }
+
     /// Starts or continues the conversation about this decision. It never touches the card or the builder.
-    func askHelper(_ question: String, preset: Int? = nil, about decision: Decision) {
-        let key = choiceKey(decision), before = talks[key] ?? HelperTalk()
+    func askHelper(_ question: String, preset: Int? = nil, about decision: Decision, replacingFailed: Bool = false) {
+        let key = choiceKey(decision), original = talks[key] ?? HelperTalk()
         guard canAsk(decision), mayAsk(talks[key], briefStarting: briefsStarting.contains(key)) else { return }
         talkDrafts[key] = nil
+        var before = original
+        if replacingFailed || original.hitQuotaLimit, let last = before.turns.last, last.answer == nil { before.turns.removeLast() }
+        let oldPreset = presetAsked[key]
         var asking = before
         asking.turns.append(.init(question: question))
         asking.working = true
@@ -617,26 +635,62 @@ final class AppModel {
                 return
             }
             do {
-                guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-                guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-                if let thread = helperThreads.thread(decision) {
-                    _ = try await node.run(prompt: helperFollowUp(question, language: .app)) { helperSend(helper, thread: thread, promptFile: $0) }
-                } else {
-                    let said = try await withAppPick(.question, repo: repo, project: card.project) { pick in try await node.run(prompt: helperPrompt(context, question: question, language: .app)) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] } }
-                    guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-                    helperThreads.set(decision, thread: thread)
-                    saveTalks()
-                }
-                await followTalk(decision, atLeast: before.turns.count + 1)
+                try await sendDecisionQuestion(question, about: decision, before: before, fresh: replacingFailed)
             } catch {
                 // It may have started after all. Asking again is the user's choice.
-                var failed = before
-                presetAsked[key] = PresetTurn.rolledBack(presetAsked[key], turn: before.turns.count) // the marker goes with its turn
+                var failed = original
+                presetAsked[key] = oldPreset
                 failed.problem = String(localized: "The question could not be sent: \(String(describing: error))", table: "AppMessages", bundle: .cherry)
                 talks[key] = failed
                 talkDrafts[key] = question
             }
         }
+    }
+
+    private func sendDecisionQuestion(_ question: String, about decision: Decision, before: HelperTalk, fresh: Bool) async throws {
+        guard let helper, let card = decision.card, let repo = repo(of: decision), let context = helperContext(decision, helper) else {
+            throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry))
+        }
+        guard let node = Node.find(dispatcher: folder) else {
+            throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry))
+        }
+        let key = choiceKey(decision), project = step9(card.project)
+        let oldProvider = helperThreads.provider(decision)
+            ?? modelPick(.question, settings: appSettings, project: project, repo: repo)?.provider ?? "claudeAgent"
+        let history = HelperHistory(before)
+        let previous = helperThreads.thread(decision)
+
+        func attempt(thread: String?, pick: ModelPick?) async throws -> String? {
+            let provider = thread == nil ? (pick?.provider ?? "claudeAgent") : oldProvider
+            let expected: Int
+            do {
+                if let thread {
+                    _ = try await node.run(prompt: helperFollowUp(question, language: .app)) { helperSend(helper, thread: thread, promptFile: $0) }
+                    expected = before.turns.count + 1
+                } else {
+                    let prompt = helperPrompt(context, question: question, language: .app, history: history)
+                    let said = try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: card.shortLink, promptFile: $0, pick: pick) ?? [] }
+                    guard let new = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
+                    helperThreads.set(decision, thread: new, provider: provider, history: history)
+                    if saveTalks(), let previous, previous != new { settleHelper(previous) }
+                    expected = history.turnCount + 1
+                }
+            } catch where isQuotaProblem("\(error)") { return provider }
+            await followTalk(decision, atLeast: expected)
+            return talks[key]?.hitQuotaLimit == true ? provider : nil
+        }
+
+        if before.hitQuotaLimit { markAppProviderDepleted(oldProvider) }
+        let backup = before.hitQuotaLimit ? availableAppBackup(.question, after: oldProvider, project: project) : nil
+        let thread = fresh || before.hitQuotaLimit ? nil : previous
+        let pick = backup ?? appPick(.question, repo: repo, project: card.project)
+        guard let depleted = try await attempt(thread: thread, pick: pick) else { return }
+        markAppProviderDepleted(depleted)
+        if backup == nil, let next = availableAppBackup(.question, after: depleted, project: project) {
+            talks[key] = history.followed(by: HelperTalk(turns: [.init(question: question)], working: true), options: optionLabels(of: decision))
+            if let final = try await attempt(thread: nil, pick: next) { markAppProviderDepleted(final) }
+        }
+        if talks[key]?.working == true { throw FeatureQuotaLimit(provider: depleted) }
     }
 
     /// For a conversation from before a restart.
@@ -656,6 +710,7 @@ final class AppModel {
     private func followTalk(_ decision: Decision, atLeast turns: Int) async {
         let key = choiceKey(decision), labels = optionLabels(of: decision)
         guard let thread = helperThreads.thread(decision) else { return }
+        let history = helperThreads.history(decision)
         // A question sent while the thread is being read raises what the running reader waits for.
         let had = wantTurns[thread]
         if had == nil || turns > had!.count { wantTurns[thread] = (max(turns, had?.count ?? 0), Date()) }
@@ -668,14 +723,15 @@ final class AppModel {
             var problem = t3Token == nil ? String(localized: "Connect T3 in Settings to see the answer", table: "AppMessages", bundle: .cherry) : String(localized: "T3 is not running", table: "AppMessages", bundle: .cherry)
             if let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) {
                 let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread)), data = r.data
+                guard helperThreads.thread(decision) == thread else { return }
                 if let p = t3Problem(status: r.status) { problem = p }
                 else if let talk = await Task.detached(operation: { decodeTalk(data, options: labels) }).value {
                     let want = wantTurns[thread] ?? (turns, begun)
                     let busy = talk.working || talk.briefing
                     // A question or fix that was just sent may not be in the thread yet, and its run may not be listed yet.
                     // After a fix the old reply is still there, so it waits for the run.
-                    let early = !busy && (!hasSaid(talk) || fixes > 0) && Date().timeIntervalSince(max(begun, want.since)) < 30
-                    if talk.turns.count < want.count || talk.fixesAsked < fixes { misses += 1; problem = String(localized: "The question is not in the thread yet", table: "AppMessages", bundle: .cherry) }
+                    let early = !talk.hitQuotaLimit && !busy && (!hasSaid(talk) || fixes > 0) && Date().timeIntervalSince(max(begun, want.since)) < 30
+                    if talk.turns.count + (history?.turnCount ?? 0) < want.count || talk.fixesAsked < fixes { misses += 1; problem = String(localized: "The question is not in the thread yet", table: "AppMessages", bundle: .cherry) }
                     else if !early {
                         misses = 0
                         if let due = fixToSend(talk, sentHere: fixesSent.contains(thread)), let helper, let node = Node.find(dispatcher: folder) {
@@ -684,14 +740,14 @@ final class AppModel {
                                 // Shown as still working until the fixed reply is in.
                                 var fixing = talk
                                 if due.brief { fixing.briefing = true } else { fixing.working = true }
-                                talks[key] = fixing
+                                talks[key] = history?.followed(by: fixing, options: labels) ?? fixing
                                 fixes = talk.fixesAsked + 1
                                 begun = Date()
                                 try? await Task.sleep(for: .seconds(3))
                                 continue
                             }
                         }
-                        talks[key] = talk
+                        talks[key] = history?.followed(by: talk, options: labels) ?? talk
                         if !busy { return }
                     }
                     if misses < 10 { try? await Task.sleep(for: .seconds(3)); continue }
@@ -721,7 +777,21 @@ final class AppModel {
         Task { for thread in ended { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) } }
     }
 
-    private func saveTalks() { try? JSONEncoder().encode(helperThreads).write(to: helperFile, options: .atomic) }
+    @discardableResult private func saveTalks() -> Bool {
+        let files = FileManager.default
+        let temp = helperFile.deletingLastPathComponent().appendingPathComponent(".conversations-\(UUID().uuidString)")
+        guard let data = try? JSONEncoder().encode(helperThreads),
+              files.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return false }
+        defer { try? files.removeItem(at: temp) }
+        do {
+            if files.fileExists(atPath: helperFile.path) {
+                _ = try files.replaceItemAt(helperFile, withItemAt: temp, options: .usingNewMetadataOnly)
+            } else {
+                try files.moveItem(at: temp, to: helperFile)
+            }
+            return true
+        } catch { return false }
+    }
 
     // MARK: Deliverables
 
@@ -2528,7 +2598,7 @@ final class AppModel {
             let provider = limit.provider ?? draft.threadProviders[role]
                 ?? modelPick(role.modelRole, settings: appSettings, project: project, repo: nil)?.provider ?? "claudeAgent"
             markAppProviderDepleted(provider)
-            guard let backup = availableFeatureBackup(role, after: provider, project: project) else { throw limit }
+            guard let backup = availableAppBackup(role.modelRole, after: provider, project: project) else { throw limit }
             let resume: String
             switch role {
             case .interviewer where draft.interviewStarted:
@@ -2574,7 +2644,7 @@ final class AppModel {
         guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
         let previous = draft.threads[role]
         let provider = draft.threadProviders[role]
-        let backup = availableFeatureBackup(role, after: provider, project: step9(draft.project))
+        let backup = availableAppBackup(role.modelRole, after: provider, project: step9(draft.project))
         let priorTalk: HelperTalk?
         if let previous, !fresh || (model == nil && backup != nil) {
             priorTalk = await readTalk(previous)

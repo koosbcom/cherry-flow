@@ -37,9 +37,10 @@ public struct HelperContext: Sendable {
 private let marker = "=== The question ==="
 let readOnly = "You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout."
 
-public func helperPrompt(_ c: HelperContext, question: String, language: OutputLanguage = .en) -> String {
+public func helperPrompt(_ c: HelperContext, question: String, language: OutputLanguage = .en, history: HelperHistory? = nil) -> String {
     let comments = c.comments.sorted { $0.at < $1.at }.suffix(12).map { "- \($0.text.prefix(1500))" }.joined(separator: "\n")
-    let blocks: [(String, String?)] = [("What the task is waiting for", c.ask), ("The card", c.desc), ("The last failed review, complete", c.review), ("The latest comments on the card", comments.isEmpty ? nil : comments)]
+    let blocks: [(String, String?)] = [("What the task is waiting for", c.ask), ("The card", c.desc), ("The last failed review, complete", c.review),
+                                       ("The latest comments on the card", comments.isEmpty ? nil : comments), ("Earlier questions and answers", history?.promptText)]
     // The question is the last thing the helper reads, so the language block goes just before it. Nothing in English.
     let lang = language == .en ? "" : languageBlock(language, alsoVerbatim: helperVerbatim) + "\n\n"
     let text = """
@@ -70,6 +71,37 @@ public func helperPrompt(_ c: HelperContext, question: String, language: OutputL
     \(question)
     """
     return text
+}
+
+/// The answered part of a conversation that stays visible when its provider has to change.
+public struct HelperHistory: Codable, Equatable, Sendable {
+    private struct Exchange: Codable, Equatable, Sendable { var question: String; var answer: String }
+    private var brief: String?
+    private var exchanges: [Exchange]
+    public var turnCount: Int { exchanges.count }
+
+    public init(_ talk: HelperTalk) {
+        brief = talk.briefText
+        exchanges = talk.turns.compactMap { turn in turn.answer.map { Exchange(question: turn.question, answer: $0) } }
+    }
+
+    fileprivate var promptText: String? {
+        let lines = [brief].compactMap { $0 } + exchanges.map { "Question: \($0.question)\nAnswer: \($0.answer)" }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n\n")
+    }
+
+    public func followed(by recent: HelperTalk, options: [String] = []) -> HelperTalk {
+        var combined = recent
+        combined.turns = exchanges.map { turn in
+            let (blocks, problems) = answerBlocks(turn.answer)
+            return .init(question: turn.question, answer: turn.answer, blocks: blocks, problems: problems)
+        } + recent.turns
+        if let brief, recent.briefText == nil {
+            combined.briefText = brief
+            (combined.brief, combined.briefProblems) = parseBrief(brief, options: options)
+        }
+        return combined
+    }
 }
 
 /// A question on a helper thread that already started. English is unchanged; in another language the answer follows it, not the
@@ -261,15 +293,27 @@ func answerBlocks(_ reply: String) -> (blocks: [ExplainBlock]?, problems: [Strin
 
 /// Which T3 thread talks about which question.
 public struct HelperThreads: Codable, Equatable, Sendable {
-    private struct Entry: Codable, Equatable { var askedAt: Date; var thread: String }
+    private struct Entry: Codable, Equatable {
+        var askedAt: Date
+        var thread: String
+        var provider: String?
+        var history: HelperHistory?
+    }
     private var entries: [String: Entry] = [:] // by card
     public init() {}
 
-    public func thread(_ d: Decision) -> String? {
+    private func entry(_ d: Decision) -> Entry? {
         guard let id = d.card?.id, let e = entries[id], e.askedAt == d.ask?.at else { return nil }
-        return e.thread
+        return e
     }
-    public mutating func set(_ d: Decision, thread: String) { if let id = d.card?.id, let at = d.ask?.at { entries[id] = Entry(askedAt: at, thread: thread) } }
+    public func thread(_ d: Decision) -> String? { entry(d)?.thread }
+    public func provider(_ d: Decision) -> String? { entry(d)?.provider }
+    public func history(_ d: Decision) -> HelperHistory? { entry(d)?.history }
+    public mutating func set(_ d: Decision, thread: String, provider: String? = nil, history: HelperHistory? = nil) {
+        if let id = d.card?.id, let at = d.ask?.at {
+            entries[id] = Entry(askedAt: at, thread: thread, provider: provider, history: history)
+        }
+    }
 
     /// Threads whose decision is gone. They are forgotten. A question that could not be read is not gone.
     public mutating func ended(_ open: [Decision]) -> [String] {
