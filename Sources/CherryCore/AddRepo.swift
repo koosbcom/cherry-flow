@@ -113,24 +113,30 @@ public func normalizeLinkedFolder(_ path: String) -> String {
     return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
 }
 
+/// Comparison key for a normalized folder path: lowercased only when its volume ignores case (CF-500 F4).
+private func folderMatchKey(_ path: String, ignoresCase: (String) -> Bool) -> String {
+    ignoresCase(path) ? path.lowercased() : path
+}
+
 /// Picked folders that are neither git repos nor parents of git repos (CF-500): linked directly to the project without Git.
-public func addRepoPlainFolders(detected: [DetectedRepo]) -> [String] {
+public func addRepoPlainFolders(detected: [DetectedRepo], ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
     var seen: Set<String> = []
     var out: [String] = []
     for d in detected where !d.isGit && !d.children.contains(where: \.isGit) {
         let path = normalizeLinkedFolder(d.folder)
-        if seen.insert(path.lowercased()).inserted { out.append(path) }
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
     }
     return out
 }
 
 /// Problems per plain folder, keyed by normalized path. Refuses folders already linked to this project.
-public func addRepoFolderProblems(_ folders: [String], project: String, ownFolders: [String] = []) -> [String: [String]] {
-    let own = Set(ownFolders.map { normalizeLinkedFolder($0).lowercased() })
+public func addRepoFolderProblems(_ folders: [String], project: String, ownFolders: [String] = [],
+                                  ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String: [String]] {
+    let own = Set(ownFolders.map { folderMatchKey(normalizeLinkedFolder($0), ignoresCase: ignoresCase) })
     var out: [String: [String]] = [:]
     for raw in folders {
         let path = normalizeLinkedFolder(raw)
-        if own.contains(path.lowercased()) {
+        if own.contains(folderMatchKey(path, ignoresCase: ignoresCase)) {
             out[path] = [coreText("%@ is already one of %@'s folders.", table: "AddRepo", path, project)]
         }
     }
@@ -138,25 +144,41 @@ public func addRepoFolderProblems(_ folders: [String], project: String, ownFolde
 }
 
 /// The project's linked plain folders, deduplicated and normalized.
-public func projectLinkedFolders(_ step9: ProjectStep9?) -> [String] {
+public func projectLinkedFolders(_ step9: ProjectStep9?, ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
     var seen: Set<String> = []
     var out: [String] = []
     for raw in step9?.folders ?? [] where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         let path = normalizeLinkedFolder(raw)
-        if seen.insert(path.lowercased()).inserted { out.append(path) }
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
     }
     return out
 }
 
 /// Merges newly picked plain folders into the project's existing linked folders without dropping or duplicating any.
-public func mergedProjectFolders(_ newFolders: [String], into existing: [String]?) -> [String] {
+public func mergedProjectFolders(_ newFolders: [String], into existing: [String]?,
+                                 ignoresCase: (String) -> Bool = folderIgnoresCase) -> [String] {
     var out: [String] = []
     var seen: Set<String> = []
     for raw in (existing ?? []) + newFolders where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         let path = normalizeLinkedFolder(raw)
-        if seen.insert(path.lowercased()).inserted { out.append(path) }
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
     }
     return out
+}
+
+/// CF-500 F5: rewrites an active Add repo… target project (in-flight read and/or open draft) when the project is renamed.
+public func renameAddRepoTarget(readingProject: inout String?, draft: inout RepoDraft?, from: String, to: String) {
+    if let p = readingProject, sameName(p, from) { readingProject = to }
+    if var d = draft, sameName(d.project, from) {
+        d.project = to
+        draft = d
+    }
+}
+
+/// CF-500 F5: refuses writing when the Add repo… target project no longer exists on the board.
+public func addRepoMissingProjectRefusal(_ project: String, knownProjects: [String]) -> String? {
+    guard !knownProjects.contains(where: { sameName($0, project) }) else { return nil }
+    return coreText("%@ no longer exists on the board.", table: "AddRepo", project)
 }
 
 /// Problems per row, keyed by the row's `github`; a row with none is absent. The same checks Add project… makes (`sheetProblems`

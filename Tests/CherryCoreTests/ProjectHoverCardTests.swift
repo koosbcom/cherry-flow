@@ -413,7 +413,7 @@ import Testing
         let legacy = try JSONDecoder().decode(ProjectStep9.self, from: Data("{}".utf8))
         #expect(projectLinkedFolders(legacy).isEmpty)
 
-        let dup = addRepoFolderProblems(["/w/Orchard-Notes/"], project: "Orchard", ownFolders: projectLinkedFolders(s9))
+        let dup = addRepoFolderProblems(["/w/Orchard-Notes/"], project: "Orchard", ownFolders: projectLinkedFolders(s9), ignoresCase: { _ in true })
         #expect(dup["/w/Orchard-Notes"]?.contains { $0.contains("already one of Orchard's folders") } == true, "\(dup)")
 
         // Adding more folders merges without dropping existing ones, disambiguates matching basenames, and folds on the hover card.
@@ -458,5 +458,65 @@ import Testing
                                          configRepos: [:], projects: ["Orchard": s9], cardRepos: [])
         let shown = hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
         #expect(shown == ["example-org/orchard-api"])
+    }
+
+    @Test("CF-500 F4 plain folder deduplication and duplicate checks follow volume case sensitivity")
+    func plainFoldersVolumeCaseSensitivity() {
+        let picked = [
+            DetectedRepo(folder: "/vol/Notes", isGit: false),
+            DetectedRepo(folder: "/vol/notes", isGit: false),
+        ]
+
+        // Case-sensitive volume: Notes and notes are distinct folders everywhere.
+        let sensitive: (String) -> Bool = { _ in false }
+        let keptSensitive = addRepoPlainFolders(detected: picked, ignoresCase: sensitive)
+        #expect(keptSensitive == ["/vol/Notes", "/vol/notes"])
+        var s9Sensitive = ProjectStep9()
+        s9Sensitive.folders = mergedProjectFolders(["/vol/Notes"], into: nil, ignoresCase: sensitive)
+        #expect(addRepoFolderProblems(["/vol/notes"], project: "Orchard",
+                                      ownFolders: projectLinkedFolders(s9Sensitive, ignoresCase: sensitive),
+                                      ignoresCase: sensitive).isEmpty)
+        let exactDup = addRepoFolderProblems(["/vol/Notes/"], project: "Orchard",
+                                             ownFolders: projectLinkedFolders(s9Sensitive, ignoresCase: sensitive),
+                                             ignoresCase: sensitive)
+        #expect(exactDup["/vol/Notes"]?.contains { $0.contains("already one of Orchard's folders") } == true)
+        s9Sensitive.folders = mergedProjectFolders(["/vol/notes"], into: s9Sensitive.folders, ignoresCase: sensitive)
+        #expect(projectLinkedFolders(s9Sensitive, ignoresCase: sensitive) == ["/vol/Notes", "/vol/notes"])
+
+        // Case-insensitive volume: Notes and notes collapse and flag as duplicate.
+        let insensitive: (String) -> Bool = { _ in true }
+        let keptInsensitive = addRepoPlainFolders(detected: picked, ignoresCase: insensitive)
+        #expect(keptInsensitive == ["/vol/Notes"])
+        var s9Insensitive = ProjectStep9()
+        s9Insensitive.folders = mergedProjectFolders(["/vol/Notes", "/vol/notes"], into: nil, ignoresCase: insensitive)
+        #expect(projectLinkedFolders(s9Insensitive, ignoresCase: insensitive) == ["/vol/Notes"])
+        let caseDup = addRepoFolderProblems(["/vol/notes"], project: "Orchard",
+                                            ownFolders: projectLinkedFolders(s9Insensitive, ignoresCase: insensitive),
+                                            ignoresCase: insensitive)
+        #expect(caseDup["/vol/notes"]?.contains { $0.contains("already one of Orchard's folders") } == true)
+    }
+
+    @Test("CF-500 F5 renaming a project updates in-flight and open Add repo… targets and stale targets are refused")
+    func addRepoTracksProjectRenameAndRefusesStaleProject() {
+        // Rename while startAddRepo is still reading folders (no draft yet).
+        var reading: String? = "Orchard"
+        var draft: RepoDraft? = nil
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "orchard", to: "Meadow")
+        #expect(reading == "Meadow")
+        #expect(draft == nil)
+
+        // Rename of another project leaves this target alone.
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "OtherProj", to: "Renamed")
+        #expect(reading == "Meadow")
+
+        // Rename while the Add repo… sheet is open before the user confirms Add.
+        reading = nil
+        draft = RepoDraft(id: "d1", project: "Meadow", folders: ["/w/notes"], created: Date(timeIntervalSince1970: 0))
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "meadow", to: "Garden")
+        #expect(draft?.project == "Garden")
+
+        // Stale/deleted target is refused before writing; existing project (any case) is allowed.
+        #expect(addRepoMissingProjectRefusal("Orchard", knownProjects: ["Garden"]) != nil)
+        #expect(addRepoMissingProjectRefusal("Garden", knownProjects: ["garden"]) == nil)
     }
 }

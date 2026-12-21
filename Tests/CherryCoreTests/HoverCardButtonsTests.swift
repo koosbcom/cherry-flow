@@ -208,10 +208,16 @@ import CoreText
         #expect(!settings.contains("model.repoDraft?.project == project"))
         #expect(settings.contains("if model.repoDraftHost == .settings { model.closeAddRepo() }"))
 
-        // F2 & F3: hover allows unregistered projects and notifies instead of returning silently when a draft is open.
+        // F2, F3 & F5: hover allows unregistered projects, notifies when busy/open, tracks renames, and refuses stale projects.
         let addRepoModel = try sourceLines("Sources/CherryFlow/AppModel+AddRepo.swift").joined(separator: "\n")
         #expect(addRepoModel.contains("addRepoGate(project, allowUnregistered: true)"))
         #expect(addRepoModel.contains(#"Finish adding items to \(open.project) first."#))
+        #expect(addRepoModel.contains("repoReadingProject = project"))
+        #expect(addRepoModel.contains("addRepoMissingProjectRefusal("))
+
+        let appModel = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
+        #expect(appModel.contains("renameAddRepoProject(from: from, to: to)"))
+        #expect(appModel.contains("self.closeAddRepoIfMatching(project: project)"))
 
         let menu = try sourceLines("Sources/CherryFlow/GroupEditSheet.swift").joined(separator: "\n")
         #expect(menu.contains("model.openAddRepoFromMain(project: project)"))

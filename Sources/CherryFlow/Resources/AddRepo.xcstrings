@@ -51,6 +51,16 @@
         }
       }
     },
+    "%@ no longer exists on the board." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não existe mais no quadro."
+          }
+        }
+      }
+    },
     "%@ stopped building. Start it again with Add project… to add repos." : {
       "localizations" : {
         "pt-BR" : {
