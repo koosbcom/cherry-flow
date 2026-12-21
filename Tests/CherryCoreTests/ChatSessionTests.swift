@@ -158,14 +158,14 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
 }
 
 @Suite struct ChatSessionTests {
-    @Test("Decisions chat retries a weekly limit with its transcript and attachment copies")
-    func weeklyLimitUsesReadOnlyBackup() async throws {
+    @Test("Chat on every screen retries a weekly limit with its transcript and attachment copies", arguments: ChatAppScreen.allCases)
+    func weeklyLimitUsesReadOnlyBackup(_ screen: ChatAppScreen) async throws {
         let support = try makeTempSupport()
         defer { try? FileManager.default.removeItem(at: support) }
         let original = support.appendingPathComponent("note.txt")
         try "Example deployment notes".write(to: original, atomically: true, encoding: .utf8)
         let attachment = ChatAttachment(name: "note.txt", path: original.path, bytes: 24)
-        let context = ChatScreenContext(screen: "decisions", project: "Storefront", decisionCard: "CF-12")
+        let context = chatContext(screen: screen, project: "Storefront", openTask: "CF-12", pickedDecision: "CF-12", pickedDeliverable: "CF-12")
         let material = sampleMaterial(support: support)
         let limit = "You've hit your weekly limit · resets Dec 22 at 11am (America/Sao_Paulo)"
         let primary = FakeChatRunner([

@@ -5,7 +5,7 @@ import CherryCore
 // Every decision is a tested CherryCore function (ChatAppGlue): which screen and id the agent is told (`chatContext`),
 // what it reads (`chatMaterial`, `chatProjectRepos`), what a card looked like at Apply (`cardSnapshot`), how a write
 // leaves (`chatDispatch`) and how a decision answer settles (`ChatSession.settle`). This file gathers inputs and sends writes.
-// ChatSession checks Claude before each launch and can use the restricted Codex backup for Decisions.
+// ChatSession checks Claude before each launch and can use the restricted Codex backup.
 
 extension AppModel {
     // MARK: Asking
@@ -72,7 +72,7 @@ extension AppModel {
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
         var session = chat
-        let backup = chatBackup(for: shown.screen, project: project, continuing: session.usingBackup)
+        let backup = chatBackup(for: project)
         let outcome = await session.ask(
             text,
             context: context,
@@ -114,9 +114,8 @@ extension AppModel {
         }
     }
 
-    private func chatBackup(for screen: ChatAppScreen, project: String, continuing: Bool) -> ChatBackup? {
-        guard screen == .decisions || continuing,
-              let codex = ChatBackup.findCodex(),
+    private func chatBackup(for project: String) -> ChatBackup? {
+        guard let codex = ChatBackup.findCodex(),
               let reader = Bundle.main.executableURL else { return nil }
         let chain = modelChain(.question, settings: appSettings, project: step9(project), repo: nil)
         return ChatBackup(chain: chain, executable: codex, materialReader: reader.path, run: ProcessRunner().run(_:in:input:))
