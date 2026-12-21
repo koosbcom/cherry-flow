@@ -27,6 +27,28 @@ public func dependencies(_ desc: String) -> [String] {
 
 /// The card's `Repo:` line, which decides whether the dispatcher takes it.
 public func repoLine(_ desc: String) -> String? { desc.firstMatch(of: /(?m)^Repo:\s*([\w.-]+\/[\w.-]+)/).map { String($0.1) } }
+/// Every repository named on the card's `Repo:` and `Repos:` lines, primary first, deduplicated without case.
+public func cardRepos(_ desc: String) -> [String] {
+    let body = withoutProjectRulesBlock(desc)
+    let header = cardMetadataHeader(body)
+    var out: [String] = []
+    var seen: Set<String> = []
+    func collect(_ raw: Substring) {
+        let head = raw.split(separator: "·", maxSplits: 1, omittingEmptySubsequences: false).first ?? raw
+        for part in head.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let trimmed = part.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+            guard isValidCardRepo(trimmed) else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted { out.append(trimmed) }
+        }
+    }
+    for m in header.matches(of: /(?m)^Repo:([^\r\n]*)/) { collect(m.output.1) }
+    for m in header.matches(of: /(?m)^Repos:([^\r\n]*)/) { collect(m.output.1) }
+    if out.isEmpty, let single = repoLine(body), isValidCardRepo(single) {
+        out.append(single)
+    }
+    return out
+}
 /// CF-414: the stage on a stage card's `Stage:` line (`local`, `dev` or `prod`).
 /// The whole value must be the stage: `Stage: prod-preview` is none.
 public func stageLine(_ desc: String) -> StageKind? { desc.firstMatch(of: /(?m)^Stage:[ \t]*([A-Za-z]+)[ \t]*$/).flatMap { StageKind(rawValue: String($0.1).lowercased()) } }

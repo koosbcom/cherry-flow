@@ -1,0 +1,3 @@
+# CF-504: machine-read card contract headers written by CardRelations.swift. Each line: <string> # <reason>.
+Depends on: none # card contract header written when a card has no dependencies
+Depends on: \() # card contract header written with D1/D2 dependency references

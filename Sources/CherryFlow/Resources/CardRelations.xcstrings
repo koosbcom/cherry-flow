@@ -1,0 +1,363 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "\"%@\" is not a valid card ID (use CF-12 or an 8-character card link).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" não é um ID de card válido (use CF-12 ou um código de 8 caracteres)."
+          }
+        }
+      }
+    },
+    "%@ is already listed as a dependency.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já está listado como dependência."
+          }
+        }
+      }
+    },
+    "%@ is already listed on this card.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já está listado neste card."
+          }
+        }
+      }
+    },
+    "A card cannot depend on itself.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um card não pode depender de si mesmo."
+          }
+        }
+      }
+    },
+    "Add": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar"
+          }
+        }
+      }
+    },
+    "Add dependency": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar dependência"
+          }
+        }
+      }
+    },
+    "Add repository": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar repositório"
+          }
+        }
+      }
+    },
+    "Adding %@ would create a dependency cycle.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar %@ criaria um ciclo de dependências."
+          }
+        }
+      }
+    },
+    "Card %@ was not found on the board.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O card %@ não foi encontrado no quadro."
+          }
+        }
+      }
+    },
+    "Card text in %@ takes at most 8,000 characters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O texto do card em %@ aceita no máximo 8.000 caracteres."
+          }
+        }
+      }
+    },
+    "Card text takes at most 16,384 characters.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O texto do card aceita no máximo 16.384 caracteres."
+          }
+        }
+      }
+    },
+    "Cards in %@ need at least one repository.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cards em %@ precisam de pelo menos um repositório."
+          }
+        }
+      }
+    },
+    "Could not connect to CherryAgent to save changes.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível conectar ao CherryAgent para salvar as alterações."
+          }
+        }
+      }
+    },
+    "Could not read the latest card before saving. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a versão atual do card antes de salvar. %@"
+          }
+        }
+      }
+    },
+    "Could not save changes. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar as alterações. %@"
+          }
+        }
+      }
+    },
+    "Dependencies": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dependências"
+          }
+        }
+      }
+    },
+    "Edit": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Editar"
+          }
+        }
+      }
+    },
+    "Enter a card ID (for example, CF-12).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe o ID de um card (por exemplo, CF-12)."
+          }
+        }
+      }
+    },
+    "Enter a repository as owner/repo.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe um repositório no formato owner/repo."
+          }
+        }
+      }
+    },
+    "Fix the highlighted errors before saving.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrija os erros destacados antes de salvar."
+          }
+        }
+      }
+    },
+    "None": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum"
+          }
+        }
+      }
+    },
+    "Not found": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não encontrado"
+          }
+        }
+      }
+    },
+    "Other projects": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outros projetos"
+          }
+        }
+      }
+    },
+    "Other repositories": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outros repositórios"
+          }
+        }
+      }
+    },
+    "Pick card": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher card"
+          }
+        }
+      }
+    },
+    "Pick repository": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolher repositório"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remover %@"
+          }
+        }
+      }
+    },
+    "Repositories": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios"
+          }
+        }
+      }
+    },
+    "Repositories & dependencies": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios e dependências"
+          }
+        }
+      }
+    },
+    "Repositories and dependencies saved": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios e dependências salvos"
+          }
+        }
+      }
+    },
+    "The board changed before saving finished. Try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O quadro mudou antes de concluir o salvamento. Tente novamente."
+          }
+        }
+      }
+    },
+    "This card is no longer on the board.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card não está mais no quadro."
+          }
+        }
+      }
+    },
+    "This project": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este projeto"
+          }
+        }
+      }
+    },
+    "Use the owner/repo format (for example, acme/web).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use o formato owner/repo (por exemplo, acme/web)."
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

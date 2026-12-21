@@ -39,6 +39,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var standalone: Bool = false
     /// CF-412: the repo on the card's `Repo:` line, and when the card last changed on the board.
     public var cardRepo: String? = nil
+    /// CF-504: every repo named on the card's `Repo:` and `Repos:` lines, primary first.
+    public var cardRepos: [String] = []
     public var cardActivity: Date? = nil
     /// CF-414: the stage on the card's `Stage:` line, and true when it has a `Promote:` line.
     public var stage: StageKind? = nil
@@ -109,7 +111,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                                  topic: standalone ? nil : feature(of: card, title: title, features), list: list,
                                  phase: state?.phase, status: taskStatus(state?.phase, in: list), running: false, stuck: nil, since: state?.phaseAt ?? card.lastActivity,
                                  lastActivity: nil, repo: state?.repo, pr: state?.pr, name: card.name, standalone: standalone)
-                t.cardRepo = repoLine(card.desc); t.cardActivity = card.lastActivity; t.stage = stage; t.promote = promote; t.dependsOn = dependencies(card.desc)
+                t.cardRepo = repoLine(card.desc); t.cardRepos = cardRepos(card.desc); t.cardActivity = card.lastActivity; t.stage = stage; t.promote = promote; t.dependsOn = dependencies(card.desc)
                 t.refactorOf = refactorOfLine(card.desc)
                 snapshot.releaseCandidates.append(t)
             }
@@ -123,7 +125,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
-                standalone: standalone, cardRepo: repoLine(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc), refactorOf: refactorOfLine(card.desc),
+                standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: dependencies(card.desc), refactorOf: refactorOfLine(card.desc),
                 created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt))
         }
     }

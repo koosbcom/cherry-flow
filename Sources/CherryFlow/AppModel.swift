@@ -129,6 +129,7 @@ final class AppModel {
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
+    var cardRelationsDrafts: [String: CardRelationsDraft] = [:] // CF-504: pending repository & dependency edits by card id
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
 
@@ -1265,15 +1266,29 @@ final class AppModel {
     func loadDetails(_ card: String, after: (@MainActor (Bool) -> Void)? = nil) {
         guard onCherry else { after?(false); return }
         let desc = trelloCard(card)?.desc ?? ""
+        if details[card] != nil { details[card]?.desc = desc }
         if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); after?(true); return }
         Task {
             guard let reader = try? await trelloAccess().reader else { after?(false); return }
             let r = await Web.load(reader.comments(card: card))
             let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
-            details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
+            let latestDesc = trelloCard(card)?.desc ?? desc
+            details[card] = CardDetails(desc: latestDesc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
             if let found { comments[card] = found }
             after?(found != nil)
         }
+    }
+
+    /// Applies an already-saved card description in memory so reopening the card and board views reflect it right away.
+    func applySavedCardDescription(_ cardID: String, desc: String, lists: [TrelloList]? = nil) {
+        let base = lists ?? trello.value
+        trello.value = base.map { editingCards($0) { c in if c.id == cardID { c.desc = desc } } }
+        if details[cardID] != nil { details[cardID]?.desc = desc }
+        rebuild()
+    }
+
+    func setCardBusy(_ cardID: String, _ busy: Bool) {
+        if busy { busyCards.insert(cardID) } else { busyCards.remove(cardID) }
     }
 
     /// Where a card may be moved from where it is now.
