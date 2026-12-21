@@ -578,7 +578,7 @@ public struct ChatSession: Equatable, Sendable {
             let input = Data(backupPrompt.utf8)
             let result = await Task.detached { backup.run(args, filesDir, input) }.value
             guard let reply = ChatBackup.reply(result) else {
-                return .failure(ChatCommandError(message: coreText("The read-only chat backup could not answer. Check that Codex is available and signed in, then try again.", table: "AppMessages")))
+                return .failure(ChatCommandError(message: ChatBackup.failureMessage(result)))
             }
             return .success(ChatResult(sessionID: activeSessionID, result: reply, isError: false))
         }

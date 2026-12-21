@@ -40,7 +40,6 @@ public struct ChatBackup: Sendable {
         let settings = [
             "approval_policy=\"never\"",
             "web_search=\"disabled\"",
-            "include_apply_patch_tool=false",
             "features.shell_tool=false",
             "features.unified_exec=false",
             "features.shell_snapshot=false",
@@ -86,6 +85,15 @@ public struct ChatBackup: Sendable {
             if event.type == "item.completed", let item = event.item, item.type == "agent_message" { message = item.text }
         }
         return completed ? message : nil
+    }
+
+    static func failureMessage(_ command: CommandResult) -> String {
+        // CLI diagnostics can include local paths. Report the cause without displaying the raw stream.
+        let diagnostic = command.err.lowercased()
+        if diagnostic.contains("unknown configuration field") || diagnostic.contains("unexpected argument") {
+            return coreText("Codex rejected one of Cherry Flow's backup launch options.", table: "AppMessages")
+        }
+        return coreText("The read-only chat backup could not answer. Check that Codex is available and signed in, then try again.", table: "AppMessages")
     }
 }
 
