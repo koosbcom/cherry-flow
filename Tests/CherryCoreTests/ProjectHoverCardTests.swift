@@ -319,4 +319,221 @@ import Testing
         let bare = untranslatedSentences(in: try sourceLines("Sources/CherryCore/ProjectHoverCard.swift"), allow: "ProjectRules")
         #expect(bare == [], "\(bare)")
     }
+
+    @Test("CF-500 hover card offers Add repo… when allowed and maps it to its effect") func addRepoAction() {
+        let card = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true)
+        #expect(card.actions == [.rules, .credentials, .rename, .addRepo, .delete])
+        #expect(card.commonActions == [.rules, .credentials, .rename, .addRepo])
+        #expect(card.destructiveAction == .delete)
+        #expect(projectCardEffect(.addRepo, project: "Orchard") == .addRepo("Orchard"))
+
+        // Read-only boards still show Add repo… when allowed, without Rename or Delete.
+        let readOnly = projectHoverCard(project: "Orchard", rules: nil, canEdit: false, canCredentials: true, canAddRepo: true)
+        #expect(readOnly.actions == [.rules, .credentials, .addRepo])
+
+        // Sample board and Other never offer Add repo….
+        #expect(canAddRepoToProject("Orchard", sample: false))
+        #expect(!canAddRepoToProject("Orchard", sample: true))
+        #expect(!canAddRepoToProject("Other", sample: false))
+        #expect(!canAddRepoToProject(" other ", sample: false))
+        #expect(!projectHoverCard(project: "Other", rules: nil, canEdit: false, canCredentials: true,
+                                  canAddRepo: canAddRepoToProject("Other", sample: false)).actions.contains(.addRepo))
+    }
+
+    @Test("CF-500 folders and repos added to an existing project appear on its hover card") func addedReposAppearOnHoverCard() {
+        var settings = AppSettings()
+        settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
+        settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
+
+        // Existing project with one repo already added.
+        var initialSheet = ProjectSheet(name: "Orchard", business: "orchard")
+        initialSheet.repos = [SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
+                                        baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")]
+        var step9 = ProjectStep9()
+        step9.added = addedProject(from: initialSheet, settings: settings, configPicks: [:])
+
+        func cardRepos(_ projects: [String: ProjectStep9], served: Set<String>) -> [String] {
+            let sources = projectRepoSources(project: "Orchard", business: "orchard", served: served,
+                                             configRepos: [:], projects: projects, cardRepos: [])
+            return hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
+        }
+
+        let before = cardRepos(["Orchard": step9], served: ["example-org/orchard-api"])
+        #expect(before == ["example-org/orchard-api"])
+        let beforeCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: before)
+        #expect(beforeCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api", count: 1)])
+
+        // Pick a folder containing two repos (a multi-repo folder), detect rows, and merge into the existing project.
+        let picked = [DetectedRepo(folder: "/w/orchard-apps", children: [
+            DetectedRepo(folder: "/w/orchard-apps/web", github: "example-org/orchard-web", isGit: true),
+            DetectedRepo(folder: "/w/orchard-apps/cli", github: "example-org/orchard-cli", isGit: true),
+        ])]
+        var existing = ExistingProject()
+        existing.t3Projects["/w/orchard-apps"] = "t3-apps"
+        let newRows = addRepoRows(detected: picked, existing: existing, owner: "example-org")
+        #expect(newRows.map(\.github) == ["example-org/orchard-web", "example-org/orchard-cli"])
+
+        step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2,
+                                        existing: existing, settings: settings, configPicks: [:])
+        let served: Set<String> = ["example-org/orchard-api", "example-org/orchard-web", "example-org/orchard-cli"]
+        let after = cardRepos(["Orchard": step9], served: served)
+        #expect(after == ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"])
+        let afterCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: after)
+        #expect(afterCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api, example-org/orchard-cli +1 more", count: 3)])
+    }
+
+    @Test("CF-500 F1 plain non-git folders are accepted without git errors, persisted on the project, and shown on the hover card")
+    func plainFoldersLinkAndAppearOnHoverCard() throws {
+        // Picking a plain folder with no git repo produces plainFolders (not a broken SheetRepo row with "not a git repo").
+        let plainOnly = [DetectedRepo(folder: "/w/orchard-notes/", isGit: false)]
+        let rows = addRepoRows(detected: plainOnly, existing: ExistingProject(), owner: "example-org")
+        let plain = addRepoPlainFolders(detected: plainOnly)
+        #expect(rows.isEmpty)
+        #expect(plain == ["/w/orchard-notes"])
+        #expect(addRepoProblems(rows, project: "Orchard", detected: plainOnly, otherRepos: [:], configRepos: [], configTaken: []).isEmpty)
+        #expect(addRepoFolderProblems(plain, project: "Orchard", ownFolders: []).isEmpty)
+
+        // Mixing a plain folder and a multi-repo folder separates git repos from plain folders cleanly.
+        let mixed = [
+            DetectedRepo(folder: "/w/orchard-notes", isGit: false),
+            DetectedRepo(folder: "/w/orchard-apps", children: [
+                DetectedRepo(folder: "/w/orchard-apps/web", github: "example-org/orchard-web", isGit: true),
+            ]),
+        ]
+        #expect(addRepoPlainFolders(detected: mixed) == ["/w/orchard-notes"])
+        #expect(addRepoRows(detected: mixed, existing: ExistingProject(), owner: "example-org").map(\.github) == ["example-org/orchard-web"])
+
+        // Persist onto ProjectStep9, verify Codable backwards-compatibility, and refuse duplicates.
+        var s9 = ProjectStep9()
+        s9.folders = mergedProjectFolders(plain, into: s9.folders)
+        #expect(projectLinkedFolders(s9) == ["/w/orchard-notes"])
+        let encoded = try JSONEncoder().encode(s9)
+        let decoded = try JSONDecoder().decode(ProjectStep9.self, from: encoded)
+        #expect(projectLinkedFolders(decoded) == ["/w/orchard-notes"])
+        let legacy = try JSONDecoder().decode(ProjectStep9.self, from: Data("{}".utf8))
+        #expect(projectLinkedFolders(legacy).isEmpty)
+
+        let dup = addRepoFolderProblems(["/w/Orchard-Notes/"], project: "Orchard", ownFolders: projectLinkedFolders(s9), ignoresCase: { _ in true })
+        #expect(dup["/w/Orchard-Notes"]?.contains { $0.contains("already one of Orchard's folders") } == true, "\(dup)")
+
+        // Adding more folders merges without dropping existing ones, disambiguates matching basenames, and folds on the hover card.
+        s9.folders = mergedProjectFolders(["/w/client/docs", "/w/server/docs"], into: s9.folders)
+        let names = hoverCardFolders(projectLinkedFolders(s9))
+        #expect(names == ["orchard-notes", "client/docs", "server/docs"])
+        let card = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true,
+                                    folders: names)
+        #expect(card.facts == [HoverCardFact(kind: .folders, value: "orchard-notes, client/docs +1 more", count: 3)])
+    }
+
+    @Test("CF-500 F2 hover allows first association for an unregistered project while preserving Stop building refusal")
+    func unregisteredHoverGatePreservesStopBuilding() {
+        // Default Settings gate keeps CF-422 behavior (.unregistered); hover gate (allowUnregistered: true) opens.
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: false) == .unregistered)
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: false, allowUnregistered: true) == .open)
+
+        // Stop building and sample board stay refused even with allowUnregistered: true.
+        var stopped = AddedProject(business: "orchard", wip: 2, repos: [:])
+        stopped.building = false
+        #expect(addRepoGate(project: "Orchard", added: stopped, configBusiness: nil, sample: false, allowUnregistered: true) == .stopped)
+        #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: true, allowUnregistered: true) == .sample)
+
+        let firstRow = SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
+                                 baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")
+        let stoppedStart = addRepoStart([firstRow], project: "Orchard", added: stopped, configBusiness: nil, sample: false,
+                                        existing: ExistingProject(), allowUnregistered: true)
+        #expect(stoppedStart.refusal != nil && stoppedStart.steps.isEmpty)
+
+        let firstStart = addRepoStart([firstRow], project: "Orchard", added: nil, configBusiness: nil, sample: false,
+                                      existing: ExistingProject(), allowUnregistered: true)
+        #expect(firstStart.refusal == nil && !firstStart.steps.isEmpty)
+
+        // First git repo registration creates AddedProject and appears on the hover card.
+        var settings = AppSettings()
+        settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
+        settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
+        var s9 = ProjectStep9()
+        s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2,
+                                     existing: ExistingProject(), settings: settings, configPicks: [:])
+        let sources = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/orchard-api"],
+                                         configRepos: [:], projects: ["Orchard": s9], cardRepos: [])
+        let shown = hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
+        #expect(shown == ["example-org/orchard-api"])
+    }
+
+    @Test("CF-500 F4 plain folder deduplication and duplicate checks follow volume case sensitivity")
+    func plainFoldersVolumeCaseSensitivity() {
+        let picked = [
+            DetectedRepo(folder: "/vol/Notes", isGit: false),
+            DetectedRepo(folder: "/vol/notes", isGit: false),
+        ]
+
+        // Case-sensitive volume: Notes and notes are distinct folders everywhere.
+        let sensitive: (String) -> Bool = { _ in false }
+        let keptSensitive = addRepoPlainFolders(detected: picked, ignoresCase: sensitive)
+        #expect(keptSensitive == ["/vol/Notes", "/vol/notes"])
+        var s9Sensitive = ProjectStep9()
+        s9Sensitive.folders = mergedProjectFolders(["/vol/Notes"], into: nil, ignoresCase: sensitive)
+        #expect(addRepoFolderProblems(["/vol/notes"], project: "Orchard",
+                                      ownFolders: projectLinkedFolders(s9Sensitive, ignoresCase: sensitive),
+                                      ignoresCase: sensitive).isEmpty)
+        let exactDup = addRepoFolderProblems(["/vol/Notes/"], project: "Orchard",
+                                             ownFolders: projectLinkedFolders(s9Sensitive, ignoresCase: sensitive),
+                                             ignoresCase: sensitive)
+        #expect(exactDup["/vol/Notes"]?.contains { $0.contains("already one of Orchard's folders") } == true)
+        s9Sensitive.folders = mergedProjectFolders(["/vol/notes"], into: s9Sensitive.folders, ignoresCase: sensitive)
+        #expect(projectLinkedFolders(s9Sensitive, ignoresCase: sensitive) == ["/vol/Notes", "/vol/notes"])
+
+        // Case-insensitive volume: Notes and notes collapse and flag as duplicate.
+        let insensitive: (String) -> Bool = { _ in true }
+        let keptInsensitive = addRepoPlainFolders(detected: picked, ignoresCase: insensitive)
+        #expect(keptInsensitive == ["/vol/Notes"])
+        var s9Insensitive = ProjectStep9()
+        s9Insensitive.folders = mergedProjectFolders(["/vol/Notes", "/vol/notes"], into: nil, ignoresCase: insensitive)
+        #expect(projectLinkedFolders(s9Insensitive, ignoresCase: insensitive) == ["/vol/Notes"])
+        let caseDup = addRepoFolderProblems(["/vol/notes"], project: "Orchard",
+                                            ownFolders: projectLinkedFolders(s9Insensitive, ignoresCase: insensitive),
+                                            ignoresCase: insensitive)
+        #expect(caseDup["/vol/notes"]?.contains { $0.contains("already one of Orchard's folders") } == true)
+
+        // Unmounted volume: path does not exist, so volume case-sensitivity is unknown; saved paths must not collapse
+        // when read for the hover card or when merging a folder from another mounted volume.
+        let unmountedRoot = "/Volumes/CF500-Unmounted-\(UUID().uuidString)"
+        let unmountedA = "\(unmountedRoot)/Notes"
+        let unmountedB = "\(unmountedRoot)/notes"
+        #expect(!linkedFolderIgnoresCase(unmountedA))
+        #expect(!linkedFolderIgnoresCase(unmountedB))
+        var s9Unmounted = ProjectStep9()
+        s9Unmounted.folders = [unmountedA, unmountedB]
+        #expect(projectLinkedFolders(s9Unmounted) == [unmountedA, unmountedB])
+        let otherVol = normalizeLinkedFolder(FileManager.default.temporaryDirectory.path)
+        s9Unmounted.folders = mergedProjectFolders([otherVol], into: s9Unmounted.folders)
+        #expect(projectLinkedFolders(s9Unmounted) == [unmountedA, unmountedB, otherVol])
+    }
+
+    @Test("CF-500 F5 renaming a project updates in-flight and open Add repo… targets and stale targets are refused")
+    func addRepoTracksProjectRenameAndRefusesStaleProject() {
+        // Rename while startAddRepo is still reading folders (no draft yet).
+        var reading: String? = "Orchard"
+        var draft: RepoDraft? = nil
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "orchard", to: "Meadow")
+        #expect(reading == "Meadow")
+        #expect(draft == nil)
+
+        // Rename of another project leaves this target alone.
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "OtherProj", to: "Renamed")
+        #expect(reading == "Meadow")
+
+        // Rename while the Add repo… sheet is open before the user confirms Add.
+        reading = nil
+        draft = RepoDraft(id: "d1", project: "Meadow", folders: ["/w/notes"], created: Date(timeIntervalSince1970: 0))
+        renameAddRepoTarget(readingProject: &reading, draft: &draft, from: "meadow", to: "Garden")
+        #expect(draft?.project == "Garden")
+
+        // Stale/deleted target is refused before writing; existing sidebar project (including Done-only >7d projects) is allowed.
+        #expect(addRepoMissingProjectRefusal("Orchard", knownProjects: ["Garden"]) != nil)
+        #expect(addRepoMissingProjectRefusal("Garden", knownProjects: ["garden"]) == nil)
+        let sidebarWithOldDoneOnly = ["ArchiveProj", "Garden"]
+        #expect(addRepoMissingProjectRefusal("ArchiveProj", knownProjects: sidebarWithOldDoneOnly) == nil)
+        #expect(addRepoMissingProjectRefusal("DeletedProj", knownProjects: sidebarWithOldDoneOnly) != nil)
+    }
 }

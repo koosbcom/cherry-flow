@@ -37,7 +37,7 @@ public enum HoverCardButtonRole: CaseIterable, Sendable {
     public static func of(_ action: ProjectCardAction) -> HoverCardButtonRole {
         switch action {
         case .rules: .primary
-        case .credentials, .rename: .secondary
+        case .credentials, .rename, .addRepo: .secondary
         case .delete: .destructive
         }
     }

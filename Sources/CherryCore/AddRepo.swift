@@ -78,10 +78,14 @@ public enum AddRepoGate: Equatable, Sendable {
 }
 
 /// `added`: the project's step 9 `added` section; `configBusiness`: its business in config.json, nil when it has none.
-public func addRepoGate(project: String, added: AddedProject?, configBusiness: String?, sample: Bool) -> AddRepoGate {
+/// `allowUnregistered`: true from the project hover card and sidebar context menu (CF-500), so an existing sidebar project can
+/// make its first association without going through Add project… first; stopped projects and the sample board stay refused.
+public func addRepoGate(project: String, added: AddedProject?, configBusiness: String?, sample: Bool,
+                        allowUnregistered: Bool = false) -> AddRepoGate {
     if sample { return .sample }
     if let added { return added.building ? .open : .stopped }
-    return configBusiness == nil ? .unregistered : .open
+    if configBusiness != nil || allowUnregistered { return .open }
+    return .unregistered
 }
 
 /// What Settings says instead of opening the folder picker; nil when it opens.
@@ -96,17 +100,94 @@ public func addRepoRefusal(_ gate: AddRepoGate, project: String) -> String? {
 
 // MARK: - The rows and their problems
 
-/// One row per git repo picked, or found one level down in a folder holding several (as Add project… does), plus a row for a
-/// picked folder that is not a repo, so its problem shows under it. A repo without origin is created under `owner`.
+/// One row per git repo picked, or found one level down in a folder holding several (as Add project… does).
+/// Plain non-git folders without git children are returned by `addRepoPlainFolders(detected:)` instead (CF-500).
+/// A repo without origin is created under `owner`.
 public func addRepoRows(detected: [DetectedRepo], existing: ExistingProject, owner: String?, ownerPlanLimited: Bool = false) -> [SheetRepo] {
-    let sheet = draftSheet(name: "", detected: detected, existing: existing, owner: owner, ownerPlanLimited: ownerPlanLimited)
-    var rows = sheet.repos
-    for d in detected where !d.isGit && d.children.isEmpty {
-        let slug = URL(fileURLWithPath: d.folder).lastPathComponent.lowercased().replacingOccurrences(of: " ", with: "-")
-        rows.append(SheetRepo(folder: d.folder, github: owner.map { "\($0)/\(slug)" } ?? slug, createRemote: true, baseBranch: d.baseBranch,
-                              requireCi: false, needsRequiredCheck: false, repoRules: defaultRepoRules, verifierRules: defaultVerifierRules))
+    draftSheet(name: "", detected: detected, existing: existing, owner: owner, ownerPlanLimited: ownerPlanLimited).repos
+}
+
+/// Standardizes a local folder path for deduplication and persistence.
+public func normalizeLinkedFolder(_ path: String) -> String {
+    let p = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+    return p.count > 1 && p.hasSuffix("/") ? String(p.dropLast()) : p
+}
+
+/// True only when `path` currently exists on a mounted volume that ignores case (CF-500 F4).
+/// If `path` is missing (for example on an unmounted volume), walking up to `/Volumes` or `/` would read the root volume's
+/// case-insensitivity and silently collapse distinct saved paths; returning false preserves saved links until remounted.
+public func linkedFolderIgnoresCase(_ path: String) -> Bool {
+    let normalized = normalizeLinkedFolder(path)
+    guard FileManager.default.fileExists(atPath: normalized) else { return false }
+    return folderIgnoresCase(normalized)
+}
+
+/// Comparison key for a normalized folder path: lowercased only when its volume ignores case (CF-500 F4).
+private func folderMatchKey(_ path: String, ignoresCase: (String) -> Bool) -> String {
+    ignoresCase(path) ? path.lowercased() : path
+}
+
+/// Picked folders that are neither git repos nor parents of git repos (CF-500): linked directly to the project without Git.
+public func addRepoPlainFolders(detected: [DetectedRepo], ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
+    var seen: Set<String> = []
+    var out: [String] = []
+    for d in detected where !d.isGit && !d.children.contains(where: \.isGit) {
+        let path = normalizeLinkedFolder(d.folder)
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
     }
-    return rows
+    return out
+}
+
+/// Problems per plain folder, keyed by normalized path. Refuses folders already linked to this project.
+public func addRepoFolderProblems(_ folders: [String], project: String, ownFolders: [String] = [],
+                                  ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String: [String]] {
+    let own = Set(ownFolders.map { folderMatchKey(normalizeLinkedFolder($0), ignoresCase: ignoresCase) })
+    var out: [String: [String]] = [:]
+    for raw in folders {
+        let path = normalizeLinkedFolder(raw)
+        if own.contains(folderMatchKey(path, ignoresCase: ignoresCase)) {
+            out[path] = [coreText("%@ is already one of %@'s folders.", table: "AddRepo", path, project)]
+        }
+    }
+    return out
+}
+
+/// The project's linked plain folders, deduplicated and normalized.
+public func projectLinkedFolders(_ step9: ProjectStep9?, ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
+    var seen: Set<String> = []
+    var out: [String] = []
+    for raw in step9?.folders ?? [] where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let path = normalizeLinkedFolder(raw)
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
+    }
+    return out
+}
+
+/// Merges newly picked plain folders into the project's existing linked folders without dropping or duplicating any.
+public func mergedProjectFolders(_ newFolders: [String], into existing: [String]?,
+                                 ignoresCase: (String) -> Bool = linkedFolderIgnoresCase) -> [String] {
+    var out: [String] = []
+    var seen: Set<String> = []
+    for raw in (existing ?? []) + newFolders where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let path = normalizeLinkedFolder(raw)
+        if seen.insert(folderMatchKey(path, ignoresCase: ignoresCase)).inserted { out.append(path) }
+    }
+    return out
+}
+
+/// CF-500 F5: rewrites an active Add repo… target project (in-flight read and/or open draft) when the project is renamed.
+public func renameAddRepoTarget(readingProject: inout String?, draft: inout RepoDraft?, from: String, to: String) {
+    if let p = readingProject, sameName(p, from) { readingProject = to }
+    if var d = draft, sameName(d.project, from) {
+        d.project = to
+        draft = d
+    }
+}
+
+/// CF-500 F5: refuses writing when the Add repo… target project no longer exists on the board.
+public func addRepoMissingProjectRefusal(_ project: String, knownProjects: [String]) -> String? {
+    guard !knownProjects.contains(where: { sameName($0, project) }) else { return nil }
+    return coreText("%@ no longer exists on the board.", table: "AddRepo", project)
 }
 
 /// Problems per row, keyed by the row's `github`; a row with none is absent. The same checks Add project… makes (`sheetProblems`
@@ -216,8 +297,9 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
 
 /// The plan when Add repo… may run, else its refusal and no steps.
 public func addRepoStart(_ repos: [SheetRepo], project: String, added: AddedProject?, configBusiness: String?, sample: Bool,
-                         existing: ExistingProject, detected: [DetectedRepo] = [], unpushed: Set<String> = []) -> (steps: [SetupStep], refusal: String?) {
-    let gate = addRepoGate(project: project, added: added, configBusiness: configBusiness, sample: sample)
+                         existing: ExistingProject, detected: [DetectedRepo] = [], unpushed: Set<String> = [],
+                         allowUnregistered: Bool = false) -> (steps: [SetupStep], refusal: String?) {
+    let gate = addRepoGate(project: project, added: added, configBusiness: configBusiness, sample: sample, allowUnregistered: allowUnregistered)
     if let refusal = addRepoRefusal(gate, project: project) { return ([], refusal) }
     return (repoSetupPlan(repos, project: project, existing: existing, detected: detected, unpushed: unpushed), nil)
 }
@@ -245,6 +327,10 @@ public struct RepoDraft: Codable, Equatable, Sendable, Identifiable {
     public var detected: [DetectedRepo] = []
     public var existing = ExistingProject()
     public var repos: [SheetRepo] = []
+    /// CF-500: picked non-git folders to link directly to the project.
+    public var plainFolders: [String] = []
+    /// True once `plainFolders` were saved to the project.
+    public var foldersSaved: Bool = false
     /// Empty until Add: then the checklist.
     public var steps: [SetupStep] = []
     public var createdRepos: Set<String> = []

@@ -11,6 +11,16 @@
         }
       }
     },
+    "%@ is already one of %@'s folders." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ já é uma das pastas de %@."
+          }
+        }
+      }
+    },
     "%@ is already one of %@'s repos." : {
       "localizations" : {
         "pt-BR" : {
@@ -37,6 +47,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ ainda não está registrado no dispatcher. Registre-o antes com Adicionar projeto…."
+          }
+        }
+      }
+    },
+    "%@ no longer exists on the board." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não existe mais no quadro."
           }
         }
       }
@@ -81,6 +101,26 @@
         }
       }
     },
+    "Add folders and repos to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar pastas e repos a %@"
+          }
+        }
+      }
+    },
+    "Add folders to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar pastas a %@"
+          }
+        }
+      }
+    },
     "Add project…" : {
       "localizations" : {
         "pt-BR" : {
@@ -121,12 +161,12 @@
         }
       }
     },
-    "added in Cherry Flow" : {
+    "Added to %@." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "adicionado no Cherry Flow"
+            "value" : "Adicionada a %@."
           }
         }
       }
@@ -161,22 +201,22 @@
         }
       }
     },
+    "Choose local folders or repos to add to %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha pastas locais ou repos a adicionar a %@"
+          }
+        }
+      }
+    },
     "Choose the local folder of the repo to add to %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Escolha a pasta local do repo a adicionar a %@"
-          }
-        }
-      }
-    },
-    "config.json" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "config.json"
           }
         }
       }
@@ -211,6 +251,16 @@
         }
       }
     },
+    "Finish adding items to %@ first." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termine antes de adicionar itens a %@."
+          }
+        }
+      }
+    },
     "Fix the problems under the repos first" : {
       "localizations" : {
         "pt-BR" : {
@@ -231,12 +281,12 @@
         }
       }
     },
-    "from its cards" : {
+    "Folders" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "pelos cards dele"
+            "value" : "Pastas"
           }
         }
       }
@@ -267,6 +317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deixado como está."
+          }
+        }
+      }
+    },
+    "Linked without Git; appears in %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vinculada sem Git; aparece em %@."
           }
         }
       }
@@ -327,23 +387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Escolha a pasta local do repo; só os passos dele rodam"
-          }
-        }
-      }
-    },
-    "probe" : {
-      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "English"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Português (Brasil)"
           }
         }
       }
@@ -468,12 +511,79 @@
         }
       }
     },
+    "These folders are linked to the project without Git." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estas pastas são vinculadas ao projeto sem Git."
+          }
+        }
+      }
+    },
     "Waiting" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esperando"
+          }
+        }
+      }
+    },
+    "added in Cherry Flow" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "adicionado no Cherry Flow"
+          }
+        }
+      }
+    },
+    "config.json" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "config.json"
+          }
+        }
+      }
+    },
+    "from its cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pelos cards dele"
+          }
+        }
+      }
+    },
+    "linked folder" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "pasta vinculada"
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
           }
         }
       }

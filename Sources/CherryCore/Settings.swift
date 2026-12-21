@@ -219,6 +219,8 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     public var business: String?
     /// Step 10: what Add project… registered with the dispatcher (a new business and its repos). Nil: none.
     public var added: AddedProject?
+    /// CF-500: local non-git folders linked to this project. Nil when none.
+    public var folders: [String]?
     public init() {}
 }
 

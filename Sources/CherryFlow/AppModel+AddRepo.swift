@@ -24,9 +24,50 @@ extension AppModel {
         return Set(configData.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.repos?.keys.map { $0 } ?? [])
     }
 
+    /// May Add repo… appear in the hover card and context menu for this project (CF-500).
+    func canAddRepo(project: String) -> Bool { canAddRepoToProject(project, sample: sample) }
+
     /// May Add repo… open for this project.
-    func addRepoGate(_ project: String) -> AddRepoGate {
-        CherryCore.addRepoGate(project: project, added: step9(project).added, configBusiness: sample ? nil : configBusiness(project), sample: sample)
+    func addRepoGate(_ project: String, allowUnregistered: Bool = false) -> AddRepoGate {
+        CherryCore.addRepoGate(project: project, added: step9(project).added,
+                               configBusiness: sample ? nil : configBusiness(project), sample: sample,
+                               allowUnregistered: allowUnregistered)
+    }
+
+    /// CF-500: plain (non-git) folders linked to this project.
+    func projectFolders(_ project: String) -> [String] { projectLinkedFolders(step9(project)) }
+
+    /// CF-500: persists plain (non-git) folders on the project without touching its dispatcher setup.
+    func saveLinkedFolders(_ folders: [String], to project: String) {
+        let merged = mergedProjectFolders(folders, into: step9(project).folders)
+        var settings = projectSettings(project)
+        var s9 = settings.step9 ?? ProjectStep9()
+        s9.folders = merged.isEmpty ? nil : merged
+        settings.step9 = s9
+        setProjectSettings(project, settings)
+    }
+
+    /// CF-500: opens the folder picker and starts Add repo… from the main window (hover card or context menu).
+    /// Allows unregistered sidebar projects to make their first association while keeping Stop building refused.
+    func openAddRepoFromMain(project: String) {
+        if let refusal = addRepoRefusal(addRepoGate(project, allowUnregistered: true), project: project) {
+            say(refusal)
+            return
+        }
+        guard repoBusy == nil, repoDraft == nil else {
+            if let busy = repoBusy {
+                say(busy)
+            } else if let open = repoDraft {
+                say(String(localized: "Finish adding items to \(open.project) first.", table: "AddRepo", bundle: .cherry))
+            }
+            return
+        }
+        let folders = chooseRepoFolders(project)
+        guard !folders.isEmpty else { return }
+        Task {
+            await startAddRepo(project: project, folders: folders, host: .main)
+            if let problem = repoProblem { say(problem) }
+        }
     }
 
     /// Settings › Projects › Repos: the repos the plan check counts for the project, with where each comes from.
@@ -40,40 +81,62 @@ extension AppModel {
 
     // MARK: Start
 
-    /// Detects the picked folders and opens the sheet with one row per repo. Refused (with `repoProblem`) when the gate is shut.
-    func startAddRepo(project: String, folders: [URL]) async {
+    /// Detects the picked folders and opens the sheet with git repos and plain folders. Refused (with `repoProblem`) when the gate is shut.
+    func startAddRepo(project: String, folders: [URL], host: AddRepoHost = .settings) async {
         repoProblem = nil
-        if let refusal = addRepoRefusal(addRepoGate(project), project: project) { repoProblem = refusal; return }
-        guard !folders.isEmpty, repoBusy == nil else { return }
+        if let refusal = addRepoRefusal(addRepoGate(project, allowUnregistered: host == .main), project: project) {
+            repoProblem = refusal
+            return
+        }
+        guard !folders.isEmpty, repoBusy == nil, repoDraft == nil else { return }
         let token = UUID()
         repoRun = token
+        repoDraftHost = host
+        repoReadingProject = project
         repoBusy = String(localized: "Reading the folders", table: "AddRepo", bundle: .cherry)
-        defer { if repoRun == token { repoBusy = nil } }
+        defer {
+            if repoRun == token {
+                repoBusy = nil
+                repoReadingProject = nil
+                if repoDraft == nil { repoDraftHost = nil }
+            }
+        }
         let paths = folders.map(\.path)
         var draft = RepoDraft(id: UUID().uuidString, project: project, folders: paths, created: Date())
         let runner = setupRunner
         let detected = await Task.detached { paths.map { detectFolder(URL(fileURLWithPath: $0, isDirectory: true), runner: runner) } }.value
-        guard repoRun == token else { return }
-        let existing = await existingHere(name: project, folders: detected.map(\.folder))
-        guard repoRun == token else { return }
+        guard repoRun == token, let afterDetect = repoReadingProject else { return }
+        let plainFolders = addRepoPlainFolders(detected: detected)
+        let hasGit = detected.contains { $0.isGit || $0.children.contains(where: \.isGit) }
+        let existing: ExistingProject
+        if hasGit {
+            existing = await existingHere(name: afterDetect, folders: detected.map(\.folder))
+            guard repoRun == token, repoReadingProject != nil else { return }
+        } else {
+            existing = ExistingProject()
+        }
+        guard let currentProject = repoReadingProject else { return }
         // New repos go to the owner of the project's vault (named in Settings, else its vault repo's), else of its repos, else
         // the account gh is signed in as.
         let vaultRepoOwner = existing.vaultRepo.flatMap { r -> String? in let parts = r.split(separator: "/"); return parts.count >= 2 ? String(parts[parts.count - 2]) : nil }
-        var owner = projectSettings(project).vaultOwner.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            ?? vaultRepoOwner ?? vaultOwner(repos: projectRepos(project).map(\.repo), override: nil)
+        var owner = projectSettings(currentProject).vaultOwner.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            ?? vaultRepoOwner ?? vaultOwner(repos: projectRepos(currentProject).map(\.repo), override: nil)
         var limited = false
         let lacksRemote = detected.flatMap { $0.isGit ? [$0] : $0.children }.contains { $0.isGit && $0.github == nil }
         if lacksRemote, owner == nil {
             owner = await Task.detached { ghLogin(runner: runner) }.value
-            guard repoRun == token else { return }
+            guard repoRun == token, repoReadingProject != nil else { return }
         }
         if lacksRemote, let owner {
             limited = await Task.detached { ownerPlanLimited(owner: owner, runner: runner) }.value ?? false
-            guard repoRun == token else { return }
+            guard repoRun == token, repoReadingProject != nil else { return }
         }
+        guard let finalProject = repoReadingProject else { return }
+        draft.project = finalProject
         draft.detected = detected
         draft.existing = existing
         draft.repos = addRepoRows(detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
+        draft.plainFolders = plainFolders
         repoDraft = draft
     }
 
@@ -103,16 +166,41 @@ extension AppModel {
                                configRepos: configRepoNames(), configTaken: configTaken(data), ownRepos: own)
     }
 
+    /// Problems per plain folder (keyed by normalized path): already linked to this project.
+    func repoFolderProblems(_ d: RepoDraft) -> [String: [String]] {
+        guard !d.foldersSaved else { return [:] }
+        return addRepoFolderProblems(d.plainFolders, project: d.project, ownFolders: projectFolders(d.project))
+    }
+
     /// Problems that hold back Add for every row: no builder or verifier model to give the new repos.
     var repoPickProblems: [String] { sample ? [] : addedPicksProblems(settings: appSettings, configPicks: configPicks()) }
 
+    /// Live project list for the window hosting Add repo…: sidebar projects for hover/context-menu (including older Done-only
+    /// projects while still excluding deleted projects), and `knownProjects` for Settings (CF-500 F6).
+    var addRepoKnownProjects: [String] { repoDraftHost == .main ? sidebarProjects : knownProjects }
+
     // MARK: Add and the checklist
 
-    /// Add: plans the per-repo steps and runs every one that needs no approval. Empty: started; else why not.
+    /// Add: saves plain folders and plans the per-repo steps, running every one that needs no approval. Empty: started; else why not.
     @discardableResult func addRepos() async -> [String] {
-        guard let d = repoDraft, d.steps.isEmpty, repoBusy == nil else { return [] }
-        let problems = repoRowProblems(d).values.flatMap { $0 } + repoPickProblems
+        guard let d = repoDraft, d.steps.isEmpty, !d.foldersSaved, repoBusy == nil else { return [] }
+        guard !d.repos.isEmpty || !d.plainFolders.isEmpty else { return [] }
+        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: addRepoKnownProjects) {
+            return [missing]
+        }
+        let allowUnregistered = repoDraftHost == .main
+        if let refusal = addRepoRefusal(addRepoGate(d.project, allowUnregistered: allowUnregistered), project: d.project) {
+            return [refusal]
+        }
+        let problems = repoRowProblems(d).values.flatMap { $0 }
+            + repoFolderProblems(d).values.flatMap { $0 }
+            + (d.repos.isEmpty ? [] : repoPickProblems)
         guard problems.isEmpty else { return problems }
+        if d.repos.isEmpty {
+            saveLinkedFolders(d.plainFolders, to: d.project)
+            changeRepoDraft(d.id) { $0.foldersSaved = true }
+            return []
+        }
         // The branches as he left them on the sheet (rows can't change while repoBusy is set): a branch GitHub confirms it
         // lacks gets the push step; one Git could not ask about (no network) is asked again on the next Add.
         var unpushed: Set<String> = []
@@ -133,10 +221,18 @@ extension AppModel {
             unpushed = Set(answers.filter { $0.1 == false }.map(\.0))
         }
         guard let d = repoDraft, d.steps.isEmpty else { return [] }
+        if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: addRepoKnownProjects) {
+            return [missing]
+        }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
-                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed)
+                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed,
+                                 allowUnregistered: allowUnregistered)
         if let refusal = start.refusal { return [refusal] }
-        changeRepoDraft(d.id) { $0.steps = start.steps }
+        if !d.plainFolders.isEmpty { saveLinkedFolders(d.plainFolders, to: d.project) }
+        changeRepoDraft(d.id) {
+            if !$0.plainFolders.isEmpty { $0.foldersSaved = true }
+            $0.steps = start.steps
+        }
         await runRepoSteps()
         return []
     }
@@ -155,10 +251,23 @@ extension AppModel {
         await runRepoSteps()
     }
 
+    /// CF-500 F5: keeps an in-flight Add repo… read or open draft pointing at the renamed project.
+    func renameAddRepoProject(from: String, to: String) {
+        renameAddRepoTarget(readingProject: &repoReadingProject, draft: &repoDraft, from: from, to: to)
+    }
+
+    /// CF-500 F5: closes Add repo… (and cancels any in-flight read) if its target project was deleted.
+    func closeAddRepoIfMatching(project: String) {
+        if let p = repoReadingProject, sameName(p, project) { closeAddRepo(); return }
+        if let d = repoDraft, sameName(d.project, project) { closeAddRepo() }
+    }
+
     /// Closes the sheet. Steps already done stay done (nothing is undone).
     func closeAddRepo() {
         repoRun = UUID()
         repoDraft = nil
+        repoDraftHost = nil
+        repoReadingProject = nil
         repoBusy = nil
         repoProblem = nil
     }
@@ -248,39 +357,42 @@ extension AppModel {
             let check = rows.map { ($0.github, $0.folder, $0.baseBranch) }
             let notPushed = await Task.detached { check.filter { githubHasBranch(folder: $0.1, repo: $0.0, branch: $0.2, runner: runner) != true }.map { "\($0.0) (\($0.2))" } }.value
             // Closed (or closed and opened again) while Git answered: this run no longer writes anything.
-            guard repoRun == token, repoDraft?.id == draft else { throw Problem(description: String(localized: "Add repo… was closed", table: "AddRepo", bundle: .cherry)) }
+            guard repoRun == token, let current = repoDraft, current.id == draft else { throw Problem(description: String(localized: "Add repo… was closed", table: "AddRepo", bundle: .cherry)) }
+            if let missing = addRepoMissingProjectRefusal(current.project, knownProjects: addRepoKnownProjects) {
+                throw Problem(description: missing)
+            }
             if !notPushed.isEmpty {
                 throw Problem(description: String(localized: "GitHub does not show the base branch of \(notPushed.joined(separator: ", ")) yet, so nothing was registered. Push it, then Retry.", table: "AddRepo", bundle: .cherry))
             }
-            var s = step9(d.project)
-            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: d.project) ?? "") }
+            var s = step9(current.project)
+            guard s.added?.building != false else { throw Problem(description: addRepoRefusal(.stopped, project: current.project) ?? "") }
             // Ownership again, read now, right before the merge: config.json or another project may have taken a repo meanwhile.
             // Repos this draft saved before a Retry (same folder) are not a clash.
             let saved = Set(rows.filter { r in s.added?.repos[r.github]?.localPath == r.folder }.map(\.github))
-            let now = repoRowProblems(d, keeping: saved).values.flatMap { $0 }
+            let now = repoRowProblems(current, keeping: saved).values.flatMap { $0 }
             if !now.isEmpty { throw Problem(description: now.joined(separator: " ")) }
             let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
-            let business = s.added?.business ?? configBusiness(d.project) ?? addedBusinessName(d.project)
+            let business = s.added?.business ?? configBusiness(current.project) ?? addedBusinessName(current.project)
             // Merged into what the project has, never replacing it: its earlier repos, business and WIP stay.
-            let merged = addedWithNewRepos(rows, into: s.added, business: business, wip: s.wip ?? 2, existing: d.existing, settings: appSettings, configPicks: picks)
+            let merged = addedWithNewRepos(rows, into: s.added, business: business, wip: s.wip ?? 2, existing: current.existing, settings: appSettings, configPicks: picks)
             // The kit's checks for the new repos only: an earlier entry config.json now serves stays, and blocks nothing.
             var fresh = merged
             fresh.repos = merged.repos.filter { k, _ in rows.contains { $0.github == k } }
-            let kit = CherryCore.addedProblems(fresh, project: d.project, projects: step9ByProject,
+            let kit = CherryCore.addedProblems(fresh, project: current.project, projects: step9ByProject,
                                                configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [],
                                                configRepos: configRepoNames(), configTaken: configTaken(data))
             if !kit.isEmpty { throw Problem(description: kit.joined(separator: " ")) }
             s.added = merged
-            let refused = setStep9(d.project, s) // also rewrites the overrides file
+            let refused = setStep9(current.project, s) // also rewrites the overrides file
             if !refused.isEmpty { throw Problem(description: refused.joined(separator: " ")) }
             // CF-471: with the project's auto-merge rule on, the new repos start with auto-merge on.
-            let ruleRefused = autoMergeRuleForAddedRepos(project: d.project, repos: rows.map(\.github))
+            let ruleRefused = autoMergeRuleForAddedRepos(project: current.project, repos: rows.map(\.github))
             if !ruleRefused.isEmpty { throw Problem(description: ruleRefused.joined(separator: " ")) }
             readServedRepos()
             let list = rows.map(\.github).sorted().joined(separator: ", ")
-            let counted = Set(featureRepos(d.project))
+            let counted = Set(featureRepos(current.project))
             let notCounted = rows.map(\.github).filter { !counted.contains($0) }
             if !notCounted.isEmpty {
                 throw Problem(description: String(localized: "\(notCounted.joined(separator: ", ")) was saved, but the dispatcher would not take it. Check Settings ▸ Models, then Retry.", table: "AddRepo", bundle: .cherry))

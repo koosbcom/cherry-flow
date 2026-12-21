@@ -71,7 +71,10 @@ final class AppModel {
     var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
     var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
     // CF-422: Add repo… (AppModel+AddRepo.swift), apart from projectDraft so Add project… and Add repo… never share state.
+    enum AddRepoHost { case main, settings }
     var repoDraft: RepoDraft?
+    var repoDraftHost: AddRepoHost?            // which window presents AddRepoSheet (CF-500)
+    var repoReadingProject: String?            // target project of an in-flight startAddRepo read, updated on rename (CF-500 F5)
     var repoBusy: String?                      // what Add repo… is doing now
     var repoProblem: String?                   // why Add repo… did not open or could not read the folders
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
@@ -1462,6 +1465,7 @@ final class AppModel {
         colors.rename(project: from, to: to)
         if !sample { saveColors() }
         for d in featureDrafts.active + featureDrafts.archived where sameName(d.project, from) { changeFeature(d.id) { $0.project = to } }
+        renameAddRepoProject(from: from, to: to)
         if let p = project, sameName(p, from) { project = to }
         rebuild()
         followDeliverables()
@@ -1509,6 +1513,7 @@ final class AppModel {
             $0.dropProject(project)
             if let p = self.project, sameName(p, project) { self.project = nil; self.topic = nil }
             self.dropRules(project) // CF-413: a deleted project's rules leave project-rules.json
+            self.closeAddRepoIfMatching(project: project)
         }
     }
 

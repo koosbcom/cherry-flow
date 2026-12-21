@@ -42,7 +42,7 @@ struct RootView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { zone = $0 }
         }
         .overlay(alignment: .bottom) {
-            VStack(spacing: 10) { StaleBuildBanner().frame(maxWidth: 620); AnswersOnTheirWay().frame(maxWidth: 620); notice }.padding(.bottom, 22)
+            VStack(spacing: 10) { StaleBuildBanner().frame(maxWidth: 620); AnswersOnTheirWay().frame(maxWidth: 620); repoReading; notice }.padding(.bottom, 22)
         }
         // While the flow is open the app behind it recedes and is out of reach: no clicks, no focus, nothing read aloud.
         .scaleEffect(open && !still ? 0.97 : 1)
@@ -68,12 +68,14 @@ struct RootView: View {
         .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
+        .animation(still ? nil : .cherrySpring, value: model.repoBusy)
         .animation(Motion.a(Motion.morph, still), value: open)
         .toolbar { featureToolbar(can: model.canPlanFeatures, drafts: model.featureDrafts.active.count) }
         .sheet(item: Binding(get: { model.groupEdit }, set: { model.groupEdit = $0 })) { GroupEditSheet(edit: $0).environment(model).preferredColorScheme(.dark) }
         .sheet(item: Binding(get: { model.repoOffer }, set: { model.repoOffer = $0 })) { RepoOfferSheet(offer: $0).environment(model).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { model.credentials16.screen != nil }, set: { if !$0 { model.closeCredentials() } })) { CredentialsView().environment(model).preferredColorScheme(.dark) }
         .sheet(isPresented: Binding(get: { model.projectRulesScreen != nil }, set: { if !$0 { model.closeProjectRules() } })) { ProjectRulesSheet().environment(model).preferredColorScheme(.dark) }
+        .sheet(isPresented: Binding(get: { model.repoDraftHost == .main && model.repoDraft != nil }, set: { if !$0 { model.closeAddRepo() } })) { AddRepoSheet().environment(model).preferredColorScheme(.dark) }
         .toolbar(open ? .hidden : .visible, for: .windowToolbar) // the flow covers the window and has its own buttons
     }
 
@@ -128,6 +130,18 @@ struct RootView: View {
             case .backlog: TaskListView(kind: .backlog, hint: String(localized: "Ideas and work that waits on someone else. Nothing here starts by itself.", table: "Shell", bundle: .cherry))
             case .discarded: TaskListView(kind: .discarded, hint: String(localized: "Dropped tasks. You can still open them.", table: "Shell", bundle: .cherry))
             }
+        }
+    }
+
+    @ViewBuilder private var repoReading: some View {
+        if model.repoDraftHost == .main, model.repoDraft == nil, let busy = model.repoBusy {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(busy)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 13)
+            .surfaceCapsule()
+            .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
