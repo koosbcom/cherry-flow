@@ -604,29 +604,11 @@ public struct ChatSession: Equatable, Sendable {
         let snapshots = material.cards.map {
             CardSnapshot(card: $0.id, shortLink: $0.shortLink, title: $0.title, desc: $0.desc, list: $0.list)
         }
-        var knownRepos = Set(material.repoFolders.keys)
-        knownRepos.formUnion(material.history.keys)
-        var cardRepos: [String: String] = [:]
-        for card in material.cards {
-            if let repo = card.repo, !repo.isEmpty {
-                knownRepos.insert(repo)
-                cardRepos[card.id] = repo
-            }
-        }
-        let createContext = ChatCreateContext.from(
-            turns: previousTurns,
-            question: question,
-            screenContext: context,
-            knownRepos: knownRepos,
-            cards: snapshots,
-            cardRepos: cardRepos
-        )
         let firstEval = evaluateReply(
             firstDecoded.result,
             project: material.project,
             cards: snapshots,
-            decisions: decisions,
-            createContext: createContext
+            decisions: decisions
         )
 
         var chosenReply = firstEval.reply
@@ -653,8 +635,7 @@ public struct ChatSession: Equatable, Sendable {
                 fixDecoded.result,
                 project: material.project,
                 cards: snapshots,
-                decisions: decisions,
-                createContext: createContext
+                decisions: decisions
             )
 
             if !fixedEval.reply.problems.isEmpty {
@@ -674,11 +655,10 @@ public struct ChatSession: Equatable, Sendable {
                     from: firstEval.items,
                     into: items,
                     canWithdrawRefusal: { orig in
-                        allowWithdraw && createLacksEstablishedMetadata(
+                        allowWithdraw && createLacksRequiredMetadata(
                             orig.proposal,
                             cards: snapshots,
-                            decisions: decisions,
-                            createContext: createContext
+                            decisions: decisions
                         )
                     }
                 )
@@ -870,15 +850,14 @@ private func evaluateReply(
     _ text: String,
     project: String,
     cards: [CardSnapshot],
-    decisions: [Decision],
-    createContext: ChatCreateContext
+    decisions: [Decision]
 ) -> EvaluatedReply {
     let reply = parseChatReply(text, credentials: Set(cards.flatMap { credentialNeeds(desc: $0.desc) }))
     var items: [ChatProposalItem] = []
     var refusals: [ChatRefusal] = []
 
     for proposal in reply.proposals {
-        switch validate(proposal, project: project, cards: cards, decisions: decisions, createContext: createContext) {
+        switch validate(proposal, project: project, cards: cards, decisions: decisions) {
         case .success(let checked):
             items.append(ChatProposalItem(checked: checked, state: .ready))
         case .failure(let refusal):

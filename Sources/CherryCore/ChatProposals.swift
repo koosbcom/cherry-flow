@@ -439,297 +439,18 @@ private let maxCardTextLength = 16_384
 
 /// Checks every field of one proposal against the current project, cards and open decisions.
 /// Replaces a stale `before` with the card's current value and marks `refreshed`.
-/// Conversation-grounded repository and dependency facts established by the user for chat `create` proposals.
-public struct ChatCreateContext: Equatable, Sendable {
-    /// Repositories (`owner/repo`, lowercased) explicitly informed or confirmed in the conversation.
-    public var establishedRepos: Set<String>
-    /// True only when the user explicitly confirmed there are no dependencies.
-    public var confirmedNoDependencies: Bool
-    /// Card IDs (canonical `CF-` ids and `shortLink` aliases) informed or confirmed as dependencies.
-    public var establishedDependencies: Set<String>
-
-    public init(
-        establishedRepos: Set<String> = [],
-        confirmedNoDependencies: Bool = false,
-        establishedDependencies: Set<String> = []
-    ) {
-        self.establishedRepos = Set(establishedRepos.map { $0.lowercased() })
-        self.confirmedNoDependencies = confirmedNoDependencies
-        self.establishedDependencies = establishedDependencies
-    }
-
-    /// Derives established repositories and dependencies chronologically from completed turns and the current question.
-    public static func from(
-        turns: [ChatTurn],
-        question: String,
-        screenContext: ChatScreenContext,
-        knownRepos: Set<String> = [],
-        cards: [CardSnapshot] = [],
-        cardRepos: [String: String] = [:]
-    ) -> ChatCreateContext {
-        var aliasesByID: [String: Set<String>] = [:]
-        var knownShortLinks: Set<String> = []
-        var repoByCardID: [String: String] = [:]
-
-        for card in cards {
-            var group: Set<String> = [card.card]
-            if let link = card.shortLink, !link.isEmpty {
-                group.insert(link)
-                knownShortLinks.insert(link)
-            }
-            for id in group {
-                aliasesByID[id, default: []].formUnion(group)
-            }
-            if let repo = cardRepos[card.card] ?? repoLine(card.desc) {
-                for id in group {
-                    repoByCardID[id] = repo.lowercased()
-                }
-            }
-        }
-        for (cardID, repo) in cardRepos where repoByCardID[cardID] == nil {
-            repoByCardID[cardID] = repo.lowercased()
-        }
-
-        var uniqueKnownRepos: Set<String> = []
-        for repo in knownRepos {
-            let trimmed = repo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if !trimmed.isEmpty { uniqueKnownRepos.insert(trimmed) }
-        }
-        for repo in repoByCardID.values {
-            uniqueKnownRepos.insert(repo)
-        }
-
-        var shortNameToRepos: [String: [String]] = [:]
-        for repo in uniqueKnownRepos.sorted() {
-            let parts = repo.split(separator: "/", maxSplits: 1)
-            if parts.count == 2 {
-                shortNameToRepos[String(parts[1]), default: []].append(repo)
-            }
-        }
-
-        var establishedRepos: Set<String> = []
-        var confirmedNoDependencies = false
-        var establishedDependencies: Set<String> = []
-        var lastEstablishedRepo: String?
-        var hasProcessedTurn = false
-
-        func resetForNextCard() {
-            establishedRepos.removeAll()
-            confirmedNoDependencies = false
-            establishedDependencies.removeAll()
-        }
-
-        func recordRepo(_ repo: String) {
-            let lower = repo.lowercased()
-            establishedRepos.insert(lower)
-            lastEstablishedRepo = lower
-        }
-
-        func addDependency(_ id: String) {
-            establishedDependencies.insert(id)
-            if let aliases = aliasesByID[id] {
-                establishedDependencies.formUnion(aliases)
-            }
-        }
-
-        func removeDependency(_ id: String) {
-            establishedDependencies.remove(id)
-            if let aliases = aliasesByID[id] {
-                establishedDependencies.subtract(aliases)
-            }
-        }
-
-        func processUserMessage(_ text: String, context: ChatScreenContext, priorAssistant: String?) {
-            let userFolded = foldForGrounding(text)
-            let priorFolded = priorAssistant.map(foldForGrounding) ?? ""
-            let priorIsQuestion = (priorAssistant?.contains("?") ?? false) || hasAskCue(priorFolded)
-            let priorAskedRepo = hasRepoCue(priorFolded) && priorIsQuestion
-            let priorAskedDeps = priorFolded.contains("depend") && priorIsQuestion
-            let priorAskedCreateInfo = priorAskedRepo || priorAskedDeps
-
-            if hasProcessedTurn {
-                if startsExplicitAnotherCardRequest(userFolded)
-                    || (hasCreateCardIntent(userFolded) && !priorAskedCreateInfo) {
-                    resetForNextCard()
-                }
-            }
-            hasProcessedTurn = true
-
-            var matchedRepoTokens: [String] = []
-            let explicitRepos = extractExplicitRepos(in: text, knownRepos: uniqueKnownRepos)
-            for repo in explicitRepos {
-                recordRepo(repo)
-                matchedRepoTokens.append(repo)
-            }
-
-            if hasRepoCue(userFolded) || priorAskedRepo {
-                for (shortName, repos) in shortNameToRepos where repos.count == 1 {
-                    if containsToken(shortName, in: userFolded) {
-                        recordRepo(repos[0])
-                        matchedRepoTokens.append(shortName)
-                    }
-                }
-            }
-
-            if referencesSameRepo(userFolded) {
-                if let screenCard = context.card, let screenRepo = repoByCardID[screenCard] {
-                    recordRepo(screenRepo)
-                } else if let lastEstablishedRepo {
-                    recordRepo(lastEstablishedRepo)
-                }
-            }
-
-            if isAffirmativeReply(userFolded), priorAskedRepo, let prior = priorAssistant {
-                for repo in extractExplicitRepos(in: prior, knownRepos: uniqueKnownRepos) {
-                    recordRepo(repo)
-                }
-            }
-
-            let allUserCards = extractCardRefs(in: text, knownShortLinks: knownShortLinks)
-            let clauses = splitIntoDependencyClauses(text)
-            let messageDeferredDeps = isDeferredDependencyText(userFolded)
-            let messageShortCardList = !allUserCards.isEmpty
-                && isShortCardListReply(text, cards: allUserCards, matchedRepoTokens: matchedRepoTokens)
-
-            var excludedInMessage: Set<String> = []
-            var addedCardsInMessage = false
-            var explicitNoDepsInMessage = false
-            var pendingDepHeader = false
-
-            for clause in clauses {
-                let clauseFolded = foldForGrounding(clause)
-                let clauseCards = extractCardRefs(in: clause, knownShortLinks: knownShortLinks)
-                let negated = isNegatedDependencyClause(clauseFolded, hasCards: !clauseCards.isEmpty)
-
-                if negated && !clauseCards.isEmpty {
-                    for id in clauseCards {
-                        removeDependency(id)
-                        excludedInMessage.insert(id)
-                        if let aliases = aliasesByID[id] {
-                            excludedInMessage.formUnion(aliases)
-                        }
-                    }
-                    pendingDepHeader = false
-                    continue
-                }
-
-                let isExplicitNoDeps = !isDeferredDependencyText(clauseFolded)
-                    && (clauseCards.isEmpty
-                        ? explicitlyConfirmsNoDependencies(clauseFolded)
-                        : explicitlyConfirmsNoDependenciesGlobally(clauseFolded))
-                if isExplicitNoDeps {
-                    explicitNoDepsInMessage = true
-                    pendingDepHeader = false
-                    continue
-                }
-
-                if clauseCards.isEmpty {
-                    if !negated,
-                       hasDependencyCue(clauseFolded),
-                       referencesScreenCard(clauseFolded),
-                       let screenCard = context.card,
-                       !screenCard.isEmpty {
-                        addDependency(screenCard)
-                        addedCardsInMessage = true
-                        pendingDepHeader = false
-                    } else {
-                        pendingDepHeader = introducesDependencyList(clauseFolded)
-                    }
-                    continue
-                }
-
-                let clauseHasPositiveDepCue = hasDependencyCue(clauseFolded) || pendingDepHeader
-                if clauseHasPositiveDepCue || priorAskedDeps || messageShortCardList {
-                    for id in clauseCards where !excludedInMessage.contains(id) {
-                        addDependency(id)
-                        addedCardsInMessage = true
-                    }
-                }
-            }
-
-            let residualNoDeps = !messageDeferredDeps
-                && priorAskedDeps
-                && allUserCards.isEmpty
-                && isResidualNegativeReply(text, matchedRepoTokens: matchedRepoTokens)
-            let affirmedNoDeps = !messageDeferredDeps
-                && priorAssistant != nil
-                && assistantProposedNoDependencies(priorFolded)
-                && isAffirmativeReply(userFolded)
-                && allUserCards.isEmpty
-
-            if explicitNoDepsInMessage || residualNoDeps || affirmedNoDeps {
-                confirmedNoDependencies = true
-                if !addedCardsInMessage {
-                    establishedDependencies.removeAll()
-                }
-            }
-
-            if addedCardsInMessage && !explicitNoDepsInMessage {
-                confirmedNoDependencies = false
-            }
-
-            if !addedCardsInMessage && excludedInMessage.isEmpty && allUserCards.isEmpty,
-               isAffirmativeReply(userFolded), priorAskedDeps, let prior = priorAssistant {
-                let priorCards = extractCardRefs(in: prior, knownShortLinks: knownShortLinks)
-                if !priorCards.isEmpty {
-                    for id in priorCards {
-                        addDependency(id)
-                    }
-                    confirmedNoDependencies = false
-                }
-            }
-        }
-
-        var priorAssistant: String?
-        for turn in turns where !turn.pending {
-            processUserMessage(turn.question, context: turn.context, priorAssistant: priorAssistant)
-
-            let completedCreate = turn.proposals.contains { item in
-                guard item.proposal.kind == .create else { return false }
-                if case .refused = item.state { return false }
-                return true
-            }
-            if completedCreate {
-                resetForNextCard()
-                priorAssistant = nil
-                continue
-            }
-
-            var parts: [String] = []
-            if let answer = turn.answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                parts.append(answer)
-            }
-            if let blocks = turn.blocks {
-                parts.append(contentsOf: blocks.flatMap(\.texts))
-            }
-            priorAssistant = parts.isEmpty ? nil : parts.joined(separator: "\n")
-        }
-        processUserMessage(question, context: screenContext, priorAssistant: priorAssistant)
-
-        return ChatCreateContext(
-            establishedRepos: establishedRepos,
-            confirmedNoDependencies: confirmedNoDependencies,
-            establishedDependencies: establishedDependencies
-        )
-    }
-}
-
-/// Checks every field of one proposal against the current project, cards and open decisions.
-/// Replaces a stale `before` with the card's current value and marks `refreshed`.
 public func validate(
     _ proposal: ChatProposal,
     project: String,
     cards: [CardSnapshot],
-    decisions: [Decision] = [],
-    createContext: ChatCreateContext? = nil
+    decisions: [Decision] = []
 ) -> Result<CheckedProposal, ChatRefusal> {
     func refuse(_ reason: String) -> Result<CheckedProposal, ChatRefusal> {
         .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: reason))
     }
 
-    let (knownCards, canonicalByAlias) = cardLookupMaps(cards: cards, decisions: decisions)
+    let knownCards = knownCardIDs(cards: cards, decisions: decisions)
     let cardExists: (String) -> Bool = { knownCards.contains($0) }
-    let canonicalID: (String) -> String = { canonicalByAlias[$0] ?? $0 }
 
     func matches(_ decision: Decision, target: CardSnapshot) -> Bool {
         guard let task = decision.card else { return false }
@@ -881,13 +602,21 @@ public func validate(
         return .success(CheckedProposal(proposal: checked, snapshot: snapshot, refreshed: refreshed))
 
     case .create:
+        let desc = proposal.after ?? ""
         guard let destination = proposal.list else {
-            return refuse("A create proposal needs a destination list (To Do or Backlog).")
+            let metadataIssues = chatCreateMetadataIssues(desc: desc, cardExists: cardExists)
+            if metadataIssues.isEmpty {
+                return refuse("A create proposal needs a destination list (To Do or Backlog).")
+            }
+            return refuse(
+                "A create proposal needs a destination list (To Do or Backlog). A new card also needs "
+                    + metadataIssues.joined(separator: "; ")
+                    + "."
+            )
         }
         guard destination == .toDo || destination == .backlog else {
             return refuse("Chat can create cards in To Do or Backlog only, not \(destination.rawValue).")
         }
-        let desc = proposal.after ?? ""
         var titleError: String?
         let newTitle: String
         if let rawTitle = proposal.title {
@@ -908,9 +637,7 @@ public func validate(
         let metadataError = chatCreateProblems(
             destination: destination,
             desc: desc,
-            cardExists: cardExists,
-            canonicalID: canonicalID,
-            createContext: createContext
+            cardExists: cardExists
         )
         if let titleError {
             if let metadataError {
@@ -919,6 +646,9 @@ public func validate(
             return refuse(titleError)
         }
         if desc.utf16.count > maxCardTextLength {
+            if let metadataError {
+                return refuse("Card text takes at most 16,384 characters. \(metadataError)")
+            }
             return refuse("Card text takes at most 16,384 characters.")
         }
         if let metadataError {
@@ -971,56 +701,42 @@ private func titleProjectPrefix(_ title: String) -> String? {
     return trimmed.firstMatch(of: /^\[([^\]\n]+)\]/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
 }
 
-private func cardLookupMaps(
+private func knownCardIDs(
     cards: [CardSnapshot],
     decisions: [Decision]
-) -> (knownCards: Set<String>, canonicalByAlias: [String: String]) {
+) -> Set<String> {
     var knownCards: Set<String> = []
-    var canonicalByAlias: [String: String] = [:]
     for c in cards {
         knownCards.insert(c.card)
-        canonicalByAlias[c.card] = c.card
         if let link = c.shortLink, !link.isEmpty {
             knownCards.insert(link)
-            canonicalByAlias[link] = c.card
         }
     }
     for d in decisions {
         if let task = d.card {
             knownCards.insert(task.id)
-            if canonicalByAlias[task.id] == nil { canonicalByAlias[task.id] = task.id }
             if !task.shortLink.isEmpty {
                 knownCards.insert(task.shortLink)
-                if canonicalByAlias[task.shortLink] == nil { canonicalByAlias[task.shortLink] = task.id }
             }
         }
     }
-    return (knownCards, canonicalByAlias)
+    return knownCards
 }
 
-/// True when a Backlog/To Do `create` proposal lacks valid or conversation-established `Repo:` or `Depends on:` metadata,
-/// regardless of whether another field (such as the title) also failed validation.
-func createLacksEstablishedMetadata(
+/// True when a `create` proposal targeting Backlog, To Do, or an omitted list lacks valid `Repo:` or `Depends on:`
+/// metadata, regardless of whether another field (such as `title` or `list`) also failed validation.
+func createLacksRequiredMetadata(
     _ proposal: ChatProposal,
     cards: [CardSnapshot],
-    decisions: [Decision] = [],
-    createContext: ChatCreateContext
+    decisions: [Decision] = []
 ) -> Bool {
     guard proposal.kind == .create,
-          let destination = proposal.list,
-          destination == .backlog || destination == .toDo else {
+          proposal.list == nil || proposal.list == .backlog || proposal.list == .toDo else {
         return false
     }
-    let (knownCards, canonicalByAlias) = cardLookupMaps(cards: cards, decisions: decisions)
-    let cardExists: (String) -> Bool = { knownCards.contains($0) }
-    let canonicalID: (String) -> String = { canonicalByAlias[$0] ?? $0 }
+    let knownCards = knownCardIDs(cards: cards, decisions: decisions)
     let desc = proposal.after ?? ""
-    return !chatCreateMetadataIssues(
-        desc: desc,
-        cardExists: cardExists,
-        canonicalID: canonicalID,
-        createContext: createContext
-    ).isEmpty
+    return !chatCreateMetadataIssues(desc: desc, cardExists: { knownCards.contains($0) }).isEmpty
 }
 
 private enum ChatCreateRepoResult: Equatable {
@@ -1048,7 +764,10 @@ private func chatCreateRepo(in desc: String) -> ChatCreateRepoResult {
     }
     let owner = String(match.output.1)
     let name = String(match.output.2)
-    guard owner != ".", owner != "..", name != ".", name != ".." else {
+    guard owner != ".", owner != "..", name != ".", name != "..",
+          owner.contains(where: { $0.isLetter || $0.isNumber }),
+          name.contains(where: { $0.isLetter || $0.isNumber }),
+          "\(owner)/\(name)".lowercased() != "owner/repo" else {
         return .invalid("a Repo: line in owner/repo format")
     }
     return .valid("\(owner)/\(name)")
@@ -1108,48 +827,15 @@ private func parseChatCreateDependencies(
 
 private func chatCreateMetadataIssues(
     desc: String,
-    cardExists: (String) -> Bool,
-    canonicalID: (String) -> String,
-    createContext: ChatCreateContext?
+    cardExists: (String) -> Bool
 ) -> [String] {
     var missing: [String] = []
 
-    switch chatCreateRepo(in: desc) {
-    case .valid(let repo):
-        if let ctx = createContext, !ctx.establishedRepos.contains(repo.lowercased()) {
-            missing.append("a Repo: line naming a repository established in the conversation (\(repo) was not informed or confirmed)")
-        }
-    case .invalid(let problem):
+    if case .invalid(let problem) = chatCreateRepo(in: desc) {
         missing.append(problem)
     }
 
-    let establishedCanonical: Set<String> = createContext.map { Set($0.establishedDependencies.map(canonicalID)) } ?? []
-
-    switch parseChatCreateDependencies(in: desc, cardExists: cardExists) {
-    case .none:
-        if let ctx = createContext {
-            if !establishedCanonical.isEmpty {
-                let expected = establishedCanonical.sorted().joined(separator: ", ")
-                missing.append("a Depends on: line naming the dependencies established in the conversation (missing: \(expected))")
-            } else if !ctx.confirmedNoDependencies {
-                missing.append("a Depends on: line confirmed in the conversation (do not assume Depends on: none until the user confirms there are no dependencies)")
-            }
-        }
-    case .cards(let ids):
-        if createContext != nil {
-            let proposedCanonical = Set(ids.map(canonicalID))
-            let extra = proposedCanonical.subtracting(establishedCanonical).sorted()
-            if !extra.isEmpty {
-                let list = extra.joined(separator: ", ")
-                missing.append("a Depends on: line naming dependencies established in the conversation (\(list) was not informed or confirmed)")
-            }
-            let omitted = establishedCanonical.subtracting(proposedCanonical).sorted()
-            if !omitted.isEmpty {
-                let list = omitted.joined(separator: ", ")
-                missing.append("a Depends on: line including every dependency informed in the conversation (missing: \(list))")
-            }
-        }
-    case .invalid(let problems):
+    if case .invalid(let problems) = parseChatCreateDependencies(in: desc, cardExists: cardExists) {
         missing.append(contentsOf: problems)
     }
 
@@ -1159,16 +845,9 @@ private func chatCreateMetadataIssues(
 private func chatCreateProblems(
     destination: ListKind,
     desc: String,
-    cardExists: (String) -> Bool,
-    canonicalID: (String) -> String,
-    createContext: ChatCreateContext?
+    cardExists: (String) -> Bool
 ) -> String? {
-    var missing = chatCreateMetadataIssues(
-        desc: desc,
-        cardExists: cardExists,
-        canonicalID: canonicalID,
-        createContext: createContext
-    )
+    var missing = chatCreateMetadataIssues(desc: desc, cardExists: cardExists)
 
     if destination == .toDo, desc.firstMatch(of: /(?m)^## Acceptance criteria\s*$/) == nil {
         missing.append("an ## Acceptance criteria section")
@@ -1181,297 +860,6 @@ private func chatCreateProblems(
     guard !missing.isEmpty else { return nil }
     let target = destination == .toDo ? "A task in To Do" : "A new card in Backlog"
     return "\(target) needs " + missing.joined(separator: "; ") + "."
-}
-
-private func foldForGrounding(_ text: String) -> String {
-    text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-}
-
-private func extractExplicitRepos(in text: String, knownRepos: Set<String> = []) -> [String] {
-    var found: [String] = []
-    for match in text.matches(of: /https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)/.ignoresCase()) {
-        let owner = String(match.output.1)
-        var name = String(match.output.2)
-        if name.lowercased().hasSuffix(".git") {
-            name = String(name.dropLast(4))
-        }
-        guard isValidRepoSlug(owner: owner, name: name, requireLetterInEither: false) else { continue }
-        found.append("\(owner)/\(name)".lowercased())
-    }
-
-    for match in text.matches(of: /(?m)^Repo:[ \t]*([\w.-]+)\/([\w.-]+)/.ignoresCase()) {
-        let owner = String(match.output.1)
-        let name = String(match.output.2)
-        guard isValidRepoSlug(owner: owner, name: name, requireLetterInEither: false) else { continue }
-        let full = "\(owner)/\(name)".lowercased()
-        if full != "owner/repo" { found.append(full) }
-    }
-
-    let withoutURLs = text.replacing(/https?:\/\/\S+/.ignoresCase(), with: " ")
-    for match in withoutURLs.matches(of: /([\w.-]+)\/([\w.-]+)/) {
-        if match.range.lowerBound > withoutURLs.startIndex {
-            let before = withoutURLs[withoutURLs.index(before: match.range.lowerBound)]
-            if before == "/" || before.isLetter || before.isNumber || before == "_" || before == "." {
-                continue
-            }
-        }
-        if match.range.upperBound < withoutURLs.endIndex {
-            let after = withoutURLs[match.range.upperBound]
-            if after == "/" || after.isLetter || after.isNumber || after == "_" {
-                continue
-            }
-        }
-        let owner = String(match.output.1)
-        var name = String(match.output.2)
-        while let last = name.last, last == "." {
-            name.removeLast()
-        }
-        let candidate = "\(owner)/\(name)".lowercased()
-        if candidate == "owner/repo" { continue }
-        let allowPureNumeric = knownRepos.contains(candidate)
-        guard isValidRepoSlug(owner: owner, name: name, requireLetterInEither: !allowPureNumeric) else { continue }
-        found.append(candidate)
-    }
-    return found
-}
-
-private func isValidRepoSlug(owner: String, name: String, requireLetterInEither: Bool = true) -> Bool {
-    guard !owner.isEmpty, !name.isEmpty,
-          owner != ".", owner != "..",
-          name != ".", name != "..",
-          owner.contains(where: { $0.isLetter || $0.isNumber }),
-          name.contains(where: { $0.isLetter || $0.isNumber }) else {
-        return false
-    }
-    if requireLetterInEither {
-        return owner.contains(where: \.isLetter) || name.contains(where: \.isLetter)
-    }
-    return true
-}
-
-private func containsToken(_ token: String, in text: String) -> Bool {
-    guard !token.isEmpty else { return false }
-    var searchStart = text.startIndex
-    while let range = text.range(of: token, range: searchStart..<text.endIndex) {
-        let leftOK = range.lowerBound == text.startIndex || !isRepoTokenChar(text[text.index(before: range.lowerBound)])
-        let rightOK = range.upperBound == text.endIndex || !isRepoTokenChar(text[range.upperBound])
-        if leftOK && rightOK { return true }
-        searchStart = range.upperBound
-    }
-    return false
-}
-
-private func isRepoTokenChar(_ c: Character) -> Bool {
-    c.isLetter || c.isNumber || c == "_" || c == "-" || c == "/"
-}
-
-private func hasAskCue(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:qual|quais|informe|confirme|diga|preciso|falta|faltam|which|what|provide|confirm|tell|missing|need|ask)\b/) != nil
-}
-
-private func hasRepoCue(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:repo|repos|repositorio|repositorios|repository|repositories)\b/) != nil
-}
-
-private func hasDependencyCue(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:depend\w*|bloque\w*|block\w*|espera\w*|wait\w*|depois|apos|after|antes|before|prerequisit\w*|prereq\w*|d\d+[a-z]?)\b/) != nil
-}
-
-private func hasCreateCardIntent(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:cria\w*|criar|create|creating|adiciona\w*|add|abre|abrir|open|faz\w*|make)\s+(?:um\s+|uma\s+|outro\s+|outra\s+|mais\s+um\s+|novo\s+|nova\s+|segundo\s+|terceiro\s+|a\s+|an\s+|another\s+|new\s+|second\s+|one\s+more\s+)?(?:novo\s+|nova\s+|outro\s+|segundo\s+|new\s+|another\s+|second\s+)?(?:backlog\s+|to\s+do\s+)?(?:card|cartao|tarefa|task)\b/) != nil
-}
-
-private func startsExplicitAnotherCardRequest(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:outro|outra|segundo|segunda|terceiro|mais\s+um|mais\s+uma|another|second|third|one\s+more)\s+(?:novo\s+|nova\s+|new\s+|backlog\s+|to\s+do\s+)?(?:card|cartao|tarefa|task)\b/) != nil
-}
-
-private func referencesSameRepo(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:mesmo\s+repo\w*|same\s+repo\w*|repo\w*\s+d(?:esse|este)\s+card|this\s+card'?s\s+repo\w*|nesse\s+repo\w*|neste\s+repo\w*|this\s+repo\w*)\b/) != nil
-}
-
-private func referencesScreenCard(_ folded: String) -> Bool {
-    folded.firstMatch(of: /\b(?:desse|deste|selecionado|atual|this|selected|current)\b/) != nil
-}
-
-private func splitIntoDependencyClauses(_ text: String) -> [String] {
-    var clauses: [String] = []
-    let sentences = text.split(whereSeparator: { $0 == "." || $0 == "!" || $0 == "?" || $0 == ";" || $0.isNewline })
-    let splitter = /(?:,[ \t]+(?=(?:n[aã]o|not|sem|without|don'?t|doesn'?t|do\s+not|does\s+not|never|nunca|mas|por[eé]m|but|however|exceto|except|menos|tirando)\b)|\b(?:and|e)[ \t]+(?=(?:move|mover|mova|edit|editar|edite|comment|comentar|comente|answer|responder|responda|discard|descartar|descarte)\b)|\b(?:mas|por[eé]m|but|however|exceto|except|menos|tirando)\b)/.ignoresCase()
-
-    for sentence in sentences {
-        let s = String(sentence)
-        var cursor = s.startIndex
-        for match in s.matches(of: splitter) {
-            let chunk = String(s[cursor..<match.range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !chunk.isEmpty { clauses.append(chunk) }
-            // Keep contrast words like "exceto"/"except"/"não" at the start of the next clause when needed.
-            let token = foldForGrounding(String(s[match.range])).trimmingCharacters(in: .whitespacesAndNewlines)
-            if token == "exceto" || token == "except" || token == "menos" || token == "tirando" {
-                cursor = match.range.lowerBound
-            } else {
-                cursor = match.range.upperBound
-            }
-        }
-        let tail = String(s[cursor...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !tail.isEmpty { clauses.append(tail) }
-    }
-    return clauses
-}
-
-private func isNegatedDependencyClause(_ folded: String, hasCards: Bool) -> Bool {
-    let patterns: [Regex<Substring>] = [
-        /\bnao\s+(?:depend\w*|precis\w*|bloque\w*|esper\w*|aguard\w*)\b/,
-        /\bsem\s+(?:depender|dependencia\w*)\b/,
-        /\b(?:doesn'?t|does\s+not|don'?t|do\s+not|should\s+not|shouldn'?t|must\s+not|mustn'?t|not|never|nunca)\s+(?:depend\w*|wait\w*|block\w*)\b/,
-        /\bnao\s+(?:e|eh|sera|vai\s+ser|inclui\w*|coloc\w*|adicion\w*)\s+(?:uma\s+)?dependencia\b/,
-        /\bindependente?\s+(?:do|da|de|of|from)\b/,
-        /\b(?:exceto|except|menos|tirando|exclu\w*|remov\w*|retir\w*|drop)\b/,
-    ]
-    if patterns.contains(where: { folded.firstMatch(of: $0) != nil }) {
-        return true
-    }
-    if hasCards {
-        let directCardNegation: [Regex<Substring>] = [
-            /^(?:nao|not|sem|without|nem)\b/,
-            /\b(?:nao|not|sem|without)\s+(?:o|a|os|as|do|da|dos|das|de|on|the|card)?\s*(?:cf-\d+|[a-z0-9]{8})\b/,
-        ]
-        if directCardNegation.contains(where: { folded.firstMatch(of: $0) != nil }) {
-            return true
-        }
-    }
-    return false
-}
-
-private func isDeferredDependencyText(_ folded: String) -> Bool {
-    let patterns: [Regex<Substring>] = [
-        /\bainda\s+(?:vou|irei|preciso|vamos|nao\s+sei|nao\s+defini|nao\s+tenho)\b/,
-        /\b(?:vou|irei|depois)\s+(?:informar|dizer|passar|definir|confirmar|ver)\b/,
-        /\b(?:informo|passo|confirmo|defino)\s+(?:depois|mais\s+tarde|ja)\b/,
-        /\b(?:a\s+definir|a\s+confirmar|tbd|to\s+be\s+determined|to\s+be\s+confirmed)\b/,
-        /\b(?:will|i'?ll|going\s+to)\s+(?:inform|share|provide|tell|confirm|decide|add)\b/,
-        /\b(?:still\s+deciding|not\s+sure\s+yet|haven'?t\s+decided)\b/,
-    ]
-    return patterns.contains { folded.firstMatch(of: $0) != nil }
-}
-
-private func extractCardRefs(in text: String, knownShortLinks: Set<String>) -> [String] {
-    var refs: [String] = []
-    for match in text.matches(of: /\b(CF-\d+)\b/.ignoresCase()) {
-        refs.append(String(match.output.1).uppercased())
-    }
-    for link in knownShortLinks where containsExactWord(link, in: text) {
-        refs.append(link)
-    }
-    return refs
-}
-
-private func containsExactWord(_ word: String, in text: String) -> Bool {
-    guard !word.isEmpty else { return false }
-    var searchStart = text.startIndex
-    while let range = text.range(of: word, range: searchStart..<text.endIndex) {
-        let leftOK = range.lowerBound == text.startIndex || !isWordChar(text[text.index(before: range.lowerBound)])
-        let rightOK = range.upperBound == text.endIndex || !isWordChar(text[range.upperBound])
-        if leftOK && rightOK { return true }
-        searchStart = range.upperBound
-    }
-    return false
-}
-
-private func isWordChar(_ c: Character) -> Bool {
-    c.isLetter || c.isNumber || c == "_"
-}
-
-private func isAffirmativeReply(_ folded: String) -> Bool {
-    let trimmed = folded.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?;:")))
-    guard !trimmed.isEmpty else { return false }
-    if trimmed.firstMatch(of: /\b(?:nao|no|not|mas|but)\b/) != nil { return false }
-    return trimmed.wholeMatch(of: /(?:sim|yes|yeah|yep|ok|okay|pode|pode sim|pode ser|confirmo|confirmado|correto|isso|isso mesmo|exato|certo|beleza|fechado|perfeito|claro|sure|confirmed|correct|agreed|go ahead|yes please)(?:[\s.,!?;:]+.*)?/) != nil
-}
-
-private func isStandaloneNegative(_ folded: String) -> Bool {
-    let trimmed = folded.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,!?;:")))
-    return trimmed.wholeMatch(of: /(?:nao|nao tem|nao ha|nao existe|nao existem|nao depende|nenhum|nenhuma|nada|sem|zero|0|no|none|nothing|nope|nah|no dependencies|not any)/) != nil
-}
-
-private func isResidualNegativeReply(_ text: String, matchedRepoTokens: [String]) -> Bool {
-    var working = foldForGrounding(text)
-    working = working.replacing(/https?:\/\/\S+/, with: " ")
-    for token in matchedRepoTokens {
-        working = working.replacingOccurrences(of: foldForGrounding(token), with: " ")
-    }
-    working = working.replacing(/\b(?:repo|repositorio|repository|dependencias?|dependencies|e|and)\b/, with: " ")
-    let cleaned = working
-        .replacing(/[^a-z0-9\s]+/, with: " ")
-        .split(whereSeparator: \.isWhitespace)
-        .joined(separator: " ")
-    return isStandaloneNegative(cleaned)
-}
-
-private func isShortCardListReply(_ text: String, cards: [String], matchedRepoTokens: [String]) -> Bool {
-    var working = foldForGrounding(text)
-    working = working.replacing(/https?:\/\/\S+/, with: " ")
-    for token in matchedRepoTokens {
-        working = working.replacingOccurrences(of: foldForGrounding(token), with: " ")
-    }
-    for card in cards {
-        working = working.replacingOccurrences(of: foldForGrounding(card), with: " ")
-    }
-    working = working.replacing(/\b(?:repo|repositorio|repository|card|cards|e|and|o|a|os|as|do|da|dos|das|no|na|em|in|on|the|so|apenas|only)\b/, with: " ")
-    let cleaned = working
-        .replacing(/[^a-z0-9\s]+/, with: " ")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    return cleaned.isEmpty
-}
-
-private func introducesDependencyList(_ folded: String) -> Bool {
-    let trimmed = folded.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.firstMatch(of: /(?:depends?\s+on|dependencies|dependencias?|depende\s+de)[ \t]*:?$/) != nil
-}
-
-private func explicitlyConfirmsNoDependenciesGlobally(_ folded: String) -> Bool {
-    let patterns: [Regex<Substring>] = [
-        /\bdepends?\s+on\s*[:=]?\s*(?:none|nothing|no\s+cards?|nenhum\w*|nada)\b/,
-        /\b(?:dependencies|dependencias?)\s*[:=]\s*(?:none|no|nothing|nenhum\w*|nao|nada|zero|0)\b/,
-        /\b(?:no|without|zero|0)\s+(?:card\s+|other\s+|existing\s+)?dependenc(?:y|ies)\b/,
-        /\bno\s+blockers?\b/,
-        /\b(?:sem|nenhum\w*|zero|0)\s+(?:nenhum\w*\s+)?(?:outr\w*\s+)?dependencias?\b/,
-        /\bnao\s+(?:tem|possui|ha|existe|existem)\s+(?:nenhum\w*\s+)?dependencias?\b/,
-        /\bindependente?\s+(?:de|of)\s+(?:outros?\s+|other\s+)?cards?\b/,
-        /\bdependencias?\s+(?:nenhuma|nenhum|nao|zero|0|none)\b/,
-    ]
-    return patterns.contains { folded.firstMatch(of: $0) != nil }
-}
-
-private func explicitlyConfirmsNoDependencies(_ folded: String) -> Bool {
-    let patterns: [Regex<Substring>] = [
-        /\bdepends?\s+on\s*[:=]?\s*(?:none|nothing|no\s+cards?|nenhum\w*|nada)\b/,
-        /\b(?:dependencies|dependencias?)\s*[:=]\s*(?:none|no|nothing|nenhum\w*|nao|nada|zero|0)\b/,
-        /\b(?:no|without|zero|0)\s+(?:card\s+|other\s+|existing\s+)?dependenc(?:y|ies)\b/,
-        /\b(?:doesn'?t|does\s+not|don'?t|do\s+not)\s+depend(?:\s+on\s+(?:anything|nothing|any\s+card|other\s+cards?|none))?(?:[\s.,!?;:]*$)/,
-        /\bnot\s+dependent(?:\s+on\s+(?:anything|any\s+card|other\s+cards?))?(?:[\s.,!?;:]*$)/,
-        /\bno\s+blockers?\b/,
-        /\b(?:sem|nenhum\w*|zero|0)\s+(?:nenhum\w*\s+)?(?:outr\w*\s+)?dependencias?\b/,
-        /\bnao\s+(?:tem|possui|ha|existe|existem)\s+(?:nenhum\w*\s+)?dependencias?\b/,
-        /\bnao\s+depende(?:\s+de\s+(?:nada|nenhum\w*(?:\s+card)?|outros?\s+cards?))?(?:[\s.,!?;:]*$)/,
-        /\bsem\s+depender(?:\s+de\s+(?:nada|nenhum\w*(?:\s+card)?|outros?\s+cards?))?(?:[\s.,!?;:]*$)/,
-        /\bindependente?\s+(?:de|of)\s+(?:outros?\s+|other\s+)?cards?\b/,
-        /\bdependencias?\s+(?:nenhuma|nenhum|nao|zero|0|none)\b/,
-    ]
-    return patterns.contains { folded.firstMatch(of: $0) != nil }
-}
-
-private func assistantProposedNoDependencies(_ folded: String) -> Bool {
-    let hasOpenQuestion = folded.firstMatch(of: /\b(?:quais|qual\s+card|which\s+card|which\s+depend|what\s+depend|de\s+qual|de\s+quais)\b/) != nil
-    if hasOpenQuestion { return false }
-    let proposalPatterns: [Regex<Substring>] = [
-        /\bdepends?\s+on\s*:\s*none\b/,
-        /\bsem\s+dependencias?\b/,
-        /\bnao\s+(?:ha|tem|possui|existe|existem)\s+dependencias?\b/,
-        /\bno\s+dependencies\b/,
-        /\bwithout\s+dependencies\b/,
-        /\bnao\s+depende\b/,
-    ]
-    return proposalPatterns.contains { folded.firstMatch(of: $0) != nil }
 }
 
 private func hasProjectPrefix(_ title: String, project: String) -> Bool {

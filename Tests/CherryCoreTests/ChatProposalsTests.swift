@@ -952,29 +952,45 @@ private func makeDecision(
         #expect(!nonMetaFix.contains("do not guess or assume `Depends on: none`"))
     }
 
-    @Test("CF-501 F2/F3 create enforces owner/repo format and strict Depends on: parsing in Backlog and To Do")
+    @Test("CF-501 F2/F3/F10 create enforces owner/repo format and strict Depends on: parsing in Backlog and To Do")
     func createEnforcesOwnerRepoAndStrictDependsOn() {
         let existing = [
             CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
             CardSnapshot(card: "CF-11", shortLink: "Bbbb2222", title: "[Storefront] Second card", desc: standaloneContractDesc, list: .backlog),
         ]
 
-        // Valid owner/repo (including Cherry Flow's `· Path:` suffix) and multiple strict dependencies.
-        let validBacklog = ChatProposal(
-            id: "v1",
-            kind: .create,
-            after: "Repo: acme/storefront · Path: Sources/Cart\nDepends on: D1 CF-10 merged, D2 Aaaa1111\n\nFollow-up.",
-            list: .backlog,
-            title: "[Storefront] Valid backlog create",
-            why: "Valid."
-        )
-        #expect((try? validate(validBacklog, project: "Storefront", cards: existing, decisions: []).get()) != nil)
+        // Valid owner/repo (including numeric name and `· Path:` suffix) and comma-/semicolon-/space-separated deps.
+        for list in [ListKind.backlog, ListKind.toDo] {
+            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nFollow-up."
+            let validDescs = [
+                "Repo: acme/storefront · Path: Sources/Cart\nDepends on: D1 CF-10 merged, D2 Aaaa1111\(suffix)",
+                "Repo: acme/2026\nDepends on: D1 CF-10 D2 CF-11\(suffix)",
+                "Repo: acme/storefront\nDepends on: D1 CF-10 merged D2 Bbbb2222 done\(suffix)",
+                "Repo: acme/storefront\nDepends on: D1 CF-10; D2 Bbbb2222\(suffix)",
+            ]
+            for (idx, desc) in validDescs.enumerated() {
+                let proposal = ChatProposal(
+                    id: "ok-\(list.rawValue)-\(idx)",
+                    kind: .create,
+                    after: desc,
+                    list: list,
+                    title: "[Storefront] Valid create",
+                    why: "Valid."
+                )
+                #expect((try? validate(proposal, project: "Storefront", cards: existing, decisions: []).get()) != nil)
+            }
+        }
 
-        // F2: Repo: must be owner/repo as the dispatcher reads it.
+        // F2: Repo: must be one valid owner/repo slug (rejecting bare names, URLs, placeholders, non-alphanumeric segments, duplicates).
         let badRepos = [
             "Repo: storefront",
             "Repo: https://github.com/acme/storefront",
             "Repo: github.com/acme/storefront",
+            "Repo: owner/repo",
+            "Repo: Owner/Repo",
+            "Repo: ---/storefront",
+            "Repo: acme/---",
+            "Repo: .../storefront",
             "Repo: ./storefront",
             "Repo: acme/..",
             "Repo: acme/storefront\nRepo: acme/other",
@@ -998,12 +1014,15 @@ private func makeDecision(
             }
         }
 
-        // F3: Depends on: accepts none only as whole value and validates every entry.
+        // F3/F10: Depends on: accepts none only as whole value and validates every entry.
         let badDeps = [
             "Depends on: none, D1 CF-10",
+            "Depends on: none D1 CF-10",
             "Depends on: D1 CF-10, none",
+            "Depends on: D1 CF-10 none",
             "Depends on: D1 CF-10, CF-11",
             "Depends on: D1 CF-10 CF-11",
+            "Depends on: D1 CF-10x",
             "Depends on: D1 CF-10,",
             "Depends on: d1 CF-10",
             "Depends on: D1 CF-10\nDepends on: D2 CF-11",
@@ -1026,248 +1045,25 @@ private func makeDecision(
                 #expect(refusal.reason.contains("Depends on:"))
             }
         }
-    }
 
-    @Test("CF-501 F1 ChatCreateContext requires conversation grounding for Repo: and Depends on:")
-    func createRequiresConversationGrounding() {
-        let existing = [
-            CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
-        ]
-        let screen = ChatScreenContext(screen: "Backlog", project: "Storefront")
-
-        // Guessing both Repo: and Depends on: none is refused in both Backlog and To Do.
-        let emptyCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card para melhorar o checkout",
-            screenContext: screen,
-            knownRepos: ["acme/storefront"],
-            cards: existing
-        )
-        #expect(emptyCtx.establishedRepos.isEmpty)
-        #expect(!emptyCtx.confirmedNoDependencies)
-
-        for list in [ListKind.backlog, ListKind.toDo] {
-            let desc = list == .toDo
-                ? "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass"
-                : "Repo: acme/storefront\nDepends on: none\n\nCheckout improvement."
-            let p = ChatProposal(id: "g1", kind: .create, after: desc, list: list, title: "[Storefront] Checkout", why: "Test")
-            guard case .failure(let refusal) = validate(p, project: "Storefront", cards: existing, createContext: emptyCtx) else {
-                Issue.record("Expected unconfirmed \(list.rawValue) create to be refused")
-                continue
-            }
-            #expect(refusal.reason.contains("Repo:"))
-            #expect(refusal.reason.contains("Depends on:"))
-        }
-
-        // Repo given, dependencies NOT confirmed -> Depends on: none still refused.
-        let repoOnlyCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no repo acme/storefront para melhorar o checkout",
-            screenContext: screen,
-            knownRepos: ["acme/storefront"],
-            cards: existing
-        )
-        #expect(repoOnlyCtx.establishedRepos == ["acme/storefront"])
-        #expect(!repoOnlyCtx.confirmedNoDependencies)
-
-        let guessedNone = ChatProposal(
-            id: "g2",
+        // F4: omitted list on create still surfaces missing Repo:/Depends on: so chatFixRequest includes drop-and-ask guidance.
+        let omittedListMissingMeta = ChatProposal(
+            id: "omit-list-1",
             kind: .create,
-            after: "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass",
-            list: .toDo,
-            title: "[Storefront] Checkout",
+            after: "Just a draft without metadata.",
+            list: nil,
+            title: "[Storefront] Missing list and metadata",
             why: "Test"
         )
-        guard case .failure(let depRefusal) = validate(guessedNone, project: "Storefront", cards: existing, createContext: repoOnlyCtx) else {
-            Issue.record("Expected unconfirmed Depends on: none to be refused")
+        guard case .failure(let omittedRefusal) = validate(omittedListMissingMeta, project: "Storefront", cards: existing, decisions: []) else {
+            Issue.record("Expected create with omitted list to be refused")
             return
         }
-        #expect(depRefusal.reason.contains("Depends on:"))
-
-        // Multi-turn clarification establishes repo + confirmed no dependencies (including short negative reply).
-        let askTurn = ChatTurn(
-            question: "Cria um card no Backlog para melhorar o checkout",
-            context: screen,
-            blocks: [.note("Qual repositório (owner/repo) devo usar e esse card depende de algum outro card?")]
-        )
-        let clarifiedCtx = ChatCreateContext.from(
-            turns: [askTurn],
-            question: "acme/storefront, não",
-            screenContext: screen,
-            knownRepos: ["acme/storefront"],
-            cards: existing
-        )
-        #expect(clarifiedCtx.establishedRepos == ["acme/storefront"])
-        #expect(clarifiedCtx.confirmedNoDependencies)
-        #expect((try? validate(guessedNone, project: "Storefront", cards: existing, createContext: clarifiedCtx).get()) != nil)
-
-        // Prior unrelated card lookup does not falsely establish that card as a dependency.
-        let lookupTurn = ChatTurn(question: "O que o CF-10 faz?", context: screen, answer: "CF-10 trata do carrinho.")
-        let unrelatedCtx = ChatCreateContext.from(
-            turns: [lookupTurn],
-            question: "Cria um card no acme/storefront para logs",
-            screenContext: screen,
-            knownRepos: ["acme/storefront"],
-            cards: existing
-        )
-        #expect(unrelatedCtx.establishedDependencies.isEmpty)
-
-        // GitHub URL + shortLink alias dependency grounds both CF id and shortLink.
-        let depCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no https://github.com/acme/storefront dependendo de Aaaa1111",
-            screenContext: screen,
-            knownRepos: ["acme/storefront"],
-            cards: existing
-        )
-        #expect(depCtx.establishedRepos == ["acme/storefront"])
-        #expect(depCtx.establishedDependencies.contains("Aaaa1111"))
-        #expect(depCtx.establishedDependencies.contains("CF-10"))
-    }
-
-    @Test("CF-501 Round 2 F7/F8/F9/F10: negated deps, exact dep set with aliases, numeric repo names, and space-separated deps")
-    func round2ValidationEdgeCases() {
-        let existing = [
-            CardSnapshot(card: "CF-10", shortLink: "Aaaa1111", title: "[Storefront] Base card", desc: standaloneContractDesc, list: .toDo),
-            CardSnapshot(card: "CF-11", shortLink: "Bbbb2222", title: "[Storefront] Second card", desc: standaloneContractDesc, list: .backlog),
-        ]
-        let screen = ChatScreenContext(screen: "Backlog", project: "Storefront")
-
-        // F10: space-separated full dependency references are accepted; incomplete entries stay refused.
-        for list in [ListKind.backlog, ListKind.toDo] {
-            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
-            let spaced = ChatProposal(
-                id: "f10-ok-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: D1 CF-10 D2 CF-11\(suffix)",
-                list: list,
-                title: "[Storefront] Space-separated deps",
-                why: "Test"
-            )
-            #expect((try? validate(spaced, project: "Storefront", cards: existing).get()) != nil)
-
-            let spacedWithStatus = ChatProposal(
-                id: "f10-status-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: D1 CF-10 merged D2 Bbbb2222 done\(suffix)",
-                list: list,
-                title: "[Storefront] Space-separated deps with status",
-                why: "Test"
-            )
-            #expect((try? validate(spacedWithStatus, project: "Storefront", cards: existing).get()) != nil)
-
-            for bad in ["Depends on: D1 CF-10 CF-11", "Depends on: none D1 CF-10", "Depends on: D1 CF-10 none", "Depends on: D1 CF-10x"] {
-                let pBad = ChatProposal(
-                    id: "f10-bad",
-                    kind: .create,
-                    after: "Repo: acme/storefront\n\(bad)\(suffix)",
-                    list: list,
-                    title: "[Storefront] Bad spaced deps",
-                    why: "Test"
-                )
-                guard case .failure(let refusal) = validate(pBad, project: "Storefront", cards: existing) else {
-                    Issue.record("Expected '\(bad)' in \(list.rawValue) to be refused")
-                    continue
-                }
-                #expect(refusal.reason.contains("Depends on:"))
-            }
-        }
-
-        // F9: numeric repo names like acme/2026 are grounded; dates like 10/12 are not.
-        let numericRepoCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no Backlog no repo acme/2026 sem dependências, entrega 10/12.",
-            screenContext: screen,
-            cards: existing
-        )
-        #expect(numericRepoCtx.establishedRepos == ["acme/2026"])
-        #expect(numericRepoCtx.confirmedNoDependencies)
-        let numericProposal = ChatProposal(
-            id: "f9-ok",
-            kind: .create,
-            after: "Repo: acme/2026\nDepends on: none\n\nNumeric repo work.",
-            list: .backlog,
-            title: "[Storefront] Numeric repo card",
-            why: "Test"
-        )
-        #expect((try? validate(numericProposal, project: "Storefront", cards: existing, createContext: numericRepoCtx).get()) != nil)
-
-        // F7: negated dependency reference is excluded and does NOT confirm none.
-        let negatedCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no repo acme/storefront. Ainda vou informar as dependências. Não dependa do CF-10.",
-            screenContext: screen,
-            cards: existing
-        )
-        #expect(negatedCtx.establishedRepos == ["acme/storefront"])
-        #expect(negatedCtx.establishedDependencies.isEmpty)
-        #expect(!negatedCtx.confirmedNoDependencies)
-
-        for list in [ListKind.backlog, ListKind.toDo] {
-            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
-            let withExcluded = ChatProposal(
-                id: "f7-cf10-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: D1 CF-10\(suffix)",
-                list: list,
-                title: "[Storefront] Excluded dep",
-                why: "Test"
-            )
-            #expect((try? validate(withExcluded, project: "Storefront", cards: existing, createContext: negatedCtx).get()) == nil)
-
-            let withNone = ChatProposal(
-                id: "f7-none-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: none\(suffix)",
-                list: list,
-                title: "[Storefront] Assumed none",
-                why: "Test"
-            )
-            #expect((try? validate(withNone, project: "Storefront", cards: existing, createContext: negatedCtx).get()) == nil)
-        }
-
-        // F7 mixed positive + negated: keeps CF-11 and excludes CF-10.
-        let mixedCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no acme/storefront dependendo do CF-11, mas não do CF-10.",
-            screenContext: screen,
-            cards: existing
-        )
-        #expect(mixedCtx.establishedDependencies.contains("CF-11"))
-        #expect(!mixedCtx.establishedDependencies.contains("CF-10"))
-
-        // F8: partial dependency subset refused in both Backlog and To Do; full alias-resolved set passes.
-        let twoDepsCtx = ChatCreateContext.from(
-            turns: [],
-            question: "Cria um card no repo acme/storefront dependendo de CF-10 e CF-11.",
-            screenContext: screen,
-            cards: existing
-        )
-        for list in [ListKind.backlog, ListKind.toDo] {
-            let suffix = list == .toDo ? "\n\n## Acceptance criteria\n- tests pass" : "\n\nWork."
-            let onlyOne = ChatProposal(
-                id: "f8-partial-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: D1 CF-10\(suffix)",
-                list: list,
-                title: "[Storefront] Missing second dep",
-                why: "Test"
-            )
-            guard case .failure(let partialRefusal) = validate(onlyOne, project: "Storefront", cards: existing, createContext: twoDepsCtx) else {
-                Issue.record("Expected partial dependency set in \(list.rawValue) to be refused")
-                continue
-            }
-            #expect(partialRefusal.reason.contains("CF-11"))
-
-            let fullViaAliases = ChatProposal(
-                id: "f8-full-\(list.rawValue)",
-                kind: .create,
-                after: "Repo: acme/storefront\nDepends on: D1 Aaaa1111 D2 Bbbb2222\(suffix)",
-                list: list,
-                title: "[Storefront] Full deps via aliases",
-                why: "Test"
-            )
-            #expect((try? validate(fullViaAliases, project: "Storefront", cards: existing, createContext: twoDepsCtx).get()) != nil)
-        }
+        #expect(omittedRefusal.reason.contains("destination list"))
+        #expect(omittedRefusal.reason.contains("Repo:"))
+        #expect(omittedRefusal.reason.contains("Depends on:"))
+        let fix = chatFixRequest(problems: [], refusals: [omittedRefusal])
+        #expect(fix.contains("do not guess or assume `Depends on: none`"))
+        #expect(fix.contains("drop the create proposal and ask the user for the missing information instead"))
     }
 }

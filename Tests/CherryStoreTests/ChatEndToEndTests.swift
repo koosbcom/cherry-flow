@@ -914,7 +914,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
 
         var session = ChatSession(support: hub.support)
         await session.ask(
-            "Create a new To Do card in acme/sample with no dependencies for invoice retry metrics and move CF-1 to Discarded.",
+            "Create a new To Do card for invoice retry metrics and move CF-1 to Discarded.",
             context: context,
             material: material,
             decisions: board.snapshot.decisions,
