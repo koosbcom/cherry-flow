@@ -139,17 +139,34 @@ extension AppModel {
     }
 
     /// Resolves dependency references on the loaded board absent from open lists and dispatcher state so board warnings stay accurate.
-    func resolveUnknownBoardDependencies(in lists: [TrelloList], origin: CardRelationsOrigin) {
+    func resolveUnknownBoardDependencies(in lists: [TrelloList], origin: CardRelationsOrigin, atLaunch: Bool) {
         guard !origin.sample else { return }
+        let dispatcher = files.value, resolved = Set((resolvedCardInfo[origin] ?? [:]).keys)
+        let probed = unresolvedCardProbes[origin] ?? []
+        let missing = atLaunch ? nil : Self.unknownBoardDependencies(lists, dispatcher: dispatcher, resolved: resolved, probed: probed)
+        if missing?.isEmpty == true { return }
+        Task {
+            let refs: [String]
+            if let missing { refs = missing }
+            else {
+                refs = await Task.detached { Self.unknownBoardDependencies(lists, dispatcher: dispatcher, resolved: resolved, probed: probed) }.value
+                guard origin == currentCardRelationsOrigin, !refs.isEmpty else { return }
+            }
+            _ = await lookupCardGraphOnAgent(refs, origin: origin, lists: lists, recordMissing: true)
+        }
+    }
+
+    nonisolated private static func unknownBoardDependencies(
+        _ lists: [TrelloList], dispatcher: DispatcherData?, resolved: Set<String>, probed: Set<String>
+    ) -> [String] {
         var known = Set(lists.flatMap { $0.cards.flatMap { [cardDependencyKey($0.id), cardDependencyKey($0.shortLink)] } })
-        if let dispatcher = files.value {
+        if let dispatcher {
             for (id, state) in dispatcher.cards {
                 known.insert(cardDependencyKey(id))
                 if !state.shortLink.isEmpty { known.insert(cardDependencyKey(state.shortLink)) }
             }
         }
-        for key in (resolvedCardInfo[origin] ?? [:]).keys { known.insert(key) }
-        let probed = unresolvedCardProbes[origin] ?? []
+        known.formUnion(resolved)
 
         var missing: [String] = []
         var seen: Set<String> = []
@@ -163,10 +180,7 @@ extension AppModel {
                 }
             }
         }
-        guard !missing.isEmpty else { return }
-        Task {
-            _ = await lookupCardGraphOnAgent(missing, origin: origin, lists: lists, recordMissing: true)
-        }
+        return missing
     }
 
     /// Resolves cards and their transitive dependency graph across open and archived cards via CherryAgent
