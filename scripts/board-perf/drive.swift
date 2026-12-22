@@ -56,6 +56,20 @@ struct Board {
         try wait(id) { $0[id] }
     }
 
+    func projectButton(_ project: String) throws -> AXUIElement {
+        let id = "perf-project|\(project)"
+        // The sidebar is shallow. Find its button without walking the card tree.
+        var pending: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+        var index = 0
+        while index < pending.count {
+            let node = pending[index]
+            index += 1
+            if attribute(node, kAXIdentifierAttribute) == id { return node }
+            pending.append(contentsOf: attribute(node, kAXChildrenAttribute) ?? [])
+        }
+        throw Failure("Missing project button \(id)")
+    }
+
     func press(_ button: AXUIElement) throws {
         guard attribute(button, kAXEnabledAttribute) == true else { throw Failure("AX button is disabled") }
         let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
@@ -89,10 +103,28 @@ func report(_ action: String, _ repetition: Int, _ start: UInt64, _ identity: [S
     try emit(["action": action, "index": repetition, "start_ns": start, "end_ns": stamp(), "observed": identity])
 }
 
+func rapidSelection(_ board: Board, projects: [String], card: String) throws {
+    let sequence = [projects[0], projects[1], projects[0]]
+    for (index, project) in sequence.enumerated() {
+        let started = stamp()
+        // SwiftUI may replace an AX object after a selection. Look up each button when pressing it.
+        try board.press(board.projectButton(project))
+        try report("rapid-press", index, started, [project])
+    }
+    let project = projects[0]
+    let start = stamp()
+    let identity = try board.wait("final rapid selection") { nodes -> [String]? in
+        let other = nodes.keys.contains { $0.hasPrefix("perf-card|") && !$0.hasPrefix("perf-card|\(project)|") }
+        return !other && nodes["perf-card|\(project)|\(card)"] != nil ? [project, card] : nil
+    }
+    try report("rapid-final", 0, start, identity)
+}
+
 func drive() throws {
     guard AXIsProcessTrusted() else { throw Failure("The terminal process needs macOS Accessibility access") }
     let args = CommandLine.arguments
-    guard args.count == 10, let pid = pid_t(args[1]),
+    let rapid = args.count == 11 && args[10] == "--rapid"
+    guard args.count == 10 || rapid, let pid = pid_t(args[1]),
           let repeats = Int(args[3]), let idleSeconds = Int(args[4]), let gap = UInt32(args[5]) else {
         throw Failure("Expected PID, executable, repetitions, idle seconds, profile gap, and two project/card pairs")
     }
@@ -160,6 +192,7 @@ func drive() throws {
         points.append(try processReading(pid))
     }
     try emit(["action": "idle", "points": points])
+    if rapid { try rapidSelection(board, projects: projects, card: cards[0]) }
 }
 
 do {

@@ -91,6 +91,84 @@ public struct BoardSnapshot: Equatable, Sendable {
     public func decisions(project: String? = nil) -> [Decision] { decisions.filter { project == nil || $0.card?.project == project } }
 }
 
+/// The Board's read-only index for one snapshot. Cards are stored by list in the global and project views.
+public struct BoardProjection: Sendable {
+    public struct Topic: Hashable, Sendable {
+        public let project: String
+        public let name: String
+    }
+
+    public struct Selection: Sendable {
+        public let project: String?
+        public let topic: String?
+        public let topics: [Topic]
+        public let columns: [Column]
+    }
+
+    private struct Scope: Sendable {
+        var columns = ListKind.columns.map { Column(kind: $0, tasks: []) }
+        var topics: [Topic] = []
+        var boardCount = 0
+        var runningCount = 0
+        var otherCounts: [ListKind: Int] = [:]
+
+        mutating func append(_ task: TaskItem, column: Int?) {
+            if task.running { runningCount += 1 }
+            if let column {
+                columns[column].tasks.append(task)
+                boardCount += 1
+            } else {
+                otherCounts[task.list, default: 0] += 1
+            }
+        }
+    }
+
+    private static let columnIndex = Dictionary(uniqueKeysWithValues: ListKind.columns.enumerated().map { ($1, $0) })
+    private static let empty = Scope()
+    private let all: Scope
+    private let projects: [String: Scope]
+
+    public init(snapshot: BoardSnapshot) {
+        var all = Scope()
+        var projects: [String: Scope] = [:]
+        var topics: Set<Topic> = []
+        for task in snapshot.tasks {
+            let column = Self.columnIndex[task.list]
+            all.append(task, column: column)
+            projects[task.project, default: Scope()].append(task, column: column)
+            if column != nil, let name = task.topic { topics.insert(Topic(project: task.project, name: name)) }
+        }
+        all.topics = topics.sorted { ($0.project, $0.name) < ($1.project, $1.name) }
+        for topic in all.topics { projects[topic.project, default: Scope()].topics.append(topic) }
+        self.all = all
+        self.projects = projects
+    }
+
+    private func scope(for project: String?) -> Scope {
+        guard let project else { return all }
+        return projects[project] ?? Self.empty
+    }
+
+    public func boardCount(project: String?) -> Int { scope(for: project).boardCount }
+    public func runningCount(project: String?) -> Int { scope(for: project).runningCount }
+    public func otherCount(in list: ListKind, project: String?) -> Int { scope(for: project).otherCounts[list, default: 0] }
+
+    public func selection(project: String? = nil, topic: String? = nil) -> Selection {
+        let scope = scope(for: project)
+        let columns = topic.map { name in
+            scope.columns.map { Column(kind: $0.kind, tasks: $0.tasks.filter { $0.topic == name }) }
+        } ?? scope.columns
+        return Selection(project: project, topic: topic, topics: scope.topics, columns: columns)
+    }
+
+    /// Reapply the latest selection when the snapshot changes, dropping a topic that no longer has cards on the Board.
+    public func refreshing(_ selection: Selection) -> Selection {
+        let topics = scope(for: selection.project).topics
+        let topic = selection.topic.flatMap { name in topics.contains { $0.name == name } ? name : nil }
+        return self.selection(project: selection.project, topic: topic)
+    }
+}
+
 private let silenceLimit: TimeInterval = 30 * 60
 private let doneWindow: TimeInterval = 7 * 86_400
 

@@ -251,7 +251,7 @@ def mach_timebase():
     return info.numer, info.denom
 
 
-def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None):
+def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None, rapid=False, check_selection_events=False):
     metadata, binaries = build
     log = output.with_suffix(".log")
     with fixture(binaries, mass, scenario) as (env, _):
@@ -276,7 +276,7 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
                     identities = [field for target in targets for field in target[:2]]
                     with output.open("w") as raw:
                         sp.run([driver, str(pid), binaries / "CherryFlow", str(repetitions), str(seconds),
-                                "3" if template else "0", *identities],
+                                "3" if template else "0", *identities, *(["--rapid"] if rapid else [])],
                                stdout=raw, check=True, timeout=seconds + 75)
             finally:
                 if pid is not None:
@@ -291,7 +291,36 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
         compare([line.split()[2:] for line in lines if " mass " in line],
                 [[str(SAMPLE["cards"]), str(SAMPLE["projects"])]])
     refreshes = [int(line.split()[0]) for line in lines if line.endswith(" board-read")]
-    return validate(events, mass, repetitions, seconds, refreshes, cpu_timebase)
+    if rapid:
+        selection_ms = validate_rapid(events[-4:], mass, lines if check_selection_events else None)
+        events = events[:-4]
+    metrics = validate(events, mass, repetitions, seconds, refreshes, cpu_timebase)
+    if rapid and check_selection_events:
+        metrics["rapid_selection_events_ms"] = [selection_ms]
+    return metrics
+
+
+def validate_rapid(events, mass, app_log_lines=None):
+    first, second = MASSES[mass]["targets"]
+    expected = [("rapid-press", 0, first[:1]), ("rapid-press", 1, second[:1]),
+                ("rapid-press", 2, first[:1]), ("rapid-final", 0, first[:2])]
+    compare([(event["action"], event["index"], event["observed"]) for event in events], expected)
+    last_end = 0
+    for event in events:
+        if not last_end <= event["start_ns"] <= event["end_ns"]:
+            raise ValueError("rapid selection timestamps out of order")
+        last_end = event["end_ns"]
+    if app_log_lines is None:
+        return None
+
+    begin, end = events[0]["start_ns"], events[-1]["end_ns"]
+    handled = []
+    for line in app_log_lines:
+        timestamp, _, message = line.partition(" project-selected|")
+        if message and begin <= int(timestamp) <= end:
+            handled.append((int(timestamp), message))
+    compare([project for _, project in handled], [first[0], second[0], first[0]])
+    return [(timestamp - begin) / 1e6 for timestamp, _ in handled]
 
 
 def validate(events, mass, repetitions, seconds, refreshes, cpu_timebase):
@@ -383,14 +412,16 @@ def measure(args):
             for build, label in order:
                 kind = "warmup" if index == 0 else f"run-{index}"
                 data = trial(build, mass, args.output / f"{mass}-{label}-{kind}.jsonl", driver,
-                             args.repetitions, args.idle if index == 1 else 1, cpu_timebase, scenario=scenario)
+                             args.repetitions, args.idle if index == 1 else 1, cpu_timebase,
+                             scenario=scenario, rapid=args.rapid, check_selection_events=label == "candidate")
                 if index:
                     for key, value in data.items():
                         if key != "idle" or index == 1:
                             collected[label].setdefault(key, []).extend(value if key != "idle" else [value])
         report["measurements"][mass] = {
             label: {key: ({"n": len(values), "median_ms": quantile(values, .5), "p95_ms": quantile(values, .95)}
-                          if key != "idle" else values[0]) for key, values in collection.items()}
+                          if key not in ("idle", "rapid_selection_events_ms") else
+                          values[0] if key == "idle" else values) for key, values in collection.items()}
             for label, collection in collected.items()
         }
         write_json(args.output / "report.json", report)
@@ -413,6 +444,7 @@ def main():
     measure_parser.add_argument("--repetitions", type=int, default=10)
     measure_parser.add_argument("--idle", type=int, default=145)
     measure_parser.add_argument("--profile", action="store_true")
+    measure_parser.add_argument("--rapid", action="store_true", help="press A, B, A after idle and check the final cards")
     serving = commands.add_parser("fixture", help="serve an invented board until interrupted")
     serving.add_argument("--build", required=True, type=Path)
     args = parser.parse_args()

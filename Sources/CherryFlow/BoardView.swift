@@ -4,28 +4,24 @@ import SwiftUI
 struct BoardView: View {
     @Environment(AppModel.self) private var model
 
-    private struct TopicKey: Hashable { var project: String, name: String }
-    private var topics: [TopicKey] {
-        let shown = model.snapshot.tasks.filter { ListKind.columns.contains($0.list) && (model.project == nil || $0.project == model.project) }
-        return Set(shown.compactMap { t in t.topic.map { TopicKey(project: t.project, name: $0) } }).sorted { ($0.project, $0.name) < ($1.project, $1.name) }
-    }
-
     var body: some View {
+        let selection = model.boardSelection
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 20) {
                 Text("Board", tableName: "Shell", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
+                ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(selection.topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
-                ForEach(model.snapshot.columns(project: model.project, topic: model.topic), id: \.kind) { ColumnView(column: $0) }
+                ForEach(selection.columns, id: \.kind) { ColumnView(column: $0) }
             }
             .frame(maxHeight: .infinity)
         }
         .padding(.leading, 10).padding(.trailing, 16).padding(.top, 26).padding(.bottom, 14)
+        .transaction(value: selection.project) { $0.animation = nil }
     }
 
-    private func chip(_ t: TopicKey) -> some View {
+    private func chip(_ t: BoardProjection.Topic) -> some View {
         let on = model.topic == t.name
         return Button { model.topic = on ? nil : t.name } label: {
             HStack(spacing: 7) {
@@ -43,6 +39,7 @@ struct BoardView: View {
 
 private struct ColumnView: View {
     let column: Column
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -80,7 +77,7 @@ private struct CardView: View {
                     if task.running { LiveDot() }
                     Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(age(task.since, model.now)).monospacedDigit()
+                    BoardCardAge(since: task.since).monospacedDigit()
                 }
                 .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
                 if let loop = task.loop, loop.looping {
@@ -96,6 +93,14 @@ private struct CardView: View {
         .boardPerfID("perf-card|\(task.project)|\(task.id)")
         .draggable(task.id)
     }
+}
+
+// Only the timestamp needs to update when the clock changes.
+private struct BoardCardAge: View {
+    let since: Date?
+    @Environment(AppModel.self) private var model
+
+    var body: some View { Text(age(since, model.now)) }
 }
 
 /// The review loop as the Board shows it, in the app's language. `summary` and `reading` stay English: they go into the brief's prompt.

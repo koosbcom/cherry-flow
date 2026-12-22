@@ -26,6 +26,8 @@ final class AppModel {
     static let shared = AppModel(sample: BoardPerf.sample || CommandLine.arguments.contains("--sample"))
 
     private(set) var snapshot = BoardSnapshot()
+    private(set) var boardProjection = BoardProjection(snapshot: BoardSnapshot())
+    private(set) var boardSelection = BoardProjection(snapshot: BoardSnapshot()).selection()
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
     /// Reviews per finished task by repo, last 14 days (step 7).
     private(set) var reviewLoad: [RepoReviews] = []
@@ -64,8 +66,14 @@ final class AppModel {
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
-    var project: String?
-    var topic: String?
+    var project: String? {
+        get { boardSelection.project }
+        set { selectBoard(project: newValue, topic: topic) }
+    }
+    var topic: String? {
+        get { boardSelection.topic }
+        set { selectBoard(project: project, topic: newValue) }
+    }
     var openTask: String? {
         didSet {
             if let openTask, openTask != oldValue, detailSource == detailSnapshotSource {
@@ -489,6 +497,7 @@ final class AppModel {
         trello = Source(); trelloStore = nil; trelloBoard = nil; trelloBoardCanonical = nil
         readBegun = nil; readFolder = nil; lists = [:]
         snapshot = BoardSnapshot(); snapshotStore = nil; boardReadBegun = nil; snapshotFolder = nil
+        replaceBoardProjection(with: snapshot)
         loaded = false; boardCards = []; verdictsTried = [:]
         boardRefresh = BoardRefresh()
         boardFeatureRefresh = BoardFeatureRefresh()
@@ -687,7 +696,17 @@ final class AppModel {
             runDueLintReads() // CF-474
         }
         refreshCredentialWaits() // CF-308
-        if let t = topic, !snapshot.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+    }
+
+    func selectProject(_ project: String?) {
+        selectBoard(project: project, topic: nil)
+        if openTask != nil { openTask = nil }
+        if BoardPerf.active { BoardPerf.record("project-selected|\(project ?? "")") }
+    }
+
+    private func selectBoard(project: String?, topic: String?) {
+        guard project != self.project || topic != self.topic else { return }
+        boardSelection = boardProjection.selection(project: project, topic: topic)
     }
 
     private func publishBoard(_ presentation: BoardPresentation) {
@@ -701,11 +720,18 @@ final class AppModel {
             }
             if colors != before, !sample { saveColors() }
             if colorIndex != index { colorIndex = index }
+            replaceBoardProjection(with: next)
         }
         if reviews != presentation.failedReviews { reviews = presentation.failedReviews }
         if cycles != presentation.cycles { cycles = presentation.cycles }
         if reviewLoad != presentation.reviewLoad { reviewLoad = presentation.reviewLoad }
         if snapshot != next { snapshot = next }
+    }
+
+    private func replaceBoardProjection(with snapshot: BoardSnapshot) {
+        let projection = BoardProjection(snapshot: snapshot)
+        boardProjection = projection
+        boardSelection = projection.refreshing(boardSelection)
     }
 
     private func saveColors() {
@@ -736,7 +762,10 @@ final class AppModel {
     func forgetAnswer(_ card: String) { sent[card] = nil }
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
-    func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }
+    func task(_ id: String?) -> TaskItem? {
+        guard let id else { return nil }
+        return snapshot.tasks.first { $0.id == id }
+    }
 
     var panelTask: TaskItem? {
         guard let openTask, detailSource == detailSnapshotSource else { return nil }
