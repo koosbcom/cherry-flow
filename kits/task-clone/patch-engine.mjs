@@ -4,13 +4,72 @@ import { pathToFileURL } from "node:url";
 
 const imports = `import { execFile as cloneExecFile } from "node:child_process";
 import { homedir as cloneHome } from "node:os";
+import { readFileSync as cloneReadFile } from "node:fs";
 import { join as cloneJoin, isAbsolute as cloneIsAbsolute } from "node:path";
 import { promisify as clonePromisify } from "node:util";
 `;
 
+const readRepoHelper = String.raw`function readReposOf(desc = "", mainRepo) {
+  const repos = [];
+  const seen = new Set([mainRepo?.toLowerCase()]);
+  let inReadSection = false;
+  for (const line of desc.split(/\r?\n/)) {
+    const heading = /^ {0,3}#{1,2}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (heading) {
+      inReadSection = /^ {0,3}##[ \t]/.test(line) && /^(Context|Scope)$/i.test(heading[1]);
+      continue;
+    }
+    if (!inReadSection || /^Repo:/i.test(line)) continue;
+    const mentions = line.matchAll(/(?<![\w./-])(?:https?:\/\/github\.com\/)?([a-z\d]+(?:-[a-z\d]+)*\/[\w.-]+)(?![\w./-])/gi);
+    for (const [, mention] of mentions) {
+      const repo = mention.replace(/\.+$/, "");
+      const key = repo.toLowerCase();
+      if (seen.has(key) || repo.endsWith("/") || repo.includes("..")) continue;
+      repos.push(repo);
+      seen.add(key);
+      if (repos.length === 5) return repos;
+    }
+  }
+  return repos;
+}
+
+`;
+
 const helpers = `  const execClone = clonePromisify(cloneExecFile);
   const cloneCLI = cloneJoin(cloneHome(), "Library/Application Support/Cherry Flow/bin/cherry-flow");
-  const cloneVars = (clone) => ({ clone_path: clone?.path || "", read_paths: [] });
+  const cloneVars = (clone) => ({
+    clone_path: clone?.path || "",
+    read_paths: clone?.read && Object.keys(clone.read).length ? JSON.stringify(clone.read) : "",
+  });
+
+  function removedReposForTick() {
+    const path = cfg.overrides || "~/Library/Application Support/Cherry Flow/dispatcher-overrides.json";
+    try {
+      const overrides = JSON.parse(cloneReadFile(path.startsWith("~/") ? cloneJoin(cloneHome(), path.slice(2)) : path, "utf8"));
+      return new Set(Object.keys(overrides?.added?.removedRepos ?? {}).map((repo) => repo.toLowerCase()));
+    } catch (error) {
+      if (error.code === "ENOENT") return new Set();
+      throw error;
+    }
+  }
+
+  function removedRepoOf(removedRepos, card, trackedRepo) {
+    const repo = repoOf(card?.desc);
+    if (removedRepos.has(repo?.toLowerCase())) return repo;
+    if (removedRepos.has(trackedRepo?.toLowerCase())) return trackedRepo;
+  }
+
+  function skipRemovedRepo(card, removedRepos, trackedRepo) {
+    const repo = removedRepoOf(removedRepos, card, trackedRepo);
+    if (!repo) return false;
+    const skipped = state.repoRemovedSkips ??= {};
+    if (!Object.hasOwn(skipped, card.id)) {
+      log({ card: card.shortLink, repo, note: "skipped: repo removed" });
+      skipped[card.id] = true;
+      save();
+    }
+    return true;
+  }
 
   async function cloneCommand(args) {
     let stdout;
@@ -25,7 +84,8 @@ const helpers = `  const execClone = clonePromisify(cloneExecFile);
 
   async function createTaskClone(card, s) {
     let result;
-    try { result = await cloneCommand(["create", "--card", s.shortLink, "--repo", s.repo]); }
+    const reads = readReposOf(card.desc, s.repo).flatMap((repo) => ["--read", repo]);
+    try { result = await cloneCommand(["create", "--card", s.shortLink, "--repo", s.repo, ...reads]); }
     catch (error) { result = { issues: [error.message] }; }
     if (["created", "reused"].includes(result?.status) && typeof result.path === "string" && cloneIsAbsolute(result.path)) {
       s.clone = result;
@@ -75,6 +135,7 @@ const edit = (name, before, after) => edits.push({ name, before, after });
 const prepend = (name, anchor, prefix) => edit(name, anchor, prefix + anchor);
 const append = (name, anchor, suffix) => edit(name, anchor, anchor + suffix);
 
+prepend("read-only repo parser", "export function makeEngine(ctx) {\n", readRepoHelper);
 append("engine factory", "export function makeEngine(ctx) {\n", helpers);
 prepend("initial prompt", "    const prompt = stage\n",
   `    const round = { shortLink: card.shortLink, repo };
@@ -185,6 +246,44 @@ fullEdit("override waits for the verifier to stop",
   "    s.overrideSeen = Date.parse(ov.at(-1).date);",
   "    if (!dry && s.phase === \"verifying\" && s.verifier && s.clone) {\n      const st = await t3.status(s.verifier);\n      if (st.state === \"running\" || st.queued > 0 || st.state === \"waiting\") {\n        await act(`stop verifier ${s.verifier}`, () => t3.stop(s.verifier));\n        return true;\n      }\n      await removeTaskClone(card, s);\n    }\n    s.overrideSeen = Date.parse(ov.at(-1).date);");
 
+const fixtureTick = "  async function tick(card) {\n    const s = state.cards[card.id];";
+const fixtureEdit = {
+  name: "fixture tick",
+  before: fixtureTick,
+  after: fixtureTick + "\n    if (skipRemovedRepo(card, removedReposForTick(), s?.repo)) return;",
+};
+
+fullEdit("reload removed repos at tick start",
+  "  async function tick() {\n    await riskHook.tick(state.cards);",
+  "  async function tick() {\n    const removedRepos = removedReposForTick();\n    await riskHook.tick(state.cards);");
+const retiredCard = '      if ((card.list === L.done || card.list === L.discarded) && s.phase !== "done") { log({ card: s.shortLink, note: `moved to ${card.list} by hand; stop tracking` }); enter(s, "stopped"); continue; }';
+fullEdit("skip ongoing card before advancing it",
+  retiredCard,
+  retiredCard + "\n      if (skipRemovedRepo(card, removedRepos, s.repo)) continue;");
+fullEdit("pass removed repos to groom",
+  "try { await groom(cards); }",
+  "try { await groom(cards, removedRepos); }");
+fullEdit("groom takes current removals",
+  "  async function groom(cards) {",
+  "  async function groom(cards, removedRepos) {");
+fullEdit("skip removed repo in To Do before claimability",
+  "c.list === L.todo && !state.cards[c.id] && claimable(cfg, repoOf(c.desc), businessOf(c.name))",
+  "c.list === L.todo && !state.cards[c.id] && !skipRemovedRepo(c, removedRepos) && claimable(cfg, repoOf(c.desc), businessOf(c.name))");
+fullEdit("skip removed repo waiting on a groom decision",
+  '      const cs = humanComments(await trello.comments(id), g.askAt); if (!cs.length) continue;',
+  '      if (skipRemovedRepo(c, removedRepos)) continue;\n      const cs = humanComments(await trello.comments(id), g.askAt); if (!cs.length) continue;');
+fullEdit("skip removed repo in Ready before claimability",
+  "c.list === L.ready && !state.cards[c.id] && claimable(cfg, repoOf(c.desc), businessOf(c.name))",
+  "c.list === L.ready && !state.cards[c.id] && !skipRemovedRepo(c, removedRepos) && claimable(cfg, repoOf(c.desc), businessOf(c.name))");
+fullEdit("skip removed repo on manual starts",
+  '            if (!claimable(cfg, repoOf(latest.desc), businessOf(latest.name))) return "projectUnavailable";',
+  '            if (skipRemovedRepo(latest, removedRepos) || !claimable(cfg, repoOf(latest.desc), businessOf(latest.name))) return "projectUnavailable";');
+fullEdit("paused cards do not fill active slots",
+  "    const active = (b) => Object.values(state.cards).filter((s) => s.business === b && ACTIVE.has(s.phase)).length;",
+  `    const active = (b) => Object.entries(state.cards).filter(([id, s]) => {
+      return s.business === b && ACTIVE.has(s.phase) && !removedRepoOf(removedRepos, cards[id], s.repo);
+    }).length;`);
+
 function replaceAnchors(source, anchors, installed) {
   for (const { name, before, after } of anchors) {
     const anchor = installed ? after : before;
@@ -200,7 +299,7 @@ function replaceAnchors(source, anchors, installed) {
 export function patchEngine(source) {
   const installed = source.startsWith(imports);
   const engine = installed ? source.slice(imports.length) : source;
-  const anchors = engine.startsWith("// Reduced from the dispatcher engine.") ? edits : [...edits, ...fullEngineEdits];
+  const anchors = engine.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
   const patched = replaceAnchors(engine, anchors, installed);
   return installed ? source : imports + patched;
 }
