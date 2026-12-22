@@ -89,10 +89,29 @@ func report(_ action: String, _ repetition: Int, _ start: UInt64, _ identity: [S
     try emit(["action": action, "index": repetition, "start_ns": start, "end_ns": stamp(), "observed": identity])
 }
 
+func rapidSelection(_ board: Board, projects: [String], card: String) throws {
+    let buttons = try projects.map { try board.button("perf-project|\($0)") }
+    // Cache the buttons so the presses don't wait for the card tree to settle between selections.
+    let sequence = [0, 1, 0]
+    for (index, target) in sequence.enumerated() {
+        let started = stamp()
+        try board.press(buttons[target])
+        try report("rapid-press", index, started, [projects[target]])
+    }
+    let project = projects[0]
+    let start = stamp()
+    let identity = try board.wait("final rapid selection") { nodes -> [String]? in
+        let other = nodes.keys.contains { $0.hasPrefix("perf-card|") && !$0.hasPrefix("perf-card|\(project)|") }
+        return !other && nodes["perf-card|\(project)|\(card)"] != nil ? [project, card] : nil
+    }
+    try report("rapid-final", 0, start, identity)
+}
+
 func drive() throws {
     guard AXIsProcessTrusted() else { throw Failure("The terminal process needs macOS Accessibility access") }
     let args = CommandLine.arguments
-    guard args.count == 10, let pid = pid_t(args[1]),
+    let rapid = args.count == 11 && args[10] == "--rapid"
+    guard args.count == 10 || rapid, let pid = pid_t(args[1]),
           let repeats = Int(args[3]), let idleSeconds = Int(args[4]), let gap = UInt32(args[5]) else {
         throw Failure("Expected PID, executable, repetitions, idle seconds, profile gap, and two project/card pairs")
     }
@@ -153,6 +172,7 @@ func drive() throws {
         points.append(try processReading(pid))
     }
     try emit(["action": "idle", "points": points])
+    if rapid { try rapidSelection(board, projects: projects, card: cards[0]) }
 }
 
 do {

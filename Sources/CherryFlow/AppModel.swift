@@ -26,6 +26,8 @@ final class AppModel {
     static let shared = AppModel(sample: BoardPerf.sample || CommandLine.arguments.contains("--sample"))
 
     private(set) var snapshot = BoardSnapshot()
+    private(set) var boardProjection = BoardProjection(snapshot: BoardSnapshot())
+    private(set) var boardSelection = BoardProjection(snapshot: BoardSnapshot()).selection()
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
     /// Reviews per finished task by repo, last 14 days (step 7).
     private(set) var reviewLoad: [RepoReviews] = []
@@ -43,8 +45,14 @@ final class AppModel {
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
-    var project: String?
-    var topic: String?
+    var project: String? {
+        get { boardSelection.project }
+        set { selectBoard(project: newValue, topic: topic) }
+    }
+    var topic: String? {
+        get { boardSelection.topic }
+        set { selectBoard(project: project, topic: newValue) }
+    }
     var openTask: String?
     var pickedDecision: String?
     var pickedDeliverable: String?
@@ -500,7 +508,10 @@ final class AppModel {
         cycles = times
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
+        let projection = BoardProjection(snapshot: next)
         snapshot = next
+        boardProjection = projection
+        boardSelection = projection.refreshing(boardSelection)
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         runDueReleases() // CF-412
@@ -509,7 +520,17 @@ final class AppModel {
         runDueLintReads() // CF-474
         loaded = trello.value != nil
         refreshCredentialWaits() // CF-308
-        if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+    }
+
+    func selectProject(_ project: String?) {
+        selectBoard(project: project, topic: nil)
+        if openTask != nil { openTask = nil }
+        if BoardPerf.active { BoardPerf.record("project-selected|\(project ?? "")") }
+    }
+
+    private func selectBoard(project: String?, topic: String?) {
+        guard project != self.project || topic != self.topic else { return }
+        boardSelection = boardProjection.selection(project: project, topic: topic)
     }
 
     private func saveColors() {
@@ -540,7 +561,10 @@ final class AppModel {
     func forgetAnswer(_ card: String) { sent[card] = nil }
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
-    func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }
+    func task(_ id: String?) -> TaskItem? {
+        guard let id else { return nil }
+        return snapshot.tasks.first { $0.id == id }
+    }
 
     /// One line per source that is missing or out of date.
     var problems: [String] {

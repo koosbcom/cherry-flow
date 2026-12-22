@@ -12,6 +12,116 @@ import Testing
         #expect(s.tasks(in: .backlog).map(\.shortLink) == ["CARD0000"] && s.tasks(in: .discarded).map(\.shortLink) == ["CARD0007"])
     }
 
+    @Test("CF-511 indexed board matches the previous projection")
+    func indexedProjection() {
+        let snapshot = projectionFixture()
+        for (project, topic): (String?, String?) in [
+            (nil, nil), ("Orchard", nil), (nil, "Shared"), ("Harbor", "Shared"),
+            ("Harbor", "Missing"), ("Missing", nil)
+        ] {
+            expectProjection(snapshot, project: project, topic: topic)
+        }
+        expectProjection(BoardSnapshot(), project: nil, topic: nil)
+    }
+
+    @Test("CF-511 repeated project selection reuses the indexed column buffers")
+    func reusesProjection() throws {
+        var snapshot = projectionFixture()
+        let cards = snapshot.tasks
+        snapshot.tasks = (0..<200).flatMap { index in
+            cards.map { original in
+                var task = original
+                task.id += "-\(index)"
+                return task
+            }
+        }
+        let projection = BoardProjection(snapshot: snapshot)
+        let first = projection.selection(project: "Orchard")
+        let firstReady = try #require(first.columns.first { $0.kind == .ready })
+        #expect(firstReady.tasks.count == 400)
+
+        for _ in 0..<10 {
+            let other = projection.selection(project: "Harbor")
+            #expect(other.columns.flatMap(\.tasks).allSatisfy { $0.project == "Harbor" })
+            let back = projection.selection(project: "Orchard")
+            let backReady = try #require(back.columns.first { $0.kind == .ready })
+            // Both arrays are alive, so equal addresses prove that selection did not rebuild the card buffer.
+            #expect(sharesStorage(firstReady.tasks, backReady.tasks))
+        }
+    }
+
+    @Test("CF-511 A to B to A across a refresh displays the latest cards and status")
+    func selectionDuringRefresh() throws {
+        var snapshot = projectionFixture()
+        let first = BoardProjection(snapshot: snapshot)
+        let a = first.selection(project: "Orchard", topic: "Shared")
+        let b = first.selection(project: "Harbor")
+        #expect(a.topic == "Shared")
+        #expect(b.topic == nil)
+
+        let old = try #require(snapshot.tasks.first { $0.shortLink == "READY001" })
+        let changed = try #require(snapshot.tasks.firstIndex { $0.id == old.id })
+        snapshot.tasks[changed].status = "New status"
+        let current = BoardProjection(snapshot: snapshot)
+        let refreshedB = current.refreshing(b)
+        #expect(refreshedB.project == "Harbor")
+        #expect(refreshedB.columns == snapshot.columns(project: "Harbor"))
+
+        let back = current.selection(project: "Orchard")
+        #expect(back.project == "Orchard")
+        #expect(back.topic == nil)
+        #expect(back.columns == snapshot.columns(project: "Orchard"))
+        #expect(back.columns.flatMap(\.tasks).first { $0.id == old.id }?.status == "New status")
+        #expect(a.columns.flatMap(\.tasks).first { $0.id == old.id }?.status == old.status)
+
+        snapshot.tasks[changed].list = .discarded
+        let moved = BoardProjection(snapshot: snapshot).refreshing(a)
+        #expect(moved.project == "Orchard")
+        #expect(moved.topic == nil)
+        #expect(moved.columns == snapshot.columns(project: "Orchard"))
+        expectProjection(snapshot, project: "Orchard", topic: nil)
+    }
+
+    private func projectionFixture() -> BoardSnapshot {
+        let ready = [
+            card("READY001", "[Orchard] First", desc: "Topic: Shared"),
+            card("READY002", "[Harbor] Second", desc: "Topic: Shared"),
+            card("READY003", "[Orchard] Third", desc: "Topic: Alpha")
+        ]
+        let lists = [
+            TrelloList(name: "Ready", cards: ready),
+            TrelloList(name: "To Do", cards: [card("TODO0001", "[Harbor] Untagged")]),
+            TrelloList(name: "Building", cards: [card("ACTIVE01", "[Harbor] Active", desc: "Topic: Zulu")]),
+            TrelloList(name: "Backlog", cards: [card("BACKLOG1", "[Orchard] Later", desc: "Topic: Hidden")]),
+            TrelloList(name: "Discarded", cards: [card("DROPPED1", "[Harbor] Dropped", desc: "Topic: Hidden")])
+        ]
+        let dispatcher = DispatcherData(cards: ["id-ACTIVE01": CardState(shortLink: "ACTIVE01", phase: .building)])
+        return buildSnapshot(trello: lists, dispatcher: dispatcher, t3: nil, now: noon)
+    }
+
+    private func expectProjection(_ snapshot: BoardSnapshot, project: String?, topic: String?) {
+        let projection = BoardProjection(snapshot: snapshot)
+        let selection = projection.selection(project: project, topic: topic)
+        let expectedTopics = Set(snapshot.tasks.compactMap { task -> String? in
+            guard ListKind.columns.contains(task.list), project == nil || task.project == project,
+                  let name = task.topic else { return nil }
+            return "\(task.project)|\(name)"
+        }).sorted()
+        #expect(selection.topics.map { "\($0.project)|\($0.name)" } == expectedTopics)
+        #expect(selection.columns == snapshot.columns(project: project, topic: topic))
+        #expect(projection.boardCount(project: project) == snapshot.columns(project: project).reduce(0) { $0 + $1.tasks.count })
+        #expect(projection.runningCount(project: project) == snapshot.running(project: project).count)
+        for list in [ListKind.backlog, .discarded] {
+            #expect(projection.otherCount(in: list, project: project) == snapshot.tasks(in: list, project: project).count)
+        }
+    }
+
+    private func sharesStorage(_ a: [TaskItem], _ b: [TaskItem]) -> Bool {
+        a.withUnsafeBufferPointer { a in
+            b.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress }
+        }
+    }
+
     @Test("T13 Done keeps seven days") func doneWindow() {
         let day = 24.0 * 60
         // The second card was touched today, but the dispatcher finished it 8 days ago.

@@ -209,10 +209,10 @@ private struct Sidebar: View {
         switch s {
         case .overview: nil
         case .decisions: model.decisions.count
-        case .board: model.snapshot.columns(project: model.project).map(\.tasks.count).reduce(0, +)
+        case .board: model.boardProjection.boardCount(project: model.project)
         case .deliverables: model.deliverables.filter { !$0.shipped }.count
-        case .backlog: model.snapshot.tasks(in: .backlog, project: model.project).count
-        case .discarded: model.snapshot.tasks(in: .discarded, project: model.project).count
+        case .backlog: model.boardProjection.otherCount(in: .backlog, project: model.project)
+        case .discarded: model.boardProjection.otherCount(in: .discarded, project: model.project)
         }
     }
 
@@ -237,11 +237,11 @@ private struct Sidebar: View {
     }
 
     private func projectRow(_ name: String, _ value: String?) -> some View {
-        Button { model.project = value; model.topic = nil; model.openTask = nil } label: {
+        Button { model.selectProject(value) } label: {
             HStack {
                 Text(name).lineLimit(1)
                 Spacer()
-                let n = model.snapshot.running(project: value).count
+                let n = model.boardProjection.runningCount(project: value)
                 if value != nil, n > 0 { Text("\(n) running", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft) }
             }
             .padding(.horizontal, 10).frame(height: 34)
