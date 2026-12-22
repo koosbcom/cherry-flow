@@ -312,7 +312,7 @@ private func fixture(_ path: String) throws -> String {
                 if !variants.isEmpty { now[table, default: [:]][key] = variants }
             }
         }
-        #expect(golden.count == 22) // CF-276 added SinglePR, CF-277 SinglePRSync, CF-279 SinglePRRollout, CF-287 SendBack, CF-299 Credentials, CF-312 MarkDelivered, CF-325 AutoMerge, CF-371 Update, CF-405 ProjectRules, CF-422 AddRepo, CF-504 CardRelations, CF-521 ProjectGitHubRepos, CF-522 TaskClone
+        #expect(golden.count == 23) // CF-276 added SinglePR, CF-277 SinglePRSync, CF-279 SinglePRRollout, CF-287 SendBack, CF-299 Credentials, CF-312 MarkDelivered, CF-325 AutoMerge, CF-371 Update, CF-405 ProjectRules, CF-422 AddRepo, CF-504 CardRelations, CF-521 ProjectGitHubRepos, CF-520 GitHubRepos, CF-522 TaskClone
         for table in Set(golden.keys).union(now.keys).sorted() {
             let g = golden[table] ?? [:], n = now[table] ?? [:]
             let changed = Set(g.keys).union(n.keys).filter { g[$0] != n[$0] }.sorted()
