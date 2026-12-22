@@ -131,14 +131,21 @@ func drive() throws {
 
         let opened = stamp()
         try board.press(tile)
+        var descriptionAt: UInt64?
+        var commentsAt: UInt64?
         let details = try board.wait("description and comments for \(card)") { nodes -> [String]? in
+            let now = stamp()
+            let hasDescription = nodes["perf-description|\(card)"] != nil
+            if hasDescription, descriptionAt == nil { descriptionAt = now }
             let prefix = "perf-comments|\(card)|"
-            guard nodes["perf-description|\(card)"] != nil,
-                  let state = nodes.keys.first(where: { $0.hasPrefix(prefix) }),
+            guard let state = nodes.keys.first(where: { $0.hasPrefix(prefix) }),
                   let count = Int(state.dropFirst(prefix.count)), count >= 0 else { return nil }
+            if commentsAt == nil { commentsAt = now }
+            guard hasDescription else { return nil }
             return [project, card, String(count)]
         }
-        try report("detail", index, opened, details)
+        try emit(["action": "detail", "index": index, "start_ns": opened, "end_ns": stamp(), "observed": details,
+                  "description_ns": descriptionAt!, "comments_ns": commentsAt!])
         if gap > 0 { sleep(gap) }
         try board.press(board.button("perf-close"))
         _ = try board.wait("closed details") { $0["perf-close"] == nil ? true : nil }

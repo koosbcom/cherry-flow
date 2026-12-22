@@ -30,7 +30,13 @@ final class AppModel {
     /// Reviews per finished task by repo, last 14 days (step 7).
     private(set) var reviewLoad: [RepoReviews] = []
     private(set) var files = Source<DispatcherData>()
-    private(set) var trello = Source<[TrelloList]>()
+    private(set) var trello = Source<[TrelloList]>() {
+        didSet {
+            cardsByID = Dictionary(trello.value?.lazy.flatMap(\.cards).map { ($0.id, $0) } ?? [],
+                                   uniquingKeysWith: { first, _ in first })
+        }
+    }
+    private var cardsByID: [String: TrelloCard] = [:]
     private(set) var t3 = Source<T3Activity>()
     private(set) var now = Date()
     private(set) var loaded = false
@@ -45,7 +51,11 @@ final class AppModel {
     var screen = Screen.overview
     var project: String?
     var topic: String?
-    var openTask: String?
+    var openTask: String? {
+        didSet {
+            if let openTask, openTask != oldValue { loadDetails(openTask, reopening: true) }
+        }
+    }
     var pickedDecision: String?
     var pickedDeliverable: String?
     var testPanel = TestPanelState() // step 12: link checks, wording in progress, problems; see AppModel+TestPanel.swift
@@ -116,7 +126,10 @@ final class AppModel {
     private(set) var store = CardStore.trello
     var onCherry: Bool { if case .cherry = store { true } else { sample } }
     var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
-    private(set) var details: [String: CardDetails] = [:] // the card's text and latest comments, for the card panel
+    private(set) var details: [String: CardDetails] = [:]
+    @ObservationIgnored private let detailReads = CardDetailReads()
+    @ObservationIgnored private var detailRecency: [String] = []
+    @ObservationIgnored private var detailSource = UUID()
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     var update17 = Update17State() // CF-371: a newer release on GitHub, and the tag whose line was closed
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
@@ -141,6 +154,7 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
             filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
+            if folder != oldValue { resetCardDetails() }
             newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
@@ -332,14 +346,22 @@ final class AppModel {
         if configNow != configStamp { configStamp = configNow; access = nil } // the board or the Keychain item may have changed
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
         if nextStore != store {
-            store = nextStore; Web.store = nextStore; access = nil; lists = [:]; details = [:]
+            store = nextStore; Web.store = nextStore; access = nil; lists = [:]
+            resetCardDetails()
             newChat() // its proposals name the other store's cards and lists
-            commentsSeen = [:] // the cards have new ids, so read their questions again
             hurryTrello()
         }
         readServedRepos()
         struct Board: Decodable { var boardId: String }
-        if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard { triedBoard = id; openBook(id) }
+        if let id = (try? Data(contentsOf: config)).flatMap({ try? JSONDecoder().decode(Board.self, from: $0) })?.boardId, id != triedBoard {
+            if let trelloBoard, trelloBoard != id {
+                readFolder = nil
+                resetCardDetails()
+                hurryTrello()
+            }
+            triedBoard = id
+            openBook(id)
+        }
         filesStamp = stamp
     }
 
@@ -373,15 +395,16 @@ final class AppModel {
     private func readTrello() async {
         var status = 0
         let from = folder, fromStore = store, begun = Date()
+        let detailSource = detailSource
         var needsPostSaveRefresh = false
         trelloBegun = begun
         do {
             let found = try await trelloAccess(), reader = found.reader
-            guard folder == from, store == fromStore else { return } // changed while we waited: the next tick starts over
+            guard detailSource == self.detailSource else { return } // changed while we waited: the next tick starts over
             access = found
             let readSeq = boardWriteSeq
             let board = await Web.load(reader.board(), store: fromStore)
-            guard folder == from, store == fromStore else { return }
+            guard detailSource == self.detailSource else { return }
             status = board.status ?? 0
             if status == 401 { access = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
@@ -393,10 +416,8 @@ final class AppModel {
             let lists = reconciled.lists
             needsPostSaveRefresh = reconciled.hadPendingNewerWrites
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
+            if readOrigin != currentCardRelationsOrigin { resetCardDetails() }
             trello = Source(value: lists, lastGood: now)
-            for card in lists.flatMap(\.cards) where details[card.id] != nil {
-                details[card.id]?.desc = card.desc
-            }
             trelloBoard = reader.boardID
             trelloBoardCanonical = canonicalBoard
             trelloStore = fromStore
@@ -405,11 +426,12 @@ final class AppModel {
                 resolveUnknownBoardDependencies(in: lists, origin: readOrigin)
             }
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
-            status = await readComments(of: lists, with: reader)
-            guard folder == from, store == fromStore else { return }
+            let commentSource = self.detailSource
+            status = await readComments(of: lists, with: reader, store: fromStore)
+            guard commentSource == self.detailSource else { return }
             if !unread.isEmpty { trello.problem = String(localized: "\(unread.count) questions could not be read", table: "AppMessages", bundle: .cherry) }
         } catch {
-            guard folder == from else { return }
+            guard detailSource == self.detailSource else { return }
             trello = refreshed(trello, at: now) { throw error }
         }
         lastTrello = Date()
@@ -418,12 +440,15 @@ final class AppModel {
     }
 
     /// Only for cards that wait for the user, and only when something changed on them.
-    private func readComments(of lists: [TrelloList], with reader: TrelloReader) async -> Int {
+    private func readComments(of lists: [TrelloList], with reader: TrelloReader, store: CardStore) async -> Int {
+        let source = detailSource
         let waiting = lists.filter { ListKind(listName: $0.name) == .needsYou }.flatMap(\.cards).filter { needsComments(card: $0, fetched: commentsSeen) }
         unread = Set(waiting.map(\.id))
         var worst = 200
         for card in waiting {
-            let r = await Web.load(reader.comments(card: card.id))
+            guard source == detailSource else { return worst }
+            let r = await Web.load(reader.comments(card: card.id), store: store)
+            guard source == detailSource else { return worst }
             if r.status == 429 { return 429 }
             if r.status == 200, let found = try? decodeComments(r.data) {
                 comments[card.id] = found; commentsSeen[card.id] = card.lastActivity; unread.remove(card.id)
@@ -556,7 +581,7 @@ final class AppModel {
         guard let card = decision.card else { return nil }
         return card.repo ?? trelloCard(card.id).flatMap { repoLine($0.desc) }
     }
-    func trelloCard(_ id: String) -> TrelloCard? { trello.value?.lazy.flatMap(\.cards).first { $0.id == id } }
+    func trelloCard(_ id: String) -> TrelloCard? { cardsByID[id] }
 
     func canAsk(_ decision: Decision) -> Bool { decision.ask != nil && (sample || repo(of: decision).map { helper?.repos[$0] != nil } == true) }
 
@@ -1306,11 +1331,13 @@ final class AppModel {
     private func sendOverride(_ card: String, _ text: String, title: String) async {
         guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
         if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
+        let origin = currentCardRelationsOrigin
         do {
             let t = try await trelloAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text))
+            let r = await Web.load(t.writer.comment(card: card, text: text), store: origin.store)
+            guard origin == currentCardRelationsOrigin else { return }
             guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
-            comments[card, default: []].append(TrelloComment(at: Date(), text: text))
+            noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
             say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
         } catch { overrideFailed(card, text, title, "\(error).") }
     }
@@ -1348,7 +1375,10 @@ final class AppModel {
         // Cherry Flow cards have no web page: their links, and Trello links to them, open the card panel.
         if url.scheme == "cherryflow" || (onCherry && url.host == "trello.com" && url.path.hasPrefix("/c/")) {
             let key = url.lastPathComponent
-            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) { openTask = t.id; loadDetails(t.id) } else { say(String(localized: "That card is not on the board any more", table: "AppMessages", bundle: .cherry)) }
+            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) {
+                if openTask == t.id { loadDetails(t.id) }
+                else { openTask = t.id }
+            } else { say(String(localized: "That card is not on the board any more", table: "AppMessages", bundle: .cherry)) }
             return
         }
         if !sample { NSWorkspace.shared.open(url) } else { say(String(localized: "Sample board: this would open \(url.host ?? String(localized: "a page", table: "AppMessages", bundle: .cherry))", table: "AppMessages", bundle: .cherry)) }
@@ -1356,23 +1386,66 @@ final class AppModel {
 
     // MARK: Cherry Flow only: moving, comments, new tasks
 
-    /// The card's text and latest comments, read again each time its panel opens.
-    func loadDetails(_ card: String, after: (@MainActor (Bool) -> Void)? = nil) {
-        guard onCherry else { after?(false); return }
+    /// The description follows the board, including saved edits while a comment read is in flight.
+    func detailDescription(_ card: String) -> String? {
+        guard sample || (readFolder == folder && trelloStore == store) else { return nil }
+        return trelloCard(card)?.desc
+    }
+
+    func panelComments(_ card: String) -> CardDetails? {
+        guard canEditCardRelations else { return nil }
+        if sample { return CardDetails(comments: comments[card] ?? []) }
+        return details[card]
+    }
+
+    private func resetCardDetails() {
+        detailSource = UUID()
+        openTask = nil
+        details = [:]
+        detailRecency = []
+        comments = [:]
+        commentsSeen = [:]
+        unread = []
+        shipped13.asked.removeAll()
+        shipped13.askedRolloutMerged.removeAll()
+        detailReads.reset()
+    }
+
+    private func keepDetails(_ card: String, _ value: CardDetails) {
+        detailRecency.removeAll { $0 == card }
+        detailRecency.append(card)
+        if detailRecency.count > 32, let oldest = detailRecency.firstIndex(where: { $0 != openTask }) {
+            details[detailRecency.remove(at: oldest)] = nil
+        }
+        if details[card] != value { details[card] = value }
+    }
+
+    /// Reads the latest comments even when the panel already has a confirmed list to show.
+    func loadDetails(_ card: String, reopening: Bool = false, after: CardDetailReads.Completion? = nil) {
+        guard canEditCardRelations else { after?(false); return }
+        if sample { after?(true); return }
         let origin = currentCardRelationsOrigin
-        let desc = trelloCard(card)?.desc ?? ""
-        if details[card] != nil { details[card]?.desc = desc }
-        if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); after?(true); return }
-        resolveUnknownCardDependencies(for: card, desc: desc, origin: origin)
-        Task {
-            guard let reader = try? await trelloAccess().reader else { after?(false); return }
-            let r = await Web.load(reader.comments(card: card), store: origin.store)
-            guard origin == currentCardRelationsOrigin else { after?(false); return }
-            let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
-            let latestDesc = trelloCard(card)?.desc ?? desc
-            details[card] = CardDetails(desc: latestDesc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
-            if let found { comments[card] = found }
-            after?(found != nil)
+        let key = CardRelationsDraftKey(origin: origin, cardID: card)
+        if reopening, let desc = detailDescription(card) {
+            resolveUnknownCardDependencies(for: card, desc: desc, origin: origin)
+        }
+        detailReads.request(key, reopening: reopening, after: after) {
+            guard self.currentCardRelationsOrigin == origin,
+                  let reader = try? await self.trelloAccess().reader, reader.boardID == origin.boardID else { return nil }
+            let response = await Web.load(reader.comments(card: card), store: origin.store)
+            guard response.status == 200 else { return nil }
+            return await Task.detached { try? decodeComments(response.data) }.value
+        } publish: { found in
+            guard origin == self.currentCardRelationsOrigin else { return false }
+            var detail = self.details[card] ?? CardDetails(comments: [], hasReadComments: false)
+            if let found {
+                detail = CardDetails(comments: found)
+                self.comments[card] = found
+            } else {
+                detail.problem = String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry)
+            }
+            self.keepDetails(card, detail)
+            return found != nil
         }
     }
 
@@ -1383,7 +1456,6 @@ final class AppModel {
         let key = CardRelationsDraftKey(origin: origin, cardID: cardID)
         savedCardDescriptions[key] = SavedCardDescription(origin: origin, cardID: cardID, desc: desc, seq: boardWriteSeq)
         trello.value = trello.value.map { applyingCardDescription(desc, to: $0, cardID: cardID) }
-        if details[cardID] != nil { details[cardID]?.desc = desc }
         rebuild()
     }
 
@@ -1425,15 +1497,16 @@ final class AppModel {
         if sample { commentDrafts[card] = nil; say(String(localized: "Sample board: nothing was sent", table: "AppMessages", bundle: .cherry)); return }
         busyCards.insert(card)
         let typed = commentDrafts[card] ?? ""
+        let source = detailSource, store = store
         Task {
             defer { busyCards.remove(card) }
-            let r = await Web.load(CherryWriter().comment(card: card, text: text))
+            guard source == detailSource else { return }
+            let r = await Web.load(CherryWriter().comment(card: card, text: text), store: store)
+            guard source == detailSource else { return }
             if r.status == 200 {
                 commentDrafts[card] = draftAfterSend(current: commentDrafts[card], sent: typed) // CF-287: a note added meanwhile stays
-                details[card]?.comments.insert(TrelloComment(at: Date(), text: text), at: 0)
-                commentsSeen[card] = nil
+                noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
                 say(String(localized: "Comment added", table: "AppMessages", bundle: .cherry))
-                hurryTrello()
             } else { say(String(localized: "Not sent. \(agentError(r))", table: "AppMessages", bundle: .cherry)) }
         }
     }
@@ -3062,8 +3135,7 @@ extension AppModel {
         if folder == from {
             let entry = TrelloComment(at: Date(), text: text)
             sent[card] = FollowedAnswer(card: card, window: window, title: title, at: entry.at)
-            comments[card, default: []].append(entry)
-            if details[card] != nil { details[card]?.comments.append(entry) }
+            noteSentComment(card, entry)
         }
         vaultAnswer(card: card, title: title, text: text)
         hurryTrello()
@@ -3071,8 +3143,14 @@ extension AppModel {
 
     /// A comment this app just sent: kept with the card's comments, and shown at once in an open card panel (CF-412).
     func noteSentComment(_ card: String, _ entry: TrelloComment) {
-        comments[card, default: []].append(entry)
-        if details[card] != nil { details[card]?.comments.append(entry) }
+        if !(comments[card] ?? []).contains(entry) { comments[card, default: []].append(entry) }
+        commentsSeen[card] = nil
+        detailReads.notePosted(entry, for: cardRelationsDraftKey(for: card))
+        if openTask == card || details[card] != nil {
+            var detail = details[card] ?? CardDetails(comments: [], hasReadComments: false)
+            if !detail.comments.contains(entry) { detail.comments.insert(entry, at: 0) }
+            keepDetails(card, detail)
+        }
         hurryTrello()
     }
 
@@ -3088,16 +3166,19 @@ extension AppModel {
     func refreshCardComments(_ card: String, comments fresh: [TrelloComment], from: String) {
         guard folder == from else { return }
         comments[card] = fresh
-        details[card] = CardDetails(desc: trelloCard(card)?.desc ?? "", comments: fresh)
+        keepDetails(card, CardDetails(comments: fresh))
     }
 
     func postComment(_ card: String, _ text: String) async -> Bool {
         if sample { return true }
+        let origin = currentCardRelationsOrigin
         do {
             let t = try await trelloAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text))
+            let r = await Web.load(t.writer.comment(card: card, text: text), store: origin.store)
             guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
-            noteSentComment(card, TrelloComment(at: Date(), text: text))
+            if origin == currentCardRelationsOrigin {
+                noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
+            }
             return true
         } catch { say(String(localized: "Not sent to \(card): \(String(describing: error)).", table: "AppMessages", bundle: .cherry)); return false }
     }

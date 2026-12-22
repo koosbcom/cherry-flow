@@ -82,7 +82,7 @@ extension AppModel {
     /// True while the single-PR prod card is in Needs you and its comments have not been read yet.
     func singlePRRolloutLoading(_ d: Deliverable) -> Bool {
         guard let card = singlePRRolloutStage(d)?.card else { return false }
-        return pendingRollout(comments: cardComments(card)) == nil && details[card] == nil && comments[card] == nil
+        return pendingRollout(comments: cardComments(card)) == nil && details[card]?.hasReadComments != true && comments[card] == nil
     }
 
     /// True while an approval or change request is currently being sent to this deliverable's prod rollout card.
