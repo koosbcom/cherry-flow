@@ -18,6 +18,7 @@ struct BoardView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(.leading, 10).padding(.trailing, 16).padding(.top, 26).padding(.bottom, 14)
+        .transaction(value: selection.project) { $0.animation = nil }
     }
 
     private func chip(_ t: BoardProjection.Topic) -> some View {
@@ -76,7 +77,7 @@ private struct CardView: View {
                     if task.running { LiveDot() }
                     Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(age(task.since, model.now)).monospacedDigit()
+                    BoardCardAge(since: task.since).monospacedDigit()
                 }
                 .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
                 if let loop = task.loop, loop.looping {
@@ -92,6 +93,14 @@ private struct CardView: View {
         .boardPerfID("perf-card|\(task.project)|\(task.id)")
         .draggable(task.id)
     }
+}
+
+// Only the timestamp needs to update when the clock changes.
+private struct BoardCardAge: View {
+    let since: Date?
+    @Environment(AppModel.self) private var model
+
+    var body: some View { Text(age(since, model.now)) }
 }
 
 /// The review loop as the Board shows it, in the app's language. `summary` and `reading` stay English: they go into the brief's prompt.

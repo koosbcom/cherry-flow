@@ -24,15 +24,19 @@ struct RootView: View {
 
     var body: some View {
         let open = model.featureOpen || model.addingProject // New Feature and Add project… cover the window the same way
+        let task = model.task(model.openTask)
         HStack(spacing: 0) {
             Sidebar()
             ZStack(alignment: .trailing) {
-                screenArea
-                if let task = model.task(model.openTask) {
-                    TaskDetail(task: task)
-                        .padding(CGFloat(CardPanelLayout.inset))
-                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
+                screenArea(panelOpen: task != nil)
+                ZStack(alignment: .trailing) {
+                    if let task {
+                        TaskDetail(task: task)
+                            .padding(CGFloat(CardPanelLayout.inset))
+                            .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
+                .animation(still ? nil : .cherrySpring, value: model.openTask)
                 if model.chatOpen {
                     ChatPanel()
                         .padding(10)
@@ -68,7 +72,6 @@ struct RootView: View {
         }
         // One backdrop for the whole window; the flow has its own places for the spheres.
         .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
-        .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(still ? nil : .cherrySpring, value: model.repoBusy)
@@ -104,8 +107,7 @@ struct RootView: View {
     /// window's edge. Wide windows lay out exactly as before: the content is exactly as wide as the scroll view, so it
     /// cannot move. No `scrollDisabled` here: it would reach the screens' own scroll views. The scroll view is always
     /// there, so opening the panel never rebuilds the screen.
-    private var screenArea: some View {
-        let panelOpen = model.task(model.openTask) != nil
+    private func screenArea(panelOpen: Bool) -> some View {
         let docked = CardPanelLayout.docks(contentWidth: Double(zone), panelOpen: panelOpen)
         let room = CGFloat(CardPanelLayout.room(contentWidth: Double(zone), panelOpen: panelOpen))
         let width = zone > 0 ? CGFloat(CardPanelLayout.layoutWidth(room: Double(room), board: model.screen == .board)) : nil
@@ -119,6 +121,7 @@ struct RootView: View {
         .scrollClipDisabled(fits)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.trailing, docked ? CGFloat(CardPanelLayout.reserved) : 0)
+        .animation(still || zone >= CGFloat(CardPanelLayout.docksBelow) ? nil : .cherrySpring, value: panelOpen)
     }
 
     @ViewBuilder private var content: some View {
