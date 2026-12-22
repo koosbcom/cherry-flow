@@ -1156,6 +1156,11 @@
    "-": "English"
   }
  },
+ "ProjectRepos": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "ProjectRules": {
   "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.": {
    "-": "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."
