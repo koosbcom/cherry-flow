@@ -16,7 +16,8 @@ import Testing
         let operation = Task { await ReadyTaskStart.send(card: "CF-12", activity: activity, socket: socket, dispatcher: directory) }
         defer { operation.cancel() }
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(5)
+        // The task above can wait many seconds for a thread while the whole suite runs. The loop ends once the request is there.
+        let deadline = clock.now + .seconds(60)
         var file: URL?
         while file == nil && clock.now < deadline {
             file = try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)

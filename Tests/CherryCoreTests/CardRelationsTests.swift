@@ -1190,4 +1190,160 @@ import Testing
         let data = try Data(contentsOf: catalog)
         #expect(catalogProblems(data).isEmpty)
     }
+    @Test("CF-506 board index matches direct context, cycle checks, titles, task IDs, and dependency suggestions")
+    func boardIndexParityWithDirectContext() {
+        let lists = sampleLists() + [
+            TrelloList(name: "Backlog", cards: [
+                relationsCard("507f1f77bcf86cd799439011", shortLink: "AbCd1234", name: "[Storefront] Short-link card", desc: "Repo: acme/mobile\nDepends on: D1 CF-12"),
+                relationsCard("507f1f77bcf86cd799439012", shortLink: "abcd1234", name: "[Storefront] Lowercase short-link", desc: "Repo: acme/mobile\nDepends on: none"),
+            ]),
+        ]
+        let snapshot = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let archived = [
+            ResolvedCardInfo(id: "CF-300", shortLink: "Arch0300", name: "[Billing] Archived dep", desc: "Depends on: D1 CF-10", closed: true, idBoard: "b1")
+        ]
+        let index = CardRelationsBoardIndex(lists: lists, tasks: snapshot.tasks, dispatcher: DispatcherData(), resolvedCards: archived)
+
+        let directContext = CardDependencyContext(
+            cardID: "CF-10",
+            cardShortLink: "CF-10",
+            lists: lists,
+            dispatcher: DispatcherData(),
+            resolvedCards: archived
+        )
+        let indexedContext = index.context(for: "CF-10", shortLink: "CF-10")
+        #expect(indexedContext == directContext)
+
+        // Compare the bulk cycle check with the original single-candidate check, including aliases.
+        let refs = ["CF-10", "CF-11", "CF-12", "AbCd1234", "abcd1234", "CF-13", "CF-300", "Arch0300"]
+        let cyclic = indexedContext.cyclicCandidateKeys()
+        for ref in refs {
+            #expect(cyclic.contains(cardDependencyKey(indexedContext.canonical(ref))) == directContext.wouldCycle(adding: ref))
+        }
+        let suggestions = cardRelationDependencySuggestions(
+            project: "Storefront",
+            tasks: snapshot.tasks,
+            lists: lists,
+            excluding: ["CF-13"],
+            context: indexedContext
+        )
+        #expect(suggestions.project.map(\.id).contains("abcd1234"))
+        #expect(!suggestions.project.map(\.id).contains("AbCd1234"))
+        #expect(!suggestions.project.map(\.id).contains("CF-99"))
+        #expect(!suggestions.other.map(\.id).contains("CF-13"))
+
+        // Title, taskID, and known lookups including case-insensitive CF IDs, pasted tokens, short links, and archived cards.
+        #expect(index.title(for: "cf-11") == "Payment retries")
+        #expect(index.title(for: "D1 CF-11 merged") == "Payment retries")
+        #expect(index.title(for: "AbCd1234") == "Short-link card")
+        #expect(index.title(for: "abcd1234") == "Lowercase short-link")
+        #expect(index.title(for: "CF-300") == "Archived dep")
+        #expect(index.title(for: "Arch0300") == "Archived dep")
+        #expect(index.taskID(for: "D1 cf-11 merged") == "CF-11")
+        #expect(index.taskID(for: "AbCd1234") == "507f1f77bcf86cd799439011")
+        #expect(index.taskID(for: "abcd1234") == "507f1f77bcf86cd799439012")
+        #expect(index.taskID(for: "CF-300") == nil)
+        #expect(index.isKnown("CF-300"))
+        #expect(index.isKnown("Arch0300"))
+        #expect(!index.isKnown("CF-9999"))
+
+        // Board/project repo aggregation
+        #expect(index.boardRepos.contains("acme/web"))
+        #expect(index.boardRepos.contains("acme/mobile"))
+        #expect(index.boardRepos.contains("acme/billing"))
+        for project in ["Storefront", "Billing"] {
+            let previousProjectRepos = Set(snapshot.tasks.filter { $0.project == project }.compactMap(\.repo))
+            #expect((index.cardReposByProject[project] ?? []) == previousProjectRepos)
+        }
+    }
+
+    @Test("CF-506 metadata header preserves CRLF and skips code fences and the card body")
+    func metadataHeaderPreservesEdgeCases() {
+        let crlfDesc = "```\r\nRepo: fake/inside\r\nDepends on: D1 CF-999\r\n```\r\nRepo: acme/api\r\nDepends on: D1 cf-12 merged\r\n\r\n## Goal\r\nRepo: ignored/body\r\nDepends on: D1 CF-888\r\n\r\n## Project rules\r\n\r\n<project-rules project=\"Storefront\">\r\nKeep rules\r\n</project-rules>"
+        #expect(cardRepos(crlfDesc) == ["acme/api"])
+        #expect(cardDependencies(crlfDesc) == ["CF-12"])
+    }
+
+    @Test("CF-506 switching repositories repeatedly on a large board stays fast and keeps selected repository data")
+    func largeBoardRepoSwitchPerformanceAndData() {
+        let longBody = String(repeating: "Detailed card specification line with acceptance notes and context.\n", count: 60)
+        var cards: [TrelloCard] = []
+        cards.reserveCapacity(400)
+        for i in 1...400 {
+            let repo = "acme/repo-\(i % 12)"
+            let dep = i > 1 ? "D1 CF-\(i - 1)" : "none"
+            let project = i % 3 == 0 ? "Billing" : "Storefront"
+            let desc = "Repo: \(repo)\nDepends on: \(dep)\n\n## Goal\n\(longBody)"
+            cards.append(relationsCard("CF-\(i)", shortLink: "CF-\(i)", name: "[\(project)] Task \(i)", desc: desc))
+        }
+        let lists = [TrelloList(name: "Backlog", cards: cards)]
+        let snapshot = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let servedRepos = Set((0..<12).map { "acme/repo-\($0)" })
+
+        let start = threadCPUTime()
+        let index = CardRelationsBoardIndex(lists: lists, tasks: snapshot.tasks, dispatcher: DispatcherData())
+        let targetCard = cards[0] // CF-1: all 399 other cards transitively depend on CF-1 (worst-case cycle graph)
+        let context = index.context(for: targetCard.id, shortLink: targetCard.shortLink)
+        var draft = CardRelationsDraft(desc: targetCard.desc)
+
+        let depOptions = cardRelationDependencySuggestions(
+            project: "Storefront",
+            tasks: snapshot.tasks,
+            lists: lists,
+            excluding: draft.dependencies,
+            context: context
+        )
+        #expect(depOptions.project.isEmpty && depOptions.other.isEmpty)
+
+        for step in 0..<50 {
+            let nextRepo = "acme/repo-\((step + 1) % 12)"
+            for current in draft.repos {
+                draft.removeRepo(current)
+            }
+            draft.addRepo(nextRepo)
+            let repoOptions = cardRelationRepoSuggestions(
+                projectRepos: Array(index.cardReposByProject["Storefront"] ?? []),
+                otherRepos: Array(index.boardRepos),
+                excluding: draft.repos
+            )
+            let liveProblem = draft.liveValidationProblem(
+                desc: targetCard.desc,
+                list: .backlog,
+                context: context,
+                servedRepos: servedRepos
+            )
+            #expect(liveProblem == nil)
+            #expect(!repoOptions.project.contains(nextRepo))
+            #expect(!repoOptions.other.contains(nextRepo))
+        }
+
+        let used = threadCPUTime() - start
+        // About 1.5 s in a debug build on Linux. Checking each card for a cycle on its own, or indexing the board again for
+        // every switch, takes about 20 s or more.
+        #expect(used < .seconds(6), "Expected large-board repo switching to stay responsive, used \(used) of CPU time")
+
+        // Final selected repository is persisted and preserves the card body and existing dependencies.
+        let finalRepo = "acme/repo-2" // (49 + 1) % 12 == 2
+        let saved = draft.prepareSave(
+            desc: targetCard.desc,
+            list: .backlog,
+            context: context,
+            servedRepos: servedRepos
+        )
+        guard case .success(let updatedDesc) = saved else {
+            Issue.record("Expected repo switch save to succeed")
+            return
+        }
+        #expect(cardRepos(updatedDesc) == [finalRepo])
+        #expect(cardDependencies(updatedDesc).isEmpty)
+        #expect(updatedDesc.contains("## Goal"))
+    }
+
+}
+
+/// CPU time this thread has used. Unlike a wall clock, it does not count the time other tests hold the machine.
+private func threadCPUTime() -> Duration {
+    var time = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+    return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
 }
