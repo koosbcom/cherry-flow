@@ -1280,7 +1280,7 @@ import Testing
         let snapshot = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         let servedRepos = Set((0..<12).map { "acme/repo-\($0)" })
 
-        let start = ContinuousClock.now
+        let start = threadCPUTime()
         let index = CardRelationsBoardIndex(lists: lists, tasks: snapshot.tasks, dispatcher: DispatcherData())
         let targetCard = cards[0] // CF-1: all 399 other cards transitively depend on CF-1 (worst-case cycle graph)
         let context = index.context(for: targetCard.id, shortLink: targetCard.shortLink)
@@ -1317,8 +1317,10 @@ import Testing
             #expect(!repoOptions.other.contains(nextRepo))
         }
 
-        let elapsed = ContinuousClock.now - start
-        #expect(elapsed < .seconds(1), "Expected large-board repo switching to stay responsive, took \(elapsed)")
+        let used = threadCPUTime() - start
+        // About 1.5 s in a debug build on Linux. Checking each card for a cycle on its own, or indexing the board again for
+        // every switch, takes about 20 s or more.
+        #expect(used < .seconds(6), "Expected large-board repo switching to stay responsive, used \(used) of CPU time")
 
         // Final selected repository is persisted and preserves the card body and existing dependencies.
         let finalRepo = "acme/repo-2" // (49 + 1) % 12 == 2
@@ -1337,4 +1339,11 @@ import Testing
         #expect(updatedDesc.contains("## Goal"))
     }
 
+}
+
+/// CPU time this thread has used. Unlike a wall clock, it does not count the time other tests hold the machine.
+private func threadCPUTime() -> Duration {
+    var time = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+    return .seconds(Int64(time.tv_sec)) + .nanoseconds(Int64(time.tv_nsec))
 }
