@@ -90,6 +90,11 @@ final class AppModel {
     var chatSoundsMuted = UserDefaults.standard.bool(forKey: chatSoundsMutedKey) {
         didSet { UserDefaults.standard.set(chatSoundsMuted, forKey: chatSoundsMutedKey) }
     }
+    @ObservationIgnored var sessionCloneWork: Task<SessionCloneRun, Never>?
+    @ObservationIgnored var preparedFeatureClones: Set<String> = []
+    @ObservationIgnored var chatCloneKey: SessionKey?
+    @ObservationIgnored var chatCloneWork: Task<SessionCloneRun, Never>?
+    @ObservationIgnored var chatClonesReported = false
     var chatOpen = false
     var chatDraft = ""
     var chatAttachments: [ChatAttachment] = [] // staged files attached before sending
@@ -2054,7 +2059,8 @@ final class AppModel {
     /// Writes to disk before mutating memory and propagates errors so deletion stops before touching files or announcing success.
     private func persistDraftDeletion(_ updated: FeatureDrafts, id: String, fallback draft: FeatureDraft?, origin: BoardOrigin) throws {
         guard isOnBoard(origin) else { throw CocoaError(.fileWriteUnknown) }
-        let target = (featureDraft(id) ?? draft).flatMap(deliverableForDraft)
+        let removedDraft = featureDraft(id) ?? draft
+        let target = removedDraft.flatMap(deliverableForDraft)
         var nextBook = book
         if let target { nextBook.remove(target.id) }
         if !sample {
@@ -2075,6 +2081,7 @@ final class AppModel {
             featureSaveFailed = false
         }
         featureDrafts = updated
+        endFeatureClones(.draftDiscarded(id), draft: removedDraft)
         if let target {
             book = nextBook
             notifier?.remove(["deliverable-\(target.id)"])
@@ -2154,8 +2161,8 @@ final class AppModel {
         applySinglePRDefault(&d)
         editFeatureDrafts { $0.save(d) }
         featureShown = d.id
-        let prompt = interviewerPrompt(project: project, description: text, attachments: attachments, repos: featureRepos(project), history: history(project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(project), questionLimit: d.questionLimit)
-        interview(d.id, prompt: prompt, expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
+        interview(d.id, prompt: self.featureInterviewerPrompt(d, description: text),
+                  expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
     }
 
     /// What the interviewer may send after the first reply: a question or a lock proposal.
@@ -2177,7 +2184,7 @@ final class AppModel {
         lockProposals[id] = nil
         featureProblems[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
+        interview(id, prompt: interviewerTurn(answer: a, newFiles: new, draft: next, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
     }
 
     /// A click on a filled line of the panel. Never while the interviewer is writing (decision 14).
@@ -2189,7 +2196,7 @@ final class AppModel {
         lockProposals[id] = nil
         if sample { sampleReopened[id] = field }
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
+        interview(id, prompt: interviewerTurn(reopen: field, newFiles: new, draft: next, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
     }
 
     /// On the lock card: something he still wants settled before the lock. Kept on the draft, so the proposal that answers it
@@ -2201,14 +2208,27 @@ final class AppModel {
         guard taken, let next = featureDraft(id), let more = next.oneMoreThing else { return }
         lockProposals[id] = nil
         let new = next.unsent(for: .interviewer)
-        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: appSettings.upkeep.interviewBudget, projectRules: projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
+        interview(id, prompt: interviewerTurn(more: more, newFiles: new, draft: next, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(next.project)), expecting: interviewerTurnKinds(next), files: new)
+    }
+
+    private func featureInterviewerPrompt(_ draft: FeatureDraft, description: String, resuming: Bool = false) -> String {
+        let clones = featureDraft(draft.id)?.sessionClones
+        let repos = clones?.key.repos ?? sessionCloneRepos(step: step9(draft.project))
+        return interviewerPrompt(project: draft.project, description: description, attachments: draft.attachments,
+                          repos: repos, history: history(draft.project), files: draft.files,
+                          stages: draft.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: draft.outputLanguage,
+                          projectRules: projectRulesText(draft.project), questionLimit: draft.questionLimit, resuming: resuming,
+                          clonePaths: clones?.paths ?? [])
     }
 
     /// One turn with the interviewer, carrying `files` (named in `prompt`). After `started` it asks for the first question straight away,
     /// with any file he attached meanwhile.
-    private func interview(_ id: String, prompt: String, expecting: Set<String>, files: [FeatureFile] = []) {
+    private func interview(_ id: String, prompt: @autoclosure @escaping @MainActor () -> String, expecting: Set<String>, files: [FeatureFile] = []) {
         work(id, String(localized: "The interviewer is reading the code", table: "AppMessages", bundle: .cherry)) {
-            let reply = try await self.ask(.interviewer, for: id, prompt: prompt, expecting: expecting, files: files)
+            try await self.prepareFeatureClones(id, for: .interview)
+            let lines = expecting.contains("started") ? [] : sessionCloneLines(paths: self.featureDraft(id)?.sessionClones?.paths ?? [])
+            let reply = try await self.ask(.interviewer, for: id, prompt: (lines + [prompt()]).joined(separator: "\n"),
+                                           expecting: expecting, files: files)
             guard self.take(reply, for: id), case .started = reply, let d = self.featureDraft(id) else { return }
             let new = d.unsent(for: .interviewer)
             let first = try await self.ask(.interviewer, for: id, prompt: interviewerTurn(newFiles: new, draft: d, budget: self.appSettings.upkeep.interviewBudget, projectRules: self.projectRulesText(d.project)), expecting: interviewerTurnKinds(d), files: new)
@@ -2267,7 +2287,8 @@ final class AppModel {
     private func featurePlannerPrompt(_ d: FeatureDraft, revising: Bool = false) -> String {
         plannerPrompt(project: d.project, deliverable: d.deliverable, research: d.plan?.research ?? [], repos: featureRepos(d.project),
                       existing: openCards(d.project), history: pastHistory(d.project), files: d.files, language: d.outputLanguage,
-                      projectRules: projectRulesText(d.project), revising: revising)
+                      projectRules: projectRulesText(d.project), revising: revising,
+                      clonePaths: featureDraft(d.id)?.sessionClones?.paths ?? [])
     }
 
     private func writeCards(_ id: String) async throws {
@@ -2275,6 +2296,7 @@ final class AppModel {
         let notes = d.plan?.research ?? []
         featureWork[id] = String(localized: "Writing the cards", table: "AppMessages", bundle: .cherry)
         step(id, .cards, round: 0)
+        try await prepareFeatureClones(id, for: .planner)
         let prompt = featurePlannerPrompt(d)
         guard take(try await ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, fresh: true, files: d.files), for: id) else { return }
         if !notes.isEmpty, featureDraft(id)?.plan?.research.isEmpty == true { changeFeature(id) { $0.plan?.research = notes } }
@@ -2288,6 +2310,7 @@ final class AppModel {
         work(id, String(localized: "The planner is changing the plan", table: "AppMessages", bundle: .cherry)) {
             self.step(id, .cards, round: 0)
             self.changeFeature(id) { $0.phase = .cards }
+            try await self.prepareFeatureClones(id, for: .planner)
             var new = d.unsent(for: .planner) // files he attached since the planner last heard: they go with this request
             var prompt: String
             if d.threads[.planner] == nil { // its thread was settled or lost: start again with everything, every file included
@@ -2295,7 +2318,9 @@ final class AppModel {
                     + "\n\n" + plannerRevision(request: text, plan: d.plan)
                 new = d.files
             } else {
-                prompt = plannerRevision(request: text, plan: d.plan, newFiles: new, projectRules: self.projectRulesText(d.project)) // his edited text goes along, to be kept
+                let lines = sessionCloneLines(paths: self.featureDraft(id)?.sessionClones?.paths ?? [])
+                let revision = plannerRevision(request: text, plan: d.plan, newFiles: new, projectRules: self.projectRulesText(d.project))
+                prompt = (lines + [revision]).joined(separator: "\n")
             }
             let research = d.plan?.research ?? []
             guard self.take(try await self.ask(.planner, for: id, prompt: prompt, expecting: FeatureReplyKind.plan, files: new), for: id) else { return }
@@ -2341,6 +2366,7 @@ final class AppModel {
         featureWork[draft.id] = String(localized: "Fixing what the check found", table: "AppMessages", bundle: .cherry)
         var editable = plan
         editable.cards = plan.cards.filter { $0.stage == nil && $0.promotes == nil }
+        try await prepareFeatureClones(draft.id, for: .planner)
         let prompt = featurePlannerPrompt(draft, revising: true) + "\n\n" + plannerRevision(findings: correction.findings, plan: editable)
         let chain = modelChain(.planner, settings: appSettings, project: step9(draft.project), repo: nil)
         let pick = chain.first { $0.provider == draft.threadProviders[.planner] }
@@ -2460,9 +2486,11 @@ final class AppModel {
             }
         }
         changeFeature(id) { $0.markCreated(created, now: Date()) } // the ids are saved with the draft, so a restart still finds the rollout
+        let cleanup = endFeatureClones(.planBecameCards(id), draft: d)
         say(String(localized: "Created \(created.count) cards in To Do", table: "AppMessages", bundle: .cherry))
         hurryTrello()
         saveCreatedFeature(id)
+        _ = await cleanup?.value
         return true
     }
 
@@ -2649,7 +2677,7 @@ final class AppModel {
                 }
                 // An iPad idea may come with no text: its title is then what the interviewer starts from.
                 let text = d.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? d.deliverable.feature : d.description
-                interview(id, prompt: interviewerPrompt(project: d.project, description: text, attachments: d.attachments, repos: featureRepos(d.project), history: history(d.project), files: d.files, stages: d.deliverable.stages, budget: appSettings.upkeep.interviewBudget, language: d.outputLanguage, projectRules: projectRulesText(d.project), questionLimit: d.questionLimit),
+                interview(id, prompt: self.featureInterviewerPrompt(d, description: text),
                           expecting: FeatureReplyKind.interview.subtracting(turnKinds), files: d.files)
             } else if d.open == nil {
                 let new = d.unsent(for: .interviewer)
@@ -2686,11 +2714,7 @@ final class AppModel {
             let resume: String
             switch role {
             case .interviewer where draft.interviewStarted:
-                let start = interviewerPrompt(project: draft.project, description: draft.description, attachments: draft.attachments,
-                                              repos: featureRepos(draft.project), history: history(draft.project), files: draft.files,
-                                              stages: draft.deliverable.stages, budget: appSettings.upkeep.interviewBudget,
-                                              language: draft.outputLanguage, projectRules: projectRulesText(draft.project),
-                                              questionLimit: draft.questionLimit, resuming: true)
+                let start = featureInterviewerPrompt(draft, description: draft.description, resuming: true)
                 resume = interviewerResume(draft, start: start, turn: prompt)
             case .planner where !fresh && draft.threads[role] != nil:
                 resume = featurePlannerPrompt(draft) + "\n\n" + prompt

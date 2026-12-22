@@ -1,7 +1,7 @@
 import Foundation
 
 public enum CloneKind: Equatable, Sendable {
-    public enum SessionKind: String, Equatable, Sendable {
+    public enum SessionKind: String, Codable, Equatable, Sendable {
         case interview, planner, chat
     }
 

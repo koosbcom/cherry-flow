@@ -256,6 +256,7 @@ public struct ChatSession: Equatable, Sendable {
     /// The conversation's write permission for `proposals.json`, given to every store this session makes. Nil: always.
     public var owner: ChatOwner?
     public private(set) var usingBackup = false
+    public var clonePaths: [SessionClone] = []
 
     private var sessionStarted: Bool
     private var sessionTag: String
@@ -550,7 +551,8 @@ public struct ChatSession: Equatable, Sendable {
             filesFolder: filesDir,
             question: question,
             attachments: copiedAttachments,
-            language: language
+            language: language,
+            clonePaths: clonePaths
         )
         let previousTurns = turns
         let claudeModel = model
@@ -723,6 +725,7 @@ public struct ChatSession: Equatable, Sendable {
         }
 
         turns = []
+        clonePaths = []
         id = nil
         sessionStarted = false
         usingBackup = false

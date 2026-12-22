@@ -1,6 +1,6 @@
 import Foundation
 
-public struct SessionClone: Equatable, Sendable {
+public struct SessionClone: Codable, Equatable, Sendable {
     public let repo: String
     public let path: URL
 
@@ -11,7 +11,7 @@ public struct SessionClone: Equatable, Sendable {
 }
 
 /// The open session and the repository list captured when its clones were requested.
-public struct SessionKey: Equatable, Sendable {
+public struct SessionKey: Codable, Equatable, Sendable {
     public let kind: CloneKind.SessionKind
     public let id: String
     public let repos: [String]
