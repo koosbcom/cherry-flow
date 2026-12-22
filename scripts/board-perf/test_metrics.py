@@ -1,6 +1,6 @@
 import unittest
 
-from measure import validate
+from measure import validate, validate_rapid
 from metrics import compare, idle, latency, quantile
 
 
@@ -50,6 +50,22 @@ class MetricsTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 validate(invalid, "sample", 1, 1, [], (1, 1))
+
+    def test_rapid_selection_checks_app_events_before_final_cards(self):
+        events = [
+            {"action": "rapid-press", "index": 0, "start_ns": 1_000_000, "end_ns": 5_000_000, "observed": ["Billing"]},
+            {"action": "rapid-press", "index": 1, "start_ns": 6_000_000, "end_ns": 9_000_000, "observed": ["Mobile"]},
+            {"action": "rapid-press", "index": 2, "start_ns": 10_000_000, "end_ns": 13_000_000, "observed": ["Billing"]},
+            {"action": "rapid-final", "index": 0, "start_ns": 14_000_000, "end_ns": 25_000_000,
+             "observed": ["Billing", "sample-92"]},
+        ]
+        logs = ["0 project-selected|Mobile", "3000000 project-selected|Billing",
+                "7000000 project-selected|Mobile", "11000000 project-selected|Billing"]
+        self.assertEqual(validate_rapid(events, "sample", logs), [2, 6, 10])
+        with self.assertRaises(ValueError):
+            validate_rapid(events, "sample", logs[:2] + logs[3:])
+        with self.assertRaises(ValueError):
+            validate_rapid(events, "sample", logs[:3] + ["26000000 project-selected|Billing"])
 
     def test_incomparable_inputs(self):
         baseline = {"configuration": "release", "fixture": "large-v1", "cards": 1200}

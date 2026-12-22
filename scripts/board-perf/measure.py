@@ -251,7 +251,7 @@ def mach_timebase():
     return info.numer, info.denom
 
 
-def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None, rapid=False):
+def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None, rapid=False, check_selection_events=False):
     metadata, binaries = build
     log = output.with_suffix(".log")
     with fixture(binaries, mass, scenario) as (env, _):
@@ -292,12 +292,15 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
                 [[str(SAMPLE["cards"]), str(SAMPLE["projects"])]])
     refreshes = [int(line.split()[0]) for line in lines if line.endswith(" board-read")]
     if rapid:
-        validate_rapid(events[-4:], mass)
+        selection_ms = validate_rapid(events[-4:], mass, lines if check_selection_events else None)
         events = events[:-4]
-    return validate(events, mass, repetitions, seconds, refreshes, cpu_timebase)
+    metrics = validate(events, mass, repetitions, seconds, refreshes, cpu_timebase)
+    if rapid and check_selection_events:
+        metrics["rapid_selection_events_ms"] = [selection_ms]
+    return metrics
 
 
-def validate_rapid(events, mass):
+def validate_rapid(events, mass, app_log_lines=None):
     first, second = MASSES[mass]["targets"]
     expected = [("rapid-press", 0, first[:1]), ("rapid-press", 1, second[:1]),
                 ("rapid-press", 2, first[:1]), ("rapid-final", 0, first[:2])]
@@ -307,6 +310,17 @@ def validate_rapid(events, mass):
         if not last_end <= event["start_ns"] <= event["end_ns"]:
             raise ValueError("rapid selection timestamps out of order")
         last_end = event["end_ns"]
+    if app_log_lines is None:
+        return None
+
+    begin, end = events[0]["start_ns"], events[-1]["end_ns"]
+    handled = []
+    for line in app_log_lines:
+        timestamp, _, message = line.partition(" project-selected|")
+        if message and begin <= int(timestamp) <= end:
+            handled.append((int(timestamp), message))
+    compare([project for _, project in handled], [first[0], second[0], first[0]])
+    return [(timestamp - begin) / 1e6 for timestamp, _ in handled]
 
 
 def validate(events, mass, repetitions, seconds, refreshes, cpu_timebase):
@@ -392,14 +406,15 @@ def measure(args):
                 kind = "warmup" if index == 0 else f"run-{index}"
                 data = trial(build, mass, args.output / f"{mass}-{label}-{kind}.jsonl", driver,
                              args.repetitions, args.idle if index == 1 else 1, cpu_timebase,
-                             scenario=scenario, rapid=args.rapid)
+                             scenario=scenario, rapid=args.rapid, check_selection_events=label == "candidate")
                 if index:
                     for key, value in data.items():
                         if key != "idle" or index == 1:
                             collected[label].setdefault(key, []).extend(value if key != "idle" else [value])
         report["measurements"][mass] = {
             label: {key: ({"n": len(values), "median_ms": quantile(values, .5), "p95_ms": quantile(values, .95)}
-                          if key != "idle" else values[0]) for key, values in collection.items()}
+                          if key not in ("idle", "rapid_selection_events_ms") else
+                          values[0] if key == "idle" else values) for key, values in collection.items()}
             for label, collection in collected.items()
         }
         write_json(args.output / "report.json", report)
