@@ -39,6 +39,8 @@ public struct AddedSection: Codable, Equatable, Sendable {
     public var businesses: [String: Int] = [:]
     /// "owner/name" → repo.
     public var repos: [String: AddedRepo] = [:]
+    /// "owner/name" → ISO 8601 removal timestamp, for the dispatcher to stop work on the repo.
+    public var removedRepos: [String: String]?
     public init() {}
 }
 
