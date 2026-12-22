@@ -28,11 +28,7 @@ struct RootView: View {
             Sidebar()
             ZStack(alignment: .trailing) {
                 screenArea
-                if let task = model.task(model.openTask) {
-                    TaskDetail(task: task)
-                        .padding(CGFloat(CardPanelLayout.inset))
-                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
-                }
+                    .overlay(alignment: .trailing) { SelectedCardPanel() }
                 if model.chatOpen {
                     ChatPanel()
                         .padding(10)
@@ -68,7 +64,6 @@ struct RootView: View {
         }
         // One backdrop for the whole window; the flow has its own places for the spheres.
         .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
-        .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(still ? nil : .cherrySpring, value: model.repoBusy)
@@ -105,9 +100,10 @@ struct RootView: View {
     /// cannot move. No `scrollDisabled` here: it would reach the screens' own scroll views. The scroll view is always
     /// there, so opening the panel never rebuilds the screen.
     private var screenArea: some View {
-        let panelOpen = model.task(model.openTask) != nil
-        let docked = CardPanelLayout.docks(contentWidth: Double(zone), panelOpen: panelOpen)
-        let room = CGFloat(CardPanelLayout.room(contentWidth: Double(zone), panelOpen: panelOpen))
+        let widthBesideSidebar = Double(zone)
+        // Wide windows do not need to observe selection to lay out the board.
+        let docked = widthBesideSidebar < CardPanelLayout.docksBelow && model.panelTask != nil
+        let room = CGFloat(CardPanelLayout.room(contentWidth: widthBesideSidebar, panelOpen: docked))
         let width = zone > 0 ? CGFloat(CardPanelLayout.layoutWidth(room: Double(room), board: model.screen == .board)) : nil
         let fits = width.map { $0 <= room + 0.5 } ?? true
         return ScrollView(.horizontal) {
@@ -119,6 +115,7 @@ struct RootView: View {
         .scrollClipDisabled(fits)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.trailing, docked ? CGFloat(CardPanelLayout.reserved) : 0)
+        .animation(still ? nil : .cherrySpring, value: docked)
     }
 
     @ViewBuilder private var content: some View {
@@ -154,6 +151,44 @@ struct RootView: View {
                 .surfaceCapsule()
                 .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+private struct SelectedCardPanel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        let task = model.panelTask
+        return ZStack {
+            if let task {
+                TaskDetail(task: task)
+                    .transition(.identity)
+            }
+        }
+        .frame(width: CardPanelLayout.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20))
+        .pane()
+        .dismissOnOutsideClick(
+            id: "task-detail",
+            isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
+            kind: .overlay,
+            zOrder: PanelLayer.taskDetail,
+            canDismiss: {
+                guard let card = model.openTask else { return false }
+                return model.cardRelationsDraft(for: card)?.saving != true
+            }
+        ) {
+            model.openTask = nil
+        }
+        .animation(still ? nil : .cherrySpring) { panel in
+            panel.opacity(task == nil ? 0 : 1)
+                .offset(x: task == nil && !still ? 20 : 0)
+        }
+        .accessibilityHidden(task == nil)
+        .allowsHitTesting(task != nil)
+        .padding(CGFloat(CardPanelLayout.inset))
     }
 }
 
