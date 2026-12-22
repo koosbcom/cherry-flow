@@ -41,21 +41,44 @@ extension AppModel {
         sample ? nil : repos
     }
 
+    /// Drops derived card data when its board inputs change.
+    func invalidateCardRelationsIndex() {
+        cachedCardRelationsIndex = nil
+        cachedDependencyPickerOptions = nil
+        cardRelationsIndexRevision &+= 1
+    }
+
+    /// Reuse the board index across panel renders for the same board revision.
+    var currentCardRelationsBoardIndex: CardRelationsBoardIndex {
+        let origin = currentCardRelationsOrigin
+        if let hit = cachedCardRelationsIndex, hit.revision == cardRelationsIndexRevision, hit.origin == origin {
+            return hit.index
+        }
+        let built = CardRelationsBoardIndex(
+            lists: trello.value ?? [],
+            tasks: snapshot.tasks,
+            dispatcher: files.value,
+            resolvedCards: Array((resolvedCardInfo[origin] ?? [:]).values)
+        )
+        cachedCardRelationsIndex = (cardRelationsIndexRevision, origin, built)
+        return built
+    }
+
     /// Current raw description of a card from memory.
     func cardDesc(for task: TaskItem) -> String {
-        trelloCard(task.id)?.desc ?? details[task.id]?.desc ?? ""
+        currentCardRelationsBoardIndex.descriptionsByCardID[task.id] ?? details[task.id]?.desc ?? ""
     }
 
     /// Repositories shown on the card panel (read mode), parsed identically to edit mode.
     func displayedCardRepos(for task: TaskItem) -> [String] {
-        if let card = trelloCard(task.id) { return cardRepos(card.desc) }
+        if let desc = currentCardRelationsBoardIndex.descriptionsByCardID[task.id] { return cardRepos(desc) }
         if let desc = details[task.id]?.desc { return cardRepos(desc) }
         return task.cardRepos
     }
 
     /// Dependencies shown on the card panel (read mode), parsed identically to edit mode.
     func displayedCardDependencies(for task: TaskItem) -> [String] {
-        if let card = trelloCard(task.id) { return cardDependencies(card.desc) }
+        if let desc = currentCardRelationsBoardIndex.descriptionsByCardID[task.id] { return cardDependencies(desc) }
         if let desc = details[task.id]?.desc { return cardDependencies(desc) }
         var out: [String] = []
         var seen: Set<String> = []
@@ -73,6 +96,9 @@ extension AppModel {
         extraResolved: [ResolvedCardInfo] = []
     ) -> CardDependencyContext {
         let activeOrigin = origin ?? currentCardRelationsOrigin
+        if lists == nil && extraResolved.isEmpty && activeOrigin == currentCardRelationsOrigin {
+            return currentCardRelationsBoardIndex.context(for: task.id, shortLink: task.shortLink)
+        }
         let cached = Array((resolvedCardInfo[activeOrigin] ?? [:]).values)
         return CardDependencyContext(
             cardID: task.id,
@@ -83,38 +109,16 @@ extension AppModel {
         )
     }
 
-    func cardDependencyTitle(for ref: String, task: TaskItem) -> String? {
-        let context = cardDependencyContext(for: task)
-        let targetKey = cardDependencyKey(context.resolve(ref) ?? ref)
-        if let card = trello.value?.lazy.flatMap(\.cards).first(where: {
-            cardDependencyKey($0.id) == targetKey || cardDependencyKey($0.shortLink) == targetKey
-        }) {
-            return parseTitle(card.name).title
-        }
-        if let match = snapshot.tasks.first(where: {
-            cardDependencyKey($0.id) == targetKey || cardDependencyKey($0.shortLink) == targetKey
-        }) {
-            return match.title
-        }
-        if let resolved = resolvedCardInfo[currentCardRelationsOrigin]?.values.first(where: {
-            cardDependencyKey($0.id) == targetKey || cardDependencyKey($0.shortLink) == targetKey
-        }) {
-            return resolved.title
-        }
-        return nil
+    func cardDependencyTitle(for ref: String) -> String? {
+        currentCardRelationsBoardIndex.title(for: ref)
     }
 
-    func cardDependencyTaskID(for ref: String, task: TaskItem) -> String? {
-        let context = cardDependencyContext(for: task)
-        guard let resolved = context.resolve(ref) else { return nil }
-        let targetKey = cardDependencyKey(resolved)
-        return snapshot.tasks.first(where: {
-            cardDependencyKey($0.id) == targetKey || cardDependencyKey($0.shortLink) == targetKey
-        })?.id
+    func cardDependencyTaskID(for ref: String) -> String? {
+        currentCardRelationsBoardIndex.taskID(for: ref)
     }
 
-    func isKnownCardDependency(_ ref: String, for task: TaskItem) -> Bool {
-        cardDependencyContext(for: task).isKnown(ref)
+    func isKnownCardDependency(_ ref: String) -> Bool {
+        currentCardRelationsBoardIndex.isKnown(ref)
     }
 
     /// Resolves any dependency references on a card missing from open lists/dispatcher (such as archived cards) via CherryAgent.
@@ -123,14 +127,21 @@ extension AppModel {
         let deps = cardDependencies(desc)
         guard !deps.isEmpty else { return }
         let lists = trello.value ?? []
-        let selfShort = trelloCard(cardID)?.shortLink ?? cardID
-        let context = CardDependencyContext(
-            cardID: cardID,
-            cardShortLink: selfShort,
-            lists: lists,
-            dispatcher: files.value,
-            resolvedCards: Array((resolvedCardInfo[origin] ?? [:]).values)
-        )
+        let context: CardDependencyContext
+        if origin == currentCardRelationsOrigin {
+            let index = currentCardRelationsBoardIndex
+            let selfShort = index.shortLinksByCardID[cardID] ?? cardID
+            context = index.context(for: cardID, shortLink: selfShort)
+        } else {
+            let selfShort = trelloCard(cardID)?.shortLink ?? cardID
+            context = CardDependencyContext(
+                cardID: cardID,
+                cardShortLink: selfShort,
+                lists: lists,
+                dispatcher: files.value,
+                resolvedCards: Array((resolvedCardInfo[origin] ?? [:]).values)
+            )
+        }
         let missing = deps.filter { !context.isKnown($0) && !context.isSelf($0) }
         guard !missing.isEmpty else { return }
         Task {
@@ -223,21 +234,54 @@ extension AppModel {
         }
     }
 
+    private func cachedProjectRepos(_ project: String, index: CardRelationsBoardIndex) -> [String] {
+        let served = sample ? index.taskReposSet : repos ?? []
+        let cards = index.cardReposByProject[project] ?? []
+        let business: String?
+        if sample {
+            business = nil
+        } else {
+            let kept = step9ByProject[project]?.business.flatMap { configBusinesses.contains($0.lowercased()) ? $0.lowercased() : nil }
+            let added = step9ByProject[project]?.added?.building == true ? addedBusinessName(step9ByProject[project]?.added?.business ?? "") : nil
+            business = kept ?? dispatcherBusiness(project: project, businesses: configBusinesses) ?? added
+        }
+        return projectRepoSources(
+            project: project,
+            business: business,
+            served: served,
+            configRepos: sample ? [:] : repoBusinesses,
+            projects: step9ByProject,
+            cardRepos: cards,
+            configServed: sample ? [] : configServedRepos
+        ).map(\.repo)
+    }
+
     func cardRelationRepoPickerOptions(for task: TaskItem, excluding current: [String]) -> (project: [String], other: [String]) {
-        let own = featureRepos(task.project)
-        let others = Set(taskRepos).union(snapshot.tasks.flatMap { $0.cardRepos + [$0.repo, $0.cardRepo].compactMap { $0 } })
+        _ = servedReposVersion
+        let index = currentCardRelationsBoardIndex
+        let own = cachedProjectRepos(task.project, index: index)
+        let others = (repos ?? []).union(index.boardRepos)
         return cardRelationRepoSuggestions(projectRepos: own, otherRepos: Array(others), excluding: current)
     }
 
     func cardRelationDependencyPickerOptions(for task: TaskItem, excluding current: [String]) -> (project: [CardDependencyOption], other: [CardDependencyOption]) {
-        let context = cardDependencyContext(for: task)
-        return cardRelationDependencySuggestions(
+        let origin = currentCardRelationsOrigin
+        if let hit = cachedDependencyPickerOptions,
+           hit.revision == cardRelationsIndexRevision,
+           hit.origin == origin,
+           hit.cardID == task.id,
+           hit.excluding == current {
+            return hit.options
+        }
+        let options = cardRelationDependencySuggestions(
             project: task.project,
             tasks: snapshot.tasks,
             lists: trello.value ?? [],
             excluding: current,
-            context: context
+            context: cardDependencyContext(for: task)
         )
+        cachedDependencyPickerOptions = (cardRelationsIndexRevision, origin, task.id, current, options)
+        return options
     }
 
     func beginEditingCardRelations(for task: TaskItem) {
@@ -329,6 +373,7 @@ extension AppModel {
     }
 
     func liveCardRelationsValidationProblem(for task: TaskItem) -> String? {
+        _ = servedReposVersion
         let origin = currentCardRelationsOrigin
         let key = CardRelationsDraftKey(origin: origin, cardID: task.id)
         guard let draft = cardRelationsDrafts[key] else { return nil }
