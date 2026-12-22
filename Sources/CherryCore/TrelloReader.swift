@@ -71,7 +71,7 @@ public func trelloIdDate(_ id: String) -> Date? {
 
 public struct BadDate: Error { public var text: String }
 
-private func date(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
+private func commentDate(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
 
 public func decodeLists(_ data: Data) throws -> [TrelloList] {
     struct L: Decodable { var name: String; var cards: [C]? }
@@ -79,7 +79,7 @@ public func decodeLists(_ data: Data) throws -> [TrelloList] {
     struct Tag: Decodable { var name: String? }
     return try JSONDecoder().decode([L].self, from: data).map { l in
         TrelloList(name: l.name, cards: try (l.cards ?? []).map { c in
-            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try date(c.dateLastActivity),
+            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try commentDate(c.dateLastActivity),
                        created: c.dateCreated.flatMap(isoDate))
         })
     }
@@ -95,9 +95,23 @@ public func boardIdOfLists(_ data: Data) -> String? {
     return id
 }
 
+private struct CommentAction: Decodable {
+    struct Content: Decodable { var text: String? }
+    var id: String?
+    var date: String
+    var data: Content
+
+    func comment() throws -> TrelloComment? {
+        try data.text.map { TrelloComment(at: try commentDate(date), text: $0, id: id) }
+    }
+}
+
 public func decodeComments(_ data: Data) throws -> [TrelloComment] {
-    struct A: Decodable { struct D: Decodable { var text: String? }; var id: String?; var date: String; var data: D }
-    return try JSONDecoder().decode([A].self, from: data).compactMap { a in try a.data.text.map { TrelloComment(at: try date(a.date), text: $0, id: a.id) } }
+    try JSONDecoder().decode([CommentAction].self, from: data).compactMap { try $0.comment() }
+}
+
+public func decodeComment(_ data: Data) throws -> TrelloComment? {
+    try JSONDecoder().decode(CommentAction.self, from: data).comment()
 }
 
 /// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.
