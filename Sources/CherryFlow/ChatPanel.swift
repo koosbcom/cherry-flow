@@ -708,6 +708,7 @@ private struct ChatProposalBox: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var confirmingModelChange = false
     /// CF-390: bumped once when Applied arrives, to pulse the check.
     @State private var pulse = 0
     /// The pulse waiting for the Applied label to come in; cancelled if Reduce Motion turns on first.
@@ -772,6 +773,7 @@ private struct ChatProposalBox: View {
                 String(localized: "Creates a card", table: "Shell", bundle: .cherry)
             }
         case .answerDecision: String(localized: "Answers the decision as you", table: "Shell", bundle: .cherry)
+        case .changeModel: String(localized: "Changes the builder model", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -783,6 +785,7 @@ private struct ChatProposalBox: View {
         case .move: "arrow.right.square"
         case .create: "plus.square"
         case .answerDecision: "checkmark.bubble"
+        case .changeModel: "arrow.triangle.2.circlepath"
         }
     }
 
@@ -943,7 +946,11 @@ private struct ChatProposalBox: View {
                     .transition(phaseTransition)
                 case .button:
                     Button {
-                        model.applyChat(item.id)
+                        if proposal.kind == .changeModel {
+                            confirmingModelChange = true
+                        } else {
+                            model.applyChat(item.id)
+                        }
                     } label: {
                         Text(String(localized: "Apply", table: "Shell", bundle: .cherry))
                             .font(.system(size: 13, weight: .semibold))
@@ -957,6 +964,19 @@ private struct ChatProposalBox: View {
             }
             .frame(minHeight: 30)
             .animation(Motion.a(.cherrySpring, still), value: phase)
+        }
+        .confirmationDialog(
+            String(localized: "Change the builder model?", table: "Shell", bundle: .cherry),
+            isPresented: $confirmingModelChange, titleVisibility: .visible
+        ) {
+            Button(String(localized: "Apply", table: "Shell", bundle: .cherry)) {
+                model.applyChat(item.id, confirmedModelChange: true)
+            }
+            Button(String(localized: "Cancel", table: "Common", bundle: .cherry), role: .cancel) {}
+        } message: {
+            if let before = proposal.before, let after = proposal.model {
+                Text("The next builder run will use \(after) in place of \(before).", tableName: "Shell", bundle: .cherry)
+            }
         }
         .onChange(of: phase) { old, new in
             pendingPulse?.cancel()
@@ -1100,6 +1120,7 @@ private struct ChatProposalDiff: View {
                 String(localized: "New card", table: "Shell", bundle: .cherry)
             }
         case .answerDecision: String(localized: "Decision answer (as you)", table: "Shell", bundle: .cherry)
+        case .changeModel: String(localized: "Builder model", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -1133,6 +1154,8 @@ private struct ChatProposalDiff: View {
                 missing.append("title")
             }
             return missing
+        case .changeModel:
+            return proposal.model == nil ? ["builder model"] : []
         case .answerDecision:
             let after = proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return after.isEmpty ? ["answer"] : []
@@ -1194,6 +1217,11 @@ private struct ChatProposalDiff: View {
                     out.append(contentsOf: bodyLines)
                 }
             }
+            return out
+        case .changeModel:
+            var out: [ChatDiffLine] = []
+            if let before = proposal.before { out.append(ChatDiffLine(kind: .remove, text: before)) }
+            if let after = proposal.model { out.append(ChatDiffLine(kind: .add, text: after)) }
             return out
         case .answerDecision:
             var out: [ChatDiffLine] = []
