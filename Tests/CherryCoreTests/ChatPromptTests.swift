@@ -40,6 +40,25 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
 }
 
 @Suite struct ChatPromptTests {
+    @Test func chatListsSessionClonesAndKeepsTheGoldenWithNone() throws {
+        let paths = sessionClonePlan(kind: .chat, id: "chat-1", repos: ["owner/x", "owner/y"], root: URL(fileURLWithPath: "/work/clones"))
+        let material = sampleMaterial(project: "Shop", selected: "CF-12",
+                                      repoFolders: ["acme/shop-api": URL(fileURLWithPath: "/w/shop-api", isDirectory: true)],
+                                      history: ["acme/shop-api": "abc1234 Keep the cart\n 1 file changed"],
+                                      vault: URL(fileURLWithPath: "/tmp/vaults/Shop", isDirectory: true))
+        let context = ChatScreenContext(screen: "Decisions", project: "Shop", decisionCard: "CF-12")
+        let attachments = [ChatAttachment(name: "crash.log", path: "/tmp/cherry-flow-support/chat/crash.log", bytes: 42)]
+        func prompt(_ clones: [SessionClone]) -> String {
+            chatPrompt(material: material, context: context, filesFolder: filesURL, question: "O que você faria, e por quê?",
+                       attachments: attachments, clonePaths: clones)
+        }
+        let golden = try Data(contentsOf: packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/prompts-en/chat.txt"))
+        #expect(Data(prompt([]).utf8) == golden)
+        let text = prompt(paths)
+        #expect(text.contains("Read the code of owner/x at /work/clones/cf-chat-chat-1-owner-x (read-only clone, deleted when this session ends)"))
+        #expect(text.contains("Read the code of owner/y at /work/clones/cf-chat-chat-1-owner-y (read-only clone, deleted when this session ends)"))
+    }
+
     @Test("S1 S4 turn 1 carries Board and card id, turn 2 carries Deliverables and deliverable id in own context blocks")
     func turnsCarryOwnContextBlocks() throws {
         let material = sampleMaterial(selected: "CF-12")

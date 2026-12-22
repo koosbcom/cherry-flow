@@ -37,12 +37,14 @@ public struct HelperContext: Sendable {
 private let marker = "=== The question ==="
 let readOnly = "You only explain, so change nothing: never edit, commit, push, merge, deploy, comment anywhere, message anyone or another thread, or switch the branch of an existing checkout."
 
-public func helperPrompt(_ c: HelperContext, question: String, language: OutputLanguage = .en, history: HelperHistory? = nil) -> String {
+public func helperPrompt(_ c: HelperContext, question: String, language: OutputLanguage = .en, history: HelperHistory? = nil, clonePaths: [SessionClone] = []) -> String {
     let comments = c.comments.sorted { $0.at < $1.at }.suffix(12).map { "- \($0.text.prefix(1500))" }.joined(separator: "\n")
     let blocks: [(String, String?)] = [("What the task is waiting for", c.ask), ("The card", c.desc), ("The last failed review, complete", c.review),
                                        ("The latest comments on the card", comments.isEmpty ? nil : comments), ("Earlier questions and answers", history?.promptText)]
     // The question is the last thing the helper reads, so the language block goes just before it. Nothing in English.
     let lang = language == .en ? "" : languageBlock(language, alsoVerbatim: helperVerbatim) + "\n\n"
+    let repoDetails = clonePaths.isEmpty ? c.folder.map { ", local clone at \($0)" } ?? ""
+        : "\n" + sessionCloneLines(paths: clonePaths).joined(separator: "\n")
     let text = """
     Someone has to decide something about a task that coding agents work on, and wants to understand it first. Help them. They decide, not you, and they give their answer elsewhere. Your reply reaches only them, not the agents.
 
@@ -62,7 +64,7 @@ public func helperPrompt(_ c: HelperContext, question: String, language: OutputL
     \(explainCatalog)
 
     Task: \(c.title) (\(c.link))
-    Repo: \(c.repo)\(c.folder.map { ", local clone at \($0)" } ?? "")
+    Repo: \(c.repo)\(repoDetails)
     Pull request: \(c.pr?.absoluteString ?? "none yet")
 
     \(blocks.compactMap { name, text in text.map { "=== \(name) ===\n\($0)" } }.joined(separator: "\n\n"))

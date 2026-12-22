@@ -40,6 +40,11 @@ public func validCloneID(_ id: String) -> Bool {
 }
 
 public func clonePath(root: URL = defaultCloneRoot, kind: CloneKind, repo: String) -> URL? {
+    guard let folder = plannedClonePath(root: root, kind: kind, repo: repo), !isCloneSymlink(folder) else { return nil }
+    return folder
+}
+
+func plannedClonePath(root: URL, kind: CloneKind, repo: String) -> URL? {
     let (label, id) = kind.folderParts
     guard root.isFileURL, validCloneRepo(repo), validCloneID(id) else { return nil }
 
@@ -47,9 +52,7 @@ public func clonePath(root: URL = defaultCloneRoot, kind: CloneKind, repo: Strin
     let name = "cf-\(label)-\(id)-\(slug)"
     guard name.utf8.count <= 255 else { return nil }
 
-    let folder = root.standardizedFileURL.appendingPathComponent(name, isDirectory: true)
-    guard !isCloneSymlink(folder) else { return nil }
-    return folder
+    return root.standardizedFileURL.appendingPathComponent(name, isDirectory: true)
 }
 
 public struct CloneCommand: Equatable, Sendable {

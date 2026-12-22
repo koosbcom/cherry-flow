@@ -141,7 +141,8 @@ public func chatPrompt(
     filesFolder: URL,
     question: String,
     attachments: [ChatAttachment] = [],
-    language: OutputLanguage = .en
+    language: OutputLanguage = .en,
+    clonePaths: [SessionClone] = []
 ) -> String {
     let knownProjectRepos = resolvedProjectRepos(for: material)
     let projectRepoLines: String = knownProjectRepos.isEmpty
@@ -150,11 +151,16 @@ public func chatPrompt(
 
     let unassignedSection = unassignedRepoSection(material.unassignedRepos)
 
-    let repoLines: String = material.repoFolders.isEmpty
-        ? "- (none)"
-        : material.repoFolders.sorted { $0.key < $1.key }.map { repo, folder in
+    let repoLines: String
+    if !clonePaths.isEmpty {
+        repoLines = sessionCloneLines(paths: clonePaths).joined(separator: "\n")
+    } else if material.repoFolders.isEmpty {
+        repoLines = "- (none)"
+    } else {
+        repoLines = material.repoFolders.sorted { $0.key < $1.key }.map { repo, folder in
             "- \(repo): \(folder.path)"
         }.joined(separator: "\n")
+    }
 
     let historyNames = historyFileNames(for: material.history.keys)
     let historyLines: String = material.history.isEmpty
