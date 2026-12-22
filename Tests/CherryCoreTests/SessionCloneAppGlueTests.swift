@@ -72,7 +72,8 @@ extension SessionCloneAppGlueTests {
         for file in files {
             let lines = try sourceLines("Sources/CherryFlow/\(file)")
             #expect(unlocalizedLiterals(in: lines).isEmpty, "\(file)")
-            #expect(untranslatedSentences(in: lines, allow: "AppMessages").isEmpty, "\(file)")
+            let machineReadTable = file == "CherryFlowApp.swift" ? "Shell" : "AppMessages"
+            #expect(untranslatedSentences(in: lines, allow: machineReadTable).isEmpty, "\(file)")
         }
     }
 }
