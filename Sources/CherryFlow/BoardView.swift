@@ -359,7 +359,10 @@ struct TaskDetail: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    if let repo = task.repo { Text(repo).foregroundStyle(Color.soft).textSelection(.enabled) }
+                    let headerRepos = model.displayedCardRepos(for: task)
+                    if !headerRepos.isEmpty {
+                        Text(verbatim: headerRepos.joined(separator: ", ")).foregroundStyle(Color.soft).textSelection(.enabled)
+                    }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let loop = task.loop, loop.looping {
@@ -377,6 +380,7 @@ struct TaskDetail: View {
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
                 FeatureMenu(task: task)
+                CardRelationsSection(task: task)
                 progress
                 if model.onCherry { CardExtras(task: task) }
                 VStack(spacing: 8) {
@@ -397,7 +401,8 @@ struct TaskDetail: View {
             id: "task-detail",
             isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
             kind: .overlay,
-            zOrder: PanelLayer.taskDetail
+            zOrder: PanelLayer.taskDetail,
+            canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }
         ) {
             model.openTask = nil
         }

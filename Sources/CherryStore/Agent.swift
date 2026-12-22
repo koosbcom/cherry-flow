@@ -115,7 +115,7 @@ public final class Router: @unchecked Sendable {
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
         do { return try route(r) }
         catch let e as StoreError {
-            let status = switch e { case .noCard, .noList: 404; case .notAllowed: 403; case .notEmpty, .moved, .waitsForAccess: 409; case .sqlite: 500 }
+            let status = switch e { case .noCard, .noList: 404; case .notAllowed: 403; case .notEmpty, .moved, .conflict, .waitsForAccess: 409; case .sqlite: 500 }
             return fail(status, e.message)
         }
         catch let e as BadRequest { return fail(400, e.message) }
@@ -150,7 +150,7 @@ public final class Router: @unchecked Sendable {
             return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: waiting, options: [.sortedKeys]))
         }
         if route("GET", "1/boards/*/lists") != nil { return HTTPResponse(status: 200, body: try store.lists(shown: app)) }
-        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app)) }
+        if let id = route("GET", "1/cards/*")?.first { return HTTPResponse(status: 200, body: try store.card(id, shown: app, includeDesc: r.query["includeDesc"] == "1")) }
         if let id = route("PUT", "1/cards/*")?.first {
             let a = try author(), list = field("idList"), name = form["name"] ?? r.query["name"], desc = form["desc"] ?? r.query["desc"]
             guard list != nil || name != nil || desc != nil else { throw BadRequest(message: "Nothing to change: send idList, name or desc.") }
@@ -158,7 +158,7 @@ public final class Router: @unchecked Sendable {
             if comment != nil, list == nil { throw BadRequest(message: "A comment goes with a move only; post it on its own otherwise.") }
             // CF-312: the combined write is the user's "Mark as delivered"; nobody else makes it.
             if comment != nil, a != .user { throw StoreError.notAllowed("Only the user moves a card and comments on it in one write.") }
-            try store.updateCard(id, name: name, desc: desc, toList: list, ifList: field("ifList"), ifNoNewerThan: field("ifNoNewerThan"), comment: comment, by: a)
+            try store.updateCard(id, name: name, desc: desc, toList: list, ifList: field("ifList"), ifDesc: form["ifDesc"] ?? r.query["ifDesc"], ifNoNewerThan: field("ifNoNewerThan"), comment: comment, by: a)
             return HTTPResponse(status: 200, body: try store.card(id, shown: app))
         }
         if let id = route("POST", "1/cards/*/actions/comments")?.first {

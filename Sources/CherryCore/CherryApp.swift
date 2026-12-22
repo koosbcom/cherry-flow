@@ -8,7 +8,7 @@ import FoundationNetworking
 /// In every request to CherryAgent, so `cutover.sh check` can tell that a built app has this code.
 public let cherryFlowStoreMarker = "cherry-flow-store-v1"
 
-public enum CardStore: Equatable, Sendable { case trello, cherry(socket: String) }
+public enum CardStore: Equatable, Hashable, Sendable { case trello, cherry(socket: String) }
 
 /// From the dispatcher's `config.json`. Anything unclear means Trello, where the dispatcher would be too.
 public func cardStore(config: Data) -> CardStore {
@@ -55,11 +55,15 @@ public struct CherryWriter: Sendable {
     public func comments(card: String) -> URLRequest { request("GET", "/1/cards/\(card)/actions", [("filter", "commentCard"), ("limit", "50")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
     public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
-    public func edit(card: String, name: String? = nil, desc: String? = nil) -> URLRequest {
+    /// Resolves one card (including archived cards) through CherryAgent.
+    public func card(_ id: String, includeDesc: Bool = true) -> URLRequest { request("GET", "/1/cards/\(id)", includeDesc ? [("includeDesc", "1")] : [], form: nil) }
+    public func edit(card: String, name: String? = nil, desc: String? = nil, ifList: String? = nil, ifDesc: String? = nil) -> URLRequest {
         var form: [String: String] = [:]
         if let name { form["name"] = name }
         if let desc { form["desc"] = desc }
-        return request("PUT", "/1/cards/\(card)", [], form: form.isEmpty ? nil : form)
+        if let ifDesc { form["ifDesc"] = ifDesc }
+        let query: [(String, String)] = ifList.map { [("ifList", $0)] } ?? []
+        return request("PUT", "/1/cards/\(card)", query, form: form.isEmpty ? nil : form)
     }
     /// Every card of a feature in one call, created all or nothing (step 4, R72).
     public func createFeature(cards: [NewFeatureCard]) -> URLRequest {

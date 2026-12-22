@@ -129,6 +129,11 @@ final class AppModel {
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen
     var commentDrafts: [String: String] = [:]
+    var cardRelationsDrafts: [CardRelationsDraftKey: CardRelationsDraft] = [:] // CF-504: pending repository & dependency edits bound to card origin
+    var resolvedCardInfo: [CardRelationsOrigin: [String: ResolvedCardInfo]] = [:] // CF-504: archived/single-card lookups cached per board origin
+    @ObservationIgnored var unresolvedCardProbes: [CardRelationsOrigin: Set<String>] = [:] // CF-504: avoids re-polling truly missing deps every board tick
+    @ObservationIgnored var savedCardDescriptions: [CardRelationsDraftKey: SavedCardDescription] = [:] // CF-504: guards saved edits against stale board polls
+    @ObservationIgnored var boardWriteSeq: UInt64 = 0 // CF-504: monotonic write counter for board read reconciliation
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
 
@@ -172,16 +177,16 @@ final class AppModel {
     @ObservationIgnored private var nextTrello = Date.distantPast
     @ObservationIgnored private var bookBoard: String? // nil while the file of this board was not read
     @ObservationIgnored private var triedBoard: String?
-    @ObservationIgnored private var trelloBoard: String?
+    @ObservationIgnored private(set) var trelloBoard: String?
     @ObservationIgnored private(set) var trelloBoardCanonical: String? // CF-288: the board's own id from the last board read
-    @ObservationIgnored private var trelloStore: CardStore?
+    @ObservationIgnored private(set) var trelloStore: CardStore?
     /// CF-312: the store the board on screen was read from, and when that read began.
     @ObservationIgnored private(set) var snapshotStore: CardStore?
     @ObservationIgnored private(set) var boardReadBegun: Date?
     @ObservationIgnored private var readBegun: Date?
     /// CF-312: the dispatcher folder the board on screen, and the dispatcher's files, were read from.
     @ObservationIgnored private(set) var snapshotFolder: String?
-    @ObservationIgnored private var readFolder: String?
+    @ObservationIgnored private(set) var readFolder: String?
     @ObservationIgnored private(set) var filesFolder: String?
     @ObservationIgnored private(set) var lists: [ListKind: String] = [:] // list ids on Cherry Flow, from the last board read
     @ObservationIgnored private var bookSaveFailed = false
@@ -365,23 +370,36 @@ final class AppModel {
     private func readTrello() async {
         var status = 0
         let from = folder, fromStore = store, begun = Date()
+        var needsPostSaveRefresh = false
         trelloBegun = begun
         do {
             let found = try await trelloAccess(), reader = found.reader
             guard folder == from, store == fromStore else { return } // changed while we waited: the next tick starts over
             access = found
+            let readSeq = boardWriteSeq
             let board = await Web.load(reader.board(), store: fromStore)
             guard folder == from, store == fromStore else { return }
             status = board.status ?? 0
             if status == 401 { access = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
-            let lists = try decodeLists(board.data)
+            let decoded = try decodeLists(board.data)
+            let canonicalBoard = boardIdOfLists(board.data)
+            let readOrigin = CardRelationsOrigin(folder: from, store: fromStore, trelloStore: fromStore, boardID: reader.boardID, canonicalBoardID: canonicalBoard, sample: sample)
+            let reconciled = reconcileBoardRead(lists: decoded, readSeq: readSeq, origin: readOrigin, saved: &savedCardDescriptions)
+            let lists = reconciled.lists
+            needsPostSaveRefresh = reconciled.hadPendingNewerWrites
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
+            for card in lists.flatMap(\.cards) where details[card.id] != nil {
+                details[card.id]?.desc = card.desc
+            }
             trelloBoard = reader.boardID
-            trelloBoardCanonical = boardIdOfLists(board.data)
+            trelloBoardCanonical = canonicalBoard
             trelloStore = fromStore
             readBegun = begun; readFolder = from
+            if case .cherry = fromStore, !sample {
+                resolveUnknownBoardDependencies(in: lists, origin: readOrigin)
+            }
             sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
             status = await readComments(of: lists, with: reader)
             guard folder == from, store == fromStore else { return }
@@ -392,6 +410,7 @@ final class AppModel {
         }
         lastTrello = Date()
         nextTrello = lastTrello.addingTimeInterval(schedule.next(visible: windowVisible, lastStatus: status))
+        if needsPostSaveRefresh { hurryTrello() }
     }
 
     /// Only for cards that wait for the user, and only when something changed on them.
@@ -456,9 +475,10 @@ final class AppModel {
 
     // MARK: Meaning
 
-    private func rebuild() {
+    func rebuild() {
         let data = files.value ?? DispatcherData()
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, now: now)
+        let resolved = resolvedKnownCardReferences(for: currentCardRelationsOrigin)
+        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, resolvedCards: resolved, now: now)
         var index: [String: Int] = [:]
         let before = colors
         for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
@@ -1334,16 +1354,36 @@ final class AppModel {
     /// The card's text and latest comments, read again each time its panel opens.
     func loadDetails(_ card: String, after: (@MainActor (Bool) -> Void)? = nil) {
         guard onCherry else { after?(false); return }
+        let origin = currentCardRelationsOrigin
         let desc = trelloCard(card)?.desc ?? ""
+        if details[card] != nil { details[card]?.desc = desc }
         if sample { details[card] = CardDetails(desc: desc, comments: comments[card] ?? []); after?(true); return }
+        resolveUnknownCardDependencies(for: card, desc: desc, origin: origin)
         Task {
             guard let reader = try? await trelloAccess().reader else { after?(false); return }
-            let r = await Web.load(reader.comments(card: card))
+            let r = await Web.load(reader.comments(card: card), store: origin.store)
+            guard origin == currentCardRelationsOrigin else { after?(false); return }
             let found = r.status == 200 ? (try? decodeComments(r.data)) : nil
-            details[card] = CardDetails(desc: desc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
+            let latestDesc = trelloCard(card)?.desc ?? desc
+            details[card] = CardDetails(desc: latestDesc, comments: found ?? details[card]?.comments ?? [], problem: found == nil ? String(localized: "The comments could not be read", table: "AppMessages", bundle: .cherry) : nil)
             if let found { comments[card] = found }
             after?(found != nil)
         }
+    }
+
+    /// Applies an already-saved description to only the saved card in current board state and guards it against older in-flight polls.
+    func applySavedCardDescription(_ cardID: String, desc: String, origin: CardRelationsOrigin) {
+        guard origin == currentCardRelationsOrigin else { return }
+        boardWriteSeq += 1
+        let key = CardRelationsDraftKey(origin: origin, cardID: cardID)
+        savedCardDescriptions[key] = SavedCardDescription(origin: origin, cardID: cardID, desc: desc, seq: boardWriteSeq)
+        trello.value = trello.value.map { applyingCardDescription(desc, to: $0, cardID: cardID) }
+        if details[cardID] != nil { details[cardID]?.desc = desc }
+        rebuild()
+    }
+
+    func setCardBusy(_ cardID: String, _ busy: Bool) {
+        if busy { busyCards.insert(cardID) } else { busyCards.remove(cardID) }
     }
 
     /// Where a card may be moved from where it is now.
