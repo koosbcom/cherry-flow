@@ -1,0 +1,227 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+@Suite struct CloneRemovalTests {
+    @Test("S3 a pushed branch can be removed while the PR is open") func pushedBranch() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone("cf-task-pushed")
+            try fixture.git(["checkout", "-qb", "feature"], in: clone)
+            try fixture.commit(in: clone)
+            // The PR head is on the remote, but main has not merged it.
+            try fixture.git(["push", "origin", "feature"], in: clone)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+            #expect(!fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 an untracked file keeps the clone and gives the card a note") func untrackedFile() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.write("draft.txt", in: clone)
+            let result = fixture.remove(clone)
+            #expect(result == .unsent(path: clone.path, files: ["?? draft.txt"], commits: [], stashes: []))
+            #expect(fixture.exists(clone.appendingPathComponent("draft.txt")))
+            guard case .note(let note) = cloneNext(result) else {
+                Issue.record("Expected a card note")
+                return
+            }
+            #expect(note.contains(clone.path))
+            #expect(note.contains("draft.txt"))
+        }
+    }
+
+    @Test("S3 unpushed commits keep the clone", arguments: ["main", "no-upstream"])
+    func localCommit(branch: String) throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            if branch != "main" { try fixture.git(["checkout", "-qb", branch], in: clone) }
+            try fixture.commit(in: clone)
+            guard case .unsent(let path, let files, let commits, let stashes) = fixture.remove(clone) else {
+                Issue.record("Expected the local commit to keep the clone")
+                return
+            }
+            #expect(path == clone.path)
+            #expect(files.isEmpty && stashes.isEmpty && commits.count == 1)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 a stash keeps the clone") func stash() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.write("draft.txt", in: clone)
+            try fixture.git(["stash", "push", "-u", "-m", "draft"], in: clone)
+            guard case .unsent(_, let files, let commits, let stashes) = fixture.remove(clone) else {
+                Issue.record("Expected the stash to keep the clone")
+                return
+            }
+            #expect(files.isEmpty && commits.isEmpty && stashes.count == 1)
+            #expect(stashes.first?.contains("draft") == true)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 ignored build output does not keep the clone") func ignoredFiles() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            let build = clone.appendingPathComponent(".build", isDirectory: true)
+            try FileManager.default.createDirectory(at: build, withIntermediateDirectories: false)
+            try fixture.write("out.o", in: build)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+            #expect(fixture.remove(clone) == .absent(path: clone.path))
+        }
+    }
+
+    @Test("S3 only direct cf- clones can be removed") func ownership() throws {
+        try withClones { fixture in
+            let outside = try fixture.clone("cf-task-outside", in: fixture.root.deletingLastPathComponent())
+            let link = fixture.root.appendingPathComponent("cf-task-link")
+            let dangling = fixture.root.appendingPathComponent("cf-task-dangling")
+            let wrongPrefix = try fixture.clone("task-unmanaged")
+            let nested = try fixture.clone("cf-task-nested", in: wrongPrefix)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+            try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: outside.appendingPathComponent("missing"))
+            for folder in [outside, link, dangling, wrongPrefix, nested] {
+                #expect(fixture.remove(folder) == .notOurs(path: folder.path))
+            }
+            #expect(fixture.exists(outside))
+            #expect(fixture.exists(nested))
+        }
+    }
+
+    @Test("S4 sweep keeps dirty and active clones and removes two clean leftovers") func sweepsLeftovers() throws {
+        try withClones { fixture in
+            let interview = try fixture.clone("cf-interview-leftover")
+            let planner = try fixture.clone("cf-planner-leftover")
+            let dirty = try fixture.clone("cf-chat-dirty")
+            let active = try fixture.clone("cf-chat-active")
+            let link = fixture.root.appendingPathComponent("cf-chat-link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: active)
+            try fixture.write("draft.txt", in: dirty)
+            let results = fixture.sweep(sessionClonePrefixes, active: [active.path + "/"])
+            #expect(results.count == 3)
+            #expect(results.contains(.removed(path: interview.path)))
+            #expect(results.contains(.removed(path: planner.path)))
+            #expect(results.contains(.unsent(path: dirty.path, files: ["?? draft.txt"], commits: [], stashes: [])))
+            #expect(!fixture.exists(interview))
+            #expect(!fixture.exists(planner))
+            #expect(fixture.exists(dirty) && fixture.exists(active) && fixture.exists(link))
+        }
+    }
+
+    @Test("S4 empty and session-only prefix lists preserve clean task and read clones") func limitsSweep() throws {
+        try withClones { fixture in
+            let task = try fixture.clone("cf-task-active")
+            let read = try fixture.clone("cf-read-active")
+            let chat = try fixture.clone("cf-chat-leftover")
+            #expect(fixture.sweep([]).isEmpty)
+            #expect(fixture.exists(chat))
+            #expect(fixture.sweep(sessionClonePrefixes) == [.removed(path: chat.path)])
+            #expect(fixture.exists(task) && fixture.exists(read))
+        }
+    }
+
+    @Test("S3 a failed fetch keeps the clone even if the tracking ref was current") func fetchFailure() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["remote", "set-url", "origin", "../missing.git"], in: clone)
+            guard case .failed(let path, _) = fixture.remove(clone) else {
+                Issue.record("Expected a failed fetch")
+                return
+            }
+            #expect(path == clone.path)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 a deleted remote branch cannot make a local commit look pushed") func staleTrackingRef() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["checkout", "-qb", "feature"], in: clone)
+            try fixture.commit(in: clone)
+            try fixture.git(["push", "origin", "feature"], in: clone)
+            try fixture.git(["branch", "-D", "feature"], in: fixture.remote)
+            guard case .unsent(_, _, let commits, _) = fixture.remove(clone) else {
+                Issue.record("Expected the stale tracking ref to be pruned")
+                return
+            }
+            #expect(commits.count == 1)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 detached HEAD commits keep the clone") func detachedCommit() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["checkout", "--detach"], in: clone)
+            try fixture.commit(in: clone)
+            guard case .unsent(_, _, let commits, _) = fixture.remove(clone) else {
+                Issue.record("Expected the detached commit to keep the clone")
+                return
+            }
+            #expect(commits.count == 1)
+            #expect(fixture.exists(clone))
+        }
+    }
+}
+
+private func withClones(_ body: (CloneFixture) throws -> Void) throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("clone-removal-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    try body(CloneFixture(temp: temp))
+}
+
+private struct CloneFixture {
+    let root: URL
+    let remote: URL
+    let tools = ToolPaths()
+    let runner = ProcessRunner()
+
+    init(temp: URL) throws {
+        root = temp.appendingPathComponent("clones")
+        remote = temp.appendingPathComponent("origin.git")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        try git(["init", "-q", "--bare", "-b", "main", remote.path], in: temp)
+        let seed = temp.appendingPathComponent("seed")
+        try git(["init", "-q", "-b", "main", seed.path], in: temp)
+        try write(".gitignore", in: seed, text: ".build/\n")
+        try git(["add", ".gitignore"], in: seed)
+        try git(["commit", "-qm", "Initial commit"], in: seed)
+        try git(["push", remote.path, "main"], in: seed)
+    }
+
+    func clone(_ name: String = "cf-task-storefront", in parent: URL? = nil) throws -> URL {
+        let folder = (parent ?? root).appendingPathComponent(name)
+        try git(["clone", "-q", remote.path, folder.path], in: root)
+        return folder
+    }
+
+    func git(_ args: [String], in dir: URL) throws {
+        let command = try #require(tools.git)
+        let result = runner.run([command, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                 "-c", "commit.gpgSign=false"] + args, in: dir)
+        try #require(result.status == 0, "\(args): \(result.err)")
+    }
+
+    func commit(in dir: URL) throws {
+        try git(["commit", "-q", "--allow-empty", "-m", "Add saved cart"], in: dir)
+    }
+
+    func write(_ name: String, in dir: URL, text: String = "draft\n") throws {
+        try text.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+
+    func exists(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.path)
+    }
+
+    func remove(_ folder: URL) -> CloneRemoval {
+        removeClone(path: folder.path, root: root.path, tools: tools, runner: runner)
+    }
+
+    func sweep(_ prefixes: [String], active: Set<String> = []) -> [CloneRemoval] {
+        sweepClones(root: root.path, prefixes: prefixes, tools: tools, runner: runner, active: active)
+    }
+}
