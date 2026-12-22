@@ -16,7 +16,10 @@ extension AppModel {
             say(startTaskMessage(.notReady))
             return .notReady
         }
-        guard case .cherry(let socket) = store else { return .dispatcherUnavailable }
+        guard case .cherry(let socket) = store else {
+            say(startTaskMessage(.unsupportedStore))
+            return .unsupportedStore
+        }
         guard !busyCards.contains(card) else { return .busy }
         let origin = folder
         let board = store
@@ -40,8 +43,9 @@ extension AppModel {
         case .projectFull: String(localized: "The project has reached its limit for running tasks.", table: "AppMessages", bundle: .cherry)
         case .policyBlocked: String(localized: "The project's rules currently block this task from starting.", table: "AppMessages", bundle: .cherry)
         case .startFailed: String(localized: "The dispatcher could not confirm the start. Check the task for details.", table: "AppMessages", bundle: .cherry)
-        case .dispatcherUnavailable: String(localized: "This dispatcher does not accept start requests.", table: "AppMessages", bundle: .cherry)
-        case .requestFailed: String(localized: "The start request could not be sent to the dispatcher.", table: "AppMessages", bundle: .cherry)
+        case .unsupportedStore: String(localized: "Starting a task here requires a Cherry Flow board. Select the Cherry Flow dispatcher in Settings.", table: "AppMessages", bundle: .cherry)
+        case .dispatcherUnavailable: String(localized: "The dispatcher’s start request folder is missing. Check the dispatcher path in Settings and install or restart the dispatcher with Ready task start support.", table: "AppMessages", bundle: .cherry)
+        case .requestFailed: String(localized: "Could not write the start request. Check write permissions on the dispatcher’s start request folder.", table: "AppMessages", bundle: .cherry)
         case .unconfirmed: String(localized: "The dispatcher did not confirm the start in time. Check the board.", table: "AppMessages", bundle: .cherry)
         case .busy: String(localized: "A change to this task is already in progress.", table: "AppMessages", bundle: .cherry)
         }

@@ -1,14 +1,20 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
+import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const requestName = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.request\.json$/;
 const resultName = /^[a-f0-9-]{36}\.result\.json(?:\.tmp)?$/;
 
+export function prepareStartRequests(directory) {
+  const inbox = join(directory, "start-requests");
+  mkdirSync(inbox, { mode: 0o700, recursive: true });
+  return inbox;
+}
+
 export async function runStartRequests({ directory, socket, log, start }) {
   const attempted = new Set();
-  const dir = join(directory, "start-requests");
   try {
-    await mkdir(dir, { mode: 0o700, recursive: true });
+    const dir = prepareStartRequests(directory);
     const names = await readdir(dir, { withFileTypes: true });
     const finished = new Set(names.filter((entry) => entry.isFile() && entry.name.endsWith(".result.json")).map((entry) => entry.name));
     for (const entry of names) {

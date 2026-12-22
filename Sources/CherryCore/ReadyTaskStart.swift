@@ -2,7 +2,7 @@ import Foundation
 
 public enum ReadyTaskStartResult: String, Decodable, Equatable, Sendable {
     case started, notReady, alreadyTracked, projectUnavailable, projectFull, policyBlocked, startFailed
-    case dispatcherUnavailable, requestFailed, unconfirmed, busy
+    case unsupportedStore, dispatcherUnavailable, requestFailed, unconfirmed, busy
 }
 
 public enum ReadyTaskStart {
