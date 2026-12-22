@@ -60,6 +60,35 @@ import Testing
         )
     }
 
+    @Test("A Ready to Building proposal uses the dispatcher after Apply")
+    func appliesStartThroughDispatcher() throws {
+        let ready = makeSnapshot(list: .ready)
+        let proposal = ChatProposal(id: "start", kind: .move, card: ready.card, before: "Ready", list: .building)
+        let checked = try validate(proposal, project: "Storefront", cards: [ready]).get()
+        let item = ChatProposalItem(checked: checked, state: .ready)
+        var session = makeSession(proposals: [item])
+
+        let proposedWrite = session.apply(item.id, current: ready)
+        let write = try #require(proposedWrite)
+        let lists: [ListKind: String] = [.building: "building-list"]
+        #expect(chatDispatch(write, lists: lists) == .start(card: ready.card))
+        #expect(chatRequest(write, lists: lists) == nil)
+        #expect(chatRequest(.move(ready.card, .building), lists: lists) == nil)
+        let duplicate = session.apply(item.id, current: ready)
+        #expect(duplicate == nil)
+
+        let moved = makeSnapshot(list: .backlog)
+        var stale = makeSession(proposals: [item])
+        let staleWrite = stale.apply(item.id, current: moved)
+        #expect(staleWrite == nil)
+        guard case .stale(_, let fresh)? = stale.proposal(id: item.id)?.state else {
+            Issue.record("A card that left Ready must make the start proposal stale.")
+            return
+        }
+        #expect(fresh == nil)
+        #expect((try? validate(proposal, project: "Storefront", cards: [moved]).get()) == nil)
+    }
+
     @Test("S2 text edit apply returns .edit once and a second apply on the same id returns nil")
     func textEditAppliesOnceAndBlocksSecondPress() {
         let snap = makeSnapshot(desc: "Old description.")

@@ -194,7 +194,7 @@ extension AppModel {
             say(String(localized: "Sample board: nothing was changed", table: "AppMessages", bundle: .cherry))
             return
         }
-        if let target, chatBusyCards.contains(target.id) {
+        if let target, chatBusyCards.contains(target.id) || busyCards.contains(target.id) {
             say(String(localized: "\(target.title) is being changed. Apply again in a moment.", table: "AppMessages", bundle: .cherry))
             return
         }
@@ -207,23 +207,29 @@ extension AppModel {
                 if let target { chatBusyCards.remove(target.id) }
             }
             var current: CardSnapshot?
+            var activity: Date?
             if let target {
-                guard case .read(let now) = await chatFreshCard(target, on: board) else {
+                guard case .read(let now, let readActivity) = await chatFreshCard(target, on: board) else {
                     say(String(localized: "The board could not be read, so nothing was changed. Try again.", table: "AppMessages", bundle: .cherry))
                     return
                 }
                 current = now
+                activity = readActivity
             }
             // The proposal belongs to the conversation and board it was checked on.
             guard epoch == chatEpoch, board == store, from == folder else { return }
             guard let write = chat.apply(id, current: current) else { return }
-            await sendChatWrite(write, id: id, card: target?.id, board: board, epoch: epoch)
+            await sendChatWrite(write, id: id, activity: activity, board: board, epoch: epoch)
         }
     }
 
-    /// Sends one checked write: CherryAgent for a card change, the outbox for a decision answer.
-    private func sendChatWrite(_ write: ChatWrite, id: String, card: String?, board: CardStore, epoch: Int) async {
+    /// Sends a checked write to CherryAgent, the dispatcher, or the decision outbox.
+    private func sendChatWrite(_ write: ChatWrite, id: String, activity: Date?, board: CardStore, epoch: Int) async {
         switch chatDispatch(write, lists: lists) {
+        case .start(let card):
+            let result = await requestReadyTaskStart(card: card, activity: activity)
+            guard epoch == chatEpoch else { return }
+            chat.finished(id, ok: result == .started, message: startTaskMessage(result))
         case .refused(let why):
             chat.finished(id, ok: false, message: why)
         case .outbox(let card, let text):
@@ -252,7 +258,7 @@ extension AppModel {
     }
 
     /// What a fresh board read found: the card now (nil when it is not on the board any more), or nothing readable.
-    private enum ChatFreshCard { case read(CardSnapshot?), unreadable }
+    private enum ChatFreshCard { case read(CardSnapshot?, Date?), unreadable }
 
     /// The card as the board has it now, read from `board`.
     private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
@@ -264,9 +270,9 @@ extension AppModel {
             var now = task
             now.name = found.name
             now.list = kind
-            return .read(cardSnapshot(task: now, desc: found.desc, decision: snapshot.decisions.first { $0.card?.id == task.id }))
+            return .read(cardSnapshot(task: now, desc: found.desc, decision: snapshot.decisions.first { $0.card?.id == task.id }), found.lastActivity)
         }
-        return .read(nil)
+        return .read(nil, nil)
     }
 
     /// What a decision answer from the chat became: only `ChatSession.settle`, whose lookup is tested in CherryCore.

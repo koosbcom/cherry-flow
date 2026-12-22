@@ -2154,6 +2154,16 @@
         }
       }
     },
+    "Start task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iniciar tarefa"
+          }
+        }
+      }
+    },
     "Starting": {
       "localizations": {
         "pt-BR": {
@@ -2170,6 +2180,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Começa em seguida"
+          }
+        }
+      }
+    },
+    "Starts the task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia a tarefa"
           }
         }
       }

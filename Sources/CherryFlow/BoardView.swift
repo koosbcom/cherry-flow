@@ -437,9 +437,13 @@ private struct CardExtras: View {
         let draft = model.commentDrafts[task.id] ?? ""
         VStack(alignment: .leading, spacing: 14) {
             let moves = model.moves(for: task)
-            if !moves.isEmpty {
+            if task.list == .ready || !moves.isEmpty {
                 // Wraps onto more rows when the labels don't fit on one, so no label is cut (CF-313).
                 FlowLayout(spacing: 8) {
+                    if task.list == .ready {
+                        Button(String(localized: "Start task", table: "Shell", bundle: .cherry)) { model.startReadyTask(task) }
+                            .buttonStyle(.glass).disabled(busy).fixedSize()
+                    }
                     ForEach(moves, id: \.self) { kind in
                         Button(String(localized: "Move to \(kind.title)", table: "Shell", bundle: .cherry)) { model.move(task, to: kind) }.buttonStyle(.glass).disabled(busy).fixedSize()
                     }
