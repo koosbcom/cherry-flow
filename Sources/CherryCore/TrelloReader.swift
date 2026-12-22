@@ -73,16 +73,71 @@ public struct BadDate: Error { public var text: String }
 
 private func commentDate(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
 
-public func decodeLists(_ data: Data) throws -> [TrelloList] {
-    struct L: Decodable { var name: String; var cards: [C]? }
-    struct C: Decodable { var id, shortLink, name: String; var desc: String?; var labels: [Tag]?; var dateLastActivity: String; var dateCreated: String? }
-    struct Tag: Decodable { var name: String? }
-    return try JSONDecoder().decode([L].self, from: data).map { l in
-        TrelloList(name: l.name, cards: try (l.cards ?? []).map { c in
-            TrelloCard(id: c.id, shortLink: c.shortLink, name: c.name, desc: c.desc ?? "", labels: (c.labels ?? []).compactMap(\.name).filter { !$0.isEmpty }, lastActivity: try commentDate(c.dateLastActivity),
-                       created: c.dateCreated.flatMap(isoDate))
-        })
+public struct BoardListRead: Sendable {
+    public let lists: [TrelloList]
+    public let boardID: String?
+    public let listIDs: [ListKind: String]
+
+    public init(lists: [TrelloList], boardID: String?, listIDs: [ListKind: String]) {
+        self.lists = lists
+        self.boardID = boardID
+        self.listIDs = listIDs
     }
+}
+
+private struct BoardList: Decodable {
+    struct Card: Decodable {
+        struct Tag: Decodable { var name: String? }
+        var id, shortLink, name: String
+        var desc: String?
+        var labels: [Tag]?
+        var dateLastActivity: String
+        var dateCreated: String?
+
+        func value() throws -> TrelloCard {
+            TrelloCard(id: id, shortLink: shortLink, name: name, desc: desc ?? "", labels: (labels ?? []).compactMap(\.name).filter { !$0.isEmpty },
+                       lastActivity: try commentDate(dateLastActivity), created: dateCreated.flatMap(isoDate))
+        }
+    }
+
+    var name: String
+    var cards: [Card]?
+    var id: String?
+    var idBoard: String?
+
+    private enum CodingKeys: CodingKey { case name, cards, id, idBoard }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        cards = try container.decodeIfPresent([Card].self, forKey: .cards)
+        id = try? container.decode(String.self, forKey: .id)
+        idBoard = try? container.decode(String.self, forKey: .idBoard)
+    }
+
+    func value() throws -> TrelloList {
+        TrelloList(name: name, cards: try (cards ?? []).map { try $0.value() })
+    }
+}
+
+public func decodeLists(_ data: Data) throws -> [TrelloList] {
+    try JSONDecoder().decode([BoardList].self, from: data).map { try $0.value() }
+}
+
+/// The first poll needs both card data and board identity from the same reply.
+public func decodeBoardLists(_ data: Data) throws -> BoardListRead {
+    let raw = try JSONDecoder().decode([BoardList].self, from: data)
+    let board = raw.first?.idBoard.flatMap { id in
+        !id.isEmpty && raw.allSatisfy { $0.idBoard == id } ? id : nil
+    }
+    var ids: [ListKind: String] = [:]
+    if raw.allSatisfy({ $0.id != nil }) {
+        for list in raw {
+            guard let kind = ListKind(listName: list.name), ids[kind] == nil else { continue }
+            ids[kind] = list.id
+        }
+    }
+    return try BoardListRead(lists: raw.map { try $0.value() }, boardID: board, listIDs: ids)
 }
 
 /// CF-288: the board's own id, as the lists of `board()` carry it. `config.json` may name the board by its shortLink, while a

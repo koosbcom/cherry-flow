@@ -28,7 +28,7 @@ public final class BoardSource<Value: Equatable>: Observable {
     }
 }
 
-public struct BoardRefreshInputs: Equatable {
+public struct BoardRefreshInputs: Equatable, Sendable {
     public var lists: [TrelloList]
     public var dispatcher: DispatcherData
     public var activity: T3Activity?
@@ -64,14 +64,14 @@ public struct BoardRefreshInputs: Equatable {
     }
 }
 
-public struct BoardPresentation {
+public struct BoardPresentation: Sendable {
     public let snapshot: BoardSnapshot
     public let cycles: [String: CycleTime]
     public let reviewLoad: [RepoReviews]
     public let failedReviews: [String: FailedReview]
 }
 
-struct BoardRefreshClock {
+struct BoardRefreshClock: Sendable {
     let now: Date
     private(set) var nextChange = Date.distantFuture
 
@@ -85,8 +85,8 @@ struct BoardRefreshClock {
 }
 
 /// Reuse the current generation while its inputs and time-dependent results still hold.
-public struct BoardRefresh {
-    private struct Generation {
+public struct BoardRefresh: Sendable {
+    private struct Generation: Sendable {
         let inputs: BoardRefreshInputs
         let clock: BoardRefreshClock
     }
@@ -131,8 +131,8 @@ public struct BoardRefresh {
 private let reviewLoadWindow: TimeInterval = 14 * 86_400
 
 /// Deliverables use all cards, including finished cards that have aged out of the snapshot.
-public struct BoardFeatureRefresh {
-    private struct Inputs: Equatable {
+public struct BoardFeatureRefresh: Sendable {
+    private struct Inputs: Equatable, Sendable {
         let lists: [TrelloList]
         let states: [String: CardState]
         let repos: Set<String>?
