@@ -2,7 +2,8 @@
 """Compare two instrumented macOS builds using disposable boards."""
 import argparse
 from datetime import datetime, timezone
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+import ctypes
 import hashlib
 import itertools
 import json
@@ -181,13 +182,13 @@ def stop(process, sig=signal.SIGTERM, timeout=25):
             raise
 
 
-def app_log(path, configuration, process):
+def app_log(path, configuration, process, window=True):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise ValueError(f"app or recorder exited early ({process.returncode}): {path}")
         lines = path.read_text().splitlines() if path.exists() else []
-        if not any(line.endswith(" window") for line in lines):
+        if window and not any(line.endswith(" window") for line in lines):
             time.sleep(.01)
             continue
         for line in lines:
@@ -199,44 +200,80 @@ def app_log(path, configuration, process):
     raise ValueError(f"missing probe launch for {path}")
 
 
+@contextmanager
+def recording(template, output, pid, seconds, gate):
+    # xctrace posts a Darwin notification only after recording is active.
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    token, posted = ctypes.c_int(), ctypes.c_int()
+    name = f"app.cherryflow.board-perf.{os.getpid()}.{pid}"
+    if libc.notify_register_check(name.encode(), ctypes.byref(token)):
+        raise ValueError("could not register for Instruments start notification")
+    try:
+        libc.notify_check(token, ctypes.byref(posted))
+        write_json(output.with_suffix(".clock.json"), {"utc_ns": time.time_ns(),
+                                                      "monotonic_ns": time.monotonic_ns()})
+        argv = ["/usr/bin/xcrun", "xctrace", "record", "--no-prompt", "--template", template,
+                "--time-limit", f"{seconds + 90}s", "--output", output.with_suffix(".trace"),
+                "--notify-tracing-started", name, "--attach", str(pid)]
+        with output.with_suffix(".recorder.log").open("w") as log, sp.Popen(
+            argv, stdout=log, stderr=sp.STDOUT
+        ) as recorder:
+            try:
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
+                    if recorder.poll() is not None:
+                        raise ValueError(f"Instruments exited early. See {log.name}")
+                    if libc.notify_check(token, ctypes.byref(posted)):
+                        raise ValueError("could not read Instruments start notification")
+                    if posted.value:
+                        gate.touch()
+                        break
+                    time.sleep(.02)
+                else:
+                    raise ValueError(f"Instruments failed to start. See {log.name}")
+                yield
+            finally:
+                stop(recorder, signal.SIGINT, timeout=45)
+            if recorder.returncode != 0:
+                raise ValueError(f"Instruments failed to save its recording. See {log.name}")
+    finally:
+        libc.notify_cancel(token)
+
+
 def trial(build, mass, output, driver, repetitions, seconds, template=None, scenario=None):
     metadata, binaries = build
     log = output.with_suffix(".log")
     with fixture(binaries, mass, scenario) as (env, _):
         app = binaries.parent.parent
-        app_env = ("HOME", "CFFIXED_USER_HOME", "CHERRY_BOARD_PERF_HOME", "CHERRY_BOARD_PERF_MODE")
-        options = list(itertools.chain.from_iterable(("--env", f"{k}={env[k]}") for k in app_env))
+        keys = ["HOME", "CFFIXED_USER_HOME", "CHERRY_BOARD_PERF_HOME", "CHERRY_BOARD_PERF_MODE"]
         if template:
-            trace = output.with_suffix(".trace")
-            argv = ["/usr/bin/xcrun", "xctrace", "record", "--no-prompt", "--template", template,
-                    "--time-limit", f"{seconds + 90}s", "--output", trace, "--target-stdout", log,
-                    *options, "--launch", app]
-        else:
-            argv = ["/usr/bin/open", "-n", "-F", "-W", "--stdout", log, *options, app]
+            keys.append("CHERRY_BOARD_PERF_PROFILE")
+            env["CHERRY_BOARD_PERF_PROFILE"] = "YES"
+        options = list(itertools.chain.from_iterable(("--env", f"{k}={env[k]}") for k in keys))
+        argv = ["/usr/bin/open", "-n", "-F", "-W", "--stdout", log, *options, app]
         print(f"Collecting {output.name}", flush=True)
-        if template:
-            write_json(output.with_suffix(".clock.json"), {"utc_ns": time.time_ns(),
-                                                         "monotonic_ns": time.monotonic_ns()})
         with sp.Popen(argv, stdout=sp.DEVNULL) as process:
             pid = None
             try:
-                pid, _ = app_log(log, metadata["configuration"], process)
-                targets = MASSES[mass]["targets"]
-                identities = [field for target in targets for field in target[:2]]
-                with output.open("w") as raw:
-                    sp.run([driver, str(pid), binaries / "CherryFlow", str(repetitions), str(seconds),
-                            "3" if template else "0", *identities],
-                           stdout=raw, check=True, timeout=seconds + 75)
+                pid, _ = app_log(log, metadata["configuration"], process, window=not template)
+                gate = Path(env["HOME"]) / "profile-release"
+                context = recording(template, output, pid, seconds, gate) if template else nullcontext()
+                with context:
+                    if template:
+                        app_log(log, metadata["configuration"], process)
+                    targets = MASSES[mass]["targets"]
+                    identities = [field for target in targets for field in target[:2]]
+                    with output.open("w") as raw:
+                        sp.run([driver, str(pid), binaries / "CherryFlow", str(repetitions), str(seconds),
+                                "3" if template else "0", *identities],
+                               stdout=raw, check=True, timeout=seconds + 75)
             finally:
-                if template:
-                    stop(process, signal.SIGINT, timeout=45)
                 if pid is not None:
                     try:
                         os.kill(pid, signal.SIGTERM)
                     except ProcessLookupError:
                         pass
-                if not template:
-                    stop(process)
+                stop(process)
     events = [json.loads(line) for line in output.read_text().splitlines()]
     lines = log.read_text().splitlines()
     if mass == "sample":

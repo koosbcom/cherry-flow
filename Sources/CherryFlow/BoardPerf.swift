@@ -22,6 +22,15 @@ enum BoardPerf {
         let configuration = "release"
         #endif
         record("launch \(getpid()) \(configuration)")
+        if env["CHERRY_BOARD_PERF_PROFILE"] == "YES" {
+            // Instruments attaches before SwiftUI creates the scene or the model reads any data.
+            let gate = home + "/profile-release"
+            let deadline = DispatchTime.now().uptimeNanoseconds + 60_000_000_000
+            while !FileManager.default.fileExists(atPath: gate) {
+                guard DispatchTime.now().uptimeNanoseconds < deadline else { exit(78) }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+        }
     }
 
     @MainActor static func showWindow() {
