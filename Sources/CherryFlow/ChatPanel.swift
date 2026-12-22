@@ -798,6 +798,9 @@ private struct ChatProposalBox: View {
                     .textSelection(.enabled)
             }
             stateCallout
+            if let metadata = chatCreateMetadata(for: proposal) {
+                ChatCreateMetadataSummary(metadata: metadata)
+            }
             ChatProposalDiff(checked: displayed)
             footer
         }
@@ -978,6 +981,87 @@ private struct ChatProposalBox: View {
             pendingPulse = nil
         }
         .padding(.top, 2)
+    }
+}
+
+/// Shows the repository and dependencies identified on a `create` proposal so the user can review them before Apply.
+private struct ChatCreateMetadataSummary: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorSchemeContrast) private var contrast
+    let metadata: ChatCreateMetadata
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        VStack(alignment: .leading, spacing: 6) {
+            if let repo = metadata.repo {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Repository", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    Text(verbatim: repo)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+
+            switch metadata.dependencies {
+            case .none:
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Dependencies", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    Text("None", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.soft)
+                }
+                .accessibilityElement(children: .combine)
+            case .cards(let ids):
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dependencies", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    FlowLayout(spacing: 6) {
+                        ForEach(ids, id: \.self) { dep in
+                            dependencyBadge(for: dep)
+                        }
+                    }
+                }
+            case .missing:
+                EmptyView()
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: shape)
+        .overlay {
+            shape.strokeBorder(ChatInk.border(contrast), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func dependencyBadge(for dep: String) -> some View {
+        let task = model.snapshot.tasks.first { $0.id == dep || (!$0.shortLink.isEmpty && $0.shortLink == dep) }
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(verbatim: dep)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.primary)
+            if let title = task?.title, !title.isEmpty {
+                Text(verbatim: title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.soft)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
     }
 }
 

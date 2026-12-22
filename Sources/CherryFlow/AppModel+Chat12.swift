@@ -3,7 +3,7 @@ import CherryCore
 
 // Step 12 (CF-242): the chat, kept in the shared model so it survives screen changes until New chat.
 // Every decision is a tested CherryCore function (ChatAppGlue): which screen and id the agent is told (`chatContext`),
-// what it reads (`chatMaterial`, `chatProjectRepos`), what a card looked like at Apply (`cardSnapshot`), how a write
+// what it reads (`chatMaterial`, `chatRepoContext`), what a card looked like at Apply (`cardSnapshot`), how a write
 // leaves (`chatDispatch`) and how a decision answer settles (`ChatSession.settle`). This file gathers inputs and sends writes.
 // ChatSession checks Claude before each launch and can use the restricted Codex backup.
 
@@ -176,7 +176,7 @@ extension AppModel {
             project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
             details: details.mapValues(\.comments), cached: comments,
             served: repos ?? [], businesses: repoBusinesses, configBusinesses: configBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
-            helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
+            keptBusiness: step9(project).business, helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
         )
     }
 
@@ -329,6 +329,7 @@ struct ChatInputs: Sendable {
     var configBusinesses: Set<String> // config.json's businesses (`wip`)
     var added: Set<String>
     var addedByOthers: Set<String>
+    var keptBusiness: String?
     var helperRepos: [String: HelperSetup.Repo]
     var vaults: [VaultProjectStatus]
     var claude: URL
@@ -350,11 +351,12 @@ private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async 
             if r.status == 200, let read = try? decodeComments(r.data) { comments[t.id] = read }
         }
     }
-    let projectRepos = chatProjectRepos(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers, businesses: i.businesses, configBusinesses: i.configBusinesses)
+    let repos = chatRepoContext(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers,
+                                businesses: i.businesses, configBusinesses: i.configBusinesses, keptBusiness: i.keptBusiness)
     let folders = i.helperRepos.compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
     let vault = i.vaults.first { $0.project == i.project }?.folder
     func material(history: [String: String]) -> ChatMaterial {
-        chatMaterial(project: i.project, projectRepos: projectRepos, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
+        chatMaterial(project: i.project, projectRepos: repos.project, unassignedRepos: repos.unassigned, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
                      history: history, vault: vault, claude: i.claude, support: i.support, selected: i.selected)
     }
     // History only for the clones `chatMaterial` keeps, so no other repo is read.

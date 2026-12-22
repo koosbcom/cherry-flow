@@ -747,6 +747,54 @@ func createLacksRequiredMetadata(
     return !chatCreateMetadataIssues(desc: desc, cardExists: { knownCards.contains($0) }).isEmpty
 }
 
+/// The repository and dependencies identified on a `create` proposal for review before Apply.
+public struct ChatCreateMetadata: Equatable, Sendable {
+    public enum Dependencies: Equatable, Sendable {
+        case none
+        case cards([String])
+        case missing
+    }
+
+    public var repo: String?
+    public var dependencies: Dependencies
+
+    public init(repo: String?, dependencies: Dependencies) {
+        self.repo = repo
+        self.dependencies = dependencies
+    }
+}
+
+/// Extracts the identified repository and dependencies from a `create` proposal so the UI can surface them
+/// clearly before Apply. Returns nil for non-create proposals or when neither field is validly identified.
+public func chatCreateMetadata(for proposal: ChatProposal) -> ChatCreateMetadata? {
+    guard proposal.kind == .create else { return nil }
+    return chatCreateMetadata(from: proposal.after ?? "")
+}
+
+/// Extracts the identified repository and dependencies from a `create` card description.
+/// Returns nil when neither `Repo:` nor `Depends on:` is validly identified.
+public func chatCreateMetadata(from desc: String) -> ChatCreateMetadata? {
+    let repo: String?
+    if case .valid(let slug) = chatCreateRepo(in: desc) {
+        repo = slug
+    } else {
+        repo = nil
+    }
+
+    let dependencies: ChatCreateMetadata.Dependencies
+    switch parseChatCreateDependencies(in: desc, cardExists: { _ in true }) {
+    case .none:
+        dependencies = .none
+    case .cards:
+        dependencies = .cards(cardDependencies(desc))
+    case .invalid:
+        dependencies = .missing
+    }
+
+    guard repo != nil || dependencies != .missing else { return nil }
+    return ChatCreateMetadata(repo: repo, dependencies: dependencies)
+}
+
 private enum ChatCreateRepoResult: Equatable {
     case valid(String)
     case invalid(String)
@@ -754,7 +802,7 @@ private enum ChatCreateRepoResult: Equatable {
 
 private enum ChatCreateDependenciesResult: Equatable {
     case none
-    case cards([String])
+    case cards
     case invalid([String])
 }
 
@@ -785,7 +833,8 @@ private func parseChatCreateDependencies(
     in desc: String,
     cardExists: (String) -> Bool
 ) -> ChatCreateDependenciesResult {
-    let lines = desc.matches(of: /(?m)^Depends on:([^\r\n]*)/)
+    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
+    let lines = header.matches(of: /(?m)^Depends on:([^\r\n]*)/)
     guard !lines.isEmpty else {
         return .invalid(["a Depends on: line (naming real cards such as D1 CF-12, or Depends on: none)"])
     }
@@ -801,7 +850,6 @@ private func parseChatCreateDependencies(
     }
 
     let segments = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == ";" })
-    var ids: [String] = []
     var problems: [String] = []
     let entryRegex = /^([A-Z]\d+[a-z]?)[ \t]+(CF-\d+|[A-Za-z0-9]{8})(?:[ \t]+(?i:merged|done))?(?:[ \t]+|$)/
 
@@ -820,17 +868,12 @@ private func parseChatCreateDependencies(
             let cardID = String(match.output.2)
             if !cardExists(cardID) {
                 problems.append("a Depends on: line naming real cards (\(cardID) is not one)")
-            } else {
-                ids.append(cardID)
             }
             remaining = remaining[match.range.upperBound...]
         }
     }
     guard problems.isEmpty else { return .invalid(problems) }
-    guard !ids.isEmpty else {
-        return .invalid(["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"])
-    }
-    return .cards(ids)
+    return .cards
 }
 
 private func chatCreateMetadataIssues(
@@ -937,7 +980,7 @@ public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> Strin
         r.kind == .create && (r.reason.contains("Repo:") || r.reason.contains("Depends on:"))
     }
     let missingInfoNote = missingCreateMetadata
-        ? "\nIf the repository or dependencies were not provided or confirmed by the user, do not guess or assume `Depends on: none`: drop the create proposal and ask the user for the missing information instead."
+        ? "\nUse the conversation and project context (project repositories, active cards, vault, and code) to fill in `Repo:` and `Depends on:` only when you can identify them with confidence. If either is still insufficient or ambiguous, do not guess: drop the create proposal and ask the user for clarification instead."
         : ""
     return """
     \(fixMarker)
