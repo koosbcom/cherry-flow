@@ -1200,6 +1200,11 @@
    "-": "English"
   }
  },
+ "SessionClones": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Shell": {
   "%lld asks to you": {
    "plural.one": "%lld ask to you",
