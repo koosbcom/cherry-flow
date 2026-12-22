@@ -121,7 +121,7 @@ private struct DecisionCard: View {
                     if model.canSendBack(decision) { sendBackField }
                 } else {
                 if model.canAsk(decision) { HelperPanel(decision: decision) }
-                if case .no(let why) = decision.answer, !why.isEmpty, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
+                if case .no(let why) = decision.answer, !why.isEmpty, !decision.conflictHelp, decision.kind != .merge || decision.card?.phase != .approval { Text(why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
                 if let review {
                     ReviewChooser(decision: decision, review: review) { text in picked = own + "review"; model.answer(text, typed: false, to: decision) }
                         .modifier(Choice(decided: onItsWay, chosen: picked == own + "review", still: still))

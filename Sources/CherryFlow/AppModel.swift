@@ -543,8 +543,10 @@ final class AppModel {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
         let ready = followsSendBacks
             ? withPendingApprovals(shown, offered:
-                conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
-                                         help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)"))
+                questionCheckedDecisions(
+                    conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
+                                             help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)"),
+                    cards: files.value?.cards ?? [:], ledger: sendBack15.ledger, now: now, board: "\(store)"))
             : shown // CF-494: unverified/stale approvals show as being checked, unresolved conflicts as help requests
         return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
@@ -1258,15 +1260,13 @@ final class AppModel {
             return .notSent("")
         }
         let from = folder
-        let result = await send(item, from: from)
+        // The builder hears about a merge conflict whatever the answer is. What goes back into the box is only what was typed.
+        var going = item
+        going.text = answerWithConflict(item.text, ask: item.ask, check: sendBack15.ledger.questionChecks[item.id])
+        let result = await send(going, from: from)
         switch result {
         case .sent(let window):
-            if folder == from {
-                var followed = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
-                followed.followUp = overrideAfter(item.text, typed: item.typed, window: window)
-                sent[item.id] = followed
-                comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
-            }
+            if folder == from { follow(going, window) }
             vaultAnswer(card: item.id, title: item.title, text: item.text)
             say(String(localized: "Answer sent. The dispatcher reads it within a minute.", table: "AppMessages", bundle: .cherry))
             chatAnswerSettled(card: item.id, event: .sent)
@@ -1283,6 +1283,27 @@ final class AppModel {
         // Read again soon to show where it went, unless Trello asked for a pause.
         switch result { case .notSent(let why), .unsure(let why): if !why.contains(trelloBusy) { hurryTrello() }; default: break }
         return result
+    }
+
+    private func follow(_ item: PendingAnswer, _ window: AnswerWindow) {
+        var followed = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
+        followed.followUp = overrideAfter(item.text, typed: item.typed, window: window)
+        sent[item.id] = followed
+        comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
+    }
+
+    /// Sends an answer the app wrote itself, such as a merge conflict for the builder: no 5 seconds, nothing in the user's box.
+    func answerWithoutUndo(card: String, title: String, text: String, ask: TrelloComment) async -> SendBackProblem? {
+        guard !answered(card) else { return SendBackProblem(message: String(localized: "An answer for this card is already on its way.", table: "AppMessages", bundle: .cherry)) }
+        let from = folder, item = PendingAnswer(id: card, title: title, text: text, typed: false, ask: ask, sendAt: Date())
+        switch await send(item, from: from) {
+        case .sent(let window):
+            if folder == from { follow(item, window) }
+            return nil
+        case .notSent(let why), .unsure(let why):
+            commentsSeen[card] = nil // read the question again
+            return SendBackProblem(message: why)
+        }
     }
 
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {

@@ -100,6 +100,17 @@
         }
       }
     },
+    "Ask the builder to resolve the conflict": {
+      "comment": "Decision option when the card's pull request conflicts.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pedir ao builder para resolver o conflito"
+          }
+        }
+      }
+    },
     "Building is not on the board.": {
       "comment": "Send-back warning: the Building list is missing, so the card could not move there.",
       "localizations": {
@@ -118,6 +129,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Verificando conflitos de merge"
+          }
+        }
+      }
+    },
+    "It gets the conflict and the steps to resolve it, then continues the card.": {
+      "comment": "Under Ask the builder to resolve the conflict.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ele recebe o conflito e os passos para resolver, e depois continua o card."
           }
         }
       }
@@ -254,6 +276,17 @@
         }
       }
     },
+    "The pull request has merge conflicts. Ask the builder to resolve them?": {
+      "comment": "Decision title in place of a failed step whose pull request conflicts.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O pull request tem conflitos de merge. Pedir ao builder para resolver?"
+          }
+        }
+      }
+    },
     "The pull request is no longer open.": {
       "comment": "Send-back refused: the PR was merged or closed.",
       "localizations": {
@@ -272,6 +305,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível salvar a devolução, então o card fica em Needs you até conseguir."
+          }
+        }
+      }
+    },
+    "This card has a question for you. It shows here once the pull request is checked; a conflict goes to the builder first.": {
+      "comment": "Under Checking for merge conflicts, for a question.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este card tem uma pergunta para você. Ela aparece aqui quando o pull request for verificado; se houver conflito, ele vai primeiro para o builder."
           }
         }
       }
