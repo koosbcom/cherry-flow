@@ -29,15 +29,30 @@ final class AppModel {
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
     /// Reviews per finished task by repo, last 14 days (step 7).
     private(set) var reviewLoad: [RepoReviews] = []
-    private(set) var files = Source<DispatcherData>()
-    private(set) var trello = Source<[TrelloList]>() {
-        didSet {
-            cardsByID = Dictionary(trello.value?.lazy.flatMap(\.cards).map { ($0.id, $0) } ?? [],
-                                   uniquingKeysWith: { first, _ in first })
+    private(set) var files: Source<DispatcherData> {
+        get { dispatcherSource.state }
+        set { dispatcherSource.state = newValue }
+    }
+    private(set) var trello: Source<[TrelloList]> {
+        get { boardSource.state }
+        set {
+            if newValue.value != boardSource.state.value {
+                cardsByID = Dictionary(newValue.value?.lazy.flatMap(\.cards).map { ($0.id, $0) } ?? [],
+                                       uniquingKeysWith: { first, _ in first })
+            }
+            boardSource.state = newValue
         }
     }
+    private(set) var t3: Source<T3Activity> {
+        get { activitySource.state }
+        set { activitySource.state = newValue }
+    }
+    private let dispatcherSource = BoardSource<DispatcherData>()
+    private let boardSource = BoardSource<[TrelloList]>()
+    private let activitySource = BoardSource<T3Activity>()
+    @ObservationIgnored private var boardRefresh = BoardRefresh()
+    @ObservationIgnored private var boardFeatureRefresh = BoardFeatureRefresh()
     private var cardsByID: [String: TrelloCard] = [:]
-    private(set) var t3 = Source<T3Activity>()
     private(set) var now = Date()
     private(set) var loaded = false
     private(set) var notice: String?
@@ -54,7 +69,7 @@ final class AppModel {
     var openTask: String? {
         didSet {
             if let openTask, openTask != oldValue, detailSource == detailSnapshotSource {
-                loadDetails(openTask, reopening: true)
+                openCardDetails(openTask)
             }
         }
     }
@@ -125,7 +140,7 @@ final class AppModel {
     var leftOut: [String: Set<Int>] = [:] // findings the user does not want fixed, by card and question, see `choiceKey`
     var rest: [String: FailedReview.Rest] = [:]
     /// Where the cards live, from the dispatcher's config.json. Moving, new tasks and free comments exist only on Cherry Flow.
-    private(set) var store = CardStore.trello
+    private(set) var store: CardStore
     var onCherry: Bool { if case .cherry = store { true } else { sample } }
     var storeName: String { if case .cherry = store { "Cherry Flow" } else { "Trello" } }
     private(set) var details: [String: CardDetails] = [:]
@@ -249,8 +264,15 @@ final class AppModel {
     private var outboxSaveFailed = false
     private let calibrationFile = AppModel.support.appendingPathComponent("calibration.json")
 
-    init(sample: Bool) {
+    typealias DetailCommentLoader = @MainActor (String, CardRelationsOrigin) async -> [TrelloComment]?
+
+    @ObservationIgnored private let detailCommentLoader: DetailCommentLoader
+    @ObservationIgnored private var lastPanelCard: String?
+
+    init(sample: Bool, store: CardStore = .trello, detailCommentLoader: DetailCommentLoader? = nil) {
         self.sample = sample
+        self.store = store
+        self.detailCommentLoader = detailCommentLoader ?? Self.readDetailComments
         let home = FileManager.default.homeDirectoryForCurrentUser
         let stored = BoardPerf.active ? nil : UserDefaults.standard.string(forKey: "dispatcherFolder")
         let found = DispatcherFolder.resolve(stored: stored, home: home)
@@ -423,16 +445,12 @@ final class AppModel {
             let lists = reconciled.lists
             needsPostSaveRefresh = reconciled.hadPendingNewerWrites
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
-            if readOrigin != currentCardRelationsOrigin { resetCardDetails() }
-            trello = Source(value: lists, lastGood: now)
-            trelloBoard = reader.boardID
-            trelloBoardCanonical = canonicalBoard
-            trelloStore = fromStore
-            readBegun = begun; readFolder = from
+            receiveBoard(lists, origin: readOrigin, begun: begun)
             if case .cherry = fromStore, !sample {
                 resolveUnknownBoardDependencies(in: lists, origin: readOrigin)
             }
-            sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
+            let stillFollowing = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
+            if stillFollowing != sent { sent = stillFollowing }
             let commentSource = self.detailSource
             status = await readComments(of: lists, with: reader, store: fromStore)
             guard commentSource == self.detailSource else { return }
@@ -444,6 +462,17 @@ final class AppModel {
         lastTrello = Date()
         nextTrello = lastTrello.addingTimeInterval(schedule.next(visible: windowVisible, lastStatus: status))
         if needsPostSaveRefresh { hurryTrello() }
+    }
+
+    /// Installs the accepted lists and their identity before the snapshot is rebuilt.
+    func receiveBoard(_ lists: [TrelloList], origin: CardRelationsOrigin, begun: Date) {
+        if origin != currentCardRelationsOrigin { resetCardDetails() }
+        trello = Source(value: lists, lastGood: now)
+        trelloBoard = origin.boardID
+        trelloBoardCanonical = origin.canonicalBoardID
+        trelloStore = origin.store
+        readBegun = begun
+        readFolder = origin.folder
     }
 
     /// Only for cards that wait for the user, and only when something changed on them.
@@ -512,40 +541,44 @@ final class AppModel {
     // MARK: Meaning
 
     func rebuild() {
-        let data = files.value ?? DispatcherData()
-        let resolved = resolvedKnownCardReferences(for: currentCardRelationsOrigin)
-        let next = buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, resolvedCards: resolved, now: now)
-        var index: [String: Int] = [:]
-        let before = colors
-        for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
-        for t in next.tasks { if let topic = t.topic { index[t.project + "\n" + topic] = colors.color(project: t.project, topic: topic) } }
-        if colors != before, !sample { saveColors() }
-        var times: [String: CycleTime] = [:]
-        times[""] = cycleTime(data.events, only: nil, now: now)
-        for p in next.projects { times[p] = cycleTime(data.events, only: next.links(project: p), now: now) }
-        var failed: [String: FailedReview] = [:]
-        for d in next.decisions where d.kind == .reviewFailed {
-            if let id = d.card?.id, let ask = d.ask { failed[id] = failedReview(ask: ask, comments: comments[id] ?? [], full: data.cards[id]?.verifier.flatMap { verdicts[$0] }) }
+        let inputs = BoardRefreshInputs(lists: trello.value ?? [], dispatcher: files.value ?? DispatcherData(), activity: t3.value,
+                                        comments: comments, unread: unread, repos: repos, features: book.features,
+                                        resolved: resolvedKnownCardReferences(for: currentCardRelationsOrigin), verdicts: verdicts)
+        if let presentation = boardRefresh.refresh(inputs, now: now) {
+            publishBoard(presentation)
         }
-        if failed != reviews { reviews = failed }
-        colorIndex = index
-        cycles = times
-        let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
-        if load != reviewLoad { reviewLoad = load }
         if (sample || (readFolder == folder && trelloStore == store)), detailSnapshotSource != detailSource {
             openTask = nil
             detailSnapshotSource = detailSource
         }
-        snapshot = next
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         runDueReleases() // CF-412
         runDueRefactors() // CF-470
         runDueLintSetups() // CF-472
         runDueLintReads() // CF-474
-        loaded = trello.value != nil
+        let hasBoard = trello.value != nil
+        if loaded != hasBoard { loaded = hasBoard }
         refreshCredentialWaits() // CF-308
-        if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+        if let t = topic, !snapshot.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+    }
+
+    private func publishBoard(_ presentation: BoardPresentation) {
+        let next = presentation.snapshot
+        if next.tasks != snapshot.tasks {
+            var index: [String: Int] = [:]
+            let before = colors
+            for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
+            for task in next.tasks {
+                if let topic = task.topic { index[task.project + "\n" + topic] = colors.color(project: task.project, topic: topic) }
+            }
+            if colors != before, !sample { saveColors() }
+            if colorIndex != index { colorIndex = index }
+        }
+        if reviews != presentation.failedReviews { reviews = presentation.failedReviews }
+        if cycles != presentation.cycles { cycles = presentation.cycles }
+        if reviewLoad != presentation.reviewLoad { reviewLoad = presentation.reviewLoad }
+        if snapshot != next { snapshot = next }
     }
 
     private func saveColors() {
@@ -865,6 +898,7 @@ final class AppModel {
     /// Each board has its own file. One that can't be understood is put aside, because it holds what the user wrote.
     private func openBook(_ board: String) {
         book = DeliverableBook(); bookBoard = nil; boardCards = []; jobProblems = [:]; followedJobs = []
+        boardFeatureRefresh = BoardFeatureRefresh()
         let file = bookFile(board), files = FileManager.default
         if files.fileExists(atPath: file.path) {
             do {
@@ -910,8 +944,14 @@ final class AppModel {
     }
 
     private func followDeliverables() {
-        guard let cards = trustedBoard, let data = files.value else { return }
-        if cards != boardCards { boardCards = cards }
+        guard canEditDeliverables, let lists = trello.value, let data = files.value else {
+            boardFeatureRefresh = BoardFeatureRefresh()
+            return
+        }
+        if let updated = boardFeatureRefresh.refresh(lists: lists, dispatcher: data, repos: repos, features: book.features), updated != boardCards {
+            boardCards = updated
+        }
+        let cards = boardCards
         unhideProjects(cards)
         var ready: [Deliverable] = []
         let acceptedBefore = Set(book.deliverables.filter { $0.acceptedAt != nil }.map(\.id))
@@ -1421,6 +1461,7 @@ final class AppModel {
         openTask = nil
         details = [:]
         detailRecency = []
+        lastPanelCard = nil
         comments = [:]
         commentsSeen = [:]
         unread = []
@@ -1438,23 +1479,36 @@ final class AppModel {
         if details[card] != value { details[card] = value }
     }
 
+    private func openCardDetails(_ card: String) {
+        let returningFromAnotherCard = lastPanelCard.map { $0 != card } ?? false
+        lastPanelCard = card
+        loadDetails(card, reopening: returningFromAnotherCard)
+        if let desc = detailDescription(card) {
+            resolveUnknownCardDependencies(for: card, desc: desc, origin: currentCardRelationsOrigin)
+        }
+    }
+
+    nonisolated private static func readDetailComments(_ card: String, origin: CardRelationsOrigin) async -> [TrelloComment]? {
+        guard let board = origin.boardID else { return nil }
+        let reader = TrelloReader(boardID: board, key: "", token: "")
+        let response = await Web.load(reader.comments(card: card), store: origin.store)
+        guard response.status == 200 else { return nil }
+        return try? decodeComments(response.data)
+    }
+
     /// Reads the latest comments even when the panel already has a confirmed list to show.
-    func loadDetails(_ card: String, reopening: Bool = false, after: CardDetailReads.Completion? = nil) {
-        guard canEditCardRelations else { after?(false); return }
-        if sample { after?(true); return }
+    @discardableResult
+    func loadDetails(_ card: String, reopening: Bool = false, after: CardDetailReads.Completion? = nil) -> Task<Void, Never>? {
+        guard canEditCardRelations else { after?(false); return nil }
+        if sample { after?(true); return nil }
         let origin = currentCardRelationsOrigin
         let key = CardRelationsDraftKey(origin: origin, cardID: card)
-        if reopening, let desc = detailDescription(card) {
-            resolveUnknownCardDependencies(for: card, desc: desc, origin: origin)
-        }
-        detailReads.request(key, reopening: reopening, after: after) {
-            guard self.currentCardRelationsOrigin == origin,
-                  let reader = try? await self.trelloAccess().reader, reader.boardID == origin.boardID else { return nil }
-            let response = await Web.load(reader.comments(card: card), store: origin.store)
-            guard response.status == 200 else { return nil }
-            return await Task.detached { try? decodeComments(response.data) }.value
+        let source = detailSource
+        return detailReads.request(key, reopening: reopening, after: after) {
+            guard source == self.detailSource else { return nil }
+            return await self.detailCommentLoader(card, origin)
         } publish: { found in
-            guard origin == self.currentCardRelationsOrigin else { return false }
+            guard source == self.detailSource, origin == self.currentCardRelationsOrigin else { return false }
             var detail = self.details[card] ?? CardDetails(comments: [], hasReadComments: false)
             if let found {
                 detail = CardDetails(comments: found)

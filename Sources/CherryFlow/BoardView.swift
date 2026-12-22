@@ -395,19 +395,7 @@ struct TaskDetail: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20))
-        .frame(width: CardPanelLayout.width)
-        .frame(maxHeight: .infinity)
-        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
-        .pane()
-        .dismissOnOutsideClick(
-            id: "task-detail",
-            isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
-            kind: .overlay,
-            zOrder: PanelLayer.taskDetail,
-            canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }
-        ) {
-            model.openTask = nil
-        }
+
     }
 
     private var progress: some View {

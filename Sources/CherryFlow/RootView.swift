@@ -160,14 +160,35 @@ private struct SelectedCardPanel: View {
 
     var body: some View {
         let task = model.panelTask
-        return ZStack(alignment: .trailing) {
+        return ZStack {
             if let task {
                 TaskDetail(task: task)
-                    .padding(CGFloat(CardPanelLayout.inset))
-                    .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
+                    .transition(.identity)
             }
         }
-        .animation(still ? nil : .cherrySpring, value: task != nil)
+        .frame(width: CardPanelLayout.width)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20))
+        .pane()
+        .dismissOnOutsideClick(
+            id: "task-detail",
+            isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
+            kind: .overlay,
+            zOrder: PanelLayer.taskDetail,
+            canDismiss: {
+                guard let card = model.openTask else { return false }
+                return model.cardRelationsDraft(for: card)?.saving != true
+            }
+        ) {
+            model.openTask = nil
+        }
+        .animation(still ? nil : .cherrySpring) { panel in
+            panel.opacity(task == nil ? 0 : 1)
+                .offset(x: task == nil && !still ? 20 : 0)
+        }
+        .accessibilityHidden(task == nil)
+        .allowsHitTesting(task != nil)
+        .padding(CGFloat(CardPanelLayout.inset))
     }
 }
 
