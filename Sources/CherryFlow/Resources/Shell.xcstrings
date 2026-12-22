@@ -2426,6 +2426,16 @@
         }
       }
     },
+    "Waiting for reviewer quota": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando a cota do revisor"
+          }
+        }
+      }
+    },
     "Waiting for you %@": {
       "localizations": {
         "pt-BR": {

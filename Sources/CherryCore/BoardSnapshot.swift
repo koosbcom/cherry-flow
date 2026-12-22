@@ -125,7 +125,8 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
-                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true),
+                running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
@@ -163,6 +164,7 @@ private func currentThread(_ state: CardState) -> String? {
 public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
     if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
+    if state.waitingForReviewer { return nil }
     if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %@ times", table: "Shell", state.blocked.formatted()) }
     guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
     // A card that just resumed has an old thread. Its silence starts when the phase did.
@@ -174,7 +176,8 @@ public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind,
 var notPickedUp: String { coreText("Not picked up", table: "Shell") }
 
 /// What a task is doing, as the Board and Overview show it.
-func taskStatus(_ phase: Phase?, in list: ListKind) -> String {
+func taskStatus(_ phase: Phase?, in list: ListKind, waitingForReviewer: Bool = false) -> String {
+    if waitingForReviewer { return coreText("Waiting for reviewer quota", table: "Shell") }
     let text: String
     switch phase {
     case .starting: text = "Starting"
