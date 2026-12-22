@@ -460,7 +460,7 @@ private func newFilesSection(_ files: [FeatureFile]) -> String? {
 /// `questionLimit` is his hard limit for this feature (CF-479); nil leaves the prompt as it was without it.
 public func interviewerPrompt(project: String, description: String, attachments: [String], repos: [String], history: String, files: [FeatureFile] = [],
                               stages: [StageChoice]? = nil, budget: Int? = nil, language: OutputLanguage = .en, projectRules: String? = nil,
-                              questionLimit: Int? = nil, resuming: Bool = false) -> String {
+                              questionLimit: Int? = nil, resuming: Bool = false, clonePaths: [SessionClone] = []) -> String {
     let whereItRuns = stages == nil ? "where it runs (production or a test environment he names)"
         : "the stages it goes through, each approved by him before the next: local (on his Mac), dev and prod. They start as the project's defaults, \(stagesText(stages ?? []))"
     let whereRule = stages == nil
@@ -493,7 +493,7 @@ public func interviewerPrompt(project: String, description: String, attachments:
     \(projectRulesSection(projectRules, "What you ask, recommend and propose follows the project's rules below."))Project: \(project)
     Repos: \(repos.isEmpty ? "(none)" : repos.joined(separator: ", "))
 
-    \(fenced("His description", description))
+    \(sessionCloneSection(clonePaths))\(fenced("His description", description))
 
     \(fenced("Links he attached", attachments.joined(separator: "\n")))
 
@@ -628,7 +628,7 @@ public func researcherPrompt(deliverable: DeliverableDraft, repos: [String], fil
 
 /// The planner's first message: the locked deliverable, the research, and what it needs to write every card.
 public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, research: [ResearchNote], repos: [String], existing: [String], history: [PastCard], files: [FeatureFile] = [],
-                          language: OutputLanguage = .en, projectRules: String? = nil, revising: Bool = false) -> String {
+                          language: OutputLanguage = .en, projectRules: String? = nil, revising: Bool = false, clonePaths: [SessionClone] = []) -> String {
     let feature = deliverable.feature, target = place(deliverable.runsIn)
     let rolloutRule = deliverable.stages.map { stages in
         let local = stages.contains { $0.kind == .local && $0.on }
@@ -688,7 +688,7 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     \(revising ? "- Keep unchanged cards as they are and report your changes in `checkChanges`. Each change note must be at most \(checkChangeMaxLength) characters." : "- Leave `checkChanges` empty in this first plan.")
     - \(materialNote)
 
-    \(projectRulesSection(projectRules, "Every card you write follows the project's rules below: \(plannerRulesNote)"))\(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
+    \(projectRulesSection(projectRules, "Every card you write follows the project's rules below: \(plannerRulesNote)"))\(sessionCloneSection(clonePaths))\(filesSection(files))\(fenced("The deliverable", deliverableText(deliverable)))
 
     \(fenced("Research notes", notes))
 
