@@ -244,6 +244,42 @@ import Testing
         #expect(fact.repoLinks.map { $0.url.absoluteString } == repos.map { "https://github.com/\($0)" })
     }
 
+    @Test("S2 the hover lists only repositories registered to the project's business")
+    func migratedRepoOwnership() throws {
+        let config = ["sprout/api": "garden", "sprout/site": "Garden", "other/tool": "orchard", "shared/tool": ""]
+        let migrated = migrateGitHubRepos(project: "Garden", step: ProjectStep9(), added: nil,
+                                          configRepos: config, businessOf: { _ in "garden" }, now: noon)
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    repos: try #require(migrated.githubRepos))
+        let fact = try #require(card.facts.first)
+        let names = fact.repoLinks.map(\.name)
+        #expect(names == ["sprout/api", "sprout/site"])
+        #expect(fact.repoLinks.map { $0.url.host } == ["github.com", "github.com"])
+
+        let unregistered = migrateGitHubRepos(project: "Meadow", step: ProjectStep9(), added: nil,
+                                              configRepos: config, businessOf: { _ in nil }, now: noon)
+        #expect(unregistered.githubRepos == [])
+        let empty = projectHoverCard(project: "Meadow", rules: nil, canEdit: true, canCredentials: true,
+                                     repos: try #require(unregistered.githubRepos))
+        #expect(empty.facts.isEmpty)
+    }
+
+    @Test("S2 a saved repository list stays authoritative when dispatcher config changes")
+    func savedRepoList() throws {
+        var saved = ProjectStep9()
+        saved.githubRepos = ["Sprout/App"]
+        saved.githubReposMigratedAt = ago(60)
+        let loaded = migrateGitHubRepos(project: "Garden", step: saved, added: nil,
+                                        configRepos: ["sprout/old": "garden"], businessOf: { _ in "garden" }, now: noon)
+        #expect(loaded == saved)
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    repos: try #require(loaded.githubRepos))
+        let fact = try #require(card.facts.first)
+        #expect(fact.value == "Sprout/App")
+        #expect(fact.count == 1)
+        #expect(fact.repoLinks.map { $0.url.absoluteString } == ["https://github.com/Sprout/App"])
+    }
+
     /// One board task of `project` on `list`.
     private func task(_ id: String, project: String = "Garden", list: ListKind = .building) -> TaskItem {
         TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: project, title: "A task", topic: nil,
@@ -303,7 +339,8 @@ import Testing
                                   canAddRepo: canAddRepoToProject("Other", sample: false)).actions.contains(.addRepo))
     }
 
-    @Test("CF-500 repo association keeps existing repos when adding a multi-repo folder") func addsReposToExistingProject() {
+    @Test("CF-500 migrating an association from a multi-repo folder preserves and links all repos")
+    func addsReposToExistingProject() throws {
         var settings = AppSettings()
         settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
         settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
@@ -314,6 +351,13 @@ import Testing
                                         baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")]
         var step9 = ProjectStep9()
         step9.added = addedProject(from: initialSheet, settings: settings, configPicks: [:])
+
+        let original = migrateGitHubRepos(project: "Orchard", step: step9, added: step9.added,
+                                          configRepos: [:], businessOf: { _ in nil }, now: noon)
+        #expect(original.githubRepos == ["example-org/orchard-api"])
+        let before = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true,
+                                      repos: try #require(original.githubRepos))
+        #expect(before.facts.first?.repoLinks.map(\.name) == ["example-org/orchard-api"])
 
         // Pick a folder containing two repos (a multi-repo folder), detect rows, and merge into the existing project.
         let picked = [DetectedRepo(folder: "/w/orchard-apps", children: [
@@ -327,7 +371,15 @@ import Testing
 
         step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2,
                                         existing: existing, settings: settings, configPicks: [:])
-        #expect(step9.added.map { Set($0.repos.keys) } == ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"])
+        let expected = ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"]
+        #expect(step9.added.map { Set($0.repos.keys) } == Set(expected))
+        let migrated = migrateGitHubRepos(project: "Orchard", step: step9, added: step9.added,
+                                          configRepos: ["Example-Org/Orchard-CLI": "orchard"], businessOf: { _ in nil }, now: noon)
+        #expect(migrated.githubRepos == expected)
+        let after = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true,
+                                     repos: try #require(migrated.githubRepos))
+        #expect(after.facts.first?.count == expected.count)
+        #expect(after.facts.first?.repoLinks.map { $0.url.absoluteString } == expected.map { "https://github.com/\($0)" })
     }
 
     @Test("CF-500 F1 plain non-git folders are accepted without git errors, persisted on the project, and shown on the hover card")
