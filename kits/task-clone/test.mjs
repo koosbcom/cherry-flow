@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const fixture = readFileSync(new URL("./fixtures/engine.mjs", import.meta.url), "utf8");
-const patch = new URL("./patch-engine.mjs", import.meta.url).pathname;
+const patch = fileURLToPath(new URL("./patch-engine.mjs", import.meta.url));
 
 function setup(t, source = fixture) {
   const root = mkdtempSync(join(tmpdir(), "task-clone-"));
@@ -25,7 +25,10 @@ async function dispatcher(t, { stage = false, dryRun = false } = {}) {
   const { root } = kit;
   const home = process.env.HOME;
   process.env.HOME = root;
-  t.after(() => { process.env.HOME = home; });
+  t.after(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
 
   const cli = join(root, "Library/Application Support/Cherry Flow/bin/cherry-flow");
   mkdirSync(dirname(cli), { recursive: true });
@@ -43,18 +46,22 @@ process.exitCode = failed ? 1 : 0;
 `, { mode: 0o755 });
   const settings = (value) => writeFileSync(join(root, "settings"), JSON.stringify(value));
   settings({});
-  const calls = () => readFileSync(join(root, "calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const calls = () => (readFileSync(join(root, "calls"), "utf8").match(/[^\n]+/g) || []).map((line) => JSON.parse(line));
+  writeFileSync(join(root, "calls"), "");
   const starts = [], sends = [], comments = [];
   const card = { id: "card", shortLink: "CF-99999", name: "[Example] Build", desc: `Repo: example/widget · Path: src/${stage ? "\nStage: local" : ""}` };
   const state = { cards: {} };
   const repo = { t3Project: "empty-workspace-project", baseBranch: "main", localPath: "/legacy" };
-  let reply = "", ci = "pass";
+  let reply = "", ci = "pass", rejectComment;
   const engine = makeEngine({
     cfg: { dryRun, repos: { "example/widget": repo }, lists: { building: "Building", verifying: "Verifying" }, maxCiFixes: 3, maxSendBacks: 3 },
     state, log: () => {},
     prompts: { builder: "{{clone_path}}|{{read_paths}}", stage: "{{clone_path}}|{{read_paths}}",
       verifier: "{{clone_path}}|{{read_paths}}", findings: "Review: {{findings}}", ciFix: "Fix CI" },
-    trello: { comment: async (_, note) => { comments.push(note); } },
+    trello: { comment: async (_, note) => {
+      if (rejectComment?.test(note)) throw new Error("Comment failed");
+      comments.push(note);
+    } },
     t3: {
       start: async (args) => { starts.push({ args, calls: calls() }); return `thread-${starts.length}`; },
       send: async (thread, prompt) => { sends.push({ thread, prompt, calls: calls() }); },
@@ -65,7 +72,7 @@ process.exitCode = failed ? 1 : 0;
     gh: { pr: async () => ({ headRefOid: "abc123" }), checks: async () => ci },
   });
   return { card, state, settings, calls, starts, sends, comments, reply: (value) => { reply = value; },
-    ci: (value) => { ci = value; }, tick: () => engine.tick(card) };
+    ci: (value) => { ci = value; }, rejectComment: (value) => { rejectComment = value; }, tick: () => engine.tick(card) };
 }
 
 const create = ["clone", "create", "--card", "CF-99999", "--repo", "example/widget"];
@@ -112,8 +119,12 @@ test("stage removes before approval and posts a retention note once", async (t) 
   assert.equal(run.starts[0].args.prompt, "/clones/task with spaces|");
   assert.equal(run.starts[0].args.worktree, null);
   run.reply("RESULT: STAGE READY");
+  run.rejectComment(/Sergio ask/);
+  await assert.rejects(run.tick(), /Comment failed/);
+  assert.equal(run.state.cards.card.phase, "building");
+  run.rejectComment(null);
   await run.tick();
-  await run.tick();
+  assert.equal(run.state.cards.card.phase, "asking");
   assert.deepEqual(run.calls(), [create, remove]);
   assert.equal(run.comments.filter((note) => note.includes("work was unsent")).length, 1);
 });
@@ -143,6 +154,32 @@ test("failed correction create retries before the existing builder receives work
   await run.tick();
   assert.deepEqual(run.sends[0].calls, [create, remove, create, create]);
   assert.equal(run.sends[0].thread, "thread-1");
+});
+
+test("verifier waits on failed create, then removes its clone after PASS", async (t) => {
+  const run = await dispatcher(t);
+  await run.tick();
+  run.reply(pr);
+  await run.tick();
+  run.settings({ fail: true });
+  await run.tick();
+  assert.equal(run.starts.length, 1);
+  assert.equal(run.state.cards.card.phase, "ci");
+  run.settings({});
+  await run.tick();
+  assert.deepEqual(run.starts[1].calls, [create, remove, create, create]);
+  run.reply("VERDICT: PASS");
+  await run.tick();
+  assert.deepEqual(run.calls(), [create, remove, create, create, remove]);
+  assert.equal(run.state.cards.card.phase, "approval");
+});
+
+test("dry run does not call the clone CLI or start a thread", async (t) => {
+  const run = await dispatcher(t, { dryRun: true });
+  await run.tick();
+  assert.deepEqual(run.calls(), []);
+  assert.deepEqual(run.starts, []);
+  assert.deepEqual(run.state.cards, {});
 });
 
 test("check and apply both reject changed anchors without writing", (t) => {

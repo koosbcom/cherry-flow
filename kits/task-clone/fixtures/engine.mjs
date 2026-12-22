@@ -1,6 +1,7 @@
 // Reduced from the dispatcher engine. Keep the patch anchors verbatim.
 const repoOf = (desc) => /^Repo:\s*([\w.-]+\/[\w.-]+)/m.exec(desc)?.[1];
 const fill = (template, vars) => template.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key] ?? "");
+const short = (s) => (s || "").slice(0, 7);
 const stageOf = (desc) => /^Stage: (\w+)/m.exec(desc)?.[1];
 const parseResult = (reply) => {
   const url = /^RESULT: PR (\S+)/m.exec(reply)?.[1];
