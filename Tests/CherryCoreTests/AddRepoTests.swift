@@ -5,6 +5,17 @@ import Testing
 // CF-422: Settings › Projects › <project> › Repos › Add repo… runs only the per-repo setup steps for a project that already exists.
 // Every name here is invented.
 @Suite struct AddRepoTests {
+
+    @Test("S5 a repository selected on GitHub needs no local checkout")
+    func remoteOnlyRepo() {
+        let row = addRepoRow(github: "orchard/web", baseBranch: "develop")
+        #expect(row.folder.isEmpty)
+        #expect(row.baseBranch == "develop")
+        #expect(!row.createRemote)
+        #expect(addRepoProblems([row], project: "Garden", detected: [], otherRepos: [:], configRepos: [], configTaken: []).isEmpty)
+        #expect(repoSetupPlan([row], project: "Garden", existing: ExistingProject()).map(\.kind) == [.t3Workspace, .dispatcher])
+    }
+
     private func row(_ folder: String, _ github: String, create: Bool = false, t3: String? = nil) -> SheetRepo {
         SheetRepo(folder: folder, github: github, createRemote: create, baseBranch: "main", requireCi: false, needsRequiredCheck: create, t3Project: t3)
     }
