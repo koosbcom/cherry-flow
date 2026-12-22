@@ -140,6 +140,25 @@ import Testing
         #expect((refresh.refresh(inputs(lists), now: recovered)) == nil)
     }
 
+    @Test func deliverableCardsUpdateWhenTheirInputsChange() {
+        var refresh = BoardFeatureRefresh()
+        let task = card("fixture", desc: "Topic: Original")
+        let lists = [TrelloList(name: "Ready", cards: [task])]
+        var data = DispatcherData()
+        let initial = refresh.refresh(lists: lists, dispatcher: data, repos: nil, features: [:])
+        #expect(initial?.first?.feature == "Original")
+        #expect(initial?.first?.seen.stage == .moving)
+
+        data.events = history(task.shortLink, [(10, .building)])
+        let unchanged = refresh.refresh(lists: lists, dispatcher: data, repos: nil, features: [:])
+        #expect(unchanged == nil)
+
+        data.cards[task.id] = CardState(shortLink: task.shortLink, phase: .stopped)
+        let changed = refresh.refresh(lists: lists, dispatcher: data, repos: nil, features: [task.id: "Renamed"])
+        #expect(changed?.first?.feature == "Renamed")
+        #expect(changed?.first?.seen.stage == .resting)
+    }
+
     @Test func replacingSourceReleasesEarlierGenerations() {
         final class Reading: Equatable {
             let number: Int

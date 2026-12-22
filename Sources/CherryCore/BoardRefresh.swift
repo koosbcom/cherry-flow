@@ -129,3 +129,24 @@ public struct BoardRefresh {
 }
 
 private let reviewLoadWindow: TimeInterval = 14 * 86_400
+
+/// Deliverables use all cards, including finished cards that have aged out of the snapshot.
+public struct BoardFeatureRefresh {
+    private struct Inputs: Equatable {
+        let lists: [TrelloList]
+        let states: [String: CardState]
+        let repos: Set<String>?
+        let features: [String: String]
+    }
+
+    private var previous: Inputs?
+
+    public init() {}
+
+    public mutating func refresh(lists: [TrelloList], dispatcher: DispatcherData, repos: Set<String>?, features: [String: String]) -> [FeatureCard]? {
+        let inputs = Inputs(lists: lists, states: dispatcher.cards, repos: repos, features: features)
+        guard previous != inputs else { return nil }
+        previous = inputs
+        return featureCards(lists, dispatcher: dispatcher, repos: repos, features: features)
+    }
+}

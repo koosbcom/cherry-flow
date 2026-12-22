@@ -45,6 +45,7 @@ final class AppModel {
     private let boardSource = BoardSource<[TrelloList]>()
     private let activitySource = BoardSource<T3Activity>()
     @ObservationIgnored private var boardRefresh = BoardRefresh()
+    @ObservationIgnored private var boardFeatureRefresh = BoardFeatureRefresh()
     private(set) var now = Date()
     private(set) var loaded = false
     private(set) var notice: String?
@@ -842,6 +843,7 @@ final class AppModel {
     /// Each board has its own file. One that can't be understood is put aside, because it holds what the user wrote.
     private func openBook(_ board: String) {
         book = DeliverableBook(); bookBoard = nil; boardCards = []; jobProblems = [:]; followedJobs = []
+        boardFeatureRefresh = BoardFeatureRefresh()
         let file = bookFile(board), files = FileManager.default
         if files.fileExists(atPath: file.path) {
             do {
@@ -887,8 +889,14 @@ final class AppModel {
     }
 
     private func followDeliverables() {
-        guard let cards = trustedBoard, let data = files.value else { return }
-        if cards != boardCards { boardCards = cards }
+        guard canEditDeliverables, let lists = trello.value, let data = files.value else {
+            boardFeatureRefresh = BoardFeatureRefresh()
+            return
+        }
+        if let updated = boardFeatureRefresh.refresh(lists: lists, dispatcher: data, repos: repos, features: book.features), updated != boardCards {
+            boardCards = updated
+        }
+        let cards = boardCards
         unhideProjects(cards)
         var ready: [Deliverable] = []
         let acceptedBefore = Set(book.deliverables.filter { $0.acceptedAt != nil }.map(\.id))
