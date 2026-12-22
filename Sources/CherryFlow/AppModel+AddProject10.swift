@@ -89,11 +89,12 @@ extension AppModel {
 
     // MARK: Start and interview
 
-    /// Starts Add project… for the picked folders: detection, what exists for `name`, the first sheet, the interviewer.
+    /// Drafts a sheet from the selected GitHub repos and starts the interview.
     /// Refused while a locked checklist is unfinished: he resumes or cancels it first.
-    func startAddProject(name: String, folders: [URL]) async {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !folders.isEmpty, let token = claimProject(String(localized: "Reading the folders", table: "AddProject", bundle: .cherry)) else { return }
+    func startAddProject(name: String, repos: [GitHubRepo]) async {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = knownProjects.first { sameName($0, typed) } ?? typed
+        guard let token = claimProject(String(localized: "Preparing the project sheet", table: "GitHubRepos", bundle: .cherry)) else { return }
         loadProjectDraft()
         if unfinishedSetup, let d = projectDraft {
             projectProblem = d.sheet.map { String(localized: "Add project… for \($0.name) is not finished. Resume its checklist, or cancel it, before starting another.", table: "AddProject", bundle: .cherry) }
@@ -104,46 +105,30 @@ extension AppModel {
         }
         projectWork?.cancel()
         projectProblem = nil; projectRetry = nil; projectWarnings = []
-        projectStartForm = ("", [])
         addingProject = true
-        let paths = folders.map(\.path)
-        var draft = ProjectDraft(id: UUID().uuidString, folders: paths, created: Date())
-        let detected: [DetectedRepo]
-        if sample {
-            try? await Task.sleep(for: .seconds(0.8))
-            detected = paths.map { DetectedRepo(folder: $0, github: "acme/\(URL(fileURLWithPath: $0).lastPathComponent.lowercased())", isGit: true, stack: ["Swift"]) }
-        } else {
-            let runner = setupRunner
-            detected = await Task.detached {
-                paths.map { detectFolder(URL(fileURLWithPath: $0, isDirectory: true), runner: runner) } // also reads required checks
-            }.value
-        }
-        guard owns(token) else { return } // cancelled meanwhile
-        let existing = sample ? ExistingProject() : await existingHere(name: name, folders: detected.map(\.folder))
+        var existing = sample ? ExistingProject() : await existingHere(name: name, folders: [])
         guard owns(token) else { return }
-        var owner = vaultOwner(repos: detected.flatMap { [$0.github] + $0.children.map(\.github) }.compactMap { $0 }, override: projectBook.projects[name]?.vaultOwner)
-        // A repo to create on GitHub: can its owner's plan require checks on a private repo? Asked of gh off the main actor.
-        var limited = false
-        let lacksRemote = detected.flatMap { $0.isGit ? [$0] : $0.children }.contains { $0.isGit && $0.github == nil }
-        // No folder says who owns it on GitHub: the account gh is signed in as (he can change it on the sheet).
-        if !sample, lacksRemote, owner == nil {
-            let runner = setupRunner
-            owner = await Task.detached { ghLogin(runner: runner) }.value
-            guard owns(token) else { return }
+        if !sample {
+            let added = step9(name).added.flatMap { $0.building ? $0 : nil }
+            existing.repos = CherryCore.projectRepos(project: name, added: added, configRepos: configRepoBusinesses(), businessOf: projectBusiness())
         }
-        if !sample, lacksRemote, let owner {
-            let runner = setupRunner
-            limited = await Task.detached { ownerPlanLimited(owner: owner, runner: runner) }.value ?? false
-            guard owns(token) else { return }
+        do {
+            let prepared = try addProjectSheet(from: repos, project: name, existing: existing, owner: projectBook.projects[name]?.vaultOwner)
+            var draft = ProjectDraft(id: UUID().uuidString, folders: [], created: Date())
+            draft.sheet = prepared.sheet
+            draft.steps = prepared.steps
+            let language = OutputLanguage.app
+            draft.language = language
+            projectStartForm = ("", [])
+            projectDraft = draft
+            saveProjectDraft()
+            projectSays(String(localized: "The interviewer is drafting the project sheet", table: "GitHubRepos", bundle: .cherry), token)
+            let prompt = projectInterviewPrompt(sheet: prepared.sheet, detected: [], language: language)
+            projectWork = Task { await interview(first: prompt, token: token) }
+        } catch {
+            projectProblem = error.localizedDescription
+            releaseProject(token)
         }
-        draft.detected = detected
-        draft.sheet = draftSheet(name: name, detected: detected, existing: existing, owner: owner, ownerPlanLimited: limited)
-        draft.language = draft.language ?? .app // the app's language when the sheet opened, kept for the rest of the interview
-        projectDraft = draft
-        saveProjectDraft()
-        projectSays(String(localized: "The interviewer is reading the folders", table: "AddProject", bundle: .cherry), token)
-        let prompt = projectInterviewPrompt(sheet: draft.sheet ?? ProjectSheet(name: name, business: name.lowercased()), detected: detected, language: draft.language ?? .en)
-        projectWork = Task { await interview(first: prompt, token: token) }
     }
 
     /// The interviewer's current question, nil while it thinks or once it proposes the sheet. Questions are kept in the draft's
@@ -181,9 +166,9 @@ extension AppModel {
             if s.wip != old.wip { d.edited.insert("wip") }
             if s.vaultOwner != old.vaultOwner { d.edited.insert("vaultOwner") }
             for r in s.repos {
-                let before = old.repos.first { $0.folder == r.folder }
-                if r.repoRules != before?.repoRules { d.edited.insert("repos.\(r.folder).repoRules") }
-                if r.verifierRules != before?.verifierRules { d.edited.insert("repos.\(r.folder).verifierRules") }
+                let before = old.repos.first { $0.rulesKey == r.rulesKey }
+                if r.repoRules != before?.repoRules { d.edited.insert("repos.\(r.rulesKey).repoRules") }
+                if r.verifierRules != before?.verifierRules { d.edited.insert("repos.\(r.rulesKey).verifierRules") }
             }
             d.sheet = s
         }
@@ -255,7 +240,7 @@ extension AppModel {
                     if !mine.contains("prodName"), let prodName { s.prodName = prodName }
                     for i in s.repos.indices {
                         guard let r = rules[s.repos[i].github] else { continue }
-                        let f = s.repos[i].folder
+                        let f = s.repos[i].rulesKey
                         if !mine.contains("repos.\(f).repoRules"), let repoRules = r.first { s.repos[i].repoRules = repoRules }
                         if !mine.contains("repos.\(f).verifierRules"), r.count > 1 { s.repos[i].verifierRules = r[1] }
                     }
@@ -332,12 +317,22 @@ extension AppModel {
     /// in any case. Repos config.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
     func addedProblems(sheet: ProjectSheet, configData: Data?) -> [String] {
         let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
-        var added = mergedAdded(addedProject(from: sheet, settings: appSettings, configPicks: configPicks()), into: step9(sheet.name).added)
+        var added = mergedAdded(dispatcherRegistration(sheet, picks: configPicks()), into: step9(sheet.name).added)
         added.repos = added.repos.filter { !own.contains($0.key.lowercased()) }
         for (k, r) in added.repos where r.t3Project.isEmpty { added.repos[k]?.t3Project = "to be made in T3" }
         return CherryCore.addedProblems(added, project: sheet.name, projects: step9ByProject,
                                         configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
                                         configRepos: Set(configRepoBusinesses().keys), configTaken: configTaken(configData))
+    }
+
+    private func dispatcherRegistration(_ sheet: ProjectSheet, picks: [String: [String: ModelPick]]) -> AddedProject {
+        var registration = addedProject(from: sheet, settings: appSettings, configPicks: picks)
+        if sheet.usesGitHubWorkspace {
+            // Existing registrations may still point to local repos. Only add the new ones.
+            let registered = Set(sheet.existing.repos.map { $0.lowercased() })
+            registration.repos = registration.repos.filter { !registered.contains($0.key.lowercased()) }
+        }
+        return registration
     }
 
     /// Problems that block locking. Empty: locked, and the checklist is planned. Warnings about loosened rules go to `projectWarnings`.
@@ -358,7 +353,7 @@ extension AppModel {
         let detected = projectDraft?.detected ?? []
         // A repo inside a folder holding several uses that folder's T3 project, when T3 already has it.
         var sheet = sheet
-        for i in sheet.repos.indices where sheet.repos[i].t3Project == nil {
+        for i in sheet.repos.indices where !sheet.usesGitHubWorkspace && sheet.repos[i].t3Project == nil {
             sheet.repos[i].t3Project = sheet.existing.t3Projects[t3Folder(for: sheet.repos[i].folder, detected: detected)] ?? sheet.existing.t3Projects[sheet.repos[i].folder]
         }
         let secrets = sheet.repos.flatMap { ruleSecrets($0.repoRules + "\n" + $0.verifierRules) }
@@ -422,6 +417,7 @@ extension AppModel {
         case .vault: String(localized: "the vault", table: "AddProject", bundle: .cherry)
         case .createRemote(let r): String(localized: "creating \(r)", table: "AddProject", bundle: .cherry)
         case .push(let r): String(localized: "pushing to \(r)", table: "AddProject", bundle: .cherry)
+        case .t3Workspace: String(localized: "the T3 workspace", table: "GitHubRepos", bundle: .cherry)
         case .t3Project(let f): String(localized: "the T3 project for \(URL(fileURLWithPath: f).lastPathComponent)", table: "AddProject", bundle: .cherry)
         case .dispatcher: String(localized: "the dispatcher", table: "AddProject", bundle: .cherry)
         case .onboardingCards: String(localized: "onboarding cards", table: "AddProject", bundle: .cherry)
@@ -492,8 +488,14 @@ extension AppModel {
             s.vaultOwner = sheet.vaultOwner ?? s.vaultOwner
             var step9 = s.step9 ?? ProjectStep9()
             if step9.business == nil { step9.business = sheet.existing.business ?? addedBusinessName(sheet.business) }
+            if sheet.usesGitHubWorkspace {
+                step9.githubRepos = githubReposToSave(from: sheet, keeping: step9.githubRepos ?? sheet.existing.repos)
+            }
             s.step9 = step9
             setProjectSettings(name, s)
+            if sheet.usesGitHubWorkspace {
+                return String(localized: "Saved \(name)'s settings and GitHub repositories.", table: "GitHubRepos", bundle: .cherry)
+            }
             return String(localized: "Saved \(name)'s stages, environments and vault owner.", table: "AddProject", bundle: .cherry)
 
         case .vault:
@@ -503,6 +505,15 @@ extension AppModel {
             if let problem = status?.problem { throw Problem(description: problem) }
             let folder = status?.folder.path ?? vaultFolder(name).path
             if let repo = status?.repo { return String(localized: "The vault is at \(folder), pushed to \(repo).", table: "AddProject", bundle: .cherry) }
+            if sheet.usesGitHubWorkspace {
+                guard let owner = vaultOwner(repos: sheet.repos.map(\.github), override: sheet.vaultOwner) else {
+                    throw Problem(description: String(localized: "Choose a GitHub owner for the vault.", table: "GitHubRepos", bundle: .cherry))
+                }
+                if let failure = await sync.createRepo(project: name, owner: owner) {
+                    throw Problem(description: String(localized: "GitHub could not create the private vault repository. \(failure)", table: "GitHubRepos", bundle: .cherry))
+                }
+                return String(localized: "Created the private vault repository \(owner)/\(vaultRepoName(project: name)).", table: "GitHubRepos", bundle: .cherry)
+            }
             offerRepoAgain(name)
             return String(localized: "The vault is at \(folder). Cherry Flow offers its private repo now.", table: "AddProject", bundle: .cherry)
 
@@ -521,22 +532,39 @@ extension AppModel {
                 || FileManager.default.fileExists(atPath: URL(fileURLWithPath: r.folder).appendingPathComponent("scripts/check-private.sh").path)
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
-        case .t3Project(let folder):
+        case .t3Project, .t3Workspace:
             guard let t3ctl = t3ctlPath else { throw Problem(description: String(localized: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.", table: "AddProject", bundle: .cherry)) }
+            let folder: String
+            if case .t3Project(let path) = kind {
+                folder = path
+            } else {
+                let root = AppModel.support.appendingPathComponent("workspaces", isDirectory: true)
+                let workspace = root.appendingPathComponent(name, isDirectory: true)
+                guard workspace.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
+                      workspace.standardizedFileURL.path != root.standardizedFileURL.path,
+                      (try? FileManager.default.destinationOfSymbolicLink(atPath: workspace.path)) == nil else {
+                    throw Problem(description: String(localized: "Use a project name that can name a workspace.", table: "GitHubRepos", bundle: .cherry))
+                }
+                try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+                folder = workspace.path
+            }
             let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
             let added = d.t3Added.contains(folder)
             let found: (id: String, done: String)
             do { found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner, alreadyAdded: added) }.value }
             catch let f as SetupFailure {
-                if f.afterAdd { changeProjectDraft { $0.t3Added.insert(folder) } } // a Retry only looks it up
+                if f.afterAdd, owns(token), projectDraft?.id == draft { changeProjectDraft { $0.t3Added.insert(folder) } } // a Retry only looks it up
                 throw f
             }
             // The folder's repos, and the repos inside a folder holding several, share this one T3 project.
+            guard owns(token), projectDraft?.id == draft else { return found.done }
             let detected = d.detected
             changeProjectDraft { d in
                 d.t3Added.insert(folder)
                 guard var s = d.sheet else { return }
-                for i in s.repos.indices where s.repos[i].folder == folder || t3Folder(for: s.repos[i].folder, detected: detected) == folder { s.repos[i].t3Project = found.id }
+                for i in s.repos.indices where kind == .t3Workspace || t3Folder(for: s.repos[i].folder, detected: detected) == folder || s.repos[i].folder == folder {
+                    s.repos[i].t3Project = found.id
+                }
                 d.sheet = s
             }
             return found.done
@@ -551,7 +579,7 @@ extension AppModel {
             let kitProblems = addedProblems(sheet: sheet, configData: data)
             if !kitProblems.isEmpty { throw Problem(description: kitProblems.joined(separator: " ")) }
             let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
-            var added = addedProject(from: sheet, settings: appSettings, configPicks: picks)
+            var added = dispatcherRegistration(sheet, picks: picks)
             added.repos = added.repos.filter { !own.contains($0.key.lowercased()) } // config.json serves those already
             var s = step9(name)
             s.added = mergedAdded(added, into: s.added) // Add project… again keeps the repos added before
@@ -607,7 +635,7 @@ extension AppModel {
     func existingHere(name: String, folders: [String]) async -> ExistingProject {
         let vault = vaultFolder(name)
         var t3: [(id: String, title: String, root: String)] = []
-        if let t3ctl = t3ctlPath {
+        if !folders.isEmpty, let t3ctl = t3ctlPath {
             let runner = setupRunner
             let out = await Task.detached { runner.run(["node", t3ctl, "projects"], in: FileManager.default.temporaryDirectory) }.value
             t3 = parseT3Projects(out.out)

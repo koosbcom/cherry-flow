@@ -85,20 +85,28 @@ func willBeAdded(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [Strin
     let e = sheet.existing
     var lines: [String] = []
     if e.vaultFolder == nil { lines.append(sheet.name.isEmpty ? String(localized: "Vault folder for the project", table: "AddProject", bundle: .cherry) : String(localized: "Vault folder for \(sheet.name)", table: "AddProject", bundle: .cherry)) }
-    if e.vaultRepo == nil { lines.append(String(localized: "Private vault repo (offered once)", table: "AddProject", bundle: .cherry)) }
+    if e.vaultRepo == nil {
+        lines.append(sheet.usesGitHubWorkspace
+            ? String(localized: "Set up the vault and its private repository", table: "GitHubRepos", bundle: .cherry)
+            : String(localized: "Private vault repo (offered once)", table: "AddProject", bundle: .cherry))
+    }
     if e.business == nil { lines.append(String(localized: "Dispatcher business \(sheet.business), WIP \(sheet.wip)", table: "AddProject", bundle: .cherry)) }
     for r in sheet.repos where !e.repos.contains(r.github) {
         if r.createRemote { lines.append(String(localized: "PRIVATE GitHub repo \(r.github), then a push of \(r.baseBranch)", table: "AddProject", bundle: .cherry)) }
         let repo = r.github.isEmpty ? shortFolder(r.folder) : r.github
         lines.append(String(localized: "Repo \(repo) for the dispatcher (level C, no auto-merge)", table: "AddProject", bundle: .cherry))
     }
-    // One T3 project per folder: a folder holding several repos gets one for all of them.
-    var t3Folders: [String] = []
-    for r in sheet.repos where r.t3Project == nil {
-        let f = t3Folder(for: r.folder, detected: detected)
-        if e.t3Projects[f] == nil, e.t3Projects[r.folder] == nil, !t3Folders.contains(f) { t3Folders.append(f) }
+    if sheet.usesGitHubWorkspace {
+        lines.append(String(localized: "Create the T3 workspace", table: "GitHubRepos", bundle: .cherry))
+    } else {
+        // One T3 project per folder: a folder holding several repos gets one for all of them.
+        var t3Folders: [String] = []
+        for r in sheet.repos where r.t3Project == nil {
+            let f = t3Folder(for: r.folder, detected: detected)
+            if e.t3Projects[f] == nil, e.t3Projects[r.folder] == nil, !t3Folders.contains(f) { t3Folders.append(f) }
+        }
+        for f in t3Folders { lines.append(String(localized: "T3 project for \(shortFolder(f))", table: "AddProject", bundle: .cherry)) }
     }
-    for f in t3Folders { lines.append(String(localized: "T3 project for \(shortFolder(f))", table: "AddProject", bundle: .cherry)) }
     lines.append(String(localized: "Onboarding cards in To Do", table: "AddProject", bundle: .cherry))
     lines.append(String(localized: "\"Project Overview\" note in the vault", table: "AddProject", bundle: .cherry))
     return lines
@@ -113,9 +121,15 @@ func pushBranch(_ repo: String, _ sheet: ProjectSheet?) -> String {
 func setupStepTitle(_ kind: SetupStepKind, sheet: ProjectSheet?) -> String {
     switch kind {
     case .settings: String(localized: "Save the project's settings: stages, environments, vault owner", table: "AddProject", bundle: .cherry)
-    case .vault: String(localized: "Vault folder, and the offer of its private repo", table: "AddProject", bundle: .cherry)
+    case .vault:
+        if sheet?.usesGitHubWorkspace == true {
+            String(localized: "Set up the vault and its private repository", table: "GitHubRepos", bundle: .cherry)
+        } else {
+            String(localized: "Vault folder, and the offer of its private repo", table: "AddProject", bundle: .cherry)
+        }
     case .createRemote(let repo): String(localized: "Create the PRIVATE GitHub repo \(repo)", table: "AddProject", bundle: .cherry)
     case .push(let repo): String(localized: "Push \(pushBranch(repo, sheet)) to the PRIVATE repo \(repo)", table: "AddProject", bundle: .cherry)
+    case .t3Workspace: String(localized: "Create the T3 workspace", table: "GitHubRepos", bundle: .cherry)
     case .t3Project(let folder): String(localized: "Create the T3 project for \(shortFolder(folder))", table: "AddProject", bundle: .cherry)
     case .dispatcher: String(localized: "Register the business and its repos with the dispatcher", table: "AddProject", bundle: .cherry)
     case .onboardingCards: String(localized: "Add the onboarding cards to To Do", table: "AddProject", bundle: .cherry)
