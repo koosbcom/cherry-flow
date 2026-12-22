@@ -1,0 +1,131 @@
+import Foundation
+
+public enum CloneRemoval: Equatable, Sendable {
+    case removed(path: String)
+    case absent(path: String)
+    case unsent(path: String, files: [String], commits: [String], stashes: [String])
+    case notOurs(path: String)
+    case failed(path: String, error: String)
+}
+
+public let sessionClonePrefixes = ["cf-interview-", "cf-planner-", "cf-chat-"]
+public let taskClonePrefixes = ["cf-task-", "cf-read-"]
+
+/// Removes a finished clone after checking what would disappear with it.
+public func removeClone(path: String, root: String, tools: ToolPaths, runner: CommandRunner) -> CloneRemoval {
+    guard let base = cleanupPath(root), base.path != "/", let folder = cleanupPath(path),
+          folder.deletingLastPathComponent().path == base.path, folder.lastPathComponent.hasPrefix("cf-") else {
+        return .notOurs(path: path)
+    }
+    let fs = FileManager.default
+    do {
+        guard try fs.attributesOfItem(atPath: base.path)[.type] as? FileAttributeType == .typeDirectory,
+              let identity = try cloneDirectoryIdentity(folder) else {
+            return .notOurs(path: path)
+        }
+        // A subfolder of another repository or a linked worktree must never count as this clone.
+        let gitDir = folder.appendingPathComponent(".git")
+        guard (try? cloneDirectoryIdentity(gitDir)) != nil else { return .notOurs(path: path) }
+        guard let git = tools.git else { return .failed(path: path, error: "git not found") }
+        func runGit(_ args: [String]) -> CommandResult {
+            runner.run([git, "--git-dir=.git", "--work-tree=."] + args, in: folder)
+        }
+
+        // Refresh origin's whole branch namespace, including deleted branches and branches outside a narrow clone's refspec.
+        let fetch = runGit(["fetch", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"])
+        guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
+        let log = runGit(["log", "--format=%H", "--branches", "HEAD", "--not", "--remotes=origin"])
+        guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
+        let stash = runGit(["stash", "list"])
+        guard stash.status == 0 else { return cloneGitFailure(path, "stash list", stash) }
+
+        let flags = runGit(["ls-files", "-v", "-z"])
+        guard flags.status == 0 else { return cloneGitFailure(path, "ls-files", flags) }
+        let status = runGit(["-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames",
+                             "--untracked-files=all", "--ignore-submodules=none"])
+        guard status.status == 0 else { return cloneGitFailure(path, "status", status) }
+
+        var files = status.out.split(separator: "\0").map(String.init)
+        // Git can hide edits to files with these index flags.
+        for entry in flags.out.split(separator: "\0") {
+            if entry.first == "S" { files.append("skip-worktree \(entry.dropFirst(2))") }
+            else if entry.first?.isLowercase == true { files.append("assume-unchanged \(entry.dropFirst(2))") }
+        }
+        let commits = log.out.split(whereSeparator: \.isNewline).map(String.init)
+        let stashes = stash.out.split(whereSeparator: \.isNewline).map(String.init)
+        guard files.isEmpty, commits.isEmpty, stashes.isEmpty else {
+            return .unsent(path: path, files: files, commits: commits, stashes: stashes)
+        }
+        guard try cloneDirectoryIdentity(folder) == identity else { return .notOurs(path: path) }
+        try fs.removeItem(at: folder)
+        return .removed(path: path)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+        // The clone may have disappeared between enumeration and removal.
+        if !fs.fileExists(atPath: folder.path) { return .absent(path: path) }
+        return .failed(path: path, error: error.localizedDescription)
+    } catch {
+        return .failed(path: path, error: error.localizedDescription)
+    }
+}
+
+public func cloneNext(_ result: CloneRemoval) -> WorktreeNext {
+    switch result {
+    case .removed, .absent, .notOurs: .finished
+    case .unsent(let path, let files, let commits, let stashes):
+        .note(cloneKeptNote(path: path, files: files, commits: commits, stashes: stashes))
+    case .failed: .retry
+    }
+}
+
+/// English because the note is written to the card.
+public func cloneKeptNote(path: String, files: [String], commits: [String], stashes: [String]) -> String {
+    "Cherry Flow kept the local clone `\(path)` because it has work that has not been sent.\n"
+        + "Changed files (\(files.count)): \(files.prefix(10).joined(separator: ", "))\n"
+        + "Unpushed commits (\(commits.count)): \(commits.prefix(10).joined(separator: ", "))\n"
+        + "Stashes (\(stashes.count)): \(stashes.prefix(10).joined(separator: ", "))"
+}
+
+/// An empty allow-list is a caller error and leaves every folder in place.
+public func sweepClones(root: String, prefixes: [String], tools: ToolPaths, runner: CommandRunner, active: Set<String>) -> [CloneRemoval] {
+    guard !prefixes.isEmpty, prefixes.allSatisfy({ !$0.isEmpty }),
+          let base = cleanupPath(root), base.path != "/",
+          (try? cloneDirectoryIdentity(base)) != nil else { return [] }
+    let fs = FileManager.default
+    let names: [String]
+    do {
+        names = try fs.contentsOfDirectory(atPath: base.path)
+    } catch {
+        return [.failed(path: root, error: error.localizedDescription)]
+    }
+    let kept = Set(active.compactMap { cleanupPath($0)?.path })
+    let activeDirectories = Set(kept.compactMap { try? cloneDirectoryIdentity(URL(fileURLWithPath: $0, isDirectory: true)) })
+    return names.sorted().compactMap { name in
+        guard name.hasPrefix("cf-"), prefixes.contains(where: { name.hasPrefix($0) }) else { return nil }
+        let folder = base.appendingPathComponent(name, isDirectory: true)
+        guard !kept.contains(folder.path), let identity = try? cloneDirectoryIdentity(folder),
+              !activeDirectories.contains(identity) else { return nil }
+        return removeClone(path: folder.path, root: base.path, tools: tools, runner: runner)
+    }
+}
+
+private func cleanupPath(_ path: String) -> URL? {
+    guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+}
+
+private struct CloneDirectoryIdentity: Hashable {
+    var device: NSNumber
+    var inode: NSNumber
+}
+
+private func cloneDirectoryIdentity(_ folder: URL) throws -> CloneDirectoryIdentity? {
+    let attributes = try FileManager.default.attributesOfItem(atPath: folder.path)
+    guard attributes[.type] as? FileAttributeType == .typeDirectory,
+          let device = attributes[.systemNumber] as? NSNumber,
+          let inode = attributes[.systemFileNumber] as? NSNumber else { return nil }
+    return CloneDirectoryIdentity(device: device, inode: inode)
+}
+
+private func cloneGitFailure(_ path: String, _ command: String, _ result: CommandResult) -> CloneRemoval {
+    .failed(path: path, error: "git \(command) failed (exit \(result.status))")
+}
