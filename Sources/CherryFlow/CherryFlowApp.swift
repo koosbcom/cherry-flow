@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
         MenuBarItem.shared.install(model: AppModel.shared)
+        if BoardPerf.active { NSApp.activate() }
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -72,6 +73,7 @@ enum Launch {
             }
             return
         }
+        BoardPerf.prepare()
         Localization.installCoreText()
         // `--fly-probe-still`: Reduce Motion on for this process only, the way `-reduceMotion YES` does, before AppKit or SwiftUI
         // read it, so every view sees it as with the system setting on. The system setting itself is left alone (CF-335).
@@ -99,6 +101,8 @@ struct CherryFlowApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1120, minHeight: 720)
         }
+        .defaultLaunchBehavior(BoardPerf.active ? .presented : .automatic)
+        .restorationBehavior(BoardPerf.active ? .disabled : .automatic)
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands { GoCommands(model: model) }

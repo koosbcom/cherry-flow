@@ -75,7 +75,9 @@ case "serve":
     housekeeping.backUp(now: Date())
     // gh by full path with the agent's own PATH; only whether it is logged in reaches the log. Off the serve loop, so a slow gh never holds up requests.
     let tools = ToolPaths()
-    if tools.gh == nil { say("gh not found") } else {
+    if args.contains("--board-perf") {
+        // An invented board does not use the user's GitHub authentication.
+    } else if tools.gh == nil { say("gh not found") } else {
         Thread.detachNewThread { say(ghAuthLine(tools, runner: ProcessRunner(environment: tools.childEnvironment()), in: home)) }
     }
     while true {

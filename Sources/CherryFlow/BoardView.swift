@@ -93,6 +93,7 @@ private struct CardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(SoftButton(radius: 13, base: 0.1))
+        .boardPerfID("perf-card|\(task.project)|\(task.id)")
         .draggable(task.id)
     }
 }
@@ -355,7 +356,8 @@ struct TaskDetail: View {
                     Text(task.project).font(.system(size: 13, weight: .semibold))
                     if let topic = task.topic { TopicTag(project: task.project, topic: topic, focusTip: true) }
                     Spacer()
-                    Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                    Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }
+                        .buttonStyle(.glass).keyboardShortcut(.cancelAction).boardPerfID("perf-close")
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -450,8 +452,14 @@ private struct CardExtras: View {
                     DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
                         Text(d.desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                     }
+                    .boardPerfID("perf-description|\(task.id)")
                 }
                 if let problem = d.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber) }
+                if BoardPerf.active {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityLabel(Text(verbatim: "Comments"))
+                        .accessibilityIdentifier("perf-comments|\(task.id)|\(d.problem == nil ? d.comments.count : -1)")
+                }
                 ForEach(Array(d.comments.prefix(8).enumerated()), id: \.offset) { _, c in
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(age(c.at, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)

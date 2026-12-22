@@ -23,7 +23,7 @@ struct AnswerTrouble: Identifiable {
 /// On Cherry Flow's own store (after the cutover) it can also move cards by hand, create tasks and comment freely, through CherryAgent only.
 @MainActor @Observable
 final class AppModel {
-    static let shared = AppModel(sample: CommandLine.arguments.contains("--sample"))
+    static let shared = AppModel(sample: BoardPerf.sample || CommandLine.arguments.contains("--sample"))
 
     private(set) var snapshot = BoardSnapshot()
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
@@ -232,7 +232,8 @@ final class AppModel {
     init(sample: Bool) {
         self.sample = sample
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let found = DispatcherFolder.resolve(stored: UserDefaults.standard.string(forKey: "dispatcherFolder"), home: home)
+        let stored = BoardPerf.active ? nil : UserDefaults.standard.string(forKey: "dispatcherFolder")
+        let found = DispatcherFolder.resolve(stored: stored, home: home)
         folder = found.folder
         // A saved folder that leads to Cherry Flow's dispatcher folder is stored once as the real path (didSet does not run in init).
         if found.rewrite { UserDefaults.standard.set(DispatcherFolder.standard(home: home), forKey: "dispatcherFolder") }
@@ -249,6 +250,7 @@ final class AppModel {
             comments = s.comments
             book = SampleBoard.book(lists: s.lists, dispatcher: s.dispatcher, now: now)
             rebuild()
+            if BoardPerf.active { BoardPerf.record("mass \(s.lists.flatMap(\.cards).count) \(snapshot.projects.count)") }
             boardCards = featureCards(s.lists, dispatcher: s.dispatcher, features: book.features)
             // `--sample --open-card sample-39` opens that card's panel, for screenshots of the panel.
             let args = CommandLine.arguments
@@ -290,7 +292,7 @@ final class AppModel {
         readFiles()
         followAnswers()
         if now >= nextTrello { await readTrello() }
-        if now >= nextT3 { await readT3() }
+        if !BoardPerf.active, now >= nextT3 { await readT3() }
         rebuild()
         if await readReviews() { rebuild() }
         endTalks()
@@ -299,7 +301,7 @@ final class AppModel {
         cleanWorktrees() // CF-288: a merged Done card's builder worktree goes
         settingsTick()
         checkBuild(now: now)
-        checkForUpdate(now: now) // CF-371: once a day
+        if !BoardPerf.active { checkForUpdate(now: now) } // CF-371: once a day
         watch()
         lastTick = Date()
     }
@@ -362,6 +364,7 @@ final class AppModel {
         }
         // On Cherry Flow the requests go to CherryAgent's socket without the Trello key, which is not needed or read.
         if case .cherry = store { return (TrelloReader(boardID: c.boardId, key: "", token: ""), TrelloWriter(key: "", token: "")) }
+        guard !BoardPerf.active else { throw CancellationError() }
         let key = try await Keychain.read(service: c.keychain.service, account: "trello-key")
         let token = try await Keychain.read(service: c.keychain.service, account: "trello-token")
         return (TrelloReader(boardID: c.boardId, key: key, token: token), TrelloWriter(key: key, token: token))
@@ -383,6 +386,7 @@ final class AppModel {
             if status == 401 { access = nil } // read the key and token again next time
             guard status == 200 else { throw Problem(description: board.status.map { String(localized: "\(storeName) answered with error \($0)", table: "AppMessages", bundle: .cherry) } ?? String(localized: "\(storeName) did not answer", table: "AppMessages", bundle: .cherry)) }
             let decoded = try decodeLists(board.data)
+            BoardPerf.record("board-read")
             let canonicalBoard = boardIdOfLists(board.data)
             let readOrigin = CardRelationsOrigin(folder: from, store: fromStore, trelloStore: fromStore, boardID: reader.boardID, canonicalBoardID: canonicalBoard, sample: sample)
             let reconciled = reconcileBoardRead(lists: decoded, readSeq: readSeq, origin: readOrigin, saved: &savedCardDescriptions)
@@ -1077,6 +1081,7 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.awakeSince = Date() }
         }
+        guard !BoardPerf.active else { return }
         let n = Notifier()
         n.clicked = { [weak self] kind, card in self?.show(kind, card) }
         n.failed = { [weak self] in self?.notificationProblem = $0 }
