@@ -524,9 +524,10 @@ final class AppModel {
     var menuDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
         let ready = followsSendBacks
-            ? conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
-                                       help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)")
-            : shown // CF-494: withhold unverified/stale approvals and replace unresolved conflicts with help requests
+            ? withPendingApprovals(shown, offered:
+                conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
+                                         help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)"))
+            : shown // CF-494: unverified/stale approvals show as being checked, unresolved conflicts as help requests
         return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }

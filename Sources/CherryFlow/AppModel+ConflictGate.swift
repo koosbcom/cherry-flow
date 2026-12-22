@@ -6,6 +6,12 @@ import Foundation
 // the builder (once per PR+head) using the shared per-card `sending` lock, and escalates unresolved conflicts with only
 // the real conflicting files and each side's real intent.
 
+/// The base tips known at one moment, with their update counters.
+struct BaseHeadMark {
+    var heads: [String: String]
+    var epochs: [String: UInt64]
+}
+
 extension AppModel {
     /// Checks open approvals' PR mergeability, polls base-branch tips to detect base advances (F7), and sends
     /// conflicting PRs back to the builder automatically (once per PR+head).
@@ -65,21 +71,24 @@ extension AppModel {
         }
     }
 
-    /// Reconciles `baseRefOid` from a `MERGEABLE` `gh pr view` check against persisted `ledger.baseHeads` (F7, F8).
-    /// Never uses a post-check `readBaseBranchHead` as `ApprovalVerification.baseHead`, and discards late results
-    /// whenever another check updated the base head while awaiting.
+    /// The base tips known right now. Taken before a PR is read, to tell afterwards whether its base moved meanwhile.
+    func baseHeadMark() -> BaseHeadMark { BaseHeadMark(heads: sendBack15.ledger.baseHeads, epochs: sendBack15.baseHeadEpoch) }
+
+    /// Finds the base tip a `MERGEABLE` `gh pr view` check holds for (F7, F8): the live one, when it did not move since
+    /// `before`. Discards late results whenever another check updated the base head while awaiting.
     func reconcileApprovalBaseHead(
         pr: URL,
         repo: String?,
         baseBranch: String,
         baseRefOid: String?,
+        before: BaseHeadMark,
         board: String
     ) async -> String? {
         let slug = repo ?? prRepoSlug(pr) ?? ""
         guard !slug.isEmpty else { return nil }
         let key = baseHeadKey(repo: slug, branch: baseBranch)
-        let startedBase = sendBack15.ledger.baseHeads[key]
-        let startedEpoch = sendBack15.baseHeadEpoch[key, default: 0]
+        let startedBase = before.heads[key]
+        let startedEpoch = before.epochs[key, default: 0]
         let runner = AppModel.toolRunner
         let res = await resolveVerifiedBaseHead(baseRefOid: baseRefOid, existingBaseHead: startedBase) {
             await Task.detached { readBaseBranchHead(pr: pr, baseBranch: baseBranch, runner: runner) }.value
@@ -129,6 +138,7 @@ extension AppModel {
             return .success(latestAsk(comments))
         }
         let alreadySent = job.head.map { conflictAlreadySent(sendBack15.ledger.conflictAutoSent[id], pr: job.pr, head: $0) } ?? false
+        let before = baseHeadMark()
         let result = await performConflictSendBack(
             expectedPR: job.pr,
             ask: job.ask,
@@ -141,7 +151,7 @@ extension AppModel {
             })
         switch result {
         case .success(.checked(.mergeable(let current))):
-            if let verifiedBase = await reconcileApprovalBaseHead(pr: job.pr, repo: job.repo, baseBranch: current.baseBranch, baseRefOid: current.baseRefOid, board: board) {
+            if let verifiedBase = await reconcileApprovalBaseHead(pr: job.pr, repo: job.repo, baseBranch: current.baseBranch, baseRefOid: current.baseRefOid, before: before, board: board) {
                 sendBack15.conflictCheckedAt[id] = nil
                 let verification = ApprovalVerification(
                     pr: job.pr, head: current.headRefOid, ask: job.ask,
