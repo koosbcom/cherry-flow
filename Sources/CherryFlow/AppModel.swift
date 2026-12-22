@@ -131,7 +131,7 @@ final class AppModel {
     private(set) var details: [String: CardDetails] = [:]
     @ObservationIgnored private let detailReads = CardDetailReads()
     @ObservationIgnored private var detailRecency: [String] = []
-    @ObservationIgnored private var detailSource = UUID()
+    @ObservationIgnored private(set) var detailSource = UUID()
     @ObservationIgnored private var detailSnapshotSource: UUID?
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     var update17 = Update17State() // CF-371: a newer release on GitHub, and the tag whose line was closed
@@ -353,6 +353,7 @@ final class AppModel {
         let nextStore = (try? Data(contentsOf: config)).map(cardStore) ?? .trello
         if nextStore != store {
             store = nextStore; Web.store = nextStore; access = nil; lists = [:]
+            readFolder = nil
             resetCardDetails()
             newChat() // its proposals name the other store's cards and lists
             hurryTrello()
@@ -1346,11 +1347,12 @@ final class AppModel {
     private func sendOverride(_ card: String, _ text: String, title: String) async {
         guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
         if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
-        let origin = currentCardRelationsOrigin
+        let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text), store: origin.store)
-            guard origin == currentCardRelationsOrigin else { return }
+            guard source == detailSource else { return }
+            let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
+            guard source == detailSource else { return }
             guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
             noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
             say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
@@ -3178,21 +3180,22 @@ extension AppModel {
         [folder, String(describing: store), trelloStore.map { String(describing: $0) } ?? "", trelloBoard ?? ""].joined(separator: "\n")
     }
 
-    /// Replaces cached comments for a card after a fresh read (e.g. when a rollout note changed before sending).
-    func refreshCardComments(_ card: String, comments fresh: [TrelloComment], from: String) {
-        guard folder == from else { return }
-        comments[card] = fresh
-        keepDetails(card, CardDetails(comments: fresh))
+    /// Refreshes through the panel reader when a rollout detects that its question changed.
+    func refreshCardComments(_ card: String, comments fresh: [TrelloComment], source: UUID) {
+        guard detailSource == source else { return }
+        if onCherry { loadDetails(card, reopening: true) }
+        else { keepComments(card, fresh) }
     }
 
     func postComment(_ card: String, _ text: String) async -> Bool {
         if sample { return true }
-        let origin = currentCardRelationsOrigin
+        let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
-            let r = await Web.load(t.writer.comment(card: card, text: text), store: origin.store)
+            guard source == detailSource else { return false }
+            let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
             guard r.status == 200 else { say(r.status.map { String(localized: "Not sent to \(card): error \($0).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "Not sent to \(card): no answer.", table: "AppMessages", bundle: .cherry)); return false }
-            if origin == currentCardRelationsOrigin {
+            if source == detailSource {
                 noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
             }
             return true
