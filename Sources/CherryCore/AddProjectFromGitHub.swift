@@ -21,8 +21,7 @@ public func addProjectSheet(from repos: [GitHubRepo], project: String, existing:
     sheet.existing = existing
     sheet.vaultOwner = vaultOwner(repos: githubReposToSave(from: repos), override: owner)
     sheet.repos = repos.map { repo in
-        SheetRepo(folder: "", github: repo.fullName, createRemote: false, baseBranch: repo.defaultBranch,
-                  requireCi: false, needsRequiredCheck: false)
+        addRepoRow(github: repo.fullName, baseBranch: repo.defaultBranch)
     }
     return (sheet, setupPlan(sheet))
 }

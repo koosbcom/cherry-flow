@@ -77,6 +77,8 @@ final class AppModel {
     var repoDraftHost: AddRepoHost?            // which window presents AddRepoSheet (CF-500)
     var repoReadingProject: String?            // target project of an in-flight startAddRepo read, updated on rename (CF-500 F5)
     var repoBusy: String?                      // what Add repo… is doing now
+    @ObservationIgnored var sendingRepoRemovalNotices = false
+    @ObservationIgnored var restoredRepoRemovalOverrides = false
     var repoProblem: String?                   // why Add repo… did not open or could not read the folders
     /// Step 8: "Create private repo <owner>/<project>-vault?", asked once per project.
     var repoOffer: RepoOffer?
@@ -2946,6 +2948,14 @@ extension AppModel {
         try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
         try? JSONEncoder().encode(projectBook).write(to: projectsFile, options: .atomic)
     }
+    func persistProjectSettings(_ project: String, _ settings: ProjectSettings) throws {
+        var next = projectBook
+        next.projects[project] = settings
+        try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try JSONEncoder().encode(next).write(to: projectsFile, options: .atomic)
+        projectBook = next
+    }
+
     /// Step 9: a renamed project's entry goes; `moveProjectSettings` puts it under the new name.
     func removeProjectSettings(_ project: String) { projectBook.projects[project] = nil }
     func projectSettings(_ project: String) -> ProjectSettings { projectBook.projects[project] ?? ProjectSettings(stages: [.prod]) }

@@ -164,6 +164,10 @@ public final class Router: @unchecked Sendable {
         if let id = route("POST", "1/cards/*/actions/comments")?.first {
             let a = try author()
             guard let text = field("text"), !text.isEmpty else { throw BadRequest(message: "A comment needs text.") }
+            if field("once") == "1" {
+                try store.comment(id, text, by: a, once: true)
+                return try ok(["ok": true])
+            }
             try store.comment(id, text, by: a)
             let newest = (try JSONSerialization.jsonObject(with: store.comments(id)) as? [Any])?.first ?? [String: Any]()
             return HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: newest, options: [.sortedKeys]))

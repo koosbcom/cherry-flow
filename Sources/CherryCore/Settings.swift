@@ -224,6 +224,8 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     /// Nil until migrated. An empty list means the project has no repos.
     public var githubRepos: [String]?
     public var githubReposMigratedAt: Date?
+    public var removedRepos: [String: Date]?
+    public var pendingRepoRemovalNotices: [RepoRemovalNotice]?
     public init() {}
 }
 
