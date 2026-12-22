@@ -103,9 +103,9 @@ import Testing
         }
     }
 
-    @Test("CF-505 F1 returning from New Feature in a 26-turn chat lands at the bottom") func returnFromNewFeatureLandsAtBottom() throws {
+    @Test("CF-505 F1 returning from New Feature in a 26-turn chat lands at the bottom") func returnFromNewFeatureLandsAtBottom() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        await model.start()?.value
         model.chat = ChatSession(id: "sess-26", turns: makeTurns(count: 26))
         model.chatOpen = true
 
@@ -149,9 +149,9 @@ import Testing
         #expect(secondGap <= 1.0, "after second return from New Feature, gap from bottom was \(secondGap) pt")
     }
 
-    @Test("CF-505 closing and reopening a 26-turn chat returns to the bottom") func closeAndReopenLandsAtBottom() throws {
+    @Test("CF-505 closing and reopening a 26-turn chat returns to the bottom") func closeAndReopenLandsAtBottom() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        await model.start()?.value
         model.chat = ChatSession(id: "sess-26", turns: makeTurns(count: 26))
         model.chatOpen = true
 
@@ -174,9 +174,9 @@ import Testing
         #expect(finalGap <= 1.0, "after reopening chat, gap from bottom was \(finalGap) pt")
     }
 
-    @Test("CF-505 opening while loading then receiving 26 messages positions at the bottom") func asyncLoadLandsAtBottom() throws {
+    @Test("CF-505 opening while loading then receiving 26 messages positions at the bottom") func asyncLoadLandsAtBottom() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        await model.start()?.value
         model.chat = ChatSession(working: true)
         model.chatOpen = true
 
@@ -192,9 +192,9 @@ import Testing
         #expect(finalGap <= 1.0, "after messages finished loading, gap from bottom was \(finalGap) pt")
     }
 
-    @Test("CF-505 manual scroll up after opening stays where the user scrolled") func manualScrollUpIsNotHijacked() throws {
+    @Test("CF-505 manual scroll up after opening stays where the user scrolled") func manualScrollUpIsNotHijacked() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        await model.start()?.value
         model.chat = ChatSession(id: "sess-26", turns: makeTurns(count: 26))
         model.chatOpen = true
 

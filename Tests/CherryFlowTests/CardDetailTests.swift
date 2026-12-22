@@ -125,9 +125,10 @@ import Testing
     }
 
     @Test("CF-512 a saved relation edit immediately changes the panel description")
-    func savedRelations() throws {
+    func savedRelations() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        let startup = try #require(model.start())
+        await startup.value
         let task = try #require(model.snapshot.tasks.first)
         model.openTask = task.id
         let before = model.panelComments(task.id)
