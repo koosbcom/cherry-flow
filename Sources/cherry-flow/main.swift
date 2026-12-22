@@ -10,6 +10,14 @@ import Glibc
 let env = ProcessInfo.processInfo.environment
 let home = env["HOME"] ?? NSHomeDirectory()
 var args = Array(CommandLine.arguments.dropFirst())
+
+if args.first == "clone" {
+    let result = runCloneCommand(args)
+    let output = result.code == 2 ? FileHandle.standardError : FileHandle.standardOutput
+    output.write(Data((result.output + "\n").utf8))
+    exit(result.code)
+}
+
 var socket = env["CHERRY_FLOW_SOCKET"] ?? home + "/Library/Application Support/Cherry Flow/agent.sock"
 // `run` reads the Keychain on CherryAgent's word, so it takes no --socket, and then `run --socket …` is wrong use (2);
 // it follows CHERRY_FLOW_SOCKET only without the Keychain.
