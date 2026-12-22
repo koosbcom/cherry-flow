@@ -31,17 +31,19 @@ extension Router {
         let folder = support ?? devices?.file.deletingLastPathComponent()
         let ledger = folder.flatMap { try? Data(contentsOf: sendBackLedgerFile(folder: $0)) }.flatMap { try? JSONDecoder().decode(SendBackLedger.self, from: $0) } ?? SendBackLedger()
         let shown = withoutSentBack(snapshot.decisions, ledger: ledger)
-        let decisions: [[String: Any]] = data == nil ? [] : withPendingApprovals(shown, offered: conflictCheckedDecisions(
+        let decisions: [[String: Any]] = data == nil ? [] : withPendingApprovals(shown, offered: questionCheckedDecisions(conflictCheckedDecisions(
             shown,
             cards: data?.cards ?? [:],
             verified: ledger.verifiedApprovals,
             help: ledger.conflictHelp,
             baseHeads: ledger.baseHeads,
             now: now()
-        )).compactMap { d in
+        ), cards: data?.cards ?? [:], ledger: ledger, now: now())).compactMap { d in
             guard let card = d.card else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
-            let recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
+            var recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
+            // On a question that resumes to the checks, only the Mac passes an answer's text on to the builder.
+            if case .copyAndOpen(let text)? = recommended?.action, case .yes(let w) = d.answer, w.resumeTo == "ci", carriesConflict(text) { recommended = nil }
             let options = (recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.filter(d.offers).map { Router.option($0, recommended: false) }
             var window: Any = NSNull()
             if case .yes(let w) = d.answer { window = Router.window(w) }

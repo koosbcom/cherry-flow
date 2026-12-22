@@ -104,6 +104,10 @@ const hooks = {
       '      else if (!(await recoverBuilder(card, s, st))) await blocked(card, s, "agent-error", st.lastError || "run failed");',
     ],
     [
+      '    if (r.to === "building" && !r.requestId) s.blocked = 0;',
+      '    if (r.to === "building" && !r.requestId) { s.blocked = 0; delete s.builderRecovery; } // an answer allows one more fresh session',
+    ],
+    [
       '      const full = await t3.read(s.verifier), v = parseVerdict(full);',
       `      const full = await t3.read(s.verifier), v = parseVerdict(full);
       const retry = !dry && recoveryEnabled(cfg.fallback, s.repo) && verdictRetryPrompt(v.kind, s, pr0.headRefOid);

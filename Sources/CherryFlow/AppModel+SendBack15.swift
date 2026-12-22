@@ -27,6 +27,8 @@ struct SendBackState {
     /// Monotonic update counter per `<repo>#<branch>` so late async base-head responses never overwrite newer updates (F7).
     var baseHeadEpoch: [String: UInt64] = [:]
     var conflictCheckedAt: [String: Date] = [:]
+    /// When a question whose PR could not be read is due again.
+    var questionCheckAt: [String: Date] = [:]
 }
 
 /// How long a failed step waits before it is tried again.
@@ -100,6 +102,7 @@ extension AppModel {
         followHeld(data, now)
         payOwed(now)
         checkApprovalConflicts(data, now)
+        checkQuestionConflicts(data, now)
     }
 
     /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
