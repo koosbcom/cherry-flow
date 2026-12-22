@@ -37,17 +37,32 @@ ${guards.replace(/ continue;$/gm, ' return "policyBlocked";')}      if (active(b
       if (!attempted.has(c.id)) await tryStart(c);
     }`;
 
-const imports = `import { runStartRequests } from "./startRequests.mjs";
+const previousImports = `import { runStartRequests } from "./startRequests.mjs";
 import { fileURLToPath as startRequestsPath } from "node:url";
 const startRequestsDirectory = startRequestsPath(new URL("..", import.meta.url));
 `;
 
+const imports = previousImports.replace("{ runStartRequests }", "{ prepareStartRequests, runStartRequests }");
+const startupAnchor = /^  const dry = !!cfg\.dryRun;$/gm;
+const startup = `  if (!dry && cfg.store?.kind === "cherry") {
+    try { prepareStartRequests(startRequestsDirectory); }
+    catch (error) { log({ error: \`start requests: \${error.message}\` }); }
+  }`;
+const hasScheduler = (source) => source.includes("const attempted = !dry && cfg.store?.kind");
+
 export function patchEngine(source) {
-  if (source.startsWith(imports) && source.includes("const attempted = !dry")) return source;
+  if (source.includes(imports) && source.includes(startup) && hasScheduler(source)) return source;
+  if ([...source.matchAll(startupAnchor)].length !== 1) {
+    throw new Error("Expected one known dispatcher startup in lib/engine.mjs");
+  }
+  const initialized = source.replace(startupAnchor, (line) => line + "\n" + startup);
+  if (source.includes(previousImports) && hasScheduler(source)) {
+    return initialized.replace(previousImports, imports);
+  }
   if ([...source.matchAll(loop)].length !== 1 || source.includes("runStartRequests")) {
     throw new Error("Expected one known Ready scheduling loop in lib/engine.mjs");
   }
-  return imports + source.replace(loop, (_, guards) => startRequests(guards));
+  return imports + initialized.replace(loop, (_, guards) => startRequests(guards));
 }
 
 function main([mode, engine]) {
@@ -61,7 +76,8 @@ function main([mode, engine]) {
   try {
     copyFileSync(engine, backup, constants.COPYFILE_EXCL);
   } catch (error) {
-    if (error.code !== "EEXIST" || readFileSync(backup, "utf8") !== source) throw error;
+    if (error.code !== "EEXIST") throw error;
+    if (!hasScheduler(source) && readFileSync(backup, "utf8") !== source) throw error;
   }
   copyFileSync(new URL("./startRequests.mjs", import.meta.url), join(dirname(engine), "startRequests.mjs"));
   const staged = engine + `.ready-task-start.${process.pid}.tmp`;

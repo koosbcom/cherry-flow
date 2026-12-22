@@ -839,6 +839,16 @@
         }
       }
     },
+    "Could not write the start request. Check write permissions on the dispatcher’s start request folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível gravar o pedido de início. Verifique as permissões de gravação na pasta de pedidos de início do dispatcher."
+          }
+        }
+      }
+    },
     "Created %@ in %@": {
       "localizations": {
         "pt-BR": {
@@ -1631,6 +1641,16 @@
         }
       }
     },
+    "Starting a task here requires a Cherry Flow board. Select the Cherry Flow dispatcher in Settings.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para iniciar um card aqui, é preciso usar um quadro do Cherry Flow. Selecione o dispatcher do Cherry Flow nos Ajustes."
+          }
+        }
+      }
+    },
     "T3 did not name the new thread": {
       "localizations": {
         "pt-BR": {
@@ -1927,6 +1947,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Não foi possível ler as configurações do dispatcher"
+          }
+        }
+      }
+    },
+    "The dispatcher’s start request folder is missing. Check the dispatcher path in Settings and install or restart the dispatcher with Ready task start support.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A pasta de pedidos de início do dispatcher está ausente. Confira o caminho do dispatcher nos Ajustes e instale ou reinicie a versão que aceita pedidos de início de cards em Ready."
           }
         }
       }
@@ -2321,16 +2351,6 @@
         }
       }
     },
-    "The start request could not be sent to the dispatcher.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível enviar o pedido ao dispatcher."
-          }
-        }
-      }
-    },
     "The t3 command was not found in ~/.t3/bin": {
       "localizations": {
         "pt-BR": {
@@ -2457,16 +2477,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esta decisão não tem card."
-          }
-        }
-      }
-    },
-    "This dispatcher does not accept start requests.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este dispatcher não aceita pedidos de início."
           }
         }
       }
