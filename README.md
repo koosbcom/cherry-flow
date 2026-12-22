@@ -14,6 +14,31 @@ Run from the repo root.
 
 CI runs `scripts/lint.sh` in the `lint` job on every pull request.
 
+## CLI
+
+Use the installed CLI's absolute path from dispatcher scripts and agent commands.
+
+```sh
+cli="$HOME/Library/Application Support/Cherry Flow/bin/cherry-flow"
+"$cli" clone create --card CARD-42 --repo example/app --read example/docs
+"$cli" clone remove --card CARD-42
+"$cli" clone sweep --keep CARD-43
+```
+
+Clones live in `~/Library/Application Support/Cherry Flow/clones/`. Each command
+writes one JSON line to stdout. Argument errors write usage to stderr and exit 2.
+
+- `create` checks Git and GitHub access before cloning. Its response includes
+  `status` (`created`, `reused`, or `failed`), the write clone `path` or null,
+  a `read` map of repository names to available paths, and an `issues` list.
+  Exit 0 means the write clone is available. Read clone failures appear in
+  `issues`.
+- `remove` checks both write and read clones for the card and deletes those
+  whose work is safely on GitHub. The response includes per-folder `results`
+  and a `note` when a clone was kept because of unsent work.
+- `sweep` checks task and read clones with the same cleanup rules and response.
+  Repeat `--keep` for each active card. Session clones are left in place.
+
 ## Dispatcher setup
 
 Install [dispatcher provider recovery](kits/dispatcher-recovery/README.md) when provisioning or upgrading a standalone dispatcher with provider routing enabled.
