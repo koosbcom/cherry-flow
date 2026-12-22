@@ -2042,6 +2042,16 @@
         }
       }
     },
+    "Preparing another review": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparando nova revisão"
+          }
+        }
+      }
+    },
     "Running": {
       "localizations": {
         "pt-BR": {
