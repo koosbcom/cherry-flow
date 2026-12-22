@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
         MenuBarItem.shared.install(model: AppModel.shared)
+        AppModel.shared.sweepSessionClonesAtLaunch()
         AppModel.shared.start()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
