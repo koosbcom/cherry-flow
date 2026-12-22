@@ -43,11 +43,7 @@ final class AppModel {
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
-    var project: String? {
-        didSet {
-            if oldValue != project { changeChatProject(to: project) }
-        }
-    }
+    var project: String?
     var topic: String?
     var openTask: String?
     var pickedDecision: String?

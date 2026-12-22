@@ -283,17 +283,15 @@ extension AppModel {
 
     // MARK: New chat and launch
 
-    func changeChatProject(to project: String?) {
+    private func changeChatProject(to project: String) {
         guard let asked = chatProjectAsked, asked != project else { return }
-        newChat(changingTo: project, projectChanged: true)
-        if let project {
-            say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
-        }
+        newChat(changingTo: project)
+        say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
     }
 
     /// Starts over: drops the conversation, its session and its proposals. A turn or write still running is dropped too.
-    func newChat(changingTo project: String? = nil, projectChanged: Bool = false) {
-        resetChatClones(changingTo: project, projectChanged: projectChanged)
+    func newChat(changingTo project: String? = nil) {
+        resetChatClones(changingTo: project)
         chatEpoch += 1
         chat.owner?.revoke() // a turn of this conversation still running can no longer write proposals.json
         chat.owner = ChatOwner()

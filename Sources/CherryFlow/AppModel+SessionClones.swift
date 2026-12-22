@@ -100,10 +100,10 @@ extension AppModel {
         return result.paths
     }
 
-    func resetChatClones(changingTo project: String?, projectChanged: Bool) {
+    func resetChatClones(changingTo project: String?) {
         guard let key = chatCloneKey else { return }
         let repos = project.map { sessionCloneRepos(step: step9($0)) } ?? []
-        let change: SessionChange = projectChanged ? .chatProjectChanged(key.id, repos) : .chatEnded(key.id)
+        let change: SessionChange = project == nil ? .chatEnded(key.id) : .chatProjectChanged(key.id, repos)
         guard let event = sessionCloneEvent(for: change) else { return }
         let work = enqueueSessionClones(sessionCloneActions(event: event, previousRepos: key.repos))
         chatCloneKey = project.map { _ in SessionKey(kind: .chat, id: key.id, repos: repos) }
