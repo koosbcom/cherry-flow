@@ -63,6 +63,21 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
         #expect(r.handle(req("POST", "/1/cards/CF-1/labels", query: ["name": "aging", "color": "red"], author: "dispatcher")).status == 200)
     }
 
+    @Test("S5 replaying a repo removal notice writes one card comment")
+    func repoRemovalNoticeIsWrittenOnce() throws {
+        let store = try filled()
+        let agent = router(store)
+        let note = repoRemovedNote(repo: "orchard/web", project: "Garden")
+        let path = "/1/cards/CF-1/actions/comments"
+        let request = try #require(agentRoute(CherryWriter().comment(card: "CF-1", text: note, once: true)))
+        let post = HTTPRequest(method: request.method, path: path, query: [:],
+                               headers: Dictionary(uniqueKeysWithValues: request.headers.map { ($0.key.lowercased(), $0.value) }),
+                               body: request.body)
+        for _ in 0..<2 { #expect(agent.handle(post).status == 200) }
+        let read = agent.handle(req("GET", "/1/cards/CF-1/actions"))
+        #expect(try decodeComments(read.body).filter { $0.text == note }.count == 1)
+    }
+
     @Test("A2 a write without an author is refused and changes nothing") func author() throws {
         let s = try filled(), r = router(s), cut = try afterImport(s)
         for bad in [nil, "agent:Shop Planner", "someone"] as [String?] {

@@ -54,7 +54,9 @@ public struct CherryWriter: Sendable {
     /// The card's comments, newest first, as CherryAgent keeps them.
     public func comments(card: String) -> URLRequest { request("GET", "/1/cards/\(card)/actions", [("filter", "commentCard"), ("limit", "50")], form: nil) }
     public func create(list: String, name: String, desc: String) -> URLRequest { request("POST", "/1/cards", [("idList", list), ("name", name), ("pos", "top")], form: ["desc": desc]) }
-    public func comment(card: String, text: String) -> URLRequest { request("POST", "/1/cards/\(card)/actions/comments", [], form: ["text": text]) }
+    public func comment(card: String, text: String, once: Bool = false) -> URLRequest {
+        request("POST", "/1/cards/\(card)/actions/comments", [], form: once ? ["text": text, "once": "1"] : ["text": text])
+    }
     /// Resolves one card (including archived cards) through CherryAgent.
     public func card(_ id: String, includeDesc: Bool = true) -> URLRequest { request("GET", "/1/cards/\(id)", includeDesc ? [("includeDesc", "1")] : [], form: nil) }
     public func edit(card: String, name: String? = nil, desc: String? = nil, ifList: String? = nil, ifDesc: String? = nil) -> URLRequest {

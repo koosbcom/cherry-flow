@@ -97,7 +97,9 @@ extension AppModel {
     }
 
     /// dispatcher-overrides.json, written atomically. Only Cherry Flow writes it; the dispatcher reads it (step 9 kit).
-    func writeOverrides() {
+    func writeOverrides() { try? persistOverrides() }
+
+    func persistOverrides() throws {
         guard !sample else { return }
         // Every known project's folder, so the dispatcher's prompts name the right vault after a move.
         let folders = Dictionary(uniqueKeysWithValues: knownProjects.map { ($0, vaultFolder($0).path) })
@@ -110,11 +112,11 @@ extension AppModel {
                                                 configRepos: Set(served.keys), configTaken: configTaken(configData),
                                                 dispatcherDir: URL(fileURLWithPath: folder)) { businessOf($0) }
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? enc.encode(o) else { return }
+        let data = try enc.encode(o)
         // Every change of this file restarts the dispatcher: write only when the bytes differ.
         if (try? Data(contentsOf: overridesFile)) == data { return }
-        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
-        try? data.write(to: overridesFile, options: .atomic)
+        try FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
+        try data.write(to: overridesFile, options: .atomic)
     }
 
     /// True when the dispatcher's config.json names the overrides file (the step 9 kit is applied). Until then Settings
@@ -134,6 +136,7 @@ extension AppModel {
     /// Every tick: nudges and upkeep (part 4).
     func settingsTick() {
         guard !sample else { return }
+        sendPendingRepoRemovalNotices()
         checkNudges()
         cleanFeatureFiles()
     }

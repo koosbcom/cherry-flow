@@ -174,7 +174,7 @@ import CoreText
         let inner = HoverCardLayout.innerWidth
         let gap = HoverCardLayout.buttonSpacing
         for lang in ["pt-BR", "en"] {
-            let addLabel = try catalogValue("Add repo…", table: "AddRepo", language: lang)
+            let addLabel = try catalogValue("Add repository…", table: "ProjectRepos", language: lang)
             let items = try Self.commonLabels(lang) + [(.addRepo, addLabel)]
             for (sizeName, step, bold) in [("large", 3, false), ("xLarge", 4, false), ("large+bold", 3, true)] {
                 let widths = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: step, boldText: bold) }
@@ -190,13 +190,19 @@ import CoreText
     @Test("CF-500 hover card, context menu, main window and Settings wire Add repo… without clashing or stranding drafts")
     func addRepoHoverWiring() throws {
         let hover = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
-        #expect(hover.contains(#"case .addRepo: String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)"#))
+        #expect(hover.contains(#"case .addRepo: String(localized: "Add repository…", table: "ProjectRepos", bundle: .cherry)"#))
         #expect(hover.contains(#"case .folders: fact.count == 1 ? String(localized: "Folder", table: "ProjectRules", bundle: .cherry)"#))
+
+        #expect(hover.contains("model.openGitHubRepoPicker(project: project, replacing: repo)"))
+        #expect(hover.contains("model.requestGitHubRepoRemoval(repo, project: project)"))
+        let sheet = try sourceLines("Sources/CherryFlow/AddRepoSheet.swift").joined(separator: "\n")
+        #expect(sheet.contains("GitHubRepoPicker("))
+        #expect(!sheet.contains("NSOpenPanel"))
 
         let rulesModel = try sourceLines("Sources/CherryFlow/AppModel+ProjectRules.swift").joined(separator: "\n")
         #expect(rulesModel.contains("canAddRepo: canAddRepo(project: project)"))
         #expect(rulesModel.contains("folders: hoverCardFolders(projectFolders(project))"))
-        #expect(rulesModel.contains("case .addRepo(let p): openAddRepoFromMain(project: p)"))
+        #expect(rulesModel.contains("case .addRepo(let p): openGitHubRepoPicker(project: p)"))
 
         let root = try sourceLines("Sources/CherryFlow/RootView.swift").joined(separator: "\n")
         #expect(root.contains("model.repoDraftHost == .main && model.repoDraft != nil"))

@@ -7,6 +7,7 @@ import Testing
     func alert() {
         let alert = repoRemovalAlert(repo: "orchard/web", openCards: ["one", "two"])
         #expect(alert?.message == "2 open cards use orchard/web")
+        #expect(repoRemovalAlert(repo: "orchard/web", openCards: ["one"])?.message == "1 open card uses orchard/web")
         #expect(repoRemovalAlert(repo: "orchard/web", openCards: []) == nil)
     }
 

@@ -538,15 +538,7 @@ extension AppModel {
             if case .t3Project(let path) = kind {
                 folder = path
             } else {
-                let root = AppModel.support.appendingPathComponent("workspaces", isDirectory: true)
-                let workspace = root.appendingPathComponent(name, isDirectory: true)
-                guard workspace.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
-                      workspace.standardizedFileURL.path != root.standardizedFileURL.path,
-                      (try? FileManager.default.destinationOfSymbolicLink(atPath: workspace.path)) == nil else {
-                    throw Problem(description: String(localized: "Use a project name that can name a workspace.", table: "GitHubRepos", bundle: .cherry))
-                }
-                try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-                folder = workspace.path
+                folder = try gitHubWorkspace(name)
             }
             let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
             let added = d.t3Added.contains(folder)
