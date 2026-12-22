@@ -77,8 +77,8 @@ struct CardRelationsSection: View {
 
     @ViewBuilder
     private func readDependencyRow(_ dep: String) -> some View {
-        let title = model.cardDependencyTitle(for: dep, task: task)
-        let known = model.isKnownCardDependency(dep, for: task)
+        let title = model.cardDependencyTitle(for: dep)
+        let known = model.isKnownCardDependency(dep)
         let row = HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: dep)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -99,7 +99,7 @@ struct CardRelationsSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.07), in: .rect(cornerRadius: 8))
 
-        if let targetID = model.cardDependencyTaskID(for: dep, task: task) {
+        if let targetID = model.cardDependencyTaskID(for: dep) {
             Button { model.openTask = targetID } label: { row }
                 .buttonStyle(.plain)
         } else {
@@ -287,8 +287,8 @@ struct CardRelationsSection: View {
             } else {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(draft.dependencies, id: \.self) { dep in
-                        let title = model.cardDependencyTitle(for: dep, task: task)
-                        let known = model.isKnownCardDependency(dep, for: task)
+                        let title = model.cardDependencyTitle(for: dep)
+                        let known = model.isKnownCardDependency(dep)
                         HStack(spacing: 6) {
                             Text(verbatim: dep)
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
