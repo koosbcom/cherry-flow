@@ -31,12 +31,13 @@ import Testing
         }
     }
 
-    @Test("S3 unpushed commits keep the clone", arguments: ["main", "no-upstream"])
+    @Test("S3 unpushed commits keep the clone", arguments: ["main", "no-upstream", "other-branch"])
     func localCommit(branch: String) throws {
         try withClones { fixture in
             let clone = try fixture.clone()
             if branch != "main" { try fixture.git(["checkout", "-qb", branch], in: clone) }
             try fixture.commit(in: clone)
+            if branch == "other-branch" { try fixture.git(["checkout", "-q", "main"], in: clone) }
             guard case .unsent(let path, let files, let commits, let stashes) = fixture.remove(clone) else {
                 Issue.record("Expected the local commit to keep the clone")
                 return
@@ -58,6 +59,16 @@ import Testing
             }
             #expect(files.isEmpty && commits.isEmpty && stashes.count == 1)
             #expect(stashes.first?.contains("draft") == true)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 index flags that hide edits keep the clone") func hiddenEdits() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["update-index", "--assume-unchanged", ".gitignore"], in: clone)
+            try fixture.write(".gitignore", in: clone)
+            #expect(fixture.remove(clone) == .unsent(path: clone.path, files: ["assume-unchanged .gitignore"], commits: [], stashes: []))
             #expect(fixture.exists(clone))
         }
     }
