@@ -18,6 +18,8 @@ CI runs `scripts/lint.sh` in the `lint` job on every pull request.
 
 Install [dispatcher provider recovery](kits/dispatcher-recovery/README.md) when provisioning or upgrading a standalone dispatcher with provider routing enabled.
 
+The [chat builder model kit](kits/chat-builder-model/README.md) lets the dispatcher apply model changes confirmed in the app.
+
 ## Releases
 
 Create and publish a GitHub release through the Releases page or with `gh`:

@@ -65,7 +65,7 @@ private func makeDecision(
     // MARK: - Codable & Models
 
     @Test("ChatProposal and CardSnapshot round-trip through Codable") func codableRoundTrip() throws {
-        #expect(ChatChangeKind.allCases.count == 6)
+        #expect(ChatChangeKind.allCases.count == 7)
 
         let proposal = ChatProposal(
             id: "p1",
@@ -213,7 +213,7 @@ private func makeDecision(
         #expect(badProposal.proposals[0].id == "p3")
     }
 
-    // MARK: - Validate: each of the six kinds (passing + refusals)
+    // MARK: - Validate: existing proposal kinds (passing + refusals)
 
     @Test("editTitle passes with kept prefix on one line and refuses bad titles") func validateEditTitle() {
         let card = CardSnapshot(card: "CF-10", title: "[Storefront] Old title", desc: standaloneContractDesc, list: .toDo)

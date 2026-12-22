@@ -3,6 +3,14 @@ import Foundation
 // Step 9, part 2: which model runs which role, and when. A pick per role (alias + effort), a fallback order per role driven by
 // quota left, and per-project / per-repo overrides (decisions 4). No card risk or size, and no rules language.
 
+public let settingsModelProviders = ["claudeAgent", "codex", "antigravity"]
+
+public func settingsModelSuggestions(_ provider: String, known: [String: [String]]?) -> [String] {
+    let ids = known?[provider] ?? []
+    let aliases = provider == "claudeAgent" ? ["opus", "sonnet", "haiku", "fable"] : []
+    return aliases + ids.filter { !aliases.contains($0) }
+}
+
 /// Aliases per provider. Only Claude's have them; any other model name is already an id.
 let modelAliases: [String: [String: String]] = [
     "claudeAgent": ["opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"],
