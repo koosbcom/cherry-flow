@@ -37,6 +37,14 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
         }
     }
 
+    @Test func missingNodeExplainsWhyTheKitCannotBeApplied() throws {
+        try withFixture { fixture in
+            let runner = FakeRunner()
+            #expect(fixture.install(runner, node: nil) == .failed("Node.js was not found."))
+            #expect(runner.commands.isEmpty)
+        }
+    }
+
     @Test func engineCheckFailureStopsInstallation() throws {
         try withFixture { fixture in
             let runner = FakeRunner()
@@ -88,6 +96,27 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             #expect(try Data(contentsOf: backup) == original)
             #expect(try files.attributesOfItem(atPath: fixture.engine.path)[.modificationDate] as? Date == dates[.modificationDate] as? Date)
             #expect(try files.attributesOfItem(atPath: backup.path)[.modificationDate] as? Date == backupDates[.modificationDate] as? Date)
+        }
+    }
+
+    @Test(.enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    func realPromptCheckRefusesToWriteAnEngineBackup() throws {
+        try withFixture { fixture in
+            let node = try #require(realNode)
+            let original = try Data(contentsOf: fixture.engine)
+            let stage = fixture.prompts.appendingPathComponent("stage.md")
+            let incompatible = Data("locally edited stage prompt".utf8)
+            try incompatible.write(to: stage)
+
+            let result = fixture.install(ProcessRunner(), node: node)
+            guard case .failed(let reason) = result else {
+                Issue.record("Expected the prompt check to fail")
+                return
+            }
+            #expect(reason.contains("install-prompts.mjs check: stage.md"))
+            #expect(try Data(contentsOf: fixture.engine) == original)
+            #expect(try Data(contentsOf: stage) == incompatible)
+            #expect(!FileManager.default.fileExists(atPath: fixture.engine.appendingPathExtension("before-task-clone").path))
         }
     }
 
