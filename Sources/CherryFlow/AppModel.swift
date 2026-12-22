@@ -29,9 +29,23 @@ final class AppModel {
     private(set) var cycles: [String: CycleTime] = [:] // by project, "" for all
     /// Reviews per finished task by repo, last 14 days (step 7).
     private(set) var reviewLoad: [RepoReviews] = []
-    private(set) var files = Source<DispatcherData>()
-    private(set) var trello = Source<[TrelloList]>()
-    private(set) var t3 = Source<T3Activity>()
+    private(set) var files: Source<DispatcherData> {
+        get { dispatcherSource.state }
+        set { dispatcherSource.state = newValue }
+    }
+    private(set) var trello: Source<[TrelloList]> {
+        get { boardSource.state }
+        set { boardSource.state = newValue }
+    }
+    private(set) var t3: Source<T3Activity> {
+        get { activitySource.state }
+        set { activitySource.state = newValue }
+    }
+    private let dispatcherSource = BoardSource<DispatcherData>()
+    private let boardSource = BoardSource<[TrelloList]>()
+    private let activitySource = BoardSource<T3Activity>()
+    @ObservationIgnored private var boardRefresh = BoardRefresh()
+    @ObservationIgnored private var boardFeatureRefresh = BoardFeatureRefresh()
     private(set) var now: Date
     private(set) var loaded = false
     private(set) var notice: String?
@@ -275,7 +289,9 @@ final class AppModel {
         comments = s.comments
         book = s.book
         boardCards = s.cards
-        rebuild(prepared: s.snapshot)
+        boardRefresh = s.refresh
+        if let presentation = s.presentation { publishBoard(presentation) }
+        finishBoardRefresh()
         if BoardPerf.active { BoardPerf.record("mass \(s.lists.flatMap(\.cards).count) \(snapshot.projects.count)") }
         // `--sample --open-card sample-39` opens that card's panel, for screenshots of the panel.
         let args = CommandLine.arguments
@@ -450,6 +466,8 @@ final class AppModel {
         readBegun = nil; readFolder = nil; lists = [:]; details = [:]
         snapshot = BoardSnapshot(); snapshotStore = nil; boardReadBegun = nil; snapshotFolder = nil
         loaded = false; boardCards = []; verdictsTried = [:]
+        boardRefresh = BoardRefresh()
+        boardFeatureRefresh = BoardFeatureRefresh()
         nextTrello = .distantPast; schedule = PollSchedule()
     }
 
@@ -495,7 +513,8 @@ final class AppModel {
             trelloBoardCanonical = canonicalBoard
             trelloStore = fromStore
             readBegun = begun; readFolder = from
-            sent = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
+            let stillFollowing = sent.filter { $0.value.pickedAt.map { $0 >= begun } ?? true } // the board now shows where those went
+            if stillFollowing != sent { sent = stillFollowing }
             let waiting = lists.filter { ListKind(listName: $0.name) == .needsYou }.flatMap(\.cards)
                 .filter { needsComments(card: $0, fetched: commentsSeen) }
             unread = Set(waiting.map(\.id))
@@ -593,47 +612,39 @@ final class AppModel {
 
     // MARK: Meaning
 
-    private func publishInitialBoard(version: Int, complete: Bool) async {
-        guard let lists = trello.value else { return }
-        let data = files.value ?? DispatcherData(), stamp = filesStamp, writes = boardWriteSeq
-        let activity = t3.value, comments = comments, unread = unread, repos = repos, features = book.features, at = now
-        let origin = currentCardRelationsOrigin, resolved = resolvedKnownCardReferences(for: origin)
-        let prepared = await Task.detached(priority: .userInitiated) {
-            buildSnapshot(trello: lists, dispatcher: data, t3: activity, comments: comments, unread: unread,
-                          repos: repos, features: features, resolvedCards: resolved, now: at)
-        }.value
-        guard currentBoardRead(version) else { return }
-        let current = filesStamp == stamp && boardWriteSeq == writes && t3.value == activity && self.comments == comments
-            && self.unread == unread && self.repos == repos && book.features == features && now == at
-            && resolvedKnownCardReferences(for: origin) == resolved
-        initialReadsPending = !complete
-        rebuild(prepared: current ? prepared : nil)
+    private var boardRefreshInputs: BoardRefreshInputs {
+        BoardRefreshInputs(lists: trello.value ?? [], dispatcher: files.value ?? DispatcherData(), activity: t3.value,
+                           comments: comments, unread: unread, repos: repos, features: book.features,
+                           resolved: resolvedKnownCardReferences(for: currentCardRelationsOrigin), verdicts: verdicts)
     }
 
-    func rebuild(prepared: BoardSnapshot? = nil) {
-        let data = files.value ?? DispatcherData()
-        let resolved = resolvedKnownCardReferences(for: currentCardRelationsOrigin)
-        let next = prepared ?? buildSnapshot(trello: trello.value ?? [], dispatcher: data, t3: t3.value, comments: comments, unread: unread, repos: repos, features: book.features, resolvedCards: resolved, now: now)
-        var index: [String: Int] = [:]
-        let before = colors
-        for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
-        for t in next.tasks { if let topic = t.topic { index[t.project + "\n" + topic] = colors.color(project: t.project, topic: topic) } }
-        if colors != before, !sample { saveColors() }
-        var times: [String: CycleTime] = [:]
-        times[""] = cycleTime(data.events, only: nil, now: now)
-        for p in next.projects { times[p] = cycleTime(data.events, only: next.links(project: p), now: now) }
-        var failed: [String: FailedReview] = [:]
-        for d in next.decisions where d.kind == .reviewFailed {
-            if let id = d.card?.id, let ask = d.ask { failed[id] = failedReview(ask: ask, comments: comments[id] ?? [], full: data.cards[id]?.verifier.flatMap { verdicts[$0] }) }
+    private func publishInitialBoard(version: Int, complete: Bool) async {
+        guard trello.value != nil else { return }
+        let inputs = boardRefreshInputs, at = now, refresh = boardRefresh
+        let (updated, presentation) = await Task.detached(priority: .userInitiated) {
+            var updated = refresh
+            let presentation = updated.refresh(inputs, now: at)
+            return (updated, presentation)
+        }.value
+        guard currentBoardRead(version) else { return }
+        initialReadsPending = !complete
+        guard now == at, boardRefreshInputs == inputs else { rebuild(); return }
+        boardRefresh = updated
+        if let presentation { publishBoard(presentation) }
+        finishBoardRefresh()
+    }
+
+    func rebuild() {
+        if let presentation = boardRefresh.refresh(boardRefreshInputs, now: now) {
+            publishBoard(presentation)
         }
-        if failed != reviews { reviews = failed }
-        colorIndex = index
-        cycles = times
-        let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
-        if load != reviewLoad { reviewLoad = load }
-        snapshot = next
+        finishBoardRefresh()
+    }
+
+    private func finishBoardRefresh() {
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
-        loaded = trello.value != nil
+        let hasBoard = trello.value != nil
+        if loaded != hasBoard { loaded = hasBoard }
         if !initialReadsPending {
             reconcileDeliveries()
             runDueReleases() // CF-412
@@ -642,7 +653,25 @@ final class AppModel {
             runDueLintReads() // CF-474
         }
         refreshCredentialWaits() // CF-308
-        if let t = topic, !next.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+        if let t = topic, !snapshot.tasks.contains(where: { $0.topic == t && ListKind.columns.contains($0.list) && (project == nil || $0.project == project) }) { topic = nil }
+    }
+
+    private func publishBoard(_ presentation: BoardPresentation) {
+        let next = presentation.snapshot
+        if next.tasks != snapshot.tasks {
+            var index: [String: Int] = [:]
+            let before = colors
+            for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
+            for task in next.tasks {
+                if let topic = task.topic { index[task.project + "\n" + topic] = colors.color(project: task.project, topic: topic) }
+            }
+            if colors != before, !sample { saveColors() }
+            if colorIndex != index { colorIndex = index }
+        }
+        if reviews != presentation.failedReviews { reviews = presentation.failedReviews }
+        if cycles != presentation.cycles { cycles = presentation.cycles }
+        if reviewLoad != presentation.reviewLoad { reviewLoad = presentation.reviewLoad }
+        if snapshot != next { snapshot = next }
     }
 
     private func saveColors() {
@@ -957,6 +986,7 @@ final class AppModel {
     /// Each board has its own file. One that can't be understood is put aside, because it holds what the user wrote.
     private func openBook(_ board: String) {
         book = DeliverableBook(); bookBoard = nil; boardCards = []; jobProblems = [:]; followedJobs = []
+        boardFeatureRefresh = BoardFeatureRefresh()
         let file = bookFile(board), files = FileManager.default
         if files.fileExists(atPath: file.path) {
             do {
@@ -1003,18 +1033,30 @@ final class AppModel {
 
     private func followInitialDeliverables(version: Int) async {
         guard canEditDeliverables, let lists = trello.value, let data = files.value else { return }
-        let repos = repos, features = book.features, writes = boardWriteSeq
-        let cards = await Task.detached(priority: .userInitiated) {
-            featureCards(lists, dispatcher: data, repos: repos, features: features)
+        let repos = repos, features = book.features, writes = boardWriteSeq, refresh = boardFeatureRefresh
+        let (updated, cards) = await Task.detached(priority: .userInitiated) {
+            var updated = refresh
+            let cards = updated.refresh(lists: lists, dispatcher: data, repos: repos, features: features)
+            return (updated, cards)
         }.value
         guard currentBoardRead(version), canEditDeliverables else { return }
-        let current = self.repos == repos && book.features == features && boardWriteSeq == writes
-        followDeliverables(prepared: current ? cards : nil)
+        if self.repos == repos, book.features == features, boardWriteSeq == writes,
+           files.value?.cards == data.cards, trello.value == lists {
+            boardFeatureRefresh = updated
+            if let cards, cards != boardCards { boardCards = cards }
+        }
+        followDeliverables()
     }
 
-    private func followDeliverables(prepared: [FeatureCard]? = nil) {
-        guard let cards = prepared ?? trustedBoard, let data = files.value else { return }
-        if cards != boardCards { boardCards = cards }
+    private func followDeliverables() {
+        guard canEditDeliverables, let lists = trello.value, let data = files.value else {
+            boardFeatureRefresh = BoardFeatureRefresh()
+            return
+        }
+        if let updated = boardFeatureRefresh.refresh(lists: lists, dispatcher: data, repos: repos, features: book.features), updated != boardCards {
+            boardCards = updated
+        }
+        let cards = boardCards
         unhideProjects(cards)
         var ready: [Deliverable] = []
         let acceptedBefore = Set(book.deliverables.filter { $0.acceptedAt != nil }.map(\.id))

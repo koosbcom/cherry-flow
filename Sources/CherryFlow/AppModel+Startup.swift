@@ -30,12 +30,17 @@ struct SampleStartup: Sendable {
     let comments: [String: [TrelloComment]]
     let book: DeliverableBook
     let cards: [FeatureCard]
-    let snapshot: BoardSnapshot
+    let refresh: BoardRefresh
+    let presentation: BoardPresentation?
 
     init(now: Date) {
         (lists, dispatcher, t3, comments) = SampleBoard.make(now: now)
         book = SampleBoard.book(lists: lists, dispatcher: dispatcher, now: now)
         cards = featureCards(lists, dispatcher: dispatcher, features: book.features)
-        snapshot = buildSnapshot(trello: lists, dispatcher: dispatcher, t3: t3, comments: comments, features: book.features, now: now)
+        var refresh = BoardRefresh()
+        let inputs = BoardRefreshInputs(lists: lists, dispatcher: dispatcher, activity: t3, comments: comments,
+                                        unread: [], repos: nil, features: book.features, resolved: [], verdicts: [:])
+        presentation = refresh.refresh(inputs, now: now)
+        self.refresh = refresh
     }
 }

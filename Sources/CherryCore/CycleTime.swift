@@ -7,10 +7,13 @@ public struct CycleTime: Equatable, Sendable {
     public var tasks: Int
 }
 
+public let defaultCycleTimeDays = 30
+let cycleTimeWindow = TimeInterval(defaultCycleTimeDays) * 86_400
+
 /// Median from first start to last done, for cards finished in the last `days`.
 /// It is split by the average of each card's own share, so one very long card cannot decide the split.
 /// `only` holds the short links to count, or nil for all.
-public func cycleTime(_ events: [PhaseEvent], only: Set<String>?, now: Date, days: Int = 30) -> CycleTime? {
+public func cycleTime(_ events: [PhaseEvent], only: Set<String>?, now: Date, days: Int = defaultCycleTimeDays) -> CycleTime? {
     let since = now.addingTimeInterval(-Double(days) * 86_400)
     var totals: [TimeInterval] = [], shares: [Double] = []
     for (card, unsorted) in Dictionary(grouping: events, by: \.card) where only?.contains(card) ?? true {
