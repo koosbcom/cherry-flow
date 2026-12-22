@@ -591,7 +591,7 @@ public func validate(
         guard chatMovableLists.contains(target.list) else {
             return refuse("Card \(target.card) is in \(target.list.rawValue) and cannot be moved by chat; only cards in Backlog, To Do, Ready or Discarded may be moved.")
         }
-        guard chatMovableLists.contains(destination) else {
+        guard chatMovableLists.contains(destination) || (target.list == .ready && destination == .building) else {
             return refuse("Chat cannot move a card into \(destination.rawValue); allowed lists are Backlog, To Do, Ready and Discarded.")
         }
         guard destination != target.list else {

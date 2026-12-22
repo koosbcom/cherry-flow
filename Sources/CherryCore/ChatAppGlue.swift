@@ -107,6 +107,7 @@ public func chatMaterial(
 public enum ChatDispatch: Equatable {
     /// Send this request to CherryAgent.
     case request(URLRequest)
+    case start(card: String)
     /// Hand the answer to the app's outbox (`AppModel.answer`), which queues it with Undo.
     case outbox(card: String, text: String)
     /// Nothing is sent, for this reason.
@@ -115,6 +116,7 @@ public enum ChatDispatch: Equatable {
 
 /// The way a write is sent: its `chatRequest`, the outbox for an answer, or a refusal when the list is not on the board.
 public func chatDispatch(_ write: ChatWrite, lists: [ListKind: String]) -> ChatDispatch {
+    if case .start(let card) = write { return .start(card: card) }
     if case .answer(let card, let text) = write { return .outbox(card: card, text: text) }
     if let request = chatRequest(write, lists: lists) { return .request(request) }
     switch write {
