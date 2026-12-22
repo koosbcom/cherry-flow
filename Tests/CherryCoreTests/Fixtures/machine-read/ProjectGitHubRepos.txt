@@ -1,0 +1,1 @@
+Repository \() was removed from project \(). Work on this card is paused. # dispatcher note for a card whose repository was removed
