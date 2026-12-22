@@ -53,7 +53,9 @@ final class AppModel {
     var topic: String?
     var openTask: String? {
         didSet {
-            if let openTask, openTask != oldValue { loadDetails(openTask, reopening: true) }
+            if let openTask, openTask != oldValue, detailSource == detailSnapshotSource {
+                loadDetails(openTask, reopening: true)
+            }
         }
     }
     var pickedDecision: String?
@@ -130,6 +132,7 @@ final class AppModel {
     @ObservationIgnored private let detailReads = CardDetailReads()
     @ObservationIgnored private var detailRecency: [String] = []
     @ObservationIgnored private var detailSource = UUID()
+    @ObservationIgnored private var detailSnapshotSource: UUID?
     var shipped13 = Shipped13State() // step 13: stage notes and pins questions asked for, the repo's main
     var update17 = Update17State() // CF-371: a newer release on GitHub, and the tag whose line was closed
     @ObservationIgnored var singlePR14 = SinglePRState() // CF-277: done tasks already sent to each repo's single PR
@@ -154,7 +157,10 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
             filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
-            if folder != oldValue { resetCardDetails() }
+            if folder != oldValue {
+                readFolder = nil
+                resetCardDetails()
+            }
             newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
@@ -525,6 +531,10 @@ final class AppModel {
         cycles = times
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
+        if (sample || (readFolder == folder && trelloStore == store)), detailSnapshotSource != detailSource {
+            openTask = nil
+            detailSnapshotSource = detailSource
+        }
         snapshot = next
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
@@ -566,6 +576,11 @@ final class AppModel {
     func answered(_ card: String) -> Bool { sent[card] != nil || outbox.items.contains { $0.id == card } }
     var currentDecision: Decision? { decisions.first { $0.card?.id == pickedDecision } ?? decisions.first }
     func task(_ id: String?) -> TaskItem? { snapshot.tasks.first { $0.id == id } }
+
+    var panelTask: TaskItem? {
+        guard let openTask, detailSource == detailSnapshotSource else { return nil }
+        return task(openTask)
+    }
 
     /// One line per source that is missing or out of date.
     var problems: [String] {
@@ -1375,7 +1390,8 @@ final class AppModel {
         // Cherry Flow cards have no web page: their links, and Trello links to them, open the card panel.
         if url.scheme == "cherryflow" || (onCherry && url.host == "trello.com" && url.path.hasPrefix("/c/")) {
             let key = url.lastPathComponent
-            if let t = snapshot.tasks.first(where: { $0.id == key || $0.shortLink == key }) {
+            if detailSource == detailSnapshotSource,
+               let t = task(key) ?? snapshot.tasks.first(where: { $0.shortLink == key }) {
                 if openTask == t.id { loadDetails(t.id) }
                 else { openTask = t.id }
             } else { say(String(localized: "That card is not on the board any more", table: "AppMessages", bundle: .cherry)) }

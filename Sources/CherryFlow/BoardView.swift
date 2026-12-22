@@ -401,7 +401,7 @@ struct TaskDetail: View {
         .pane()
         .dismissOnOutsideClick(
             id: "task-detail",
-            isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
+            isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
             kind: .overlay,
             zOrder: PanelLayer.taskDetail,
             canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }

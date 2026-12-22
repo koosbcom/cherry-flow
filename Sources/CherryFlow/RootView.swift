@@ -28,7 +28,7 @@ struct RootView: View {
             Sidebar()
             ZStack(alignment: .trailing) {
                 screenArea
-                if let task = model.task(model.openTask) {
+                if let task = model.panelTask {
                     TaskDetail(task: task)
                         .padding(CGFloat(CardPanelLayout.inset))
                         .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
@@ -105,7 +105,7 @@ struct RootView: View {
     /// cannot move. No `scrollDisabled` here: it would reach the screens' own scroll views. The scroll view is always
     /// there, so opening the panel never rebuilds the screen.
     private var screenArea: some View {
-        let panelOpen = model.task(model.openTask) != nil
+        let panelOpen = model.panelTask != nil
         let docked = CardPanelLayout.docks(contentWidth: Double(zone), panelOpen: panelOpen)
         let room = CGFloat(CardPanelLayout.room(contentWidth: Double(zone), panelOpen: panelOpen))
         let width = zone > 0 ? CGFloat(CardPanelLayout.layoutWidth(room: Double(room), board: model.screen == .board)) : nil

@@ -16,19 +16,20 @@ import Testing
         })
 
         model.openTask = withComments.id
+        #expect(model.panelTask?.id == withComments.id)
         #expect(model.detailDescription(withComments.id) == model.trelloCard(withComments.id)?.desc)
         #expect(model.panelComments(withComments.id)?.comments == model.comments[withComments.id])
         #expect(model.panelComments(withComments.id)?.hasReadComments == true)
 
         model.open(try #require(URL(string: "cherryflow://card/\(empty.id)")))
-        #expect(model.openTask == empty.id)
+        #expect(model.panelTask?.id == empty.id)
         #expect(model.detailDescription(empty.id) == model.trelloCard(empty.id)?.desc)
         #expect(model.panelComments(empty.id)?.comments == [])
         #expect(model.panelComments(empty.id)?.hasReadComments == true)
 
         model.openTask = nil
         model.open(try #require(URL(string: "cherryflow://card/\(withComments.id)")))
-        #expect(model.openTask == withComments.id)
+        #expect(model.panelTask?.id == withComments.id)
         #expect(model.detailDescription(withComments.id) == model.trelloCard(withComments.id)?.desc)
         #expect(model.panelComments(withComments.id)?.comments == model.comments[withComments.id])
     }
