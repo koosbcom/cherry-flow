@@ -50,7 +50,10 @@ struct RootView: View {
         .accessibilityHidden(open)
         .disabled(open)
         .allowsHitTesting(!open)
-        .onAppear { model.openMain = { openWindow(id: "main") } }
+        .onAppear {
+            model.openMain = { openWindow(id: "main") }
+            if BoardPerf.active { BoardPerf.showWindow() }
+        }
         .foregroundStyle(.white)
         .overlay {
             if model.addingProject {
@@ -123,7 +126,7 @@ struct RootView: View {
             Waiting()
         } else {
             switch model.screen {
-            case .overview: OverviewView()
+            case .overview: OverviewView().boardPerfID("perf-overview")
             case .decisions: DecisionsView()
             case .board: BoardView()
             case .deliverables: DeliverablesView()
@@ -228,6 +231,7 @@ private struct Sidebar: View {
             .padding(.horizontal, 10).frame(height: 36)
         }
         .buttonStyle(SoftButton(radius: 10))
+        .boardPerfID("perf-screen|\(s.rawValue)")
         .background { if model.screen == s { pill.matchedGeometryEffect(id: "screen", in: pills) } }
         .accessibilityAddTraits(model.screen == s ? .isSelected : [])
     }
@@ -243,6 +247,7 @@ private struct Sidebar: View {
             .padding(.horizontal, 10).frame(height: 34)
         }
         .buttonStyle(SoftButton(radius: 10))
+        .boardPerfID("perf-project|\(value ?? "")")
         .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
         .contextMenu { if let value { GroupEditMenu(project: value) } }
