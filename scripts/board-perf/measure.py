@@ -240,7 +240,18 @@ def recording(template, output, pid, seconds, gate):
         libc.notify_cancel(token)
 
 
-def trial(build, mass, output, driver, repetitions, seconds, template=None, scenario=None):
+def mach_timebase():
+    # mach_timebase_info returns the host's nanoseconds per Mach absolute-time tick.
+    class Timebase(ctypes.Structure):
+        _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+    info = Timebase()
+    if ctypes.CDLL("/usr/lib/libSystem.B.dylib").mach_timebase_info(ctypes.byref(info)):
+        raise ValueError("could not read Mach timebase")
+    return info.numer, info.denom
+
+
+def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None):
     metadata, binaries = build
     log = output.with_suffix(".log")
     with fixture(binaries, mass, scenario) as (env, _):
@@ -280,10 +291,10 @@ def trial(build, mass, output, driver, repetitions, seconds, template=None, scen
         compare([line.split()[2:] for line in lines if " mass " in line],
                 [[str(SAMPLE["cards"]), str(SAMPLE["projects"])]])
     refreshes = [int(line.split()[0]) for line in lines if line.endswith(" board-read")]
-    return validate(events, mass, repetitions, seconds, refreshes)
+    return validate(events, mass, repetitions, seconds, refreshes, cpu_timebase)
 
 
-def validate(events, mass, repetitions, seconds, refreshes):
+def validate(events, mass, repetitions, seconds, refreshes, cpu_timebase):
     expected = [("launch", 0)] + [(action, index) for index in range(repetitions)
                                   for action in ("select", "detail")]
     compare([(event.get("action"), event.get("index")) for event in events], expected + [("idle", None)])
@@ -302,7 +313,7 @@ def validate(events, mass, repetitions, seconds, refreshes):
             raise ValueError("action time overlaps a previous action")
         last_end = event["end_ns"]
     points = events[-1].get("points", [])
-    data = idle(points)
+    data = idle(points, cpu_timebase)
     if points[0][0] < last_end:
         raise ValueError("idle overlaps a measured action")
     compare(data["seconds"] >= seconds and data["seconds"] < seconds + 1, True)
@@ -330,17 +341,19 @@ def measure(args):
     run("swiftc", "-O", HERE / "drive.swift", "-o", driver)
     hardware = {field: run("/usr/sbin/sysctl", "-n", field)
                 for field in ("hw.model", "machdep.cpu.brand_string", "hw.memsize")}
-    report = {"hardware": hardware, "macOS": run("sw_vers"), "builds": [left[0], right[0]],
+    cpu_timebase = mach_timebase()
+    report = {"cpu_timebase_ns_per_tick": cpu_timebase, "hardware": hardware, "macOS": run("sw_vers"), "builds": [left[0], right[0]],
               "masses": {mass: MASSES[mass] for mass in masses}, "idle_seconds": args.idle, "rounds": args.rounds,
               "started_utc": datetime.now(timezone.utc).isoformat(),
               "power_source": run("/usr/bin/pmset", "-g", "batt").splitlines()[0],
               "window_points": [1440, 900], "warmup_launches_per_build": 1,
-              "actions_per_trial": args.repetitions, "measurements": {},
+              "actions_per_trial": 2 if args.profile else args.repetitions, "measurements": {},
               "endpoints": {"launch": "process start to AX overview and enabled project buttons",
                             "select": "AXPress to correct project/card button and absence of other projects' cards",
                             "detail": "AXPress to correct description disclosure and successful comments state",
                             "idle": "visible board, 5 s stabilization, then app process counters at ~1 Hz"},
-              "units": {"latency": "ms", "cpu_pct": "% of one CPU", "rss": "bytes", "time": "monotonic ns"}}
+              "units": {"latency": "ms", "cpu_pct": "% of one CPU", "rss": "bytes", "time": "monotonic ns",
+                        "idle_points": ["monotonic ns", "process user + system Mach ticks", "RSS bytes"]}}
     if args.profile:
         write_json(args.output / "protocol.json", report)
         available = run("/usr/bin/xcrun", "xctrace", "list", "templates").splitlines()
@@ -351,7 +364,7 @@ def measure(args):
                     continue
                 raise ValueError("Time Profiler template unavailable")
             output = args.output / f"{mass}-{template}.jsonl"
-            data = trial(left, mass, output, driver, 2, args.idle if mass != "sample" else 15, template, scenario)
+            data = trial(left, mass, output, driver, 2, args.idle if mass != "sample" else 15, cpu_timebase, template, scenario)
             write_json(output.with_suffix(".json"), data)
         return
     for mass in masses:
@@ -363,7 +376,7 @@ def measure(args):
             for build, label in order:
                 kind = "warmup" if index == 0 else f"run-{index}"
                 data = trial(build, mass, args.output / f"{mass}-{label}-{kind}.jsonl", driver,
-                             args.repetitions, args.idle if index == 1 else 1, scenario=scenario)
+                             args.repetitions, args.idle if index == 1 else 1, cpu_timebase, scenario=scenario)
                 if index:
                     for key, value in data.items():
                         if key != "idle" or index == 1:

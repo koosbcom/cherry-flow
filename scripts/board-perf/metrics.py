@@ -19,7 +19,10 @@ def latency(start, end, expected, actual):
     return (end - start) / 1_000_000
 
 
-def idle(points):
+def idle(points, cpu_timebase):
+    numerator, denominator = cpu_timebase
+    if any(type(value) is not int or value <= 0 for value in cpu_timebase):
+        raise ValueError("invalid Mach timebase")
     if len(points) < 2:
         raise ValueError("missing idle samples")
     for i, point in enumerate(points):
@@ -28,8 +31,9 @@ def idle(points):
         if i and (point[0] <= points[i - 1][0] or point[1] < points[i - 1][1]):
             raise ValueError("process counters went backwards")
     elapsed = points[-1][0] - points[0][0]
+    cpu_ns = (points[-1][1] - points[0][1]) * numerator / denominator
     return {
-        "cpu_pct": 100 * (points[-1][1] - points[0][1]) / elapsed,
+        "cpu_pct": 100 * cpu_ns / elapsed,
         "rss_median_bytes": quantile([p[2] for p in points], .5),
         "rss_peak_bytes": max(p[2] for p in points),
         "seconds": elapsed / 1e9,

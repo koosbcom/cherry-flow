@@ -1,6 +1,6 @@
 # Medição do painel no Mac (CF-509)
 
-A origem da branch de desempenho é `7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca`. A primeira referência é A/A. As duas compilações usam esse código de origem e o diff de sondas de `f3177e4`. O perfil acrescenta uma pausa de arranque controlada pelo Instruments. Em uma comparação posterior, use o SHA da otimização para a segunda build.
+A origem da branch de desempenho é `7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca`. A [referência A/A coletada no Mac](reference.json) registra as latências, a CPU e o RSS das duas builds. As duas compilações usam esse código de origem e o diff de sondas de `f3177e4`. O commit `8de4a7f` acrescenta uma pausa de arranque ativada somente durante a gravação do perfil. Em uma comparação posterior, use o SHA da otimização para a segunda build.
 
 ## Preparação
 
@@ -10,7 +10,7 @@ No checkout do CF-509, prepare o diff das sondas a partir do commit que as intro
 
 ```sh
 ref=7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca
-probe_commit=$(git log -1 --format=%H -- Sources/CherryFlow/BoardPerf.swift)
+probe_commit=8de4a7fb35b0c5ee751277359220aaccd29993bd
 mkdir -p .build/board-perf
 git diff "$ref" "$probe_commit" -- Sources ':(exclude)Sources/CherryFlow/BoardPerf.swift' \
   > .build/board-perf/probe.patch
@@ -48,7 +48,7 @@ A preparação monta cópias descartáveis com identificadores próprios. O exec
 - O primeiro processo de cada lado aquece caches do sistema. Seus dados brutos ficam no diretório de saída e saem da estatística. Após o aquecimento, cada rodada abre um processo novo e alterna a ordem das builds.
 - O lançamento vai do início do processo, informado pelo macOS, até a tela Overview e os dois botões de projeto habilitados na árvore de Acessibilidade. A ida ao Board fica fora das ações medidas.
 - A seleção vai do acionamento do botão até o card esperado aparecer e a árvore deixar de mostrar cards de outro projeto. A abertura vai do acionamento do card até a descrição recolhida estar disponível e o estado dos comentários desse card constar na interface. A primeira passagem por cada projeto e card é contada separadamente das demais.
-- A primeira rodada de cada massa inclui uma janela de repouso por build, com o painel visível após cinco segundos de estabilização. O executor usa o delta de tempo de CPU do processo dividido pelo tempo decorrido, em porcentagem de um núcleo. Amostra RSS aproximadamente uma vez por segundo, em bytes, e guarda mediana e pico. Para o quadro grande, a janela só é válida quando inclui pelo menos duas leituras do quadro.
+- A primeira rodada de cada massa inclui uma janela de repouso por build, com o painel visível após cinco segundos de estabilização. O executor converte o delta dos contadores Mach de CPU do processo em nanossegundos e divide pelo tempo monotônico decorrido. A CPU é expressa em porcentagem de um núcleo. O relatório registra a razão de conversão do Mac em `cpu_timebase_ns_per_tick` (numerador e denominador). Amostra RSS aproximadamente uma vez por segundo, em bytes, e guarda mediana e pico. Para o quadro grande, a janela só é válida quando inclui pelo menos duas leituras do quadro.
 - `report.json` contém metadados, unidades, contagens, mediana e p95 interpolado. Cada JSONL registra as observações em nanossegundos monotônicos e os IDs medidos. Os logs registram as leituras do quadro. O Time Profiler e o SwiftUI gravam outros processos. O Instruments se anexa antes da criação do modelo e da cena. A gravação começa com o executável já carregado e usa pausas de três segundos entre ações para facilitar a leitura das trilhas.
 
 ## Alteração externa do quadro

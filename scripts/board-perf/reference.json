@@ -1,0 +1,236 @@
+{
+  "actions_per_trial": 6,
+  "builds": [
+    {
+      "binary_sha256": {
+        "CherryFlow": "80d811daaba5f166f0b2131e2b645ca6f9a0a277702fca68294637fdd148927f",
+        "cherry-agent": "563bba1e4396f4cc0d87e1616af48ec429d86062f4d1f1847c1ca72b7d56c9f4"
+      },
+      "configuration": "debug",
+      "probe_sha256": "324c81d403fcd29583bfceff1b8c87e2036a01afa6f1ad4ae01e07e406b3d44a",
+      "source_sha": "7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca",
+      "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)\nTarget: arm64-apple-macosx27.0.0"
+    },
+    {
+      "binary_sha256": {
+        "CherryFlow": "1fafd77cfecfd5d80836b508afaf4c4dbfb03e9fa2bbada4018aa754bb3ad19e",
+        "cherry-agent": "3d87f4ae906e1850e644cd67089564bfb3804604621b9248927d1a0cf12bb08f"
+      },
+      "configuration": "debug",
+      "probe_sha256": "324c81d403fcd29583bfceff1b8c87e2036a01afa6f1ad4ae01e07e406b3d44a",
+      "source_sha": "7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca",
+      "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)\nTarget: arm64-apple-macosx27.0.0"
+    }
+  ],
+  "cpu_timebase_ns_per_tick": [
+    125,
+    3
+  ],
+  "endpoints": {
+    "detail": "AXPress to correct description disclosure and successful comments state",
+    "idle": "visible board, 5 s stabilization, then app process counters at ~1 Hz",
+    "launch": "process start to AX overview and enabled project buttons",
+    "select": "AXPress to correct project/card button and absence of other projects' cards"
+  },
+  "hardware": {
+    "hw.memsize": "38654705664",
+    "hw.model": "Mac17,14",
+    "machdep.cpu.brand_string": "Apple M5 Max"
+  },
+  "idle_seconds": 145,
+  "macOS": "ProductName:\t\tmacOS\nProductVersion:\t\t27.0.1\nBuildVersion:\t\t26A434",
+  "masses": {
+    "large": {
+      "cards": 1200,
+      "name": "large-v1",
+      "projects": 2,
+      "targets": [
+        [
+          "Perf Orchard",
+          "CF-1",
+          "1"
+        ],
+        [
+          "Perf Harbor",
+          "CF-2",
+          "1"
+        ]
+      ]
+    },
+    "sample": {
+      "cards": 211,
+      "name": "sample-v1",
+      "projects": 3,
+      "targets": [
+        [
+          "Billing",
+          "sample-92",
+          "0"
+        ],
+        [
+          "Mobile",
+          "sample-93",
+          "0"
+        ]
+      ]
+    }
+  },
+  "measurements": {
+    "large": {
+      "baseline": {
+        "detail/first": {
+          "median_ms": 105.42643749999999,
+          "n": 6,
+          "p95_ms": 154.15501024999998
+        },
+        "detail/repeat": {
+          "median_ms": 64.5159375,
+          "n": 12,
+          "p95_ms": 72.6942016
+        },
+        "idle": {
+          "board_reads": 2,
+          "cpu_pct": 12.287236872520364,
+          "rss_median_bytes": 172851200.0,
+          "rss_peak_bytes": 213270528,
+          "rss_samples": 146,
+          "seconds": 145.001863667
+        },
+        "launch/first": {
+          "median_ms": 2349.479583,
+          "n": 3,
+          "p95_ms": 2359.2106089
+        },
+        "select/first": {
+          "median_ms": 398.829729,
+          "n": 6,
+          "p95_ms": 501.3069685
+        },
+        "select/repeat": {
+          "median_ms": 188.265437,
+          "n": 12,
+          "p95_ms": 283.0339981
+        }
+      },
+      "candidate": {
+        "detail/first": {
+          "median_ms": 94.225229,
+          "n": 6,
+          "p95_ms": 174.96625025
+        },
+        "detail/repeat": {
+          "median_ms": 67.60272950000001,
+          "n": 12,
+          "p95_ms": 97.02048124999999
+        },
+        "idle": {
+          "board_reads": 2,
+          "cpu_pct": 12.273276299643207,
+          "rss_median_bytes": 213663744.0,
+          "rss_peak_bytes": 213827584,
+          "rss_samples": 146,
+          "seconds": 145.000197167
+        },
+        "launch/first": {
+          "median_ms": 2271.140916,
+          "n": 3,
+          "p95_ms": 2286.8272419
+        },
+        "select/first": {
+          "median_ms": 314.4805205,
+          "n": 6,
+          "p95_ms": 499.67673924999997
+        },
+        "select/repeat": {
+          "median_ms": 190.652375,
+          "n": 12,
+          "p95_ms": 285.3951535
+        }
+      }
+    },
+    "sample": {
+      "baseline": {
+        "detail/first": {
+          "median_ms": 445.70168749999993,
+          "n": 6,
+          "p95_ms": 1055.859979
+        },
+        "detail/repeat": {
+          "median_ms": 222.36395800000003,
+          "n": 12,
+          "p95_ms": 758.0219829999998
+        },
+        "idle": {
+          "board_reads": 0,
+          "cpu_pct": 39.75372351834227,
+          "rss_median_bytes": 187990016.0,
+          "rss_peak_bytes": 188317696,
+          "rss_samples": 146,
+          "seconds": 145.003814167
+        },
+        "launch/first": {
+          "median_ms": 804.180584,
+          "n": 3,
+          "p95_ms": 820.313084
+        },
+        "select/first": {
+          "median_ms": 317.98756249999997,
+          "n": 6,
+          "p95_ms": 539.68237525
+        },
+        "select/repeat": {
+          "median_ms": 180.2067085,
+          "n": 12,
+          "p95_ms": 636.22103765
+        }
+      },
+      "candidate": {
+        "detail/first": {
+          "median_ms": 314.704271,
+          "n": 6,
+          "p95_ms": 432.7595415
+        },
+        "detail/repeat": {
+          "median_ms": 250.53395799999998,
+          "n": 12,
+          "p95_ms": 833.0637065499998
+        },
+        "idle": {
+          "board_reads": 0,
+          "cpu_pct": 24.759746959466256,
+          "rss_median_bytes": 186466304.0,
+          "rss_peak_bytes": 187138048,
+          "rss_samples": 146,
+          "seconds": 145.001689875
+        },
+        "launch/first": {
+          "median_ms": 798.356958,
+          "n": 3,
+          "p95_ms": 822.899733
+        },
+        "select/first": {
+          "median_ms": 260.826917,
+          "n": 6,
+          "p95_ms": 369.5173745
+        },
+        "select/repeat": {
+          "median_ms": 273.17902100000003,
+          "n": 12,
+          "p95_ms": 487.4264128
+        }
+      }
+    }
+  },
+  "rounds": 3,
+  "units": {
+    "cpu_pct": "% of one CPU",
+    "idle_points": [
+      "monotonic ns",
+      "process user + system Mach ticks",
+      "RSS bytes"
+    ],
+    "latency": "ms",
+    "rss": "bytes",
+    "time": "monotonic ns"
+  }
+}

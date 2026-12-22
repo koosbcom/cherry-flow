@@ -10,15 +10,19 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(quantile([10, 20, 30], .95), 29)
         self.assertEqual(latency(10, 1_000_010, ["North", "A"], ["North", "A"]), 1)
         self.assertEqual(
-            idle([[0, 100, 3], [500_000_000, 50_000_100, 5], [1_000_000_000, 250_000_100, 7]]),
+            idle([[0, 100, 3], [500_000_000, 50_000_100, 5], [1_000_000_000, 250_000_100, 7]], (1, 1)),
             {"cpu_pct": 25, "rss_median_bytes": 5, "rss_peak_bytes": 7, "seconds": 1},
         )
+
+    def test_mach_cpu_ticks_use_host_timebase(self):
+        points = [[0, 20, 1], [1_000_000_000, 12_000_020, 1]]
+        self.assertEqual(idle(points, (125, 3))["cpu_pct"], 50)
 
     def test_bad_readings(self):
         for points in ([], [[0, 0, 1]], [[1, 0, 1], [1, 1, 1]], [[0, 2, 1], [2, 1, 1]],
                        [[0, 0, 0], [1, 1, 1]], [[0, 0, 3], [1, 1, 5], [2, 2]]):
             with self.subTest(points=points), self.assertRaises(ValueError):
-                idle(points)
+                idle(points, (1, 1))
         for start, end in ((0, None), (10, 9), (0, float("inf"))):
             with self.assertRaises(ValueError):
                 latency(start, end, ["A"], ["A"])
@@ -36,7 +40,7 @@ class MetricsTests(unittest.TestCase):
         detail = {"action": "detail", "index": 0, "start_ns": 150, "end_ns": 200,
                   "observed": ["Billing", "sample-92", "0"]}
         quiet = {"action": "idle", "points": [[500, 50, 10], [1_000_000_500, 500, 20]]}
-        self.assertEqual(validate([launch, select, detail, quiet], "sample", 1, 1, [])["idle"]["board_reads"], 0)
+        self.assertEqual(validate([launch, select, detail, quiet], "sample", 1, 1, [], (1, 1))["idle"]["board_reads"], 0)
         for invalid in (
             [launch, detail, quiet],
             [launch, select, detail],
@@ -45,7 +49,7 @@ class MetricsTests(unittest.TestCase):
             [launch, select, detail | {"start_ns": 120}, quiet],
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                validate(invalid, "sample", 1, 1, [])
+                validate(invalid, "sample", 1, 1, [], (1, 1))
 
     def test_incomparable_inputs(self):
         baseline = {"configuration": "release", "fixture": "large-v1", "cards": 1200}
