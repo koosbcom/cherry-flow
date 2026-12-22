@@ -1134,4 +1134,26 @@ private func makeDecision(
         )
         #expect(chatCreateMetadata(for: nonCreate) == nil)
     }
+    @Test("CF-507 F4 only dependencies in the board metadata header can be applied or shown")
+    func createDependenciesUseTheBoardHeader() {
+        let card = CardSnapshot(card: "CF-10", title: "[Storefront] Prerequisite", desc: "", list: .toDo)
+        let ignored = ["## Notes\nDepends on: D1 CF-10", "```\nDepends on: D1 CF-10\n```", "   ~~~~text\nDepends on: D1 CF-10\n   ~~~~"]
+        for example in ignored {
+            let desc = "Repo: acme/shop\n\(example)"
+            var proposal = ChatProposal(id: "new", kind: .create, after: desc, list: .backlog, title: "[Storefront] New task", why: "Test")
+            #expect(cardDependencies(desc).isEmpty)
+            #expect(chatCreateMetadata(for: proposal)?.dependencies == .missing)
+            guard case .failure(let refusal) = validate(proposal, project: "Storefront", cards: [card], decisions: []) else {
+                Issue.record("Expected a create without a dependency header to be refused")
+                continue
+            }
+            #expect(refusal.reason.contains("Depends on:"))
+
+            let withHeader = "Repo: acme/shop\nDepends on: D1 CF-10\n\(example)"
+            proposal.after = withHeader
+            #expect((try? validate(proposal, project: "Storefront", cards: [card], decisions: []).get()) != nil)
+            #expect(chatCreateMetadata(for: proposal)?.dependencies == .cards(cardDependencies(withHeader)))
+        }
+    }
+
 }

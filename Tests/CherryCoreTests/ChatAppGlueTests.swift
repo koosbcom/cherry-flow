@@ -514,22 +514,53 @@ extension ChatAppGlueTests {
         #expect(m.cards.first?.repo == "Acme/Shop")
     }
 
-    @Test("CF-507 chatMaterial carries configured projectRepos even without cards or clones while keeping repoFolders isolated")
+    @Test("CF-507 F1 a renamed project retains its configured repos and F2 unassigned repos are options")
+    func renamedProjectRepoContext() {
+        let repos = chatRepoContext(
+            project: "Checkout",
+            tasks: [task("CF-1", project: "Billing", repo: "acme/bills")],
+            served: ["acme/shop", "acme/bills", "acme/shared"],
+            added: [],
+            addedByOthers: [],
+            businesses: ["acme/shop": "storefront", "acme/bills": "billing"],
+            configBusinesses: ["storefront", "billing"],
+            keptBusiness: "Storefront"
+        )
+        #expect(repos.project == ["acme/shop"])
+        #expect(repos.unassigned == ["acme/shared"])
+    }
+
+    @Test("CF-507 an existing card's repo header gives an unassigned repo a project link")
+    func repoNamedByBacklogCard() {
+        let folder = URL(fileURLWithPath: "/w/shared", isDirectory: true)
+        let material = chatMaterial(project: "Storefront", projectRepos: [], unassignedRepos: ["acme/shared", "acme/spare"],
+                                    tasks: [task("CF-1", repo: nil)], descs: ["CF-1": "Repo: acme/shared\n## Notes\nRepo: acme/spare"],
+                                    comments: [:], repoFolders: ["acme/shared": folder], history: [:],
+                                    vault: nil, claude: claude, support: support, selected: nil)
+        #expect(material.unassignedRepos == ["acme/spare"])
+        #expect(material.cards.first?.repo == "acme/shared")
+        #expect(material.repoFolders == ["acme/shared": folder])
+    }
+
+    @Test("CF-507 F3 chatMaterial includes linked clones and history with or without cards")
     func materialCarriesConfiguredProjectRepos() {
         let m = chatMaterial(
             project: "Storefront",
             projectRepos: ["acme/shop-web", "acme/shop-api"],
+            unassignedRepos: ["acme/shared"],
             tasks: [task("CF-1", repo: "acme/shop-api")],
             descs: ["CF-1": "Repo: acme/shop-api"],
             comments: [:],
             repoFolders: [
                 "acme/shop-api": URL(fileURLWithPath: "/w/shop-api", isDirectory: true),
                 "acme/shop-web": URL(fileURLWithPath: "/w/shop-web", isDirectory: true),
+                "acme/shared": URL(fileURLWithPath: "/w/shared", isDirectory: true),
                 "acme/billing": URL(fileURLWithPath: "/w/billing", isDirectory: true),
             ],
             history: [
                 "acme/shop-api": "a1",
                 "acme/shop-web": "w1",
+                "acme/shared": "s1",
                 "acme/billing": "b1",
             ],
             vault: nil,
@@ -538,7 +569,9 @@ extension ChatAppGlueTests {
             selected: nil
         )
         #expect(m.projectRepos == ["acme/shop-api", "acme/shop-web"])
-        #expect(m.repoFolders.keys.sorted() == ["acme/shop-api"])
-        #expect(m.history.keys.sorted() == ["acme/shop-api"])
+        #expect(m.unassignedRepos == ["acme/shared"])
+        #expect(m.repoFolders.keys.sorted() == ["acme/shop-api", "acme/shop-web"])
+        #expect(m.history.keys.sorted() == ["acme/shop-api", "acme/shop-web"])
+        #expect(chatFiles(m).values.contains { $0.contains("w1") })
     }
 }

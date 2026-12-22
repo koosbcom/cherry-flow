@@ -37,11 +37,10 @@ func chatCardTitle(_ task: TaskItem) -> String {
 }
 
 /// The card's repo: the dispatcher's, else the card's own `Repo:` line (a card the dispatcher has not picked up),
-/// but only when that line names one of the project's repos, ignoring case, and then spelled as configured,
-/// so its clone and history are found. Any other `Repo:` line counts as no repo.
+/// when its header names a repo the project uses or an unassigned dispatcher repo, ignoring case.
 func chatCardRepo(_ task: TaskItem, desc: String, projectRepos: Set<String>) -> String? {
     if let repo = task.repo { return repo }
-    guard let line = repoLine(desc) else { return nil }
+    guard let line = repoLine(cardMetadataHeader(withoutProjectRulesBlock(desc))) else { return nil }
     let wanted = line.lowercased()
     return projectRepos.sorted().first { $0.lowercased() == wanted }
 }
@@ -61,12 +60,12 @@ public func cardSnapshot(task: TaskItem?, desc: String, decision: Decision?) -> 
     )
 }
 
-/// The material for one project: only its cards, and only the clones and history of repos its cards name.
-/// `projectRepos` are the GitHub `owner/name` repos configured for the project.
+/// The material for one project: its cards and the clones and history of its repositories.
 /// A selected card from another project is dropped.
 public func chatMaterial(
     project: String,
     projectRepos: Set<String>,
+    unassignedRepos: Set<String> = [],
     tasks: [TaskItem],
     descs: [String: String],
     comments: [String: [TrelloComment]],
@@ -78,26 +77,28 @@ public func chatMaterial(
     selected: String?
 ) -> ChatMaterial {
     let own = tasks.filter { $0.project == project }
-    let repos = Set(own.compactMap { chatCardRepo($0, desc: descs[$0.id] ?? "", projectRepos: projectRepos) })
+    let eligibleRepos = projectRepos.union(unassignedRepos)
     let cards = own.map { task in
         ChatCard(
             id: task.id,
             title: chatCardTitle(task),
             list: task.list,
-            repo: chatCardRepo(task, desc: descs[task.id] ?? "", projectRepos: projectRepos),
+            repo: chatCardRepo(task, desc: descs[task.id] ?? "", projectRepos: eligibleRepos),
             pr: task.pr,
             desc: descs[task.id] ?? "",
             comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) },
             shortLink: task.shortLink.isEmpty ? nil : task.shortLink
         )
     }
+    let readableRepos = Set(projectRepos.union(cards.compactMap(\.repo)).map { $0.lowercased() })
     return ChatMaterial(
         project: project,
         cards: cards,
         selected: selected.flatMap { id in own.contains { $0.id == id } ? id : nil },
         projectRepos: projectRepos.sorted(),
-        repoFolders: repoFolders.filter { repos.contains($0.key) },
-        history: history.filter { repos.contains($0.key) },
+        unassignedRepos: unassignedRepos.filter { !readableRepos.contains($0.lowercased()) }.sorted(),
+        repoFolders: repoFolders.filter { readableRepos.contains($0.key.lowercased()) },
+        history: history.filter { readableRepos.contains($0.key.lowercased()) },
         vault: vault,
         claude: claude,
         support: support
@@ -228,21 +229,39 @@ public func configRepoBusinesses(config: Data) -> [String: String] {
     return (c.repos ?? [:]).compactMapValues { $0.business?.trimmingCharacters(in: .whitespaces).lowercased() }
 }
 
-/// The repos a project's cards may name: those its tracked cards or Add project… use; served repos whose configured
-/// `business` is this project's; and served repos with no business. A repo another project claims is never this one's.
-/// The project's business is resolved once among `businesses`' values and `configBusinesses` (config.json's `wip`):
-/// an exact lower-cased match wins over the plural fallback (`Shops` → `shop`), so `Shop` and `Shops` stay apart.
+/// Repos a project can name, including unassigned dispatcher options used by feature planning.
 public func chatProjectRepos(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>,
                              businesses: [String: String] = [:], configBusinesses: Set<String> = []) -> Set<String> {
+    let repos = chatRepoContext(project: project, tasks: tasks, served: served, added: added, addedByOthers: addedByOthers,
+                                businesses: businesses, configBusinesses: configBusinesses)
+    return repos.project.union(repos.unassigned)
+}
+
+/// Repos linked by cards or configuration, and unassigned dispatcher options that require project evidence.
+public func chatRepoContext(project: String, tasks: [TaskItem], served: Set<String>, added: Set<String>, addedByOthers: Set<String>,
+                            businesses: [String: String], configBusinesses: Set<String>,
+                            keptBusiness: String? = nil) -> (project: Set<String>, unassigned: Set<String>) {
     let own = Set(tasks.filter { $0.project == project }.compactMap(\.repo)).union(added)
-    let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers).subtracting(own)
-    let allBusinesses = Set(businesses.values).union(configBusinesses.map { $0.lowercased() })
-    let n = project.trimmingCharacters(in: .whitespaces).lowercased()
-    let currentBusiness = allBusinesses.contains(n) ? n : allBusinesses.sorted().first { n == $0 + "s" }
-    let configured = served.filter { repo in
-        guard !others.contains(repo) else { return false }
-        guard let business = businesses[repo] else { return true }
-        return business == currentBusiness
+    let ownKeys = Set(own.map { $0.lowercased() })
+    let others = Set(tasks.filter { $0.project != project }.compactMap(\.repo)).union(addedByOthers)
+    let otherKeys = Set(others.map { $0.lowercased() }).subtracting(ownKeys)
+    let owners = Dictionary(businesses.sorted { $0.key < $1.key }.map { ($0.key.lowercased(), normalizedBusiness($0.value)) },
+                            uniquingKeysWith: { first, _ in first }).filter { !$0.value.isEmpty }
+    let allBusinesses = Set(owners.values).union(configBusinesses.map(normalizedBusiness))
+    let name = normalizedBusiness(project)
+    let matched = allBusinesses.contains(name) ? name : allBusinesses.sorted().first { name == $0 + "s" }
+    let kept = keptBusiness.map(normalizedBusiness).flatMap { allBusinesses.contains($0) ? $0 : nil }
+    let current = kept ?? matched
+    var linked = own
+    var unassigned: Set<String> = []
+    for repo in served {
+        let key = repo.lowercased()
+        guard !ownKeys.contains(key), !otherKeys.contains(key) else { continue }
+        if let owner = owners[key] {
+            if owner == current { linked.insert(repo) }
+        } else {
+            unassigned.insert(repo)
+        }
     }
-    return own.union(configured)
+    return (linked, unassigned)
 }

@@ -432,7 +432,7 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         }
     }
 
-    @Test("CF-507 chatPrompt lists project repositories from configured repos, clones, history, and this project's cards only")
+    @Test("CF-507 chatPrompt lists linked repos and this project's card repos")
     func promptListsProjectRepositoriesForInferenceAndDisambiguation() {
         let ownCard = ChatCard(id: "CF-10", title: "[Storefront] Own card", list: .toDo, repo: "acme/storefront-mobile")
         let otherCard = ChatCard(id: "CF-20", title: "[Billing] Other project card", list: .toDo, repo: "acme/billing")
@@ -471,4 +471,13 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         )
         #expect(emptyPrompt.contains("- Project repositories:\n- (none)\n"))
     }
+    @Test("CF-507 F2 a sole unassigned repo prompts confirmation when project evidence is missing")
+    func unassignedRepoIsOnlyAnOption() {
+        let material = ChatMaterial(project: "Empty", cards: [], unassignedRepos: ["acme/shared"], claude: claudeURL, support: supportURL)
+        let prompt = chatPrompt(material: material, context: ChatScreenContext(screen: "Backlog", project: "Empty"),
+                                filesFolder: filesURL, question: "Create a card.")
+        #expect(prompt.contains("- Project repositories:\n- (none)\n- Unassigned dispatcher repository options:\n- acme/shared"))
+        #expect(prompt.contains("Ask the user to confirm the repository if the conversation and project context do not establish a match"))
+    }
+
 }

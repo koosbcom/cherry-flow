@@ -785,10 +785,8 @@ public func chatCreateMetadata(from desc: String) -> ChatCreateMetadata? {
     switch parseChatCreateDependencies(in: desc, cardExists: { _ in true }) {
     case .none:
         dependencies = .none
-    case .cards(let ids):
-        var seen: Set<String> = []
-        let unique = ids.filter { seen.insert($0).inserted }
-        dependencies = unique.isEmpty ? .missing : .cards(unique)
+    case .cards:
+        dependencies = .cards(cardDependencies(desc))
     case .invalid:
         dependencies = .missing
     }
@@ -804,7 +802,7 @@ private enum ChatCreateRepoResult: Equatable {
 
 private enum ChatCreateDependenciesResult: Equatable {
     case none
-    case cards([String])
+    case cards
     case invalid([String])
 }
 
@@ -835,7 +833,8 @@ private func parseChatCreateDependencies(
     in desc: String,
     cardExists: (String) -> Bool
 ) -> ChatCreateDependenciesResult {
-    let lines = desc.matches(of: /(?m)^Depends on:([^\r\n]*)/)
+    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
+    let lines = header.matches(of: /(?m)^Depends on:([^\r\n]*)/)
     guard !lines.isEmpty else {
         return .invalid(["a Depends on: line (naming real cards such as D1 CF-12, or Depends on: none)"])
     }
@@ -851,7 +850,6 @@ private func parseChatCreateDependencies(
     }
 
     let segments = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == ";" })
-    var ids: [String] = []
     var problems: [String] = []
     let entryRegex = /^([A-Z]\d+[a-z]?)[ \t]+(CF-\d+|[A-Za-z0-9]{8})(?:[ \t]+(?i:merged|done))?(?:[ \t]+|$)/
 
@@ -870,17 +868,12 @@ private func parseChatCreateDependencies(
             let cardID = String(match.output.2)
             if !cardExists(cardID) {
                 problems.append("a Depends on: line naming real cards (\(cardID) is not one)")
-            } else {
-                ids.append(cardID)
             }
             remaining = remaining[match.range.upperBound...]
         }
     }
     guard problems.isEmpty else { return .invalid(problems) }
-    guard !ids.isEmpty else {
-        return .invalid(["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"])
-    }
-    return .cards(ids)
+    return .cards
 }
 
 private func chatCreateMetadataIssues(

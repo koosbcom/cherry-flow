@@ -93,6 +93,7 @@ public struct ChatMaterial: Equatable, Sendable {
     public var selected: String?
     /// GitHub `owner/repo` slugs configured for this project, so the agent can infer or disambiguate `Repo:`.
     public var projectRepos: [String]
+    public var unassignedRepos: [String]
     public var repoFolders: [String: URL]
     public var history: [String: String]
     public var vault: URL?
@@ -106,6 +107,7 @@ public struct ChatMaterial: Equatable, Sendable {
         cards: [ChatCard],
         selected: String? = nil,
         projectRepos: [String] = [],
+        unassignedRepos: [String] = [],
         repoFolders: [String: URL] = [:],
         history: [String: String] = [:],
         vault: URL? = nil,
@@ -117,6 +119,7 @@ public struct ChatMaterial: Equatable, Sendable {
         self.cards = cards
         self.selected = selected
         self.projectRepos = projectRepos
+        self.unassignedRepos = unassignedRepos
         self.repoFolders = repoFolders
         self.history = history
         self.vault = vault
@@ -144,6 +147,8 @@ public func chatPrompt(
     let projectRepoLines: String = knownProjectRepos.isEmpty
         ? "- (none)"
         : knownProjectRepos.map { "- \($0)" }.joined(separator: "\n")
+
+    let unassignedSection = unassignedRepoSection(material.unassignedRepos)
 
     let repoLines: String = material.repoFolders.isEmpty
         ? "- (none)"
@@ -232,7 +237,7 @@ public func chatPrompt(
     - Project cards (`CF-<n>.md`) and commit history (`history-<repo>.md`) folder: \(filesFolder.path)
       Read them with Read, Grep, and Glob. Do not run git; commit history is already in `history-<repo>.md`.
     - Project repositories:
-    \(projectRepoLines)
+    \(projectRepoLines)\(unassignedSection)
     - History files in \(filesFolder.path):
     \(historyLines)
     - Repository clones (read with Read, Grep, and Glob):
@@ -289,7 +294,7 @@ public func chatFiles(_ material: ChatMaterial) -> [String: String] {
     return files
 }
 
-/// Known `owner/repo` slugs for the current project, combining configured repos, clones, history, and this project's cards.
+/// Known `owner/repo` slugs from project links, readable clones and history, and this project's cards.
 private func resolvedProjectRepos(for material: ChatMaterial) -> [String] {
     var byKey: [String: String] = [:]
     func add(_ raw: String) {
@@ -311,6 +316,17 @@ private func resolvedProjectRepos(for material: ChatMaterial) -> [String] {
         let rhs = $1.lowercased()
         return lhs == rhs ? $0 < $1 : lhs < rhs
     }
+}
+
+private func unassignedRepoSection(_ repos: [String]) -> String {
+    guard !repos.isEmpty else { return "" }
+    let options = repos.sorted().map { "- \($0)" }.joined(separator: "\n")
+    return """
+
+    - Unassigned dispatcher repository options:
+    \(options)
+      These options have no project link. Ask the user to confirm the repository if the conversation and project context do not establish a match, even if there is only one option.
+    """
 }
 
 /// Deterministic, collision-free `history-<repo>.md` filenames shared by `chatFiles` and `chatPrompt`.
