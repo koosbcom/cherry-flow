@@ -41,14 +41,17 @@ import Testing
           "id-CARD0001":{"shortLink":"CARD0001","phase":"ci","reviewerNoted":true},
           "id-CARD0002":{"shortLink":"CARD0002","phase":"ci"},
           "id-CARD0003":{"shortLink":"CARD0003","phase":"verifying","limitNoted":true,"verifier":"thread:v"},
-          "id-CARD0004":{"shortLink":"CARD0004","phase":"verifying","limitNoted":false,"reviewerNoted":true}
+          "id-CARD0004":{"shortLink":"CARD0004","phase":"verifying","limitNoted":false,"reviewerNoted":true},
+          "id-CARD0005":{"shortLink":"CARD0005","phase":"ci","head":"abc","verifiedHead":"abc"},
+          "id-CARD0006":{"shortLink":"CARD0006","phase":"ci","head":"new","verifiedHead":"abc"}
         }}
         """#))
-        let cards = (1...4).map { card("CARD000\($0)") }
+        let cards = (1...6).map { card("CARD000\($0)") }
         let activity = T3Activity([T3Thread(id: "thread:v", updatedAt: ago(45), active: false)])
         let snapshot = buildSnapshot(trello: [TrelloList(name: "Verifying", cards: cards)], dispatcher: DispatcherData(cards: states), t3: activity, now: noon)
         #expect(snapshot.running().map(\.status) == [
             "Waiting for reviewer quota", "Waiting for CI", "Waiting for reviewer quota", "Second model reviewing",
+            "Preparing another review", "Waiting for CI",
         ])
         #expect(snapshot.stuck().isEmpty)
     }

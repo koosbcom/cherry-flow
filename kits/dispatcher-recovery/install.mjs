@@ -49,6 +49,10 @@ const hooks = {
       'import { makeProviders } from "./providers.mjs";\nimport { freshBuilderArgs, needsFreshBuilder, recoveryEnabled } from "./recovery.mjs";',
     ],
     [
+      'import { freshBuilderArgs, needsFreshBuilder, recoveryEnabled } from "./recovery.mjs";',
+      'import { freshBuilderArgs, needsFreshBuilder, recoveryEnabled } from "./recovery.mjs";\nimport { verdictRetryPrompt } from "./verdict-retry.mjs";',
+    ],
+    [
       '      const next = providers.pick("verifier", rc, await providers.authors(s));',
       '      const next = await providers.reviewer(s, rc);',
     ],
@@ -99,6 +103,18 @@ const hooks = {
       '      else await blocked(card, s, "agent-error", st.lastError || "run failed");',
       '      else if (!(await recoverBuilder(card, s, st))) await blocked(card, s, "agent-error", st.lastError || "run failed");',
     ],
+    [
+      '      const full = await t3.read(s.verifier), v = parseVerdict(full);',
+      `      const full = await t3.read(s.verifier), v = parseVerdict(full);
+      const retry = !dry && recoveryEnabled(cfg.fallback, s.repo) && verdictRetryPrompt(v.kind, s, pr0.headRefOid);
+      if (retry) {
+        s.verdictRetried = s.verifier;
+        enter(s, "verifying");
+        save(); // A timed-out send may already have reached T3.
+        await act(\`request corrected verdict for \${s.shortLink}\`, () => t3.send(s.verifier, retry));
+        return;
+      }`,
+    ],
   ],
 };
 
@@ -116,12 +132,14 @@ if (!["check", "apply"].includes(verb) || !dispatcher
 }
 const root = resolve(dispatcher);
 const lib = join(root, "lib");
-const helper = join(lib, "recovery.mjs");
-const recovery = readFileSync(new URL("./recovery.mjs", import.meta.url), "utf8");
 try {
   const changes = new Map();
-  if (existsSync(helper) && readFileSync(helper, "utf8") !== recovery) throw new Error("Unsupported existing recovery.mjs");
-  if (!existsSync(helper)) changes.set(helper, recovery);
+  for (const file of ["recovery.mjs", "verdict-retry.mjs"]) {
+    const helper = join(lib, file);
+    const source = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+    if (existsSync(helper) && readFileSync(helper, "utf8") !== source) throw new Error(`Unsupported existing ${file}`);
+    if (!existsSync(helper)) changes.set(helper, source);
+  }
   for (const [file, replacements] of Object.entries(hooks)) {
     const path = join(lib, file);
     const source = readFileSync(path, "utf8");
