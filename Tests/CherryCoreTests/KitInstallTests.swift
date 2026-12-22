@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+private final class FakeRunner: CommandRunner, @unchecked Sendable {
+    var commands: [[String]] = []
+    var failure: [String]?
+
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        if args == failure {
+            return CommandResult(status: 1, out: "", err: "Unexpected source\n")
+        }
+        return CommandResult(status: 0, out: "", err: "")
+    }
+}
+
+private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+
+@Suite struct KitInstallTests {
+    @Test func missingDispatcherDoesNotRunAnything() throws {
+        try withFixture { fixture in
+            let runner = FakeRunner()
+            try FileManager.default.removeItem(at: fixture.dispatcher)
+            #expect(fixture.plan == .notInstalled)
+            #expect(fixture.install(runner, node: nil) == .notInstalled)
+            #expect(runner.commands.isEmpty)
+        }
+    }
+
+    @Test func checksBothPartsBeforeApplying() throws {
+        try withFixture { fixture in
+            let runner = FakeRunner()
+            #expect(fixture.plan == .apply)
+            #expect(fixture.install(runner) == .applied)
+            #expect(runner.commands == [fixture.engineCheck, fixture.promptsCheck, fixture.engineApply, fixture.promptsApply])
+        }
+    }
+
+    @Test func engineCheckFailureStopsInstallation() throws {
+        try withFixture { fixture in
+            let runner = FakeRunner()
+            runner.failure = fixture.engineCheck
+            #expect(fixture.install(runner) == .failed("patch-engine.mjs check: Unexpected source"))
+            #expect(runner.commands == [fixture.engineCheck])
+        }
+    }
+
+    @Test func promptCheckFailureStopsInstallationBeforeAnyApply() throws {
+        try withFixture { fixture in
+            let runner = FakeRunner()
+            runner.failure = fixture.promptsCheck
+            #expect(fixture.install(runner) == .failed("install-prompts.mjs check: Unexpected source"))
+            #expect(runner.commands == [fixture.engineCheck, fixture.promptsCheck])
+        }
+    }
+
+    @Test func matchingEngineAndPromptsDoNotRunAnything() throws {
+        try withFixture { fixture in
+            try fixture.markInstalled()
+            let runner = FakeRunner()
+            #expect(fixture.plan == .alreadyApplied)
+            #expect(fixture.install(runner, node: nil) == .alreadyApplied)
+            #expect(runner.commands.isEmpty)
+
+            try Data("different prompt".utf8).write(to: fixture.prompts.appendingPathComponent("stage.md"))
+            #expect(fixture.plan == .apply)
+        }
+    }
+
+    @Test(.enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    func realKitBacksUpEngineAndReopensWithoutWriting() throws {
+        try withFixture { fixture in
+            let node = try #require(realNode)
+            let runner = ProcessRunner()
+            let original = try Data(contentsOf: fixture.engine)
+            #expect(fixture.install(runner, node: node) == .applied)
+            let installed = try Data(contentsOf: fixture.engine)
+            #expect(installed != original)
+            let backup = fixture.engine.appendingPathExtension("before-task-clone")
+            #expect(try Data(contentsOf: backup) == original)
+
+            let files = FileManager.default
+            let dates = try files.attributesOfItem(atPath: fixture.engine.path)
+            let backupDates = try files.attributesOfItem(atPath: backup.path)
+            #expect(fixture.install(runner, node: node) == .alreadyApplied)
+            #expect(try Data(contentsOf: fixture.engine) == installed)
+            #expect(try Data(contentsOf: backup) == original)
+            #expect(try files.attributesOfItem(atPath: fixture.engine.path)[.modificationDate] as? Date == dates[.modificationDate] as? Date)
+            #expect(try files.attributesOfItem(atPath: backup.path)[.modificationDate] as? Date == backupDates[.modificationDate] as? Date)
+        }
+    }
+
+    private func withFixture(_ body: (KitFixture) throws -> Void) throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("task clone " + UUID().uuidString)
+        defer { try? files.removeItem(at: folder) }
+        try body(KitFixture(dispatcher: folder))
+    }
+}
+
+private struct KitFixture {
+    let dispatcher: URL
+    let kit = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("kits/task-clone")
+    let node = "/somewhere/bin/node"
+
+    var engine: URL { dispatcher.appendingPathComponent("lib/engine.mjs") }
+    var prompts: URL { dispatcher.appendingPathComponent("prompts") }
+    var plan: KitInstallStep { kitInstallPlan(dispatcher: dispatcher, kit: kit, files: .default) }
+
+    init(dispatcher: URL) throws {
+        self.dispatcher = dispatcher
+        let files = FileManager.default
+        try files.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.copyItem(at: kit.appendingPathComponent("fixtures/engine.mjs"), to: engine)
+        try files.copyItem(at: kit.appendingPathComponent("prompts"), to: prompts)
+    }
+
+    var engineCheck: [String] { command("patch-engine.mjs", "check", engine) }
+    var engineApply: [String] { command("patch-engine.mjs", "apply", engine) }
+    var promptsCheck: [String] { command("install-prompts.mjs", "check", prompts) }
+    var promptsApply: [String] { command("install-prompts.mjs", "apply", prompts) }
+
+    private func command(_ script: String, _ mode: String, _ destination: URL) -> [String] {
+        [node, kit.appendingPathComponent(script).path, mode, destination.path]
+    }
+
+    func install(_ runner: CommandRunner, node: String? = "/somewhere/bin/node") -> KitInstallResult {
+        applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: runner, files: .default)
+    }
+
+    func markInstalled() throws {
+        try Data("import { execFile as cloneExecFile } from \"node:child_process\";\n".utf8).write(to: engine)
+    }
+}
