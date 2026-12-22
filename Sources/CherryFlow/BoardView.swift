@@ -395,21 +395,7 @@ struct TaskDetail: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20))
-        .frame(width: CardPanelLayout.width)
-        .frame(maxHeight: .infinity)
-        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
-        .pane()
-        .dismissOnOutsideClick(
-            id: "task-detail",
-            isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
-            kind: .overlay,
-            zOrder: PanelLayer.taskDetail,
-            canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }
-        ) {
-            model.openTask = nil
-        }
-        .onAppear { model.loadDetails(task.id) }
-        .onChange(of: task.id) { _, id in model.loadDetails(id) }
+
     }
 
     private var progress: some View {
@@ -447,15 +433,15 @@ private struct CardExtras: View {
                     }
                 }
             }
-            if let d = model.details[task.id] {
-                if !d.desc.isEmpty {
-                    DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
-                        Text(d.desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                    }
-                    .boardPerfID("perf-description|\(task.id)")
+            if let desc = model.detailDescription(task.id), !desc.isEmpty {
+                DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
+                    Text(desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                 }
+                .boardPerfID("perf-description|\(task.id)")
+            }
+            if let d = model.panelComments(task.id) {
                 if let problem = d.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber) }
-                if BoardPerf.active {
+                if BoardPerf.active, d.hasReadComments || d.problem != nil {
                     Color.clear.frame(width: 1, height: 1)
                         .accessibilityLabel(Text(verbatim: "Comments"))
                         .accessibilityIdentifier("perf-comments|\(task.id)|\(d.problem == nil ? d.comments.count : -1)")

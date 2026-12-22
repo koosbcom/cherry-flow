@@ -43,20 +43,18 @@ extension AppModel {
 
     /// Current raw description of a card from memory.
     func cardDesc(for task: TaskItem) -> String {
-        trelloCard(task.id)?.desc ?? details[task.id]?.desc ?? ""
+        detailDescription(task.id) ?? ""
     }
 
     /// Repositories shown on the card panel (read mode), parsed identically to edit mode.
     func displayedCardRepos(for task: TaskItem) -> [String] {
-        if let card = trelloCard(task.id) { return cardRepos(card.desc) }
-        if let desc = details[task.id]?.desc { return cardRepos(desc) }
+        if let desc = detailDescription(task.id) { return cardRepos(desc) }
         return task.cardRepos
     }
 
     /// Dependencies shown on the card panel (read mode), parsed identically to edit mode.
     func displayedCardDependencies(for task: TaskItem) -> [String] {
-        if let card = trelloCard(task.id) { return cardDependencies(card.desc) }
-        if let desc = details[task.id]?.desc { return cardDependencies(desc) }
+        if let desc = detailDescription(task.id) { return cardDependencies(desc) }
         var out: [String] = []
         var seen: Set<String> = []
         for dep in task.dependsOn {

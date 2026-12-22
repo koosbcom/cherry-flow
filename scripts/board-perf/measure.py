@@ -309,6 +309,13 @@ def validate(events, mass, repetitions, seconds, refreshes, cpu_timebase):
         key = f"{action}/{phase}"
         result.setdefault(key, []).append(latency(event.get("start_ns"), event.get("end_ns"),
                                                   identity, event.get("observed")))
+        if action == "detail":
+            for field in ("description", "comments"):
+                observed_at = event.get(f"{field}_ns")
+                if observed_at is not None:
+                    compare(event["start_ns"] <= observed_at <= event["end_ns"], True)
+                    result.setdefault(f"detail-{field}/{phase}", []).append(
+                        latency(event["start_ns"], observed_at, identity, event["observed"]))
         if event["start_ns"] < last_end:
             raise ValueError("action time overlaps a previous action")
         last_end = event["end_ns"]

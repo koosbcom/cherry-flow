@@ -71,7 +71,7 @@ public func trelloIdDate(_ id: String) -> Date? {
 
 public struct BadDate: Error { public var text: String }
 
-private func date(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
+private func commentDate(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
 
 public struct BoardListRead: Sendable {
     public let lists: [TrelloList]
@@ -96,7 +96,7 @@ private struct BoardList: Decodable {
 
         func value() throws -> TrelloCard {
             TrelloCard(id: id, shortLink: shortLink, name: name, desc: desc ?? "", labels: (labels ?? []).compactMap(\.name).filter { !$0.isEmpty },
-                       lastActivity: try date(dateLastActivity), created: dateCreated.flatMap(isoDate))
+                       lastActivity: try commentDate(dateLastActivity), created: dateCreated.flatMap(isoDate))
         }
     }
 
@@ -150,9 +150,23 @@ public func boardIdOfLists(_ data: Data) -> String? {
     return id
 }
 
+private struct CommentAction: Decodable {
+    struct Content: Decodable { var text: String? }
+    var id: String?
+    var date: String
+    var data: Content
+
+    func comment() throws -> TrelloComment? {
+        try data.text.map { TrelloComment(at: try commentDate(date), text: $0, id: id) }
+    }
+}
+
 public func decodeComments(_ data: Data) throws -> [TrelloComment] {
-    struct A: Decodable { struct D: Decodable { var text: String? }; var id: String?; var date: String; var data: D }
-    return try JSONDecoder().decode([A].self, from: data).compactMap { a in try a.data.text.map { TrelloComment(at: try date(a.date), text: $0, id: a.id) } }
+    try JSONDecoder().decode([CommentAction].self, from: data).compactMap { try $0.comment() }
+}
+
+public func decodeComment(_ data: Data) throws -> TrelloComment? {
+    try JSONDecoder().decode(CommentAction.self, from: data).comment()
 }
 
 /// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.
