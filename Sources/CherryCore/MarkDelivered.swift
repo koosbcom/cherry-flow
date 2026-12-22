@@ -170,5 +170,6 @@ extension SendBackLedger {
         if let h = conflictHelp[card], sendBackEntryHere(h.board, current: board) { conflictHelp[card] = nil }
         if let v = verifiedApprovals[card], sendBackEntryHere(v.board, current: board) { verifiedApprovals[card] = nil }
         conflictAutoSent[card] = nil
+        redChecksSent[card] = nil
     }
 }

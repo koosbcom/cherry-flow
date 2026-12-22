@@ -45,6 +45,17 @@
         }
       }
     },
+    "%@ has failed checks and went back to the builder.": {
+      "comment": "Notice after an automatic send-back because checks failed. Task title.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ tem checks que falharam e voltou ao builder."
+          }
+        }
+      }
+    },
     "%@ has merge conflicts and went back to the builder.": {
       "comment": "Notice after an automatic conflict send-back. Task title.",
       "localizations": {

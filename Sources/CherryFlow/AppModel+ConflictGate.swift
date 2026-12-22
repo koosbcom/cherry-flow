@@ -3,7 +3,7 @@ import Foundation
 
 // CF-494: checks open approvals' PR mergeability on refresh, withholds unverified or base-stale approvals until
 // confirmed MERGEABLE (persisted in `send-backs.json` so Mac and iPad match), automatically returns conflicting PRs to
-// the builder (once per PR+head) using the shared per-card `sending` lock, and escalates unresolved conflicts with only
+// the builder (once per PR+head, and the same for red checks) using the shared per-card `sending` lock, and escalates unresolved conflicts with only
 // the real conflicting files and each side's real intent.
 
 /// The base tips known at one moment, with their update counters.
@@ -125,7 +125,7 @@ extension AppModel {
                     $0.handled[id] = job.ask
                     $0.verifiedApprovals[id] = nil
                     $0.conflictHelp[id] = nil
-                    $0.conflictAutoSent[id] = conflictSentMarker(pr: job.pr, head: plan.head)
+                    $0.markAutoSent(id, pr: job.pr, plan: plan)
                     $0.followed[id] = SentBack(plan: plan, progress: progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
                 }
             }
@@ -138,14 +138,17 @@ extension AppModel {
             return .success(latestAsk(comments))
         }
         let alreadySent = job.head.map { conflictAlreadySent(sendBack15.ledger.conflictAutoSent[id], pr: job.pr, head: $0) } ?? false
+        let redSent = job.head.map { conflictAlreadySent(sendBack15.ledger.redChecksSent[id], pr: job.pr, head: $0) } ?? false
         let before = baseHeadMark()
         let result = await performConflictSendBack(
             expectedPR: job.pr,
             ask: job.ask,
             alreadyAutoSent: alreadySent,
+            redChecksSent: redSent,
             board: board,
             steps: steps,
             readLatestAsk: readLatestAsk,
+            readRedChecks: { pr, head in await Task.detached { CherryCore.readRedChecks(pr, head: head, runner: runner) }.value },
             inspectConflicts: { pr, current in
                 await Task.detached { inspectPRConflicts(pr: pr, current: current, repoFolder: repoFolder, runner: runner) }.value
             })
@@ -173,10 +176,12 @@ extension AppModel {
                 $0.handled[id] = job.ask
                 $0.verifiedApprovals[id] = nil
                 $0.conflictHelp[id] = nil
-                $0.conflictAutoSent[id] = conflictSentMarker(pr: job.pr, head: outcome.plan.head)
+                $0.markAutoSent(id, pr: job.pr, plan: outcome.plan)
                 $0.followed[id] = SentBack(plan: outcome.plan, progress: outcome.progress, at: $0.followed[id]?.at ?? Date(), board: $0.followed[id]?.board ?? board)
             }
-            say(([String(localized: "\(job.title) has merge conflicts and went back to the builder.", table: "SendBack", bundle: .cherry)]
+            say(([outcome.plan.forRedChecks == true
+                    ? String(localized: "\(job.title) has failed checks and went back to the builder.", table: "SendBack", bundle: .cherry)
+                    : String(localized: "\(job.title) has merge conflicts and went back to the builder.", table: "SendBack", bundle: .cherry)]
                  + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
             hurryTrello()
         case .success(.escalated(let help)):
