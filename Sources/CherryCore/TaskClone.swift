@@ -35,10 +35,13 @@ private func isCloneSymlink(_ url: URL) -> Bool {
     (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil
 }
 
+public func validCloneID(_ id: String) -> Bool {
+    id != "." && !id.contains("..") && id.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil
+}
+
 public func clonePath(root: URL = defaultCloneRoot, kind: CloneKind, repo: String) -> URL? {
     let (label, id) = kind.folderParts
-    guard root.isFileURL, validCloneRepo(repo), id != ".", !id.contains(".."),
-          id.wholeMatch(of: /[A-Za-z0-9._-]+/) != nil else { return nil }
+    guard root.isFileURL, validCloneRepo(repo), validCloneID(id) else { return nil }
 
     let slug = repo.replacingOccurrences(of: "/", with: "-")
     let name = "cf-\(label)-\(id)-\(slug)"
@@ -161,7 +164,8 @@ private func isRequestedClone(_ path: URL, repo: String, tools: ToolPaths, runne
 }
 
 public func createClone(kind: CloneKind, repo: String, root: URL = defaultCloneRoot, tools: ToolPaths = ToolPaths(),
-                        timeout: TimeInterval = 300, runner: CloneRunner = runCloneTool) -> CloneResult {
+                        timeout: TimeInterval = 300, runner: CloneRunner = runCloneTool,
+                        onPreflight: ([ClonePreflightIssue]) -> Void = { _ in }) -> CloneResult {
     guard let path = clonePath(root: root, kind: kind, repo: repo) else {
         return .failed(coreText("The clone folder or GitHub repository name is invalid.", table: "TaskClone"))
     }
@@ -172,7 +176,9 @@ public func createClone(kind: CloneKind, repo: String, root: URL = defaultCloneR
         return isRequestedClone(path, repo: repo, tools: tools, runner: runner) ? .reused(path) : .failed(occupied)
     }
 
-    let blockers = clonePreflight(kind: kind, tools: tools, runner: runner).filter(\.blocksClone)
+    let issues = clonePreflight(kind: kind, tools: tools, runner: runner)
+    onPreflight(issues)
+    let blockers = issues.filter(\.blocksClone)
     if !blockers.isEmpty { return .failed(blockers.map(\.message).joined(separator: "\n")) }
 
     // Publish only a complete clone so a failed attempt leaves the task folder free.

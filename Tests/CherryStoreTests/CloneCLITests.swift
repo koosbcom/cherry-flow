@@ -41,6 +41,18 @@ import Testing
         #expect((partialJSON["issues"] as? [String])?.first?.contains("example/unavailable") == true)
     }
 
+    @Test func preflightWarningAppearsOnceAcrossBothClones() throws {
+        let fixture = try CloneCLIFixture()
+        defer { fixture.cleanUp() }
+        let result = fixture.run(["create", "--card", "CARD-42", "--repo", "example/work", "--read", "example/docs"]) { command, timeout in
+            if command.arguments == ["--version"] { return cloneCommandResult("git version 2.49.0") }
+            return fakeClone(command, timeout)
+        }
+        #expect(result.code == 0)
+        let json = try decode(result.output)
+        #expect(json["issues"] as? [String] == [ClonePreflightIssue.oldGit("2.49.0").message])
+    }
+
     @Test func slashInCardIDIsWrongUse() throws {
         let fixture = try CloneCLIFixture()
         defer { fixture.cleanUp() }
@@ -120,8 +132,8 @@ private struct CloneCLIFixture {
         return path
     }
 
-    func run(_ args: [String]) -> (code: Int32, output: String) {
-        runCloneCommand(["clone"] + args + ["--root", root.path], tools: tools, cloneRunner: fakeClone, removalRunner: FakeCloneRemovalRunner())
+    func run(_ args: [String], cloneRunner: CloneRunner = fakeClone) -> (code: Int32, output: String) {
+        runCloneCommand(["clone"] + args + ["--root", root.path], tools: tools, cloneRunner: cloneRunner, removalRunner: FakeCloneRemovalRunner())
     }
 }
 
