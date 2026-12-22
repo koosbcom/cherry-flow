@@ -471,8 +471,8 @@ final class AppModel {
         trelloBoard = origin.boardID
         trelloBoardCanonical = origin.canonicalBoardID
         trelloStore = origin.store
-        readBegun = begun
-        readFolder = origin.folder
+        let from = origin.folder
+        readBegun = begun; readFolder = from
     }
 
     /// Only for cards that wait for the user, and only when something changed on them.
