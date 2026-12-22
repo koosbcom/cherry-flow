@@ -13,7 +13,7 @@ struct BoardView: View {
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
-                ForEach(selection.columns, id: \.kind) { ColumnView(column: $0).equatable() }
+                ForEach(selection.columns, id: \.kind) { ColumnView(column: $0) }
             }
             .frame(maxHeight: .infinity)
         }
@@ -36,10 +36,8 @@ struct BoardView: View {
     }
 }
 
-private struct ColumnView: View, Equatable {
+private struct ColumnView: View {
     let column: Column
-
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.column == rhs.column }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

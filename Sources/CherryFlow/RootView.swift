@@ -188,6 +188,7 @@ private struct Sidebar: View {
                 projectRow(String(localized: "All projects", table: "Shell", bundle: .cherry), nil)
                 ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
             }
+            .animation(still ? nil : .cherrySpring, value: model.project)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -202,7 +203,6 @@ private struct Sidebar: View {
         .padding(10)
         .ignoresSafeArea(edges: .top)
         .animation(still ? nil : .cherrySpring, value: model.screen)
-        .animation(still ? nil : .cherrySpring, value: model.project)
     }
 
     private func count(_ s: Screen) -> Int? {
