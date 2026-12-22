@@ -45,6 +45,7 @@ def digest(data):
 def seal(args):
     if re.fullmatch(r"[a-f0-9]{40}", args.source_sha) is None:
         raise ValueError("pass the full source commit SHA")
+    sample_blob = run("git", "rev-parse", "--verify", args.source_sha + ":Sources/CherryFlow/SampleBoard.swift")
     args.output.mkdir(parents=True)
     app = args.output / "Board Performance.app" / "Contents"
     app.joinpath("MacOS").mkdir(parents=True)
@@ -72,7 +73,7 @@ def seal(args):
     args.output.joinpath("probe.patch").write_bytes(patch)
     write_json(args.output / "build.json", {
         "source_sha": args.source_sha, "configuration": args.configuration, "binary_sha256": fingerprints,
-        "probe_sha256": digest(patch), "toolchain": run("swift", "--version"),
+        "probe_sha256": digest(patch), "toolchain": run("swift", "--version"), "sample_blob": sample_blob,
     })
 
 
@@ -169,11 +170,11 @@ def fixture(binaries, mass, scenario=None):
                 stop(process)
 
 
-def stop(process, sig=signal.SIGTERM):
+def stop(process, sig=signal.SIGTERM, timeout=25):
     if process.poll() is None:
         process.send_signal(sig)
         try:
-            process.wait(timeout=25)
+            process.wait(timeout=timeout)
         except sp.TimeoutExpired:
             process.kill()
             process.wait()
@@ -228,7 +229,7 @@ def trial(build, mass, output, driver, repetitions, seconds, template=None, scen
                            stdout=raw, check=True, timeout=seconds + 75)
             finally:
                 if template:
-                    stop(process, signal.SIGINT)
+                    stop(process, signal.SIGINT, timeout=45)
                 if pid is not None:
                     try:
                         os.kill(pid, signal.SIGTERM)
@@ -284,6 +285,8 @@ def measure(args):
     for field in ("configuration", "toolchain", "probe_sha256"):
         compare(left[0][field], right[0][field])
     compare(left[0]["source_sha"], BASE)
+    if "sample" in masses:
+        compare(left[0]["sample_blob"], right[0]["sample_blob"])
     args.output.mkdir(parents=True)
     shutil.copy2(args.baseline / "probe.patch", args.output / "probe.patch")
     driver = args.output / "drive"

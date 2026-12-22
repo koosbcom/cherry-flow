@@ -12,7 +12,10 @@ No checkout do CF-509, prepare o diff das sondas a partir do commit que as intro
 ref=7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca
 probe_commit=$(git log -1 --format=%H -- Sources/CherryFlow/BoardPerf.swift)
 mkdir -p .build/board-perf
-git diff "$ref" "$probe_commit" -- Sources > .build/board-perf/probe.patch
+git diff "$ref" "$probe_commit" -- Sources ':(exclude)Sources/CherryFlow/BoardPerf.swift' \
+  > .build/board-perf/probe.patch
+git diff "$ref" "$probe_commit" -- Sources/CherryFlow/BoardPerf.swift \
+  >> .build/board-perf/probe.patch
 
 swift build --scratch-path .build/board-perf/swift-a
 swift build --scratch-path .build/board-perf/swift-b
@@ -37,7 +40,7 @@ caffeinate -di python3 -B scripts/board-perf/measure.py measure \
   --output .build/board-perf/perfis --profile --idle 145
 ```
 
-A preparação monta cópias descartáveis com identificadores próprios. O executor verifica os binários, a configuração compilada, o caminho do processo aberto pelo macOS e o SHA-256 do diff. Cada processo recebe um home descartável. No quadro grande, o CherryAgent também tem banco e socket próprios. No exemplo, as leituras ficam no mesmo home isolado e o app usa o `SampleBoard`. As sondas suspendem T3, notificações, registro no login e atualização de releases nos dois casos, para não consultar contas da sessão. A leitura do quadro pelo socket e seu agendamento seguem o caminho normal. O teste de Acessibilidade aciona os botões do app. A latência inclui o custo de consultar essa API.
+A preparação monta cópias descartáveis com identificadores próprios. O executor verifica os binários, a configuração compilada, o caminho do processo aberto pelo macOS o SHA-256 do diff e, no exemplo, a identidade do arquivo que define o SampleBoard. Cada processo recebe um home descartável. No quadro grande, o CherryAgent também tem banco e socket próprios. No exemplo, as leituras ficam no mesmo home isolado e o app usa o `SampleBoard`. O pacote de medição contém o painel e o CherryAgent. As sondas suspendem T3, notificações, registro no login e atualização de releases nos dois casos, para não consultar contas da sessão. A leitura do quadro pelo socket e seu agendamento seguem o caminho normal. O teste de Acessibilidade aciona os botões do app. A latência inclui o custo de consultar essa API.
 
 ## Protocolo
 
