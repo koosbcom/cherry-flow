@@ -206,8 +206,9 @@ import Testing
         let rules = ProjectRules(text: "Keep PRs small")
         let card = projectHoverCard(project: "Garden", rules: rules, canEdit: true, canCredentials: true,
                                     repos: ["sprout/garden-web"], activeCards: 3)
-        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/garden-web", count: 1),
-                               HoverCardFact(kind: .activeCards, value: "3", count: 3)])
+        #expect(card.facts.map(\.kind) == [.repos, .activeCards])
+        #expect(card.facts.first?.repoLinks.map(\.name) == ["sprout/garden-web"])
+        #expect(card.facts.last == HoverCardFact(kind: .activeCards, value: "3", count: 3))
         #expect(card.lines == ["Keep PRs small"])
 
         // No active card is still a known count.
@@ -221,70 +222,68 @@ import Testing
         #expect(projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [""], activeCards: nil).facts.isEmpty)
     }
 
-    @Test("CF-427 many repos fold into +N more so the card keeps its size") func manyRepos() {
-        let repos = ["sprout/a", "sprout/b", "sprout/c", "sprout/d"]
-        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
-        #expect(card.facts == [HoverCardFact(kind: .repos, value: "sprout/a, sprout/b +2 more", count: 4)])
-        let two = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: ["sprout/a", "sprout/b"])
-        #expect(two.facts.first?.value == "sprout/a, sprout/b")
+    @Test("S2 an empty GitHub repo list keeps the existing empty hover state")
+    func emptyRepoList() {
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [])
+        #expect(card.facts.isEmpty)
+        #expect(card.lines == ["No rules yet"])
     }
 
-    @Test("CF-427 F1 the card names only repos tied to the project, never the served fallback") func reposShown() {
-        let repos = [ProjectRepo(repo: "sprout/api", source: .config), ProjectRepo(repo: "sprout/app", source: .added),
-                     ProjectRepo(repo: "sprout/site", source: .cards), ProjectRepo(repo: "other/tool", source: .cards)]
-        let config = ["sprout/api": "Sprout"]
-        #expect(hoverCardRepos(repos, cardRepos: ["Sprout/Site"], configRepos: config, business: "sprout")
-                == ["sprout/api", "sprout/app", "sprout/site"])
-        // The fallback: a served repo labelled from cards, and no card of the project names it.
-        #expect(hoverCardRepos([ProjectRepo(repo: "other/tool", source: .cards)], cardRepos: [], configRepos: [:], business: "sprout") == [])
-        // The fallback labelled config.json: a repo in config.json with no business, or another business's.
-        let fallback = [ProjectRepo(repo: "shared/tool", source: .config), ProjectRepo(repo: "orchard/web", source: .config)]
-        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: ["orchard/web": "orchard"], business: "sprout") == [])
-        #expect(hoverCardRepos(fallback, cardRepos: [], configRepos: [:], business: nil) == [])
-        // Its own business's config.json repo, or one its cards name, stays.
-        #expect(hoverCardRepos(fallback, cardRepos: ["shared/tool"], configRepos: ["orchard/web": "Orchard"], business: "orchard")
-                == ["shared/tool", "orchard/web"])
+    @Test("S2 the hover card links to every migrated GitHub repo")
+    func migratedRepoLinks() throws {
+        let repos = ["sprout/api", "Sprout/App", "sprout/cli", "sprout/docs"]
+        let migrated = migrateGitHubRepos(project: "Garden", step: ProjectStep9(), added: nil,
+                                          configRepos: Dictionary(uniqueKeysWithValues: repos.map { ($0, "garden") }),
+                                          businessOf: { _ in "garden" }, now: noon)
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    repos: try #require(migrated.githubRepos))
+        let fact = try #require(card.facts.first)
+        #expect(fact.kind == .repos)
+        #expect(fact.count == repos.count)
+        #expect(fact.repoLinks.map(\.name) == repos)
+        #expect(fact.repoLinks.map { $0.url.absoluteString } == repos.map { "https://github.com/\($0)" })
     }
 
-    /// One board task of `project`, on `list`, with the dispatcher's repo and the card's `Repo:` line.
-    private func task(_ id: String, project: String = "Garden", list: ListKind = .building, repo: String? = nil, cardRepo: String? = nil) -> TaskItem {
-        var t = TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: project, title: "A task", topic: nil,
-                         list: list, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: nil)
-        t.cardRepo = cardRepo
-        return t
+    @Test("S2 the hover lists only repositories registered to the project's business")
+    func migratedRepoOwnership() throws {
+        let config = ["sprout/api": "garden", "sprout/site": "Garden", "other/tool": "orchard", "shared/tool": ""]
+        let migrated = migrateGitHubRepos(project: "Garden", step: ProjectStep9(), added: nil,
+                                          configRepos: config, businessOf: { _ in "garden" }, now: noon)
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    repos: try #require(migrated.githubRepos))
+        let fact = try #require(card.facts.first)
+        let names = fact.repoLinks.map(\.name)
+        #expect(names == ["sprout/api", "sprout/site"])
+        #expect(fact.repoLinks.map { $0.url.host } == ["github.com", "github.com"])
+
+        let unregistered = migrateGitHubRepos(project: "Meadow", step: ProjectStep9(), added: nil,
+                                              configRepos: config, businessOf: { _ in nil }, now: noon)
+        #expect(unregistered.githubRepos == [])
+        let empty = projectHoverCard(project: "Meadow", rules: nil, canEdit: true, canCredentials: true,
+                                     repos: try #require(unregistered.githubRepos))
+        #expect(empty.facts.isEmpty)
     }
 
-    @Test("CF-427 F2 a new card's Repo: line counts before the dispatcher fills the repo") func cardRepoLine() {
-        let tasks = [task("a1", list: .toDo, cardRepo: "example-org/garden"),
-                     task("a2", repo: "example-org/api", cardRepo: "example-org/old")]
-        #expect(hoverCardCardRepos(tasks) == ["example-org/garden", "example-org/api"])
-        // Not served yet, so not among the project's ProjectRepos: the card still names it.
-        let repos = hoverCardRepos([], cardRepos: hoverCardCardRepos(tasks), configRepos: [:], business: nil)
-        #expect(repos == ["example-org/api", "example-org/garden"])
-        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: repos)
-        #expect(card.facts.first?.kind == .repos)
-        // Listed once, whatever the capitals.
-        #expect(hoverCardRepos([ProjectRepo(repo: "example-org/garden", source: .cards)], cardRepos: ["Example-Org/Garden"],
-                               configRepos: [:], business: nil) == ["example-org/garden"])
+    @Test("S2 a saved repository list stays authoritative when dispatcher config changes")
+    func savedRepoList() throws {
+        var saved = ProjectStep9()
+        saved.githubRepos = ["Sprout/App"]
+        saved.githubReposMigratedAt = ago(60)
+        let loaded = migrateGitHubRepos(project: "Garden", step: saved, added: nil,
+                                        configRepos: ["sprout/old": "garden"], businessOf: { _ in "garden" }, now: noon)
+        #expect(loaded == saved)
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true,
+                                    repos: try #require(loaded.githubRepos))
+        let fact = try #require(card.facts.first)
+        #expect(fact.value == "Sprout/App")
+        #expect(fact.count == 1)
+        #expect(fact.repoLinks.map { $0.url.absoluteString } == ["https://github.com/Sprout/App"])
     }
 
-    @Test("CF-427 F5 an old card does not bring back a repo config.json or Add project… gives to another project") func claimedCardRepo() {
-        // projectRepoSources leaves example-org/shared out for Garden, because config.json gives it to Orchard.
-        let config = ["example-org/shared": "Orchard"]
-        let sources = projectRepoSources(project: "Garden", business: "garden", served: ["example-org/shared", "example-org/garden"],
-                                         configRepos: config, projects: [:], cardRepos: ["example-org/shared"])
-        #expect(!sources.map(\.repo).contains("example-org/shared"))
-        let cards: Set<String> = ["example-org/shared", "example-org/new-site"]
-        let repos = hoverCardRepos(sources, cardRepos: cards, configRepos: config, business: "garden")
-        #expect(!repos.contains("example-org/shared"))
-        // A repo nobody registered yet still counts from the card.
-        #expect(repos.contains("example-org/new-site"))
-        // Garden's own config.json repo named by a card is kept.
-        #expect(hoverCardRepos([], cardRepos: ["example-org/shared"], configRepos: ["example-org/shared": "Garden"], business: "garden")
-                == ["example-org/shared"])
-        // A repo another project is adding is that project's.
-        #expect(hoverCardRepos([], cardRepos: cards, configRepos: [:], business: "garden", addedElsewhere: ["Example-Org/New-Site"])
-                == ["example-org/shared"])
+    /// One board task of `project` on `list`.
+    private func task(_ id: String, project: String = "Garden", list: ListKind = .building) -> TaskItem {
+        TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: project, title: "A task", topic: nil,
+                 list: list, phase: nil, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: nil, pr: nil)
     }
 
     @Test("CF-427 F3 a read board counts zero; an unread one leaves the line out") func activeCount() {
@@ -340,7 +339,8 @@ import Testing
                                   canAddRepo: canAddRepoToProject("Other", sample: false)).actions.contains(.addRepo))
     }
 
-    @Test("CF-500 folders and repos added to an existing project appear on its hover card") func addedReposAppearOnHoverCard() {
+    @Test("CF-500 migrating an association from a multi-repo folder preserves and links all repos")
+    func addsReposToExistingProject() throws {
         var settings = AppSettings()
         settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
         settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
@@ -352,16 +352,12 @@ import Testing
         var step9 = ProjectStep9()
         step9.added = addedProject(from: initialSheet, settings: settings, configPicks: [:])
 
-        func cardRepos(_ projects: [String: ProjectStep9], served: Set<String>) -> [String] {
-            let sources = projectRepoSources(project: "Orchard", business: "orchard", served: served,
-                                             configRepos: [:], projects: projects, cardRepos: [])
-            return hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
-        }
-
-        let before = cardRepos(["Orchard": step9], served: ["example-org/orchard-api"])
-        #expect(before == ["example-org/orchard-api"])
-        let beforeCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: before)
-        #expect(beforeCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api", count: 1)])
+        let original = migrateGitHubRepos(project: "Orchard", step: step9, added: step9.added,
+                                          configRepos: [:], businessOf: { _ in nil }, now: noon)
+        #expect(original.githubRepos == ["example-org/orchard-api"])
+        let before = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true,
+                                      repos: try #require(original.githubRepos))
+        #expect(before.facts.first?.repoLinks.map(\.name) == ["example-org/orchard-api"])
 
         // Pick a folder containing two repos (a multi-repo folder), detect rows, and merge into the existing project.
         let picked = [DetectedRepo(folder: "/w/orchard-apps", children: [
@@ -375,11 +371,15 @@ import Testing
 
         step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2,
                                         existing: existing, settings: settings, configPicks: [:])
-        let served: Set<String> = ["example-org/orchard-api", "example-org/orchard-web", "example-org/orchard-cli"]
-        let after = cardRepos(["Orchard": step9], served: served)
-        #expect(after == ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"])
-        let afterCard = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true, canAddRepo: true, repos: after)
-        #expect(afterCard.facts == [HoverCardFact(kind: .repos, value: "example-org/orchard-api, example-org/orchard-cli +1 more", count: 3)])
+        let expected = ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"]
+        #expect(step9.added.map { Set($0.repos.keys) } == Set(expected))
+        let migrated = migrateGitHubRepos(project: "Orchard", step: step9, added: step9.added,
+                                          configRepos: ["Example-Org/Orchard-CLI": "orchard"], businessOf: { _ in nil }, now: noon)
+        #expect(migrated.githubRepos == expected)
+        let after = projectHoverCard(project: "Orchard", rules: nil, canEdit: true, canCredentials: true,
+                                     repos: try #require(migrated.githubRepos))
+        #expect(after.facts.first?.count == expected.count)
+        #expect(after.facts.first?.repoLinks.map { $0.url.absoluteString } == expected.map { "https://github.com/\($0)" })
     }
 
     @Test("CF-500 F1 plain non-git folders are accepted without git errors, persisted on the project, and shown on the hover card")
@@ -447,17 +447,14 @@ import Testing
                                       existing: ExistingProject(), allowUnregistered: true)
         #expect(firstStart.refusal == nil && !firstStart.steps.isEmpty)
 
-        // First git repo registration creates AddedProject and appears on the hover card.
+        // First git repo registration creates AddedProject.
         var settings = AppSettings()
         settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
         settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
         var s9 = ProjectStep9()
         s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2,
                                      existing: ExistingProject(), settings: settings, configPicks: [:])
-        let sources = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/orchard-api"],
-                                         configRepos: [:], projects: ["Orchard": s9], cardRepos: [])
-        let shown = hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
-        #expect(shown == ["example-org/orchard-api"])
+        #expect(s9.added?.repos["example-org/orchard-api"] != nil)
     }
 
     @Test("CF-500 F4 plain folder deduplication and duplicate checks follow volume case sensitivity")

@@ -267,10 +267,10 @@ private struct ProjectHoverCardView: View {
                             ForEach(card.facts, id: \.kind) { fact in
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(verbatim: label(fact)).foregroundStyle(Color.soft)
-                                    Text(verbatim: fact.value).lineLimit(3).monospacedDigit()
+                                    factValue(fact)
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityElement(children: .combine)
+                                .accessibilityElement(children: fact.kind == .repos ? .contain : .combine)
                             }
                         }
                     } else {
@@ -278,9 +278,9 @@ private struct ProjectHoverCardView: View {
                             ForEach(card.facts, id: \.kind) { fact in
                                 GridRow {
                                     Text(verbatim: label(fact)).foregroundStyle(Color.soft).gridColumnAlignment(.leading).fixedSize()
-                                    Text(verbatim: fact.value).lineLimit(1).truncationMode(.middle).monospacedDigit()
+                                    factValue(fact)
                                 }
-                                .accessibilityElement(children: .combine)
+                                .accessibilityElement(children: fact.kind == .repos ? .contain : .combine)
                             }
                         }
                     }
@@ -295,6 +295,20 @@ private struct ProjectHoverCardView: View {
                 }
             }
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private func factValue(_ fact: HoverCardFact) -> some View {
+        if fact.kind == .repos {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(fact.repoLinks, id: \.name) { repo in
+                    Link(destination: repo.url) {
+                        Text(verbatim: repo.name).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        } else {
+            Text(verbatim: fact.value).lineLimit(big ? 3 : 1).truncationMode(.middle).monospacedDigit()
         }
     }
 
@@ -313,8 +327,7 @@ private struct ProjectHoverCardView: View {
 
     private func label(_ fact: HoverCardFact) -> String {
         switch fact.kind {
-        case .repos: fact.count == 1 ? String(localized: "Repo", table: "ProjectRules", bundle: .cherry)
-                                     : String(localized: "Repos", table: "ProjectRules", bundle: .cherry)
+        case .repos: String(localized: "GitHub repositories", table: "ProjectRepos", bundle: .cherry)
         case .folders: fact.count == 1 ? String(localized: "Folder", table: "ProjectRules", bundle: .cherry)
                                        : String(localized: "Folders", table: "ProjectRules", bundle: .cherry)
         case .activeCards: String(localized: "Active cards", table: "ProjectRules", bundle: .cherry)

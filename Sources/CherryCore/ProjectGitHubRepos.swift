@@ -58,7 +58,7 @@ extension ProjectStep9 {
     }
 }
 
-private func validateGitHubRepo(_ repo: String) throws {
+func validateGitHubRepo(_ repo: String) throws {
     guard let match = repo.wholeMatch(of: /([a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*)\/([a-zA-Z0-9_.-]{1,100})/),
           match.1.count <= 39, match.2 != ".", match.2 != "..", !match.2.lowercased().hasSuffix(".git") else {
         throw GitHubRepoEditError.invalidName(repo)

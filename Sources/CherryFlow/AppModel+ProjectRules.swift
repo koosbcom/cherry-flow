@@ -15,18 +15,10 @@ extension AppModel {
     /// The hover card of `project`, read from the file each time it opens.
     func projectCard(_ project: String) -> HoverCardContent {
         reconcileRulesKey(project)
-        let mine = snapshot.tasks.filter { $0.project == project }
-        let config = sample ? [:] : configData.map { CherryCore.configRepoBusinesses(config: $0) } ?? [:]
-        // Repos another project is adding (Add project…) are its own, as `projectRepoSources` counts them.
-        let me = normalizedBusiness(project)
-        let elsewhere = Set(step9ByProject.filter { normalizedBusiness($0.key) != me && $0.value.added?.building == true }
-            .flatMap { $0.value.added?.repos.keys.map { $0 } ?? [] })
-        let repos = hoverCardRepos(projectRepos(project), cardRepos: hoverCardCardRepos(mine), configRepos: config,
-                                   business: projectBusiness()(project), addedElsewhere: elsewhere)
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
                                 canAddRepo: canAddRepo(project: project),
-                                repos: repos, folders: hoverCardFolders(projectFolders(project)),
+                                repos: step9(project).githubRepos ?? [], folders: hoverCardFolders(projectFolders(project)),
                                 activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
     }
 

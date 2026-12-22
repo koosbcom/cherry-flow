@@ -69,7 +69,8 @@ final class AppModel {
     var projectBusy: String?                   // what Add project… is doing now ("Reading the folders", "Creating acme/x"…)
     var projectProblem: String?                // what failed before Lock (detection, an interviewer turn); retryProjectStep tries again
     var projectWarnings: [String] = []         // what the sheet's rules loosen (part 3's ruleWarnings): shown, never blocking
-    var projectStartForm: (name: String, folders: [URL]) = ("", []) // the start screen's fields, kept when the window closes
+    var projectStartForm: (name: String, repos: [GitHubRepo]) = ("", [])
+    var projectGitHubPicker = GitHubPickerState()
     // CF-422: Add repo… (AppModel+AddRepo.swift), apart from projectDraft so Add project… and Add repo… never share state.
     enum AddRepoHost { case main, settings }
     var repoDraft: RepoDraft?
@@ -1780,7 +1781,7 @@ final class AppModel {
         return out
     }
 
-    /// "Register the repo…" (CF-421): Add project… with the project's name filled in and no folders. A draft already there resumes instead.
+    /// "Register the repo…" (CF-421): Add project… with the project's name filled in. A draft already there resumes instead.
     func registerRepo(for project: String) {
         loadProjectDraft()
         if projectDraft == nil { projectStartForm = (project, []) }
@@ -2915,8 +2916,12 @@ extension AppModel {
 
     fileprivate func startVaults() {
         if let data = try? Data(contentsOf: projectsFile) {
-            if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
-            else { settingsFileProblem = keptAside(projectsFile) }
+            if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) {
+                projectBook = saved
+                projectBook = migrateLoadedProjectRepos(at: projectsFile)
+            } else {
+                settingsFileProblem = keptAside(projectsFile)
+            }
         }
         loadAppSettings()
         #if os(macOS)
