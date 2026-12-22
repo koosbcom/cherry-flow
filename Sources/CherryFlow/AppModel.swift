@@ -97,6 +97,8 @@ final class AppModel {
     @ObservationIgnored var chatBusyCards: Set<String> = [] // cards a chat Apply is reading or writing, from its check to its write
     @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
     @ObservationIgnored private(set) var configBusinesses: Set<String> = [] // config.json's businesses, for step 12's chat
+    @ObservationIgnored private(set) var configServedRepos: Set<String> = [] // config.json's own repo keys, avoiding disk reads during UI renders (CF-506)
+    private(set) var servedReposVersion: UInt64 = 0 // bumped only when config.json repos/businesses change (CF-506)
     private(set) var boardCards: [FeatureCard] = []
     var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable (set by AppModel+SinglePR14.swift too)
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -134,6 +136,9 @@ final class AppModel {
     @ObservationIgnored var unresolvedCardProbes: [CardRelationsOrigin: Set<String>] = [:] // CF-504: avoids re-polling truly missing deps every board tick
     @ObservationIgnored var savedCardDescriptions: [CardRelationsDraftKey: SavedCardDescription] = [:] // CF-504: guards saved edits against stale board polls
     @ObservationIgnored var boardWriteSeq: UInt64 = 0 // CF-504: monotonic write counter for board read reconciliation
+    var cardRelationsIndexRevision: UInt64 = 0 // lets panels observe when their cached board data changes
+    @ObservationIgnored var cachedCardRelationsIndex: (revision: UInt64, origin: CardRelationsOrigin, index: CardRelationsBoardIndex)?
+    @ObservationIgnored var cachedDependencyPickerOptions: (revision: UInt64, origin: CardRelationsOrigin, cardID: String, excluding: [String], options: (project: [CardDependencyOption], other: [CardDependencyOption]))?
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
 
@@ -141,6 +146,7 @@ final class AppModel {
         didSet {
             UserDefaults.standard.set(folder, forKey: "dispatcherFolder")
             filesStamp = ""; access = nil; sent = [:]; faults = []; verdicts = [:]
+            invalidateCardRelationsIndex()
             newChat() // its proposals were checked against the other board
             watcher = Watcher() // another board, so what waits there is not news
             for item in outbox.items where !item.sending {
@@ -346,12 +352,22 @@ final class AppModel {
         let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         let own = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
+        let businesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         // Only the added repos the dispatcher kit will take (same rules as the overrides file).
-        let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
-        repos = own.map { $0.union(added.keys) }
-        repoBusinesses = data.map(configRepoBusinesses) ?? [:]
-        configBusinesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
+        let added = acceptedAddedRepos(step9ByProject, configBusinesses: businesses, configRepos: own ?? [], configTaken: configTaken(data))
+        let nextConfigServed = own ?? []
+        let nextRepos = own.map { $0.union(added.keys) }
+        let nextRepoBusinesses = data.map(configRepoBusinesses) ?? [:]
+        let changed = configServedRepos != nextConfigServed
+            || repos != nextRepos
+            || repoBusinesses != nextRepoBusinesses
+            || configBusinesses != businesses
+        configServedRepos = nextConfigServed
+        repos = nextRepos
+        repoBusinesses = nextRepoBusinesses
+        configBusinesses = businesses
         helper = data.flatMap { loadHelperSetup($0, added: added) }
+        if changed { servedReposVersion &+= 1 }
     }
 
     func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
@@ -390,6 +406,7 @@ final class AppModel {
             needsPostSaveRefresh = reconciled.hadPendingNewerWrites
             if case .cherry = fromStore { self.lists = listIDs(board.data) }
             trello = Source(value: lists, lastGood: now)
+            invalidateCardRelationsIndex()
             for card in lists.flatMap(\.cards) where details[card.id] != nil {
                 details[card.id]?.desc = card.desc
             }
@@ -497,6 +514,7 @@ final class AppModel {
         let load = reviewsPerTask(cards: data.cards, events: data.events, since: now.addingTimeInterval(-14 * 86_400)).map { RepoReviews(repo: $0.repo, tasks: $0.tasks, reviews: $0.reviews) }
         if load != reviewLoad { reviewLoad = load }
         snapshot = next
+        invalidateCardRelationsIndex()
         snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder
         reconcileDeliveries()
         runDueReleases() // CF-412
