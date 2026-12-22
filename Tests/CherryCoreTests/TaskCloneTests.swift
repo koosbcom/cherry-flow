@@ -65,7 +65,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let tools = try fakeTools(in: root)
         let runner: CloneRunner = { command, _ in
-            if command.arguments == ["auth", "status"] {
+            if command.arguments == ["auth", "status", "--hostname", "github.com"] {
                 return CommandResult(status: 1, out: "", err: "discard this output")
             }
             if command.arguments == ["--version"] { return commandOK("git version 2.50.1") }
@@ -83,7 +83,7 @@ import Testing
         let tools = try fakeTools(in: root)
         let runner: CloneRunner = { command, _ in
             switch command.arguments {
-            case ["auth", "status"]: return commandOK("")
+            case ["auth", "status", "--hostname", "github.com"]: return commandOK("")
             case ["--version"]: return commandOK("git version 2.49.0 (Apple Git-154)")
             case ["config", "--get-urlmatch", "credential.helper", "https://github.com"]:
                 return commandOK("!not-gh auth git-credential")
@@ -105,7 +105,7 @@ import Testing
         let path = try #require(clonePath(root: root, kind: task, repo: repo))
         let timeoutRunner: CloneRunner = { command, timeout in
             switch command.arguments {
-            case ["auth", "status"]: return commandOK("")
+            case ["auth", "status", "--hostname", "github.com"]: return commandOK("")
             case ["--version"]: return commandOK("git version 2.51.0")
             case ["config", "--get-urlmatch", "credential.helper", "https://github.com"]:
                 return commandOK("!\"/a path/bin/gh\" auth git-credential")
@@ -153,6 +153,18 @@ import Testing
         try FileManager.default.removeItem(at: path)
         #expect(createClone(kind: task, repo: repo, root: clones, tools: tools) == .created(path))
         #expect(try git(["-C", path.path, "rev-list", "--count", "HEAD"]) == "3")
+    }
+
+    @Test func realGitReadCloneIsShallow() throws {
+        let root = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tools = try prepareRemote(in: root)
+        let kind = CloneKind.read(card: "CARD-12")
+        let path = try #require(clonePath(root: root, kind: kind, repo: repo))
+
+        #expect(createClone(kind: kind, repo: repo, root: root, tools: tools) == .created(path))
+        #expect(try git(["-C", path.path, "rev-list", "--count", "HEAD"]) == "1")
+        #expect(try git(["-C", path.path, "rev-parse", "--is-shallow-repository"]) == "true")
     }
 
     private func prepareRemote(in root: URL) throws -> ToolPaths {
