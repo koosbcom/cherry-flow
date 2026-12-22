@@ -99,6 +99,30 @@ private func repo(_ owner: String, _ name: String, archived: Bool = false) -> St
         #expect(ssoHints(stderr: "See https://github.com/orgs/acme-labs/sso") == [])
     }
 
+    @Test func requiredSSOExplainsTheOrganizationInBothLanguages() throws {
+        try withFakeGH { tools, _ in
+            let runner = FakeRunner(
+                out: "HTTP/2.0 403 Forbidden\nX-Github-Sso: required; url=https://github.com/orgs/acme-labs/sso?authorization_request=sample\r\n\r\n{}",
+                err: "gh: Resource protected by organization SAML enforcement. (HTTP 403)",
+                status: 1
+            )
+            let en = try catalogHook("en")
+            let ptBR = try catalogHook("pt-BR")
+            #expect(withCoreText(en) { loadGitHubRepos(tools: tools, runner: runner) } ==
+                .failed("Authorize your GitHub token for the organization acme-labs to see its repositories."))
+            #expect(withCoreText(ptBR) { loadGitHubRepos(tools: tools, runner: runner) } ==
+                .failed("Autorize o token do GitHub para a organização acme-labs para ver seus repositórios."))
+        }
+    }
+
+    @Test func rejectsAnUnreadableLaterPage() throws {
+        try withFakeGH { tools, _ in
+            let runner = FakeRunner(out: "[\(repo("acme", "web-app"))] [")
+            #expect(loadGitHubRepos(tools: tools, runner: runner) ==
+                .failed("GitHub returned an unreadable repository list."))
+        }
+    }
+
     @Test func partialResultsKeepTheReposAndReportSSO() throws {
         try withFakeGH { tools, _ in
             let headers = "HTTP/2.0 200 OK\nContent-Type: application/json\r\n"

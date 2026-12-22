@@ -1,0 +1,72 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Authorize your GitHub token for the organization %@ to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para a organização %@ para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Authorize your GitHub token for the organization with ID %@ to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para a organização de ID %@ para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Authorize your GitHub token for your SAML organizations to see their repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para suas organizações com SAML para ver os repositórios."
+          }
+        }
+      }
+    },
+    "GitHub CLI could not load repositories (exit %lld).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O GitHub CLI não conseguiu carregar os repositórios (código %lld)."
+          }
+        }
+      }
+    },
+    "GitHub returned an unreadable repository list.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O GitHub retornou uma lista de repositórios que não pôde ser lida."
+          }
+        }
+      }
+    },
+    "probe": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
