@@ -29,7 +29,17 @@ public func runCloneCommand(_ args: [String], tools: ToolPaths = ToolPaths(), cl
     guard let word = command.first, let action = CloneAction(rawValue: word) else { return (2, cloneUsage) }
     let arguments = command.dropFirst()
     if arguments.count == 1, let word = arguments.first, help.contains(word) { return (0, cloneUsage) }
-    guard let options = cloneOptions(arguments, allowed: action.options) else { return (2, cloneUsage) }
+    let allowed = action.options.union(["--tool-root"])
+    guard let options = cloneOptions(arguments, allowed: allowed) else { return (2, cloneUsage) }
+
+    // Offline runs can point both Git tools at the same isolated directory.
+    let cloneTools: ToolPaths
+    if let path = options["--tool-root"]?.first {
+        guard path.hasPrefix("/"), !path.contains("\0") else { return (2, cloneUsage) }
+        cloneTools = ToolPaths(roots: [path])
+    } else {
+        cloneTools = tools
+    }
 
     var root = defaultCloneRoot
     if let path = options["--root"]?.first {
@@ -41,14 +51,14 @@ public func runCloneCommand(_ args: [String], tools: ToolPaths = ToolPaths(), cl
     guard keep.allSatisfy(validCloneID) else { return (2, cloneUsage) }
 
     if action == .sweep {
-        return cleanupTaskClones(root: root, card: nil, keep: keep, tools: tools, runner: removalRunner)
+        return cleanupTaskClones(root: root, card: nil, keep: keep, tools: cloneTools, runner: removalRunner)
     }
     guard let card = options["--card"]?.first, validCloneID(card) else { return (2, cloneUsage) }
     if action == .remove {
-        return cleanupTaskClones(root: root, card: card, keep: [], tools: tools, runner: removalRunner)
+        return cleanupTaskClones(root: root, card: card, keep: [], tools: cloneTools, runner: removalRunner)
     }
     guard let repo = options["--repo"]?.first else { return (2, cloneUsage) }
-    return createTaskClones(card: card, repo: repo, reads: options["--read"] ?? [], root: root, tools: tools, runner: cloneRunner)
+    return createTaskClones(card: card, repo: repo, reads: options["--read"] ?? [], root: root, tools: cloneTools, runner: cloneRunner)
 }
 
 private func cloneOptions(_ args: ArraySlice<String>, allowed: Set<String>) -> [String: [String]]? {
