@@ -95,6 +95,7 @@ public func chatMaterial(
         project: project,
         cards: cards,
         selected: selected.flatMap { id in own.contains { $0.id == id } ? id : nil },
+        projectRepos: projectRepos.sorted(),
         repoFolders: repoFolders.filter { repos.contains($0.key) },
         history: history.filter { repos.contains($0.key) },
         vault: vault,

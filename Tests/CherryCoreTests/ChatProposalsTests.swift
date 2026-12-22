@@ -941,15 +941,15 @@ private func makeDecision(
             #expect(refusal.reason.contains(expectedToken))
         }
 
-        // chatFixRequest warns not to guess or assume Depends on: none when create is refused for Repo:/Depends on:.
+        // chatFixRequest guides inferring Repo:/Depends on: from context only when confident, otherwise dropping and asking.
         let fix = chatFixRequest(problems: [], refusals: [bothRefusal])
-        #expect(fix.contains("do not guess or assume `Depends on: none`"))
-        #expect(fix.contains("drop the create proposal and ask the user for the missing information instead"))
+        #expect(fix.contains("Use the conversation and project context"))
+        #expect(fix.contains("If either is still insufficient or ambiguous, do not guess: drop the create proposal and ask the user for clarification instead."))
 
         // Non-metadata refusals do not append that note.
         let nonMetaRefusal = ChatRefusal(proposalID: "m1", kind: .move, card: "CF-10", reason: "Chat cannot move a card into Done.")
         let nonMetaFix = chatFixRequest(problems: [], refusals: [nonMetaRefusal])
-        #expect(!nonMetaFix.contains("do not guess or assume `Depends on: none`"))
+        #expect(!nonMetaFix.contains("Use the conversation and project context"))
     }
 
     @Test("CF-501 F2/F3/F10 create enforces owner/repo format and strict Depends on: parsing in Backlog and To Do")
@@ -1063,7 +1063,75 @@ private func makeDecision(
         #expect(omittedRefusal.reason.contains("Repo:"))
         #expect(omittedRefusal.reason.contains("Depends on:"))
         let fix = chatFixRequest(problems: [], refusals: [omittedRefusal])
-        #expect(fix.contains("do not guess or assume `Depends on: none`"))
-        #expect(fix.contains("drop the create proposal and ask the user for the missing information instead"))
+        #expect(fix.contains("Use the conversation and project context"))
+        #expect(fix.contains("drop the create proposal and ask the user for clarification instead."))
+    }
+
+    @Test("CF-507 chatCreateMetadata extracts identified repo and dependencies for review before Apply")
+    func createMetadataExtractsRepoAndDependenciesForReview() {
+        let withDeps = ChatProposal(
+            id: "c1",
+            kind: .create,
+            after: "Repo: acme/storefront · Path: Sources/Cart\nDepends on: D1 CF-10 merged, D2 CF-11, D3 CF-10\n\nAdd cart promo.",
+            list: .backlog,
+            title: "[Storefront] Add cart promo",
+            why: "Inferred from project context."
+        )
+        #expect(
+            chatCreateMetadata(for: withDeps) == ChatCreateMetadata(
+                repo: "acme/storefront",
+                dependencies: .cards(["CF-10", "CF-11"])
+            )
+        )
+
+        let withNone = ChatProposal(
+            id: "c2",
+            kind: .create,
+            after: "Repo: acme/storefront\nDepends on: none\n\n## Acceptance criteria\n- tests pass",
+            list: .toDo,
+            title: "[Storefront] Standalone task",
+            why: "Single repo project, no prerequisite cards."
+        )
+        #expect(
+            chatCreateMetadata(for: withNone) == ChatCreateMetadata(
+                repo: "acme/storefront",
+                dependencies: .none
+            )
+        )
+
+        let onlyRepo = ChatProposal(
+            id: "c3",
+            kind: .create,
+            after: "Repo: acme/storefront\nMissing deps.",
+            list: .backlog,
+            title: "[Storefront] Partial metadata",
+            why: "Refused create"
+        )
+        #expect(
+            chatCreateMetadata(for: onlyRepo) == ChatCreateMetadata(
+                repo: "acme/storefront",
+                dependencies: .missing
+            )
+        )
+
+        let neither = ChatProposal(
+            id: "c4",
+            kind: .create,
+            after: "Repo: owner/repo\nDepends on: invalid",
+            list: .backlog,
+            title: "[Storefront] No valid metadata",
+            why: "Refused create"
+        )
+        #expect(chatCreateMetadata(for: neither) == nil)
+
+        let nonCreate = ChatProposal(
+            id: "e1",
+            kind: .editText,
+            card: "CF-10",
+            before: "Old",
+            after: "Repo: acme/storefront\nDepends on: none",
+            why: "Edit"
+        )
+        #expect(chatCreateMetadata(for: nonCreate) == nil)
     }
 }

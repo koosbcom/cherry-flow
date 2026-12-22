@@ -747,6 +747,56 @@ func createLacksRequiredMetadata(
     return !chatCreateMetadataIssues(desc: desc, cardExists: { knownCards.contains($0) }).isEmpty
 }
 
+/// The repository and dependencies identified on a `create` proposal for review before Apply.
+public struct ChatCreateMetadata: Equatable, Sendable {
+    public enum Dependencies: Equatable, Sendable {
+        case none
+        case cards([String])
+        case missing
+    }
+
+    public var repo: String?
+    public var dependencies: Dependencies
+
+    public init(repo: String?, dependencies: Dependencies) {
+        self.repo = repo
+        self.dependencies = dependencies
+    }
+}
+
+/// Extracts the identified repository and dependencies from a `create` proposal so the UI can surface them
+/// clearly before Apply. Returns nil for non-create proposals or when neither field is validly identified.
+public func chatCreateMetadata(for proposal: ChatProposal) -> ChatCreateMetadata? {
+    guard proposal.kind == .create else { return nil }
+    return chatCreateMetadata(from: proposal.after ?? "")
+}
+
+/// Extracts the identified repository and dependencies from a `create` card description.
+/// Returns nil when neither `Repo:` nor `Depends on:` is validly identified.
+public func chatCreateMetadata(from desc: String) -> ChatCreateMetadata? {
+    let repo: String?
+    if case .valid(let slug) = chatCreateRepo(in: desc) {
+        repo = slug
+    } else {
+        repo = nil
+    }
+
+    let dependencies: ChatCreateMetadata.Dependencies
+    switch parseChatCreateDependencies(in: desc, cardExists: { _ in true }) {
+    case .none:
+        dependencies = .none
+    case .cards(let ids):
+        var seen: Set<String> = []
+        let unique = ids.filter { seen.insert($0).inserted }
+        dependencies = unique.isEmpty ? .missing : .cards(unique)
+    case .invalid:
+        dependencies = .missing
+    }
+
+    guard repo != nil || dependencies != .missing else { return nil }
+    return ChatCreateMetadata(repo: repo, dependencies: dependencies)
+}
+
 private enum ChatCreateRepoResult: Equatable {
     case valid(String)
     case invalid(String)
@@ -937,7 +987,7 @@ public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> Strin
         r.kind == .create && (r.reason.contains("Repo:") || r.reason.contains("Depends on:"))
     }
     let missingInfoNote = missingCreateMetadata
-        ? "\nIf the repository or dependencies were not provided or confirmed by the user, do not guess or assume `Depends on: none`: drop the create proposal and ask the user for the missing information instead."
+        ? "\nUse the conversation and project context (project repositories, active cards, vault, and code) to fill in `Repo:` and `Depends on:` only when you can identify them with confidence. If either is still insufficient or ambiguous, do not guess: drop the create proposal and ask the user for clarification instead."
         : ""
     return """
     \(fixMarker)

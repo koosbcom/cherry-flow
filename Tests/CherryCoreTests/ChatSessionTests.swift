@@ -1635,7 +1635,8 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             let repairPrompt = runner.calls[1].args.last ?? ""
             #expect(repairPrompt.contains("Repo:"))
             #expect(repairPrompt.contains("Depends on:"))
-            #expect(repairPrompt.contains("do not guess or assume `Depends on: none`"))
+            #expect(repairPrompt.contains("Use the conversation and project context"))
+            #expect(repairPrompt.contains("drop the create proposal and ask the user for clarification instead."))
             #expect(session.problem == nil)
             #expect(session.turns.count == 1)
             #expect(session.turns[0].proposals.count == 1)
@@ -1705,7 +1706,8 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
             let repairPrompt = runner.calls[1].args.last ?? ""
             #expect(repairPrompt.contains("Repo:"))
             #expect(repairPrompt.contains("Depends on:"))
-            #expect(repairPrompt.contains("do not guess or assume `Depends on: none`"))
+            #expect(repairPrompt.contains("Use the conversation and project context"))
+            #expect(repairPrompt.contains("drop the create proposal and ask the user for clarification instead."))
             #expect(session.problem == nil)
             #expect(session.turns.count == 1)
             #expect(session.turns[0].proposals.isEmpty)
@@ -1920,6 +1922,60 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         #expect(session.turns[0].proposals.count == 1)
         #expect(session.turns[0].proposals[0].state == .ready)
         #expect(session.turns[0].proposals[0].proposal.list == .backlog)
+    }
+
+    @Test("CF-507 session sends project repositories in prompt and accepts inferred create proposal with metadata for review")
+    func sessionInferredCreateProposalExposesMetadataForReview() async throws {
+        let support = try makeTempSupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+
+        let base = ChatCard(
+            id: "CF-10",
+            title: "[Storefront] Add checkout API",
+            list: .building,
+            repo: "acme/storefront-api",
+            desc: "Repo: acme/storefront-api\nDepends on: none\n\n## Acceptance criteria\n- endpoint works"
+        )
+        let material = ChatMaterial(
+            project: "Storefront",
+            cards: [base],
+            selected: "CF-10",
+            projectRepos: ["acme/storefront-api"],
+            repoFolders: ["acme/storefront-api": URL(fileURLWithPath: "/w/storefront-api", isDirectory: true)],
+            claude: URL(fileURLWithPath: "/usr/local/bin/claude"),
+            support: support
+        )
+        let inferredReply = replyEnvelope([
+            "answer": "Propõe o card no repositório `acme/storefront-api` dependendo de `CF-10`.",
+            "proposals": [[
+                "id": "p1",
+                "kind": "create",
+                "list": "To Do",
+                "title": "[Storefront] Add checkout webhook retry",
+                "after": "Repo: acme/storefront-api\nDepends on: D1 CF-10\n\nRetry failed checkout webhooks.\n\n## Acceptance criteria\n- retries with backoff",
+                "why": "Identified acme/storefront-api from project context and CF-10 as prerequisite.",
+            ]],
+        ])
+
+        let runner = FakeChatRunner([echoReply(inferredReply)])
+        var session = ChatSession(support: support)
+        let context = ChatScreenContext(screen: "Board", project: "Storefront", card: "CF-10")
+        await session.ask("Cria um card em To Do para retry de webhook do checkout", context: context, material: material, run: runner)
+
+        #expect(runner.calls.count == 1)
+        let sentPrompt = runner.calls[0].args.last ?? ""
+        #expect(sentPrompt.contains("- Project repositories:\n- acme/storefront-api\n"))
+        #expect(session.problem == nil)
+        #expect(session.turns.count == 1)
+        #expect(session.turns[0].proposals.count == 1)
+        let item = session.turns[0].proposals[0]
+        #expect(item.state == .ready)
+        #expect(
+            chatCreateMetadata(for: item.proposal) == ChatCreateMetadata(
+                repo: "acme/storefront-api",
+                dependencies: .cards(["CF-10"])
+            )
+        )
     }
 }
 

@@ -513,4 +513,32 @@ extension ChatAppGlueTests {
         #expect(m.history == ["Acme/Shop": "log"])
         #expect(m.cards.first?.repo == "Acme/Shop")
     }
+
+    @Test("CF-507 chatMaterial carries configured projectRepos even without cards or clones while keeping repoFolders isolated")
+    func materialCarriesConfiguredProjectRepos() {
+        let m = chatMaterial(
+            project: "Storefront",
+            projectRepos: ["acme/shop-web", "acme/shop-api"],
+            tasks: [task("CF-1", repo: "acme/shop-api")],
+            descs: ["CF-1": "Repo: acme/shop-api"],
+            comments: [:],
+            repoFolders: [
+                "acme/shop-api": URL(fileURLWithPath: "/w/shop-api", isDirectory: true),
+                "acme/shop-web": URL(fileURLWithPath: "/w/shop-web", isDirectory: true),
+                "acme/billing": URL(fileURLWithPath: "/w/billing", isDirectory: true),
+            ],
+            history: [
+                "acme/shop-api": "a1",
+                "acme/shop-web": "w1",
+                "acme/billing": "b1",
+            ],
+            vault: nil,
+            claude: claude,
+            support: support,
+            selected: nil
+        )
+        #expect(m.projectRepos == ["acme/shop-api", "acme/shop-web"])
+        #expect(m.repoFolders.keys.sorted() == ["acme/shop-api"])
+        #expect(m.history.keys.sorted() == ["acme/shop-api"])
+    }
 }
