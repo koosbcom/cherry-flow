@@ -196,7 +196,7 @@ public func chatPrompt(
       - `create`: `{"kind":"create","list":"To Do|Backlog","title":\(createTitleJSON),"after":"<full description>","why":"<why>"}`
       - `answerDecision`: `{"kind":"answerDecision","card":"CF-<n>","after":"<answer to post as the user>","why":"<why>"}`
     - For `editTitle`, `editText`, and `move`, copy `before` verbatim from the card's `.md` file so Apply can refuse if the card changed since you read it.
-    - Allowed move lists: move cards only between Backlog, To Do, Ready, and Discarded. Never move a card into or out of Building, Verifying, Needs you, or Done.
+    - For an explicit request to start a Ready card, propose a `move` with `"before":"Ready"` and `"list":"Building"`. Apply asks the dispatcher to start the builder under the project rules. For all other moves, use only Backlog, To Do, Ready, and Discarded.
     - Allowed create lists: create cards only in To Do or Backlog.
     - Every `create` proposal (in both Backlog and To Do) is refused unless its description includes a `Repo:` line naming the repository as `owner/repo` and a `Depends on:` line naming every card it depends on (such as `D1 CF-12`) or `Depends on: none` alone once the user confirms there are no dependencies. Both the repository and the dependencies (or the confirmation that there are none) must come from the conversation: when either is missing, ask the user first and return `"proposals": []` instead of proposing `create`. Never guess a repository or assume `Depends on: none` without confirmation.
     - Any proposal to create a card in To Do, move a card to To Do, or edit a card in To Do is refused unless it meets all of the To Do card contract rules:
@@ -242,7 +242,7 @@ private func chatVerbatim(project: String) -> [String] {
         "the delimiter lines `\(ChatPromptFormat.replyStart)` and `\(ChatPromptFormat.replyEnd)`",
     ] + helperVerbatim + [
         "the proposal kinds `editTitle`, `editText`, `comment`, `move`, `create` and `answerDecision`",
-        "the list names `Backlog`, `To Do`, `Ready` and `Discarded`",
+        "the list names `Backlog`, `To Do`, `Ready`, `Discarded` and `Building`",
         "card ids such as `CF-<n>`",
         "each `before` value, copied exactly from the card file",
         "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
