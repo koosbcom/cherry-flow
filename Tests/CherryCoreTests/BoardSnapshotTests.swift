@@ -34,4 +34,22 @@ import Testing
         #expect(s.running().count == 3)
         #expect(s.running(project: "Billing").map(\.title) == ["Two"])
     }
+
+    @Test("Reviewer quota waits stay visible with their own status") func reviewerWaits() throws {
+        let states = try loadState(json(#"""
+        {"cards":{
+          "id-CARD0001":{"shortLink":"CARD0001","phase":"ci","reviewerNoted":true},
+          "id-CARD0002":{"shortLink":"CARD0002","phase":"ci"},
+          "id-CARD0003":{"shortLink":"CARD0003","phase":"verifying","limitNoted":true,"verifier":"thread:v"},
+          "id-CARD0004":{"shortLink":"CARD0004","phase":"verifying","limitNoted":false,"reviewerNoted":true}
+        }}
+        """#))
+        let cards = (1...4).map { card("CARD000\($0)") }
+        let activity = T3Activity([T3Thread(id: "thread:v", updatedAt: ago(45), active: false)])
+        let snapshot = buildSnapshot(trello: [TrelloList(name: "Verifying", cards: cards)], dispatcher: DispatcherData(cards: states), t3: activity, now: noon)
+        #expect(snapshot.running().map(\.status) == [
+            "Waiting for reviewer quota", "Waiting for CI", "Waiting for reviewer quota", "Second model reviewing",
+        ])
+        #expect(snapshot.stuck().isEmpty)
+    }
 }

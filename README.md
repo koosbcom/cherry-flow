@@ -14,6 +14,10 @@ Run from the repo root.
 
 CI runs `scripts/lint.sh` in the `lint` job on every pull request.
 
+## Dispatcher setup
+
+Install [dispatcher provider recovery](kits/dispatcher-recovery/README.md) when provisioning or upgrading a standalone dispatcher with provider routing enabled.
+
 ## Releases
 
 Create and publish a GitHub release through the Releases page or with `gh`:

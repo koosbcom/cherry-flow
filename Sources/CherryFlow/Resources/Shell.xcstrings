@@ -2184,6 +2184,16 @@
         }
       }
     },
+    "Start task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iniciar tarefa"
+          }
+        }
+      }
+    },
     "Starting": {
       "localizations": {
         "pt-BR": {
@@ -2200,6 +2210,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Começa em seguida"
+          }
+        }
+      }
+    },
+    "Starts the task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia a tarefa"
           }
         }
       }
@@ -2452,6 +2472,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aguardando outro PR"
+          }
+        }
+      }
+    },
+    "Waiting for reviewer quota": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando a cota do revisor"
           }
         }
       }

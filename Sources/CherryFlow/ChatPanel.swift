@@ -759,7 +759,12 @@ private struct ChatProposalBox: View {
         case .editTitle: String(localized: "Edits the title", table: "Shell", bundle: .cherry)
         case .editText: String(localized: "Edits the card text", table: "Shell", bundle: .cherry)
         case .comment: String(localized: "Comments as you", table: "Shell", bundle: .cherry)
-        case .move: String(localized: "Moves the card", table: "Shell", bundle: .cherry)
+        case .move:
+            if proposal.list == .building {
+                String(localized: "Starts the task", table: "Shell", bundle: .cherry)
+            } else {
+                String(localized: "Moves the card", table: "Shell", bundle: .cherry)
+            }
         case .create:
             if let list = proposal.list {
                 String(localized: "Creates a card in \(list.rawValue)", table: "Shell", bundle: .cherry)

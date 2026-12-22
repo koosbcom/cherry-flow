@@ -11,6 +11,7 @@ public enum ChatWrite: Equatable, Sendable {
     case edit(String, name: String?, desc: String?)
     case comment(String, String)
     case move(String, ListKind)
+    case start(String)
     case create(ListKind, title: String, desc: String)
     /// A decision answer goes through the app's outbox (`AppModel.answer`, with Undo), so it is handed back, not sent here.
     case answer(String, String)
@@ -86,7 +87,9 @@ func freshProposal(_ checked: CheckedProposal, current: CardSnapshot?) -> Checke
     switch proposal.kind {
     case .editTitle: proposal.before = current.title
     case .editText: proposal.before = current.desc
-    case .move: proposal.before = current.list.rawValue
+    case .move:
+        if proposal.list == .building && current.list != .ready { return nil }
+        proposal.before = current.list.rawValue
     case .comment, .create: break
     case .answerDecision:
         guard let ask = current.openAsk else { return nil }
@@ -110,7 +113,7 @@ func chatWrite(_ p: ChatProposal) -> ChatWrite? {
         return .comment(card, after)
     case .move:
         guard let card = p.card, let list = p.list else { return nil }
-        return .move(card, list)
+        return list == .building ? .start(card) : .move(card, list)
     case .create:
         guard let list = p.list, let title = p.title else { return nil }
         return .create(list, title: title, desc: p.after ?? "")
@@ -120,8 +123,7 @@ func chatWrite(_ p: ChatProposal) -> ChatWrite? {
     }
 }
 
-/// The `CherryWriter` request for a write. Nil for `.answer` (it goes through the outbox),
-/// and for a list with no known id.
+/// The `CherryWriter` request for a write. Starts go to the dispatcher and answers go through the outbox.
 public func chatRequest(_ write: ChatWrite, lists: [ListKind: String]) -> URLRequest? {
     let writer = CherryWriter()
     switch write {
@@ -130,12 +132,12 @@ public func chatRequest(_ write: ChatWrite, lists: [ListKind: String]) -> URLReq
     case .comment(let card, let text):
         return writer.comment(card: card, text: text)
     case .move(let card, let list):
-        guard let id = lists[list] else { return nil }
+        guard list != .building, let id = lists[list] else { return nil }
         return writer.move(card: card, toList: id)
     case .create(let list, let title, let desc):
         guard let id = lists[list] else { return nil }
         return writer.create(list: id, name: title, desc: desc)
-    case .answer:
+    case .start, .answer:
         return nil
     }
 }
