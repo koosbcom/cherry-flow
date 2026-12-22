@@ -5,25 +5,18 @@ import CherryCore
 // CF-422: the Add repo… sheet, opened from Settings › Projects › <project> › Repos. One row per repo found in the picked folders,
 // its problems under it, then the per-repo checklist with Approve and Retry.
 
-/// Folders only, several at once (a folder holding several repos lists each).
-@MainActor func chooseRepoFolders(_ project: String) -> [URL] {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.canCreateDirectories = false
-    panel.allowsMultipleSelection = true
-    panel.message = String(localized: "Choose local folders or repos to add to \(project)", table: "AddRepo", bundle: .cherry)
-    panel.prompt = String(localized: "Choose", table: "AddRepo", bundle: .cherry)
-    return panel.runModal() == .OK ? panel.urls : []
-}
-
 struct AddRepoSheet: View {
     @Environment(AppModel.self) private var model
     @State private var refused: [String] = []
+    @State private var picker = GitHubPickerState()
+    @State private var selection: [GitHubRepo] = []
+    @State private var reload = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            if let d = model.repoDraft {
+            if let d = model.repoDraft, d.choosingGitHub == true {
+                githubPicker(d)
+            } else if let d = model.repoDraft {
                 let started = !d.steps.isEmpty || d.foldersSaved
                 Form {
                     Section {
@@ -44,8 +37,39 @@ struct AddRepoSheet: View {
         .frame(width: 620, height: 560)
     }
 
+    private func githubPicker(_ d: RepoDraft) -> some View {
+        let single = Binding(get: { selection }, set: { selection = Array($0.suffix(1)) })
+        return VStack(alignment: .leading, spacing: 16) {
+            sheetTitle(d).font(.headline)
+            GitHubRepoPicker(state: picker, selection: single) { reload += 1 }
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button(String(localized: "Cancel", table: "Common", bundle: .cherry)) { model.closeAddRepo() }
+                    .keyboardShortcut(.cancelAction)
+                Button(String(localized: "Continue", table: "ProjectRepos", bundle: .cherry)) {
+                    if let repo = selection.first { model.chooseGitHubRepo(repo, draft: d.id) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(selection.isEmpty)
+            }
+        }
+        .padding(20)
+        .task(id: reload) {
+            await picker.load(sample: model.sample)
+            guard !Task.isCancelled, case .repos(let available) = picker.result else { return }
+            selection = selection.compactMap { picked in
+                available.first { $0.fullName.lowercased() == picked.fullName.lowercased() }
+            }
+        }
+    }
+
     @ViewBuilder private func sheetTitle(_ d: RepoDraft) -> some View {
-        if d.repos.isEmpty && !d.plainFolders.isEmpty {
+        if let old = d.replacingGitHubRepo {
+            Text("Replace \(old)", tableName: "ProjectRepos", bundle: .cherry)
+        } else if d.choosingGitHub != nil {
+            Text("Add a repository to \(d.project)", tableName: "ProjectRepos", bundle: .cherry)
+        } else if d.repos.isEmpty && !d.plainFolders.isEmpty {
             Text("Add folders to \(d.project)", tableName: "AddRepo", bundle: .cherry)
         } else if !d.repos.isEmpty && !d.plainFolders.isEmpty {
             Text("Add folders and repos to \(d.project)", tableName: "AddRepo", bundle: .cherry)
@@ -55,7 +79,13 @@ struct AddRepoSheet: View {
     }
 
     @ViewBuilder private func sheetSubtitle(_ d: RepoDraft) -> some View {
-        if d.repos.isEmpty && !d.plainFolders.isEmpty {
+        if let repo = d.replacingGitHubRepo, let alert = repoRemovalAlert(repo: repo, openCards: model.openRepoCards(repo, project: d.project)) {
+            Text(verbatim: alert.message).foregroundStyle(Color.amber)
+            Text("Work on these cards will pause.", tableName: "ProjectRepos", bundle: .cherry)
+                .foregroundStyle(Color.amber)
+        } else if d.choosingGitHub != nil {
+            EmptyView()
+        } else if d.repos.isEmpty && !d.plainFolders.isEmpty {
             Text("These folders are linked to the project without Git.", tableName: "AddRepo", bundle: .cherry)
         } else {
             Text("Only the repo's own steps run: its project, vault and settings stay as they are.", tableName: "AddRepo", bundle: .cherry)
@@ -83,10 +113,12 @@ struct AddRepoSheet: View {
                 }
             }
         }
-        ForEach(d.repos, id: \.folder) { r in
-            Section(URL(fileURLWithPath: r.folder).lastPathComponent) {
-                LabeledContent(String(localized: "Folder", table: "AddRepo", bundle: .cherry)) {
-                    Text(verbatim: r.folder).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+        ForEach(d.repos, id: \.rulesKey) { r in
+            Section(r.folder.isEmpty ? r.github : URL(fileURLWithPath: r.folder).lastPathComponent) {
+                if !r.folder.isEmpty {
+                    LabeledContent(String(localized: "Folder", table: "AddRepo", bundle: .cherry)) {
+                        Text(verbatim: r.folder).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                    }
                 }
                 if hasNoOrigin(r, d) {
                     Toggle(String(localized: "Create on GitHub", table: "AddRepo", bundle: .cherry), isOn: binding(r, \.createRemote))
@@ -121,9 +153,9 @@ struct AddRepoSheet: View {
     }
 
     private func binding<V>(_ r: SheetRepo, _ path: WritableKeyPath<SheetRepo, V>) -> Binding<V> {
-        Binding(get: { model.repoDraft?.repos.first { $0.folder == r.folder }?[keyPath: path] ?? r[keyPath: path] },
+        Binding(get: { model.repoDraft?.repos.first { $0.rulesKey == r.rulesKey }?[keyPath: path] ?? r[keyPath: path] },
                 set: { v in
-                    guard var row = model.repoDraft?.repos.first(where: { $0.folder == r.folder }) else { return }
+                    guard var row = model.repoDraft?.repos.first(where: { $0.rulesKey == r.rulesKey }) else { return }
                     row[keyPath: path] = v
                     model.editRepoRow(row)
                 })
@@ -178,21 +210,40 @@ struct AddRepoSheet: View {
                 Text(busy).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if !started, d.choosingGitHub == false {
+                Button(String(localized: "Back", table: "ProjectRepos", bundle: .cherry)) {
+                    refused = []
+                    model.reopenGitHubRepoPicker(draft: d.id)
+                }
+                .disabled(model.repoBusy != nil)
+            }
             Button(finished ? String(localized: "Done", table: "AddRepo", bundle: .cherry) : String(localized: "Close", table: "Common", bundle: .cherry)) {
                 model.closeAddRepo()
             }
             .keyboardShortcut(.cancelAction)
             if !started {
-                Button(String(localized: "Add", table: "AddRepo", bundle: .cherry)) {
+                Button(submitTitle(d)) {
                     Task { refused = await model.addRepos() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(blocked || model.repoBusy != nil)
                 .help(blocked ? String(localized: "Fix the problems under the repos first", table: "AddRepo", bundle: .cherry)
-                              : String(localized: "Runs only this repo's steps; create and push ask first", table: "AddRepo", bundle: .cherry))
+                              : submitHelp(d))
             }
         }
         .padding(16)
+    }
+
+    private func submitTitle(_ draft: RepoDraft) -> String {
+        if draft.replacingGitHubRepo != nil { return String(localized: "Replace", table: "ProjectRepos", bundle: .cherry) }
+        return String(localized: "Add", table: "AddRepo", bundle: .cherry)
+    }
+
+    private func submitHelp(_ draft: RepoDraft) -> String {
+        if draft.choosingGitHub != nil {
+            return String(localized: "Set up T3 and register the repository with the dispatcher", table: "ProjectRepos", bundle: .cherry)
+        }
+        return String(localized: "Runs only this repo's steps; create and push ask first", table: "AddRepo", bundle: .cherry)
     }
 }
 

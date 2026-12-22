@@ -379,7 +379,14 @@ func addedSection(projects: [String: ProjectStep9], configBusinesses: Set<String
             section.repos[repo] = entry
         }
     }
-    return section.businesses.isEmpty && section.repos.isEmpty ? nil : section
+    let removed = projects.values.reduce(into: [String: Date]()) { all, step in
+        all.merge(step.removedRepos ?? [:], uniquingKeysWith: max)
+    }
+    if !removed.isEmpty {
+        let formatter = ISO8601DateFormatter()
+        section.removedRepos = removed.mapValues { formatter.string(from: $0) }
+    }
+    return section.businesses.isEmpty && section.repos.isEmpty && removed.isEmpty ? nil : section
 }
 
 /// The added repos the dispatcher kit will take: what the app serves, so New Feature… plans only for repos that get built.

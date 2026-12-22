@@ -27,7 +27,7 @@ extension AppModel {
         switch effect {
         case .openRules(let p): openProjectRules(project: p)
         case .openCredentials(let p): openCredentials(project: p)
-        case .addRepo(let p): openAddRepoFromMain(project: p)
+        case .addRepo(let p): openGitHubRepoPicker(project: p)
         case .rename(let p): groupEdit = .renameProject(p)
         case .delete(let p): groupEdit = .deleteProject(p)
         }
