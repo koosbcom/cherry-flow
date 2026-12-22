@@ -189,12 +189,14 @@ public func runCommand(_ args: [String], call: AgentCall, readFile: (String) -> 
     cherry-flow create --list "To Do"|Backlog --title TITLE --agent NAME [--desc-file FILE]
     cherry-flow answer ID --agent NAME
     cherry-flow done-since ISO_DATE
+    \(cloneUsage)
     cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex)
     """
     func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
     let positional = args.dropFirst().first { !$0.hasPrefix("--") && !(args.firstIndex(of: $0).map { $0 > 0 && args[$0 - 1].hasPrefix("--") } ?? false) }
     var tool: String, input: [String: Any] = [:]
     switch args.first {
+    case "help", "--help", "-h": return (0, usage)
     case "board": tool = "cherry_flow_board"; if let l = option("--list") { input["list"] = l }
     case "card": guard let id = positional else { return (2, usage) }; tool = "cherry_flow_card"; input["card"] = id
     case "create":
