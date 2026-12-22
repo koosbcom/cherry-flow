@@ -88,15 +88,19 @@ import Testing
             #expect(model.snapshot.decisions.first?.ask == nil)
             #expect(model.snapshot.decisions.first?.question == coreText("The latest question could not be read. Open the card.", table: "Shell"))
             #expect(model.trello.problem == nil)
-            model.project = "Orchard"
+            model.selectProject("Orchard")
+            model.selectProject("Harbor")
+            #expect(model.boardSelection.columns.allSatisfy { $0.tasks.isEmpty })
+            model.selectProject("Orchard")
             model.topic = "Checkout"
-            #expect(model.snapshot.columns(project: model.project, topic: model.topic).flatMap(\.tasks).contains { $0.id == "ready" })
+            #expect(model.boardSelection.columns.flatMap(\.tasks).contains { $0.id == "ready" })
         }
         comments.finish(with: question("Which size should we use?"))
         #expect(await poll.value)
         #expect(model.snapshot.decisions.first?.ask?.text == "Which size should we use?")
         #expect(model.project == "Orchard")
         #expect(model.topic == "Checkout")
+        #expect(model.boardSelection.columns == model.snapshot.columns(project: "Orchard", topic: "Checkout"))
     }
 
     @Test func boardAndCommentFailuresRecoverOnNextPoll() async throws {

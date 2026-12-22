@@ -497,6 +497,7 @@ final class AppModel {
         trello = Source(); trelloStore = nil; trelloBoard = nil; trelloBoardCanonical = nil
         readBegun = nil; readFolder = nil; lists = [:]
         snapshot = BoardSnapshot(); snapshotStore = nil; boardReadBegun = nil; snapshotFolder = nil
+        replaceBoardProjection(with: snapshot)
         loaded = false; boardCards = []; verdictsTried = [:]
         boardRefresh = BoardRefresh()
         boardFeatureRefresh = BoardFeatureRefresh()
@@ -719,14 +720,18 @@ final class AppModel {
             }
             if colors != before, !sample { saveColors() }
             if colorIndex != index { colorIndex = index }
-            let projection = BoardProjection(snapshot: next)
-            boardProjection = projection
-            boardSelection = projection.refreshing(boardSelection)
+            replaceBoardProjection(with: next)
         }
         if reviews != presentation.failedReviews { reviews = presentation.failedReviews }
         if cycles != presentation.cycles { cycles = presentation.cycles }
         if reviewLoad != presentation.reviewLoad { reviewLoad = presentation.reviewLoad }
         if snapshot != next { snapshot = next }
+    }
+
+    private func replaceBoardProjection(with snapshot: BoardSnapshot) {
+        let projection = BoardProjection(snapshot: snapshot)
+        boardProjection = projection
+        boardSelection = projection.refreshing(boardSelection)
     }
 
     private func saveColors() {
