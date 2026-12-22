@@ -56,6 +56,20 @@ struct Board {
         try wait(id) { $0[id] }
     }
 
+    func projectButton(_ project: String) throws -> AXUIElement {
+        let id = "perf-project|\(project)"
+        // The sidebar is shallow. Find its button without walking the card tree.
+        var pending: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+        var index = 0
+        while index < pending.count {
+            let node = pending[index]
+            index += 1
+            if attribute(node, kAXIdentifierAttribute) == id { return node }
+            pending.append(contentsOf: attribute(node, kAXChildrenAttribute) ?? [])
+        }
+        throw Failure("Missing project button \(id)")
+    }
+
     func press(_ button: AXUIElement) throws {
         guard attribute(button, kAXEnabledAttribute) == true else { throw Failure("AX button is disabled") }
         let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
@@ -90,13 +104,12 @@ func report(_ action: String, _ repetition: Int, _ start: UInt64, _ identity: [S
 }
 
 func rapidSelection(_ board: Board, projects: [String], card: String) throws {
-    let buttons = try projects.map { try board.button("perf-project|\($0)") }
-    // Cache the buttons so the presses don't wait for the card tree to settle between selections.
-    let sequence = [0, 1, 0]
-    for (index, target) in sequence.enumerated() {
+    let sequence = [projects[0], projects[1], projects[0]]
+    for (index, project) in sequence.enumerated() {
         let started = stamp()
-        try board.press(buttons[target])
-        try report("rapid-press", index, started, [projects[target]])
+        // SwiftUI may replace an AX object after a selection. Look up each button when pressing it.
+        try board.press(board.projectButton(project))
+        try report("rapid-press", index, started, [project])
     }
     let project = projects[0]
     let start = stamp()
