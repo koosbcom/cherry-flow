@@ -1,0 +1,132 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Cloning %@ timed out after %@ seconds." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O clone de %@ excedeu o limite de %@ segundos."
+          }
+        }
+      }
+    },
+    "Could not clone %@. Check repository access, your network connection, and available disk space." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível clonar %@. Confira o acesso ao repositório, a conexão e o espaço em disco."
+          }
+        }
+      }
+    },
+    "Could not prepare the clone folder. Check its permissions and available disk space." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível preparar a pasta do clone. Confira as permissões da pasta e o espaço em disco."
+          }
+        }
+      }
+    },
+    "Git %@ is older than 2.50.1. Update Git to get the submodule security fix." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Git %@ é anterior à versão 2.50.1. Atualize o Git para obter a correção de segurança dos submódulos."
+          }
+        }
+      }
+    },
+    "Git did not report its version. Check that git --version works, then try again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Git não informou a versão. Confira se git --version funciona e tente de novo."
+          }
+        }
+      }
+    },
+    "Install Git to clone repositories." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instale o Git para clonar repositórios."
+          }
+        }
+      }
+    },
+    "Install the GitHub CLI (gh) to clone repositories." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instale a CLI do GitHub (gh) para clonar repositórios."
+          }
+        }
+      }
+    },
+    "Run gh auth setup-git so Git can use gh to authenticate pushes." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rode gh auth setup-git para que o Git use o gh para autenticar os pushes."
+          }
+        }
+      }
+    },
+    "Sign in to GitHub with gh auth login, then try again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre no GitHub com gh auth login e tente de novo."
+          }
+        }
+      }
+    },
+    "The clone folder already exists and does not contain a clone of %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pasta do clone já existe e não contém um clone de %@."
+          }
+        }
+      }
+    },
+    "The clone folder or GitHub repository name is invalid." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A pasta do clone ou o nome do repositório no GitHub é inválido."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
