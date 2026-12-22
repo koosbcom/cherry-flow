@@ -111,6 +111,17 @@
         }
       }
     },
+    "Checking for merge conflicts": {
+      "comment": "Shown in Decisions in place of an approval while its pull request is checked.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verificando conflitos de merge"
+          }
+        }
+      }
+    },
     "Merge conflict needs your help": {
       "comment": "Decision title when a PR still has merge conflicts after the builder stopped without pushing.",
       "localizations": {
@@ -272,6 +283,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Este card não tem uma thread de builder para onde voltar."
+          }
+        }
+      }
+    },
+    "This pull request passed review. The approval shows here once GitHub confirms that it merges without conflicts.": {
+      "comment": "Under Checking for merge conflicts.",
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este pull request passou na revisão. A aprovação aparece aqui quando o GitHub confirmar que o merge não tem conflitos."
           }
         }
       }

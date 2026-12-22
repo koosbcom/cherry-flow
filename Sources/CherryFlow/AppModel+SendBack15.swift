@@ -283,6 +283,7 @@ extension AppModel {
             }
             let state = read.flatMap { $0 }
             let handledAsk = sendBack15.ledger.handled[id]
+            let before = baseHeadMark()
             switch await recheckNoPushConflictForCard(id: id, state: state, head: head, ask: handledAsk) {
             case .retry(let wait):
                 sendBack15.retryAt[id] = Date().addingTimeInterval(wait)
@@ -294,7 +295,7 @@ extension AppModel {
                 let boardHere = "\(store)"
                 var verifiedBase: String?
                 if let pr = state?.pr {
-                    guard let resolved = await reconcileApprovalBaseHead(pr: pr, repo: state?.repo, baseBranch: baseBranch, baseRefOid: baseHead, board: boardHere) else {
+                    guard let resolved = await reconcileApprovalBaseHead(pr: pr, repo: state?.repo, baseBranch: baseBranch, baseRefOid: baseHead, before: before, board: boardHere) else {
                         sendBack15.retryAt[id] = Date().addingTimeInterval(15)
                         return
                     }
