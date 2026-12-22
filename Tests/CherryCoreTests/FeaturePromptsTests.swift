@@ -20,6 +20,21 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
 private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront": .init(project: "project-1", folder: "~/dev/storefront")])
 
 @Suite struct FeaturePromptsTests {
+    @Test func interviewerListsSessionClonesAndKeepsTheGoldenWithNone() throws {
+        let paths = sessionClonePlan(kind: .interview, id: "draft-1", repos: ["owner/x", "owner/y"], root: URL(fileURLWithPath: "/work/clones"))
+        let golden = try Data(contentsOf: packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/prompts-en/interviewer.txt"))
+        func prompt(_ clones: [SessionClone], language: OutputLanguage = .en) -> String {
+            interviewerPrompt(project: "Shop", description: "Keep the cart after a restart", attachments: ["https://example.com/spec"], repos: ["acme/shop-api"],
+                              history: "Gift cards: shipped", files: [PromptSamples.file], budget: 5, language: language, clonePaths: clones)
+        }
+        #expect(Data(prompt([]).utf8) == golden)
+        for language in [OutputLanguage.en, .ptBR] {
+            let text = prompt(paths, language: language)
+            #expect(text.contains("Read the code of owner/x at /work/clones/cf-interview-draft-1-owner-x (read-only clone, deleted when this session ends)"))
+            #expect(text.contains("Read the code of owner/y at /work/clones/cf-interview-draft-1-owner-y (read-only clone, deleted when this session ends)"))
+        }
+    }
+
     @Test func replacementInterviewerGetsTheSavedDraftAndPendingTurn() {
         var draft = FeatureDraft(id: "draft-1", project: "Shop", description: "Keep carts across sign-in", at: noon)
         draft.size = .medium
