@@ -1,0 +1,52 @@
+import Foundation
+
+public enum KitInstallStep: Equatable, Sendable {
+    case notInstalled, alreadyApplied, apply
+}
+
+public enum KitInstallResult: Equatable, Sendable {
+    case notInstalled, alreadyApplied, applied, failed(String)
+}
+
+private let taskCloneMarker = #"import { execFile as cloneExecFile } from "node:child_process";"#
+private let taskClonePrompts = ["builder.md", "existingPr.md", "stage.md", "verifier.md", "verifierRecheck.md"]
+
+public func kitInstallPlan(dispatcher: URL, kit: URL, files: FileManager = .default) -> KitInstallStep {
+    guard files.fileExists(atPath: dispatcher.path) else { return .notInstalled }
+    let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
+    guard let source = files.contents(atPath: engine.path), source.starts(with: taskCloneMarker.utf8) else { return .apply }
+    let prompts = dispatcher.appendingPathComponent("prompts")
+    let replacements = kit.appendingPathComponent("prompts")
+    let promptsMatch = taskClonePrompts.allSatisfy { name in
+        guard let replacement = files.contents(atPath: replacements.appendingPathComponent(name).path) else { return false }
+        return files.contents(atPath: prompts.appendingPathComponent(name).path) == replacement
+    }
+    return promptsMatch ? .alreadyApplied : .apply
+}
+
+public func applyKit(
+    dispatcher: URL, kit: URL, node: String?, runner: CommandRunner, files: FileManager = .default
+) -> KitInstallResult {
+    switch kitInstallPlan(dispatcher: dispatcher, kit: kit, files: files) {
+    case .notInstalled: return .notInstalled
+    case .alreadyApplied: return .alreadyApplied
+    case .apply: break
+    }
+    guard let node else { return .failed(coreText("Node.js was not found.", table: "Shell")) }
+
+    let engine = ("patch-engine.mjs", dispatcher.appendingPathComponent("lib/engine.mjs"))
+    let prompts = ("install-prompts.mjs", dispatcher.appendingPathComponent("prompts"))
+    for mode in ["check", "apply"] {
+        for (script, target) in [engine, prompts] {
+            let command = [node, kit.appendingPathComponent(script).path, mode, target.path]
+            let result = runner.run(command, in: dispatcher)
+            guard result.status == 0 else {
+                let output = result.err.isEmpty ? result.out : result.err
+                let reason = output.split(whereSeparator: \.isNewline).joined(separator: " ")
+                let detail = reason.isEmpty ? coreText("Process exited with code %lld.", table: "Shell", Int64(result.status)) : reason
+                return .failed("\(script) \(mode): \(detail)")
+            }
+        }
+    }
+    return .applied
+}

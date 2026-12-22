@@ -988,6 +988,16 @@
         }
       }
     },
+    "Could not install the dispatcher task clone kit": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível instalar o kit de clone por tarefa do dispatcher"
+          }
+        }
+      }
+    },
     "Create private repo": {
       "localizations": {
         "pt-BR": {
@@ -1632,6 +1642,16 @@
         }
       }
     },
+    "Node.js was not found.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Node.js não foi encontrado."
+          }
+        }
+      }
+    },
     "None": {
       "localizations": {
         "pt-BR": {
@@ -1858,6 +1878,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Problema: %@"
+          }
+        }
+      }
+    },
+    "Process exited with code %lld.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O processo terminou com o código %lld."
           }
         }
       }

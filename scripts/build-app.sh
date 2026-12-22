@@ -38,6 +38,8 @@ cp "$BIN/cherry-agent" "$APP/Contents/MacOS/cherry-agent"
 cp "$BIN/cherry-risk" "$APP/Contents/MacOS/cherry-risk"
 # The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/kits"
+cp -R kits/task-clone "$APP/Contents/Resources/kits/"
 # The icon: Assets/AppIcon.icns, made from Assets/AppIcon-source.png by scripts/make-icon.py.
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -162,6 +162,7 @@ final class AppModel {
     }
 
     let sample: Bool
+    var kitInstallWarning: String?
     /// Opens the main window. Only a view can do that, so the first one to appear puts it here.
     @ObservationIgnored var openMain: () -> Void = {}
     // Bookkeeping. No screen shows these, so changing them must not redraw anything.

@@ -9,6 +9,19 @@ struct OverviewView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     if model.updateLineShows, let offer = model.updateOffer { UpdateLine(offer: offer) }
+                    if let warning = model.kitInstallWarning {
+                        Label {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Could not install the dispatcher task clone kit", tableName: "Shell", bundle: .cherry).font(.headline)
+                                Text(verbatim: warning).foregroundStyle(.secondary).textSelection(.enabled)
+                            }
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.yellow)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    }
                     ForEach(model.readyDeliverables) { ReadyToTry(deliverable: $0) }
                     Hero().frame(maxHeight: .infinity)
                     HStack(alignment: .top, spacing: 14) {
