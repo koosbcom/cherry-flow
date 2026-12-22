@@ -1,9 +1,8 @@
-import AppKit
 import CherryCore
 import SwiftUI
 
 // Step 10, part 5: the Add project… window. Shown like New Feature (the whole window, Esc closes and keeps the draft):
-// folders and a name, then what the folders say beside the interviewer's question and the sheet, then the setup checklist.
+// Choose repositories and a name, review the interview and sheet, then run the setup checklist.
 // Pure helpers (titles, facts, what exists) are in AppModel+AddProjectUI10.swift, which the Linux check compiles.
 // Glass only on the floating chrome (the header capsules, the question sheet, the sheet panel that seals into a strip, the action
 // bar's buttons); what the folders say and the checklist are content on solid panels. Every glass piece goes through `surface()`.
@@ -18,10 +17,10 @@ import SwiftUI
 
 /// Where Add project… is, for the track in the header.
 private enum AddStage: Int, CaseIterable {
-    case folders, interview, sheet, setup
+    case repositories, interview, sheet, setup
     var title: String {
         switch self {
-        case .folders: String(localized: "Folders", table: "AddProject", bundle: .cherry)
+        case .repositories: String(localized: "Repositories", table: "GitHubRepos", bundle: .cherry)
         case .interview: String(localized: "Draft", table: "AddProject", bundle: .cherry)
         case .sheet: String(localized: "Sheet", table: "AddProject", bundle: .cherry)
         case .setup: String(localized: "Setup", table: "AddProject", bundle: .cherry)
@@ -38,7 +37,7 @@ extension AppModel {
     }
 
     fileprivate var addStage: AddStage {
-        guard let d = projectDraft else { return .folders }
+        guard let d = projectDraft else { return .repositories }
         if d.locked { return .setup }
         return projectQuestion != nil || d.sheet == nil ? .interview : .sheet
     }
@@ -53,7 +52,7 @@ struct AddProjectButton: View {
         let waiting = model.projectDraft.flatMap { $0.sheet?.name }.flatMap { $0.isEmpty ? nil : $0 }
         Button(waiting.map { String(localized: "Continue adding \($0)…", table: "AddProject", bundle: .cherry) } ?? String(localized: "Add Project…", table: "AddProject", bundle: .cherry), systemImage: "folder.badge.plus") { openAddProject(model) }
             .labelStyle(.iconOnly)
-            .help(waiting.map { String(localized: "Continue adding \($0) (⇧⌘N)", table: "AddProject", bundle: .cherry) } ?? String(localized: "Add a project from its folders: detect, a few questions, then set it up (⇧⌘N)", table: "AddProject", bundle: .cherry))
+            .help(waiting.map { String(localized: "Continue adding \($0) (⇧⌘N)", table: "AddProject", bundle: .cherry) } ?? String(localized: "Add a project from GitHub repositories (⇧⌘N)", table: "GitHubRepos", bundle: .cherry))
     }
 }
 
@@ -63,18 +62,6 @@ struct AddProjectButton: View {
     model.loadProjectDraft() // a half-done interview or checklist resumes after a restart
     model.addingProject = true
     model.showWindow()
-}
-
-/// Folders only, several at once, none created here.
-@MainActor private func chooseProjectFolders() -> [URL] {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = false
-    panel.canCreateDirectories = false
-    panel.allowsMultipleSelection = true
-    panel.message = String(localized: "Choose the project's folder, or one folder per repo", table: "AddProject", bundle: .cherry)
-    panel.prompt = String(localized: "Choose", table: "AddProject", bundle: .cherry)
-    return panel.runModal() == .OK ? panel.urls : []
 }
 
 /// The whole window while a project is added. Esc and ✕ close it; the draft is kept.
@@ -171,7 +158,7 @@ struct AddProjectView: View {
     }
 }
 
-/// Folders → Interview → Sheet → Setup, the current one on a light cherry fill (not glass) that slides between them.
+/// Repositories → Interview → Sheet → Setup, the current one on a light cherry fill (not glass) that slides between them.
 private struct AddStageTrack: View {
     let current: AddStage
     let ns: Namespace.ID
@@ -208,16 +195,26 @@ private struct AddStageTrack: View {
 
 // MARK: - Start
 
-/// A name and the folders. The name is suggested from the first folder; an existing name is upgraded in place.
+/// An existing project name upgrades that project in place.
 private struct AddProjectStart: View {
     @Environment(AppModel.self) private var model
     @FocusState private var naming: Bool
+    @State private var reload = 0
 
     /// The start form lives in the model, so closing the window keeps it.
     private var name: Binding<String> {
         Binding(get: { model.projectStartForm.name }, set: { model.projectStartForm.name = $0 })
     }
-    private var folderList: [URL] { model.projectStartForm.folders }
+    private var selection: Binding<[GitHubRepo]> {
+        Binding(get: { model.projectStartForm.repos }, set: { repos in
+            let old = model.projectStartForm.repos.first?.name ?? ""
+            let typed = model.projectStartForm.name
+            model.projectStartForm.repos = repos
+            if typed.trimmingCharacters(in: .whitespaces).isEmpty || typed == old {
+                model.projectStartForm.name = repos.first?.name ?? ""
+            }
+        })
+    }
     private var existing: Bool {
         let n = model.projectStartForm.name.trimmingCharacters(in: .whitespaces)
         return !n.isEmpty && model.knownProjects.contains { $0.caseInsensitiveCompare(n) == .orderedSame }
@@ -225,7 +222,7 @@ private struct AddProjectStart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.", tableName: "AddProject", bundle: .cherry)
+            Text("Choose the GitHub repositories for this project.", tableName: "GitHubRepos", bundle: .cherry)
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.sample {
                 Text("Sample board: nothing is set up for real.", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.amber)
@@ -245,57 +242,18 @@ private struct AddProjectStart: View {
                         .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            folders
+            GitHubRepoPicker(state: model.projectGitHubPicker, selection: selection) { reload += 1 }
         }
         .padding(24)
         .frame(maxWidth: 720, alignment: .leading)
         .contentPanel(26)
         .onAppear { naming = true }
-    }
-
-    private var folders: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Folders", tableName: "AddProject", bundle: .cherry).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                Spacer()
-                PaneButton(String(localized: "Choose folders…", table: "AddProject", bundle: .cherry)) { pick() }
-                    .help(String(localized: "One folder, a folder holding several repos, or one folder per repo", table: "AddProject", bundle: .cherry))
-                    .accessibilityLabel(Text("Choose folders", tableName: "AddProject", bundle: .cherry))
-            }
-            if folderList.isEmpty {
-                Text("No folder yet.", tableName: "AddProject", bundle: .cherry).font(.system(size: 13)).foregroundStyle(.secondary)
-            }
-            ForEach(folderList, id: \.self) { url in
-                HStack(spacing: 8) {
-                    Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(shortFolder(url.path)).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    Button { remove(url) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).frame(width: 24, height: 24) }
-                        .buttonStyle(IconButton(size: 24))
-                        .foregroundStyle(.secondary)
-                        .help(String(localized: "Remove \(url.lastPathComponent)", table: "AddProject", bundle: .cherry))
-                        .accessibilityLabel(Text("Remove \(url.lastPathComponent)", tableName: "AddProject", bundle: .cherry))
-                }
-                .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 4)
-                .background(Color.white.opacity(0.06), in: .rect(cornerRadius: 10))
-            }
+        .task(id: reload) {
+            await model.projectGitHubPicker.load(sample: model.sample)
+            guard !Task.isCancelled, case .repos(let repos) = model.projectGitHubPicker.result else { return }
+            let available = Dictionary(uniqueKeysWithValues: repos.map { ($0.fullName.lowercased(), $0) })
+            selection.wrappedValue = selection.wrappedValue.compactMap { available[$0.fullName.lowercased()] }
         }
-    }
-
-    private func pick() {
-        let picked = chooseProjectFolders()
-        guard !picked.isEmpty else { return }
-        let before = folderList
-        setFolders(before + picked.filter { !before.contains($0) })
-    }
-
-    private func remove(_ url: URL) { setFolders(folderList.filter { $0 != url }) }
-
-    /// A new first folder renames the project only when he kept the old suggestion (or typed nothing).
-    private func setFolders(_ folders: [URL]) {
-        let old = suggestedProjectName(folderList), typed = model.projectStartForm.name
-        model.projectStartForm.folders = folders
-        if typed.trimmingCharacters(in: .whitespaces).isEmpty || typed == old { model.projectStartForm.name = suggestedProjectName(folders) }
     }
 }
 
@@ -367,11 +325,16 @@ private struct InterviewCard: View {
                     Working()
                     Text(busy).font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
                 }
-                Text(draft.sheet == nil ? String(localized: "Cherry Flow reads the folders, then drafts the sheet.", table: "AddProject", bundle: .cherry) : String(localized: "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.", table: "AddProject", bundle: .cherry))
-                    .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if draft.sheet?.usesGitHubWorkspace == true {
+                    Text("Review the selected repositories and the project rules on the sheet.", tableName: "GitHubRepos", bundle: .cherry)
+                        .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(draft.sheet == nil ? String(localized: "Cherry Flow reads the folders, then drafts the sheet.", table: "AddProject", bundle: .cherry) : String(localized: "The sheet already holds what the folders say. A fuller draft of the purpose, risks and rules replaces anything you haven't changed.", table: "AddProject", bundle: .cherry))
+                        .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             } else if draft.sheet != nil {
                 Text("Drafted: check it", tableName: "AddProject", bundle: .cherry).font(.system(size: 26, weight: .semibold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                Text("The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.", tableName: "AddProject", bundle: .cherry)
+                Text("Review the purpose, risks and rules before locking the sheet.", tableName: "GitHubRepos", bundle: .cherry)
                     .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("The folders have not been read yet.", tableName: "AddProject", bundle: .cherry).font(.system(size: 15)).foregroundStyle(.secondary)
@@ -585,7 +548,7 @@ private struct SheetPanel: View {
                 if !problems.isEmpty { problemList }
                 if !notes.isEmpty { noteList }
                 ProjectFields(sheet: $sheet)
-                ForEach($sheet.repos, id: \.folder) { $repo in RepoFields(repo: $repo, detected: detectedGitHub[repo.folder]) }
+                ForEach($sheet.repos, id: \.rulesKey) { $repo in RepoFields(repo: $repo, detected: detectedGitHub[repo.folder]) }
                 StageFields(sheet: $sheet)
             }
             .padding(20)
@@ -684,11 +647,15 @@ private struct RepoFields: View {
     let detected: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(shortFolder(repo.folder)).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+            if !repo.folder.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(shortFolder(repo.folder)).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                }
             }
-            if let detected {
+            if repo.folder.isEmpty {
+                SheetValue(title: String(localized: "GitHub repo", table: "AddProject", bundle: .cherry), value: repo.github)
+            } else if let detected {
                 SheetValue(title: String(localized: "GitHub repo", table: "AddProject", bundle: .cherry), value: detected)
             } else {
                 SheetField(title: String(localized: "GitHub repo", table: "AddProject", bundle: .cherry), text: $repo.github, prompt: String(localized: "owner/name", table: "AddProject", bundle: .cherry))
@@ -919,15 +886,19 @@ private struct AddProjectActionBar: View {
     @ViewBuilder private var startBar: some View {
         let form = model.projectStartForm
         let named = !form.name.trimmingCharacters(in: .whitespaces).isEmpty
-        let ready = named && !form.folders.isEmpty && model.projectBusy == nil
+        let loaded: Bool = if case .repos = model.projectGitHubPicker.result { true } else { false }
+        let ready = named && loaded && !form.repos.isEmpty && model.projectBusy == nil
         Spacer(minLength: 12)
-        if form.folders.isEmpty { missing(String(localized: "Choose a folder first", table: "AddProject", bundle: .cherry)) } else if !named { missing(String(localized: "Name the project first", table: "AddProject", bundle: .cherry)) }
+        if form.repos.isEmpty {
+            missing(String(localized: "Choose at least one GitHub repository.", table: "GitHubRepos", bundle: .cherry))
+        } else if !named {
+            missing(String(localized: "Name the project first", table: "AddProject", bundle: .cherry))
+        }
         primary(String(localized: "Start", table: "AddProject", bundle: .cherry), enabled: ready) {
             guard model.projectBusy == nil else { return }
-            let name = model.projectStartForm.name.trimmingCharacters(in: .whitespaces), folders = model.projectStartForm.folders
-            Task { await model.startAddProject(name: name, folders: folders) }
+            Task { await model.startAddProject(name: form.name, repos: form.repos) }
         }
-        .help(String(localized: "Reads the folders and drafts the sheet for you to check (⌘↩)", table: "AddProject", bundle: .cherry))
+        .help(String(localized: "Draft the project sheet (⌘↩)", table: "GitHubRepos", bundle: .cherry))
     }
 
     // MARK: Interview and sheet

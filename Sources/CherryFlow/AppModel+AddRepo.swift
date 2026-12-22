@@ -411,7 +411,7 @@ extension AppModel {
             let cards = onboardingCards(sheet, detected: d.detected, ready: Set(d.repos.map(\.github)).subtracting(pending))
             return try await createOnboardingCards(cards)
 
-        case .settings, .vault, .starterNote:
+        case .settings, .vault, .t3Workspace, .starterNote:
             // Never planned by Add repo…: these belong to the project.
             return String(localized: "Left as it is.", table: "AddRepo", bundle: .cherry)
         }
