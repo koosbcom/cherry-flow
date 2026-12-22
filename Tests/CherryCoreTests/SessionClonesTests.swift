@@ -48,15 +48,20 @@ import CherryCore
         defer { try? FileManager.default.removeItem(at: workspace) }
         let tools = try prepareRemote(in: workspace)
         let clones = workspace.appendingPathComponent("clones", isDirectory: true)
-        let runner = SessionCloneRunner(root: clones, tools: tools)
+        let cleanupRunner = ProcessRunner(environment: gitEnvironment)
+        let runner = SessionCloneRunner(root: clones, tools: tools, cleanupRunner: cleanupRunner)
         let start = sessionCloneActions(event: .started(.interview, "draft-1", ["owner/unavailable", "owner/x"]), root: clones)
-        let result = await runner.run(start)
+        let result = await withCoreText({ key, table in
+            table == "SessionClones" ? "Sessão sem o código de %@. %@" : key
+        }) {
+            await runner.run(start)
+        }
         let interview = try #require(result.paths.first?.path)
         #expect(interview.lastPathComponent == "cf-interview-draft-1-owner-x")
         #expect(try git(["-C", interview.path, "rev-parse", "--is-shallow-repository"], in: workspace).out == "true\n")
         #expect(result.paths.map(\.repo) == ["owner/x"])
         #expect(result.messages.count == 1)
-        #expect(result.messages.first?.contains("owner/unavailable") == true)
+        #expect(result.messages.first?.hasPrefix("Sessão sem o código de owner/unavailable.") == true)
         let end = sessionCloneActions(event: .ended(.interview, "draft-1"), root: clones, previousRepos: ["owner/x"])
         #expect(await runner.run(end).removals == [.removed(path: interview.path)])
         #expect(!FileManager.default.fileExists(atPath: interview.path))
@@ -75,7 +80,17 @@ import CherryCore
         #expect(await runner.run([.remove(task.path), .sweep(prefixes: taskClonePrefixes, active: [])]).removals == [
             .notOurs(path: task.path)
         ])
-        for path in [activePath, task, read] { #expect(FileManager.default.fileExists(atPath: path.path)) }
+        let expectedHead = try git(["-C", "fixture.git", "rev-parse", "HEAD"], in: workspace).out
+        for path in [activePath, task, read] {
+            #expect(try git(["-C", path.path, "rev-parse", "HEAD"], in: workspace).out == expectedHead)
+            #expect(try git(["-C", path.path, "status", "--porcelain"], in: workspace).out.isEmpty)
+        }
+    }
+
+    @Test func promptLineIsListedAsMachineRead() throws {
+        let source = packageRoot.appendingPathComponent("Sources/CherryCore/SessionClones.swift")
+        let lines = try String(contentsOf: source, encoding: .utf8).components(separatedBy: .newlines)
+        #expect(untranslatedSentences(in: lines, allow: "SessionClones").isEmpty)
     }
 
     private func prepareRemote(in workspace: URL) throws -> ToolPaths {
@@ -95,7 +110,7 @@ import CherryCore
         shift 4
         [ "$1" = --no-upstream ] && [ "$2" = -- ] || exit 2
         shift 2
-        export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+        export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file
         git clone "$@" "$remote" "$destination" &&
         git -C "$destination" config --local "url.$remote.insteadOf" "$origin" &&
         git -C "$destination" remote set-url origin "$origin"
@@ -104,8 +119,12 @@ import CherryCore
         return ToolPaths(roots: [workspace.path, "/usr/bin"])
     }
 
+    private var gitEnvironment: [String: String] {
+        ["GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": "file", "PATH": "/usr/bin:/bin"]
+    }
+
     private func git(_ args: [String], in workspace: URL) throws -> CommandResult {
-        let runner = ProcessRunner(environment: ["GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin:/bin"])
+        let runner = ProcessRunner(environment: gitEnvironment)
         let result = runner.run(["/usr/bin/git"] + args, in: workspace)
         try #require(result.status == 0, Comment(rawValue: result.err))
         return result

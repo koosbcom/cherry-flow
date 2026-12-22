@@ -35,6 +35,16 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
         }
     }
 
+    @Test func plannerAndHelperUseTheSessionClone() {
+        let paths = sessionClonePlan(kind: .planner, id: "plan-1", repos: ["acme/shop-api"], root: URL(fileURLWithPath: "/work/clones"))
+        let line = "Read the code of acme/shop-api at /work/clones/cf-planner-plan-1-acme-shop-api (read-only clone, deleted when this session ends)"
+        let planner = plannerPrompt(deliverable: deliverable, research: [], repos: ["acme/shop-api"], existing: [], history: [], clonePaths: paths)
+        let helper = helperPrompt(PromptSamples.context, question: "Why is it blocked?", clonePaths: paths)
+        #expect(planner.contains(line))
+        #expect(helper.contains(line))
+        #expect(!helper.contains(", local clone at "))
+    }
+
     @Test func replacementInterviewerGetsTheSavedDraftAndPendingTurn() {
         var draft = FeatureDraft(id: "draft-1", project: "Shop", description: "Keep carts across sign-in", at: noon)
         draft.size = .medium
