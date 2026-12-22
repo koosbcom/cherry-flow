@@ -558,7 +558,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         }
     }
 
-    @Test("CF-494 F7 base branch advance between gh pr view and live tip never records approval as valid for the newer base, withholds it, and schedules re-check")
+    @Test("CF-494 F7 a base that moved during the check, or since the last one, withholds the approval and schedules a re-check")
     func baseBranchAdvanceAndExpirySuspendApprovalAndScheduleRecheck() async throws {
         let approval = approvalDecision()
         let cards = ["CF-91": approvalState()]
@@ -567,14 +567,16 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         let baseB = "bbbb111122223333444455556666777788889999"
         let baseKey = baseHeadKey(repo: "acme/garden", branch: "main")
 
-        // 1. Missing/empty baseRefOid from gh pr view is never verified.
+        // 1. Without a baseRefOid or a tip known before the check, nothing says which base it holds for.
         let missingBase = await resolveVerifiedBaseHead(baseRefOid: nil, existingBaseHead: nil, readLiveBaseHead: { baseB })
-        #expect(missingBase == BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil))
+        #expect(missingBase == BaseHeadResolution(recordedBaseHead: baseB, verifiedBaseHead: nil))
+        let unread = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: baseA, readLiveBaseHead: { nil })
+        #expect(unread == BaseHeadResolution(recordedBaseHead: nil, verifiedBaseHead: nil))
 
-        // 2. gh pr view reported MERGEABLE at base A while the persisted/live base tip already advanced to B:
-        //    approval MUST NOT be recorded as valid for B, remains withheld, and schedules a re-check.
+        // 2. The base moved from A to B while gh pr view was read: the answer may be about A, so the approval stays
+        //    withheld, B is recorded, and a re-check is scheduled.
         var ledger = SendBackLedger()
-        ledger.baseHeads[baseKey] = baseB
+        ledger.baseHeads[baseKey] = baseA
         let staleResolution = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: ledger.baseHeads[baseKey], readLiveBaseHead: { baseB })
         #expect(staleResolution == BaseHeadResolution(recordedBaseHead: baseB, verifiedBaseHead: nil))
         if let rec = staleResolution.recordedBaseHead {
@@ -587,7 +589,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         // 3. Even when recorded at base A first (never populated from a post-check live tip B), once live tip B is recorded,
         //    the base-A verification is pruned, withheld, and scheduled for re-check.
         var ledgerA = SendBackLedger()
-        let okA = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: nil, readLiveBaseHead: { baseB })
+        let okA = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: nil, readLiveBaseHead: { baseA })
         #expect(okA == BaseHeadResolution(recordedBaseHead: baseA, verifiedBaseHead: baseA))
         ledgerA.recordBaseHead(repo: "acme/garden", branch: "main", sha: baseA, cards: cards, board: "cherry")
         ledgerA.verifiedApprovals["CF-91"] = ApprovalVerification(
@@ -675,6 +677,77 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(raceLedger.verifiedApprovals["CF-91"] == nil)
         #expect(conflictCheckedDecisions([approval], cards: cards, verified: raceLedger.verifiedApprovals, help: [:], baseHeads: raceLedger.baseHeads, now: t0, board: "cherry").isEmpty)
         #expect(conflictCheckJobs(decisions: [approval], cards: cards, ledger: raceLedger, verified: raceLedger.verifiedApprovals, baseHeads: raceLedger.baseHeads, now: t0, board: "cherry").map(\.card) == ["CF-91"])
+    }
+
+    @Test("an approval that waits while another PR merges comes back, although GitHub leaves its baseRefOid on the old base")
+    func approvalReturnsAfterBaseMoves() async throws {
+        let approval = approvalDecision()
+        let cards = ["CF-91": approvalState()]
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        let baseA = "aaaa111122223333444455556666777788889999"
+        let baseB = "bbbb111122223333444455556666777788889999"
+        let key = baseHeadKey(repo: "acme/garden", branch: "main")
+        var ledger = SendBackLedger()
+        // One look: the tip known before the check, the PR's unchanging baseRefOid A, and the live tip after it.
+        func check(live: String, at: Date) async {
+            let before = ledger.baseHeads[key]
+            let found = await resolveVerifiedBaseHead(baseRefOid: baseA, existingBaseHead: before, readLiveBaseHead: { live })
+            let done = commitResolvedBaseHead(repo: "acme/garden", branch: "main", resolution: found, startedBaseHead: before, ledger: &ledger, cards: cards, board: "cherry")
+            ledger.verifiedApprovals["CF-91"] = done.verifiedBaseHead.map {
+                ApprovalVerification(pr: conflictPR, head: conflictHead, ask: approvalAskComment, baseBranch: "main", baseHead: $0, verifiedAt: at, board: "cherry")
+            }
+        }
+        func offered(_ at: Date) -> [String?] {
+            conflictCheckedDecisions([approval], cards: cards, verified: ledger.verifiedApprovals, help: [:], baseHeads: ledger.baseHeads, now: at, board: "cherry").map { $0.card?.id }
+        }
+        await check(live: baseA, at: t0)
+        #expect(offered(t0) == ["CF-91"])
+        // Another PR merges. The first look only learns the new tip; the next one confirms the approval against it.
+        await check(live: baseB, at: t0.addingTimeInterval(15))
+        #expect(offered(t0.addingTimeInterval(15)).isEmpty)
+        await check(live: baseB, at: t0.addingTimeInterval(30))
+        #expect(offered(t0.addingTimeInterval(30)) == ["CF-91"])
+        #expect(ledger.verifiedApprovals["CF-91"]?.baseHead == baseB)
+    }
+
+    @Test("an approval being checked shows as such instead of vanishing, with nothing to approve or answer")
+    func pendingApprovalStaysVisible() throws {
+        var approval = approvalDecision()
+        approval.askedAt = approvalAskComment.at
+        approval.frees = 2
+        var question = Decision(kind: .question, question: "Which color?")
+        question.card = TaskItem(id: "CF-7", shortLink: "CF-7", url: conflictPR, project: "Garden", title: "Pick a color", topic: nil, list: .needsYou, phase: .asking, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: nil, pr: nil)
+        let items = [approval, question]
+        let cards = ["CF-91": approvalState()]
+        let offered = conflictCheckedDecisions(items, cards: cards, verified: [:], help: [:], board: "cherry")
+        let shown = withPendingApprovals(items, offered: offered)
+        #expect(shown.map { $0.card?.id } == ["CF-91", "CF-7"] && shown[1] == question)
+        let pending = shown[0]
+        #expect(pending.kind == .other && !pending.canSendBack && pending.question == "Checking for merge conflicts")
+        #expect(pending.recommended == nil && pending.alternatives.map(\.action) == [.openPR(conflictPR), .openCard])
+        #expect(pending.askedAt == approval.askedAt && pending.frees == 2)
+        // No ask: no brief is written about the placeholder and no reminder nags about something nobody can answer.
+        #expect(pending.ask == nil && waitingDecision(pending) == nil)
+        guard case .no = pending.answer else { Issue.record("Nothing can be answered while the PR is checked"); return }
+        // What is offered comes through unchanged.
+        #expect(withPendingApprovals(items, offered: items) == items)
+        let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
+        #expect(model.contains("withPendingApprovals(shown, offered:"))
+    }
+
+    @Test("a verification is renewed before it ends, so the approval stays on screen meanwhile")
+    func verificationRenewsEarly() {
+        let approval = approvalDecision()
+        let cards = ["CF-91": approvalState()]
+        let t0 = Date(timeIntervalSince1970: 1_700_001_000)
+        var ledger = SendBackLedger()
+        ledger.verifiedApprovals["CF-91"] = ApprovalVerification(pr: conflictPR, head: conflictHead, ask: approvalAskComment, verifiedAt: t0, board: "cherry")
+        func jobs(_ at: Date) -> [String] {
+            conflictCheckJobs(decisions: [approval], cards: cards, ledger: ledger, verified: ledger.verifiedApprovals, now: at, board: "cherry").map(\.card)
+        }
+        let due = t0.addingTimeInterval(conflictVerificationTTL - conflictRenewalLead)
+        #expect(jobs(due.addingTimeInterval(-1)).isEmpty && jobs(due) == ["CF-91"])
+        #expect(conflictCheckedDecisions([approval], cards: cards, verified: ledger.verifiedApprovals, help: [:], now: due, board: "cherry").count == 1)
     }
 
     @Test("CF-494 F8 persisted baseHeads immediately suspends an earlier PR's approval when another PR observes a new base SHA, and iPad gets full conflict explanation")

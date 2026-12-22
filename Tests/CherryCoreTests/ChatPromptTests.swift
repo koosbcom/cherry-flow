@@ -402,8 +402,8 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
         #expect(args.contains("--no-textconv"))
     }
 
-    @Test("CF-501 chatPrompt requires Repo: and Depends on: for Backlog and To Do creates and asks first without assuming none")
-    func createRequiresRepoAndDependsOnAndAsksFirst() {
+    @Test("CF-501/CF-507 chatPrompt infers Repo: and Depends on: from context, asks when insufficient or ambiguous, and surfaces them for review")
+    func createRequiresRepoAndDependsOnAndInfersFromContext() {
         let material = sampleMaterial(selected: "CF-12")
         let prompts = [
             chatPrompt(
@@ -425,9 +425,59 @@ private func extractOnScreenBlock(from prompt: String) throws -> String {
             #expect(prompt.contains("Every `create` proposal (in both Backlog and To Do)"))
             #expect(prompt.contains("`Repo:` line naming the repository as `owner/repo`"))
             #expect(prompt.contains("`Depends on:` line naming every card it depends on"))
-            #expect(prompt.contains("`Depends on: none` alone once the user confirms there are no dependencies"))
-            #expect(prompt.contains(#"ask the user first and return `"proposals": []` instead of proposing `create`"#))
-            #expect(prompt.contains("Never guess a repository or assume `Depends on: none` without confirmation."))
+            #expect(prompt.contains("`Depends on: none` alone when there are no dependencies"))
+            #expect(prompt.contains("Use the conversation and project context (the current screen, project repositories, active cards, vault notes, and repository code) to identify both the repository and the dependencies of the requested card."))
+            #expect(prompt.contains(#"insufficient or ambiguous (for example, multiple candidate repositories or unclear prerequisite cards), ask the user for clarification or confirmation first and return `"proposals": []` instead of guessing."#))
+            #expect(prompt.contains("keep the identified `Repo:` and `Depends on:` lines clearly visible at the top of the card description so the user can review them before pressing Apply."))
         }
     }
+
+    @Test("CF-507 chatPrompt lists linked repos and this project's card repos")
+    func promptListsProjectRepositoriesForInferenceAndDisambiguation() {
+        let ownCard = ChatCard(id: "CF-10", title: "[Storefront] Own card", list: .toDo, repo: "acme/storefront-mobile")
+        let otherCard = ChatCard(id: "CF-20", title: "[Billing] Other project card", list: .toDo, repo: "acme/billing")
+        let material = ChatMaterial(
+            project: "Storefront",
+            cards: [ownCard, otherCard],
+            projectRepos: ["Acme/Storefront-API", "acme/storefront-web"],
+            repoFolders: ["acme/storefront-api": repoURL],
+            history: ["acme/storefront-api": "abc1234 Init"],
+            vault: vaultURL,
+            claude: claudeURL,
+            support: supportURL
+        )
+
+        let prompt = chatPrompt(
+            material: material,
+            context: ChatScreenContext(screen: "Backlog", project: "Storefront"),
+            filesFolder: filesURL,
+            question: "Create a card for checkout."
+        )
+
+        #expect(prompt.contains("- Project repositories:\n- Acme/Storefront-API\n- acme/storefront-mobile\n- acme/storefront-web\n"))
+        #expect(!prompt.contains("acme/billing"))
+
+        let emptyMaterial = ChatMaterial(
+            project: "Empty",
+            cards: [],
+            claude: claudeURL,
+            support: supportURL
+        )
+        let emptyPrompt = chatPrompt(
+            material: emptyMaterial,
+            context: ChatScreenContext(screen: "Backlog", project: "Empty"),
+            filesFolder: filesURL,
+            question: "Create a card."
+        )
+        #expect(emptyPrompt.contains("- Project repositories:\n- (none)\n"))
+    }
+    @Test("CF-507 F2 a sole unassigned repo prompts confirmation when project evidence is missing")
+    func unassignedRepoIsOnlyAnOption() {
+        let material = ChatMaterial(project: "Empty", cards: [], unassignedRepos: ["acme/shared"], claude: claudeURL, support: supportURL)
+        let prompt = chatPrompt(material: material, context: ChatScreenContext(screen: "Backlog", project: "Empty"),
+                                filesFolder: filesURL, question: "Create a card.")
+        #expect(prompt.contains("- Project repositories:\n- (none)\n- Unassigned dispatcher repository options:\n- acme/shared"))
+        #expect(prompt.contains("Ask the user to confirm the repository if the conversation and project context do not establish a match"))
+    }
+
 }

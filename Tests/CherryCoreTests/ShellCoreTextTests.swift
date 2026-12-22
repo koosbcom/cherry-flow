@@ -20,6 +20,7 @@ import Testing
             phases.flatMap { p in ListKind.allCases.map { taskStatus(p, in: $0) } } + [notPickedUp]
         }
         #expect(shown.allSatisfy { $0.hasPrefix("PT:") }, "\(shown.filter { !$0.hasPrefix("PT:") })")
+        #expect(withCoreText(Self.pt) { taskStatus(.ci, in: .verifying, waitingForReviewer: true) } == "PT:Waiting for reviewer quota")
         #expect(withCoreText(Self.pt) { taskStatus(.unknown("odd"), in: .building) } == "odd") // the dispatcher's own word, shown as is
     }
 

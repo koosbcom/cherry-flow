@@ -91,6 +91,9 @@ public struct ChatMaterial: Equatable, Sendable {
     public var project: String
     public var cards: [ChatCard]
     public var selected: String?
+    /// GitHub `owner/repo` slugs configured for this project, so the agent can infer or disambiguate `Repo:`.
+    public var projectRepos: [String]
+    public var unassignedRepos: [String]
     public var repoFolders: [String: URL]
     public var history: [String: String]
     public var vault: URL?
@@ -103,6 +106,8 @@ public struct ChatMaterial: Equatable, Sendable {
         project: String,
         cards: [ChatCard],
         selected: String? = nil,
+        projectRepos: [String] = [],
+        unassignedRepos: [String] = [],
         repoFolders: [String: URL] = [:],
         history: [String: String] = [:],
         vault: URL? = nil,
@@ -113,6 +118,8 @@ public struct ChatMaterial: Equatable, Sendable {
         self.project = project
         self.cards = cards
         self.selected = selected
+        self.projectRepos = projectRepos
+        self.unassignedRepos = unassignedRepos
         self.repoFolders = repoFolders
         self.history = history
         self.vault = vault
@@ -136,6 +143,13 @@ public func chatPrompt(
     attachments: [ChatAttachment] = [],
     language: OutputLanguage = .en
 ) -> String {
+    let knownProjectRepos = resolvedProjectRepos(for: material)
+    let projectRepoLines: String = knownProjectRepos.isEmpty
+        ? "- (none)"
+        : knownProjectRepos.map { "- \($0)" }.joined(separator: "\n")
+
+    let unassignedSection = unassignedRepoSection(material.unassignedRepos)
+
     let repoLines: String = material.repoFolders.isEmpty
         ? "- (none)"
         : material.repoFolders.sorted { $0.key < $1.key }.map { repo, folder in
@@ -196,9 +210,9 @@ public func chatPrompt(
       - `create`: `{"kind":"create","list":"To Do|Backlog","title":\(createTitleJSON),"after":"<full description>","why":"<why>"}`
       - `answerDecision`: `{"kind":"answerDecision","card":"CF-<n>","after":"<answer to post as the user>","why":"<why>"}`
     - For `editTitle`, `editText`, and `move`, copy `before` verbatim from the card's `.md` file so Apply can refuse if the card changed since you read it.
-    - Allowed move lists: move cards only between Backlog, To Do, Ready, and Discarded. Never move a card into or out of Building, Verifying, Needs you, or Done.
+    - For an explicit request to start a Ready card, propose a `move` with `"before":"Ready"` and `"list":"Building"`. Apply asks the dispatcher to start the builder under the project rules. For all other moves, use only Backlog, To Do, Ready, and Discarded.
     - Allowed create lists: create cards only in To Do or Backlog.
-    - Every `create` proposal (in both Backlog and To Do) is refused unless its description includes a `Repo:` line naming the repository as `owner/repo` and a `Depends on:` line naming every card it depends on (such as `D1 CF-12`) or `Depends on: none` alone once the user confirms there are no dependencies. Both the repository and the dependencies (or the confirmation that there are none) must come from the conversation: when either is missing, ask the user first and return `"proposals": []` instead of proposing `create`. Never guess a repository or assume `Depends on: none` without confirmation.
+    - Every `create` proposal (in both Backlog and To Do) is refused unless its description includes a `Repo:` line naming the repository as `owner/repo` and a `Depends on:` line naming every card it depends on (such as `D1 CF-12`) or `Depends on: none` alone when there are no dependencies. Use the conversation and project context (the current screen, project repositories, active cards, vault notes, and repository code) to identify both the repository and the dependencies of the requested card. When either cannot be identified with confidence because the context is insufficient or ambiguous (for example, multiple candidate repositories or unclear prerequisite cards), ask the user for clarification or confirmation first and return `"proposals": []` instead of guessing. When proposing `create`, keep the identified `Repo:` and `Depends on:` lines clearly visible at the top of the card description so the user can review them before pressing Apply.
     - Any proposal to create a card in To Do, move a card to To Do, or edit a card in To Do is refused unless it meets all of the To Do card contract rules:
     \(toDoContractRules)
 
@@ -222,6 +236,8 @@ public func chatPrompt(
     \(projectRulesSection(material.projectRules, "What you answer and propose follows the project's rules below. When asked what the project's rules are, quote these lines."))=== Where to read ===
     - Project cards (`CF-<n>.md`) and commit history (`history-<repo>.md`) folder: \(filesFolder.path)
       Read them with Read, Grep, and Glob. Do not run git; commit history is already in `history-<repo>.md`.
+    - Project repositories:
+    \(projectRepoLines)\(unassignedSection)
     - History files in \(filesFolder.path):
     \(historyLines)
     - Repository clones (read with Read, Grep, and Glob):
@@ -242,7 +258,7 @@ private func chatVerbatim(project: String) -> [String] {
         "the delimiter lines `\(ChatPromptFormat.replyStart)` and `\(ChatPromptFormat.replyEnd)`",
     ] + helperVerbatim + [
         "the proposal kinds `editTitle`, `editText`, `comment`, `move`, `create` and `answerDecision`",
-        "the list names `Backlog`, `To Do`, `Ready` and `Discarded`",
+        "the list names `Backlog`, `To Do`, `Ready`, `Discarded` and `Building`",
         "card ids such as `CF-<n>`",
         "each `before` value, copied exactly from the card file",
         "an `answerDecision` `after` that the decision accepts only as the word `retry`, which stays exactly `retry`",
@@ -276,6 +292,41 @@ public func chatFiles(_ material: ChatMaterial) -> [String: String] {
     }
 
     return files
+}
+
+/// Known `owner/repo` slugs from project links, readable clones and history, and this project's cards.
+private func resolvedProjectRepos(for material: ChatMaterial) -> [String] {
+    var byKey: [String: String] = [:]
+    func add(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let key = trimmed.lowercased()
+        if byKey[key] == nil {
+            byKey[key] = trimmed
+        }
+    }
+    for repo in material.projectRepos.sorted() { add(repo) }
+    for repo in material.repoFolders.keys.sorted() { add(repo) }
+    for repo in material.history.keys.sorted() { add(repo) }
+    for card in material.cards where parseTitle(card.title).project == material.project {
+        if let repo = card.repo { add(repo) }
+    }
+    return byKey.values.sorted {
+        let lhs = $0.lowercased()
+        let rhs = $1.lowercased()
+        return lhs == rhs ? $0 < $1 : lhs < rhs
+    }
+}
+
+private func unassignedRepoSection(_ repos: [String]) -> String {
+    guard !repos.isEmpty else { return "" }
+    let options = repos.sorted().map { "- \($0)" }.joined(separator: "\n")
+    return """
+
+    - Unassigned dispatcher repository options:
+    \(options)
+      These options have no project link. Ask the user to confirm the repository if the conversation and project context do not establish a match, even if there is only one option.
+    """
 }
 
 /// Deterministic, collision-free `history-<repo>.md` filenames shared by `chatFiles` and `chatPrompt`.

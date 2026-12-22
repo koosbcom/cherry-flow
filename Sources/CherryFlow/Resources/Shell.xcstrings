@@ -1098,6 +1098,16 @@
         }
       }
     },
+    "Dependencies": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dependências"
+          }
+        }
+      }
+    },
     "Depends on a card that was not found": {
       "localizations": {
         "pt-BR": {
@@ -1622,6 +1632,16 @@
         }
       }
     },
+    "None": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhuma"
+          }
+        }
+      }
+    },
     "Not applied": {
       "localizations": {
         "pt-BR": {
@@ -2022,6 +2042,16 @@
         }
       }
     },
+    "Repository": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositório"
+          }
+        }
+      }
+    },
     "Reviewed by a second model": {
       "localizations": {
         "pt-BR": {
@@ -2038,6 +2068,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Revisões por tarefa"
+          }
+        }
+      }
+    },
+    "Preparing another review": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparando nova revisão"
           }
         }
       }
@@ -2154,6 +2194,16 @@
         }
       }
     },
+    "Start task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Iniciar tarefa"
+          }
+        }
+      }
+    },
     "Starting": {
       "localizations": {
         "pt-BR": {
@@ -2170,6 +2220,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Começa em seguida"
+          }
+        }
+      }
+    },
+    "Starts the task": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inicia a tarefa"
           }
         }
       }
@@ -2422,6 +2482,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Aguardando outro PR"
+          }
+        }
+      }
+    },
+    "Waiting for reviewer quota": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando a cota do revisor"
           }
         }
       }

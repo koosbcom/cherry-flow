@@ -3,7 +3,7 @@ import CherryCore
 
 // Step 12 (CF-242): the chat, kept in the shared model so it survives screen changes until New chat.
 // Every decision is a tested CherryCore function (ChatAppGlue): which screen and id the agent is told (`chatContext`),
-// what it reads (`chatMaterial`, `chatProjectRepos`), what a card looked like at Apply (`cardSnapshot`), how a write
+// what it reads (`chatMaterial`, `chatRepoContext`), what a card looked like at Apply (`cardSnapshot`), how a write
 // leaves (`chatDispatch`) and how a decision answer settles (`ChatSession.settle`). This file gathers inputs and sends writes.
 // ChatSession checks Claude before each launch and can use the restricted Codex backup.
 
@@ -176,7 +176,7 @@ extension AppModel {
             project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
             details: details.mapValues(\.comments), cached: comments,
             served: repos ?? [], businesses: repoBusinesses, configBusinesses: configBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
-            helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
+            keptBusiness: step9(project).business, helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
         )
     }
 
@@ -194,7 +194,7 @@ extension AppModel {
             say(String(localized: "Sample board: nothing was changed", table: "AppMessages", bundle: .cherry))
             return
         }
-        if let target, chatBusyCards.contains(target.id) {
+        if let target, chatBusyCards.contains(target.id) || busyCards.contains(target.id) {
             say(String(localized: "\(target.title) is being changed. Apply again in a moment.", table: "AppMessages", bundle: .cherry))
             return
         }
@@ -207,23 +207,29 @@ extension AppModel {
                 if let target { chatBusyCards.remove(target.id) }
             }
             var current: CardSnapshot?
+            var activity: Date?
             if let target {
-                guard case .read(let now) = await chatFreshCard(target, on: board) else {
+                guard case .read(let now, let readActivity) = await chatFreshCard(target, on: board) else {
                     say(String(localized: "The board could not be read, so nothing was changed. Try again.", table: "AppMessages", bundle: .cherry))
                     return
                 }
                 current = now
+                activity = readActivity
             }
             // The proposal belongs to the conversation and board it was checked on.
             guard epoch == chatEpoch, board == store, from == folder else { return }
             guard let write = chat.apply(id, current: current) else { return }
-            await sendChatWrite(write, id: id, card: target?.id, board: board, epoch: epoch)
+            await sendChatWrite(write, id: id, activity: activity, board: board, epoch: epoch)
         }
     }
 
-    /// Sends one checked write: CherryAgent for a card change, the outbox for a decision answer.
-    private func sendChatWrite(_ write: ChatWrite, id: String, card: String?, board: CardStore, epoch: Int) async {
+    /// Sends a checked write to CherryAgent, the dispatcher, or the decision outbox.
+    private func sendChatWrite(_ write: ChatWrite, id: String, activity: Date?, board: CardStore, epoch: Int) async {
         switch chatDispatch(write, lists: lists) {
+        case .start(let card):
+            let result = await requestReadyTaskStart(card: card, activity: activity)
+            guard epoch == chatEpoch else { return }
+            chat.finished(id, ok: result == .started, message: startTaskMessage(result))
         case .refused(let why):
             chat.finished(id, ok: false, message: why)
         case .outbox(let card, let text):
@@ -252,7 +258,7 @@ extension AppModel {
     }
 
     /// What a fresh board read found: the card now (nil when it is not on the board any more), or nothing readable.
-    private enum ChatFreshCard { case read(CardSnapshot?), unreadable }
+    private enum ChatFreshCard { case read(CardSnapshot?, Date?), unreadable }
 
     /// The card as the board has it now, read from `board`.
     private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
@@ -264,9 +270,9 @@ extension AppModel {
             var now = task
             now.name = found.name
             now.list = kind
-            return .read(cardSnapshot(task: now, desc: found.desc, decision: snapshot.decisions.first { $0.card?.id == task.id }))
+            return .read(cardSnapshot(task: now, desc: found.desc, decision: snapshot.decisions.first { $0.card?.id == task.id }), found.lastActivity)
         }
-        return .read(nil)
+        return .read(nil, nil)
     }
 
     /// What a decision answer from the chat became: only `ChatSession.settle`, whose lookup is tested in CherryCore.
@@ -323,6 +329,7 @@ struct ChatInputs: Sendable {
     var configBusinesses: Set<String> // config.json's businesses (`wip`)
     var added: Set<String>
     var addedByOthers: Set<String>
+    var keptBusiness: String?
     var helperRepos: [String: HelperSetup.Repo]
     var vaults: [VaultProjectStatus]
     var claude: URL
@@ -344,11 +351,12 @@ private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async 
             if r.status == 200, let read = try? decodeComments(r.data) { comments[t.id] = read }
         }
     }
-    let projectRepos = chatProjectRepos(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers, businesses: i.businesses, configBusinesses: i.configBusinesses)
+    let repos = chatRepoContext(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers,
+                                businesses: i.businesses, configBusinesses: i.configBusinesses, keptBusiness: i.keptBusiness)
     let folders = i.helperRepos.compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
     let vault = i.vaults.first { $0.project == i.project }?.folder
     func material(history: [String: String]) -> ChatMaterial {
-        chatMaterial(project: i.project, projectRepos: projectRepos, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
+        chatMaterial(project: i.project, projectRepos: repos.project, unassignedRepos: repos.unassigned, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
                      history: history, vault: vault, claude: i.claude, support: i.support, selected: i.selected)
     }
     // History only for the clones `chatMaterial` keeps, so no other repo is read.
