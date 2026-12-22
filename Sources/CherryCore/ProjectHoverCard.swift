@@ -10,16 +10,23 @@ public enum HoverCardFactKind: Equatable, Sendable {
     case repos, folders, activeCards
 }
 
+public struct HoverCardRepoLink: Equatable, Sendable {
+    public let name: String
+    public let url: URL
+}
+
 /// One fact line: its kind (the view gives the label and icon), its value, and how many items it counts.
 public struct HoverCardFact: Equatable, Sendable {
     public var kind: HoverCardFactKind
     public var value: String
     public var count: Int
+    public var repoLinks: [HoverCardRepoLink]
 
-    public init(kind: HoverCardFactKind, value: String, count: Int) {
+    public init(kind: HoverCardFactKind, value: String, count: Int, repoLinks: [HoverCardRepoLink] = []) {
         self.kind = kind
         self.value = value
         self.count = count
+        self.repoLinks = repoLinks
     }
 }
 
@@ -53,8 +60,8 @@ public enum HoverCardLayout {
     public static var innerWidth: Double { width - 2 * padding }
 }
 
-/// How many repos the card names before "+N more"; the rest would push the card wider or taller.
-public let hoverCardRepoLimit = 2
+/// How many linked folders the card names before "+N more".
+private let hoverCardFolderLimit = 2
 
 /// Whether a project's hover card (and context menu) offers Add repo…. The sample board registers nothing, and
 /// "Other" holds cards with no project, so neither can take a repo.
@@ -64,7 +71,7 @@ public func canAddRepoToProject(_ project: String, sample: Bool) -> Bool {
 
 /// The card for `project`: the rules summary, or "No rules yet", then the actions the board allows.
 /// The sample board has no credentials or add-repo; a project the owner cannot edit has no rename or delete.
-/// `repos`, `folders` and `activeCards` add a fact line each when known: an empty list or nil count leaves the line out.
+/// `repos` is the project's saved GitHub list. Empty repo and folder lists and unknown card counts leave their facts out.
 public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Bool, canCredentials: Bool,
                              canAddRepo: Bool = false,
                              repos: [String] = [], folders: [String] = [], activeCards: Int? = nil) -> HoverCardContent {
@@ -79,16 +86,18 @@ public func projectHoverCard(project: String, rules: ProjectRules?, canEdit: Boo
         }
     }
     var facts: [HoverCardFact] = []
-    let named = repos.filter { !$0.isEmpty }
-    if !named.isEmpty {
-        var value = named.prefix(hoverCardRepoLimit).joined(separator: ", ")
-        if named.count > hoverCardRepoLimit { value += " " + coreText("+%lld more", table: "ProjectRules", named.count - hoverCardRepoLimit) }
-        facts.append(HoverCardFact(kind: .repos, value: value, count: named.count))
+    let repoLinks = repos.compactMap { name -> HoverCardRepoLink? in
+        guard (try? validateGitHubRepo(name)) != nil, let url = URL(string: "https://github.com/\(name)") else { return nil }
+        return HoverCardRepoLink(name: name, url: url)
+    }
+    if !repoLinks.isEmpty {
+        facts.append(HoverCardFact(kind: .repos, value: repoLinks.map(\.name).joined(separator: ", "),
+                                   count: repoLinks.count, repoLinks: repoLinks))
     }
     let namedFolders = folders.filter { !$0.isEmpty }
     if !namedFolders.isEmpty {
-        var value = namedFolders.prefix(hoverCardRepoLimit).joined(separator: ", ")
-        if namedFolders.count > hoverCardRepoLimit { value += " " + coreText("+%lld more", table: "ProjectRules", namedFolders.count - hoverCardRepoLimit) }
+        var value = namedFolders.prefix(hoverCardFolderLimit).joined(separator: ", ")
+        if namedFolders.count > hoverCardFolderLimit { value += " " + coreText("+%lld more", table: "ProjectRules", namedFolders.count - hoverCardFolderLimit) }
         facts.append(HoverCardFact(kind: .folders, value: value, count: namedFolders.count))
     }
     if let activeCards, activeCards >= 0 {
@@ -110,42 +119,6 @@ public func hoverCardFolders(_ folders: [String]) -> [String] {
         return parent.isEmpty || parent == "/" ? path : "\(parent)/\(name)"
     }
 }
-
-/// The repos the card names, only those tied to the project: added for it (Add repo…), owned in config.json by its
-/// business, or named by its cards (the dispatcher's repo, else the card's own `Repo:` line, so a new card counts before
-/// the dispatcher picks it up). The plan check's fallback to every served repo is left out, a config.json repo of no
-/// business or of another one included, so a project with none of these shows no repo line.
-/// A card's repo that config.json gives to another business, or that another project added (`addedElsewhere`), is that
-/// project's: an old card naming it does not bring it back. A card's repo nobody registered yet stays.
-/// `configRepos` maps a repo to its business, as `configRepoBusinesses(config:)` reads it.
-public func hoverCardRepos(_ repos: [ProjectRepo], cardRepos: Set<String>, configRepos: [String: String], business: String?,
-                           addedElsewhere: Set<String> = []) -> [String] {
-    let biz = business.map(normalizedBusiness)
-    let owner = Dictionary(configRepos.map { ($0.key.lowercased(), normalizedBusiness($0.value)) }, uniquingKeysWith: { a, _ in a })
-    let elsewhere = Set(addedElsewhere.map { $0.lowercased() })
-    func claimed(_ k: String) -> Bool {
-        if let o = owner[k] { return o != biz }
-        return elsewhere.contains(k)
-    }
-    let cards = Set(cardRepos.map { $0.lowercased() }.filter { !claimed($0) })
-    var out = repos.filter { r in
-        let k = r.repo.lowercased()
-        switch r.source {
-        case .added: return true
-        case .config: return cards.contains(k) || (biz != nil && owner[k] == biz)
-        case .cards: return cards.contains(k)
-        }
-    }.map(\.repo)
-    // A card's repo the board does not serve yet is still the project's.
-    var listed = Set(out.map { $0.lowercased() })
-    for repo in cardRepos.sorted(by: { $0.lowercased() < $1.lowercased() }) where cards.contains(repo.lowercased()) && listed.insert(repo.lowercased()).inserted {
-        out.append(repo)
-    }
-    return out
-}
-
-/// The repos a project's cards name: the dispatcher's, else the card's `Repo:` line.
-public func hoverCardCardRepos(_ tasks: [TaskItem]) -> Set<String> { Set(tasks.compactMap { $0.repo ?? $0.cardRepo }) }
 
 /// How many of the project's cards are on the board and not done, or nil while the board has not been read.
 /// Once it has, a project whose cards are all done or gone counts zero.

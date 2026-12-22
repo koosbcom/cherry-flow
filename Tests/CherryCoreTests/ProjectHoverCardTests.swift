@@ -222,9 +222,16 @@ import Testing
         #expect(projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [""], activeCards: nil).facts.isEmpty)
     }
 
+    @Test("S2 an empty GitHub repo list keeps the existing empty hover state")
+    func emptyRepoList() {
+        let card = projectHoverCard(project: "Garden", rules: nil, canEdit: true, canCredentials: true, repos: [])
+        #expect(card.facts.isEmpty)
+        #expect(card.lines == ["No rules yet"])
+    }
+
     @Test("S2 the hover card links to every migrated GitHub repo")
     func migratedRepoLinks() throws {
-        let repos = ["Sprout/App", "sprout/api", "sprout/cli", "sprout/docs"]
+        let repos = ["sprout/api", "Sprout/App", "sprout/cli", "sprout/docs"]
         let migrated = migrateGitHubRepos(project: "Garden", step: ProjectStep9(), added: nil,
                                           configRepos: Dictionary(uniqueKeysWithValues: repos.map { ($0, "garden") }),
                                           businessOf: { _ in "garden" }, now: noon)
@@ -388,17 +395,14 @@ import Testing
                                       existing: ExistingProject(), allowUnregistered: true)
         #expect(firstStart.refusal == nil && !firstStart.steps.isEmpty)
 
-        // First git repo registration creates AddedProject and appears on the hover card.
+        // First git repo registration creates AddedProject.
         var settings = AppSettings()
         settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
         settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
         var s9 = ProjectStep9()
         s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2,
                                      existing: ExistingProject(), settings: settings, configPicks: [:])
-        let sources = projectRepoSources(project: "Orchard", business: "orchard", served: ["example-org/orchard-api"],
-                                         configRepos: [:], projects: ["Orchard": s9], cardRepos: [])
-        let shown = hoverCardRepos(sources, cardRepos: [], configRepos: [:], business: "orchard")
-        #expect(shown == ["example-org/orchard-api"])
+        #expect(s9.added?.repos["example-org/orchard-api"] != nil)
     }
 
     @Test("CF-500 F4 plain folder deduplication and duplicate checks follow volume case sensitivity")

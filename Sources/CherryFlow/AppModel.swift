@@ -2915,8 +2915,12 @@ extension AppModel {
 
     fileprivate func startVaults() {
         if let data = try? Data(contentsOf: projectsFile) {
-            if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) { projectBook = saved }
-            else { settingsFileProblem = keptAside(projectsFile) }
+            if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) {
+                projectBook = saved
+                projectBook = migrateLoadedProjectRepos(at: projectsFile)
+            } else {
+                settingsFileProblem = keptAside(projectsFile)
+            }
         }
         loadAppSettings()
         #if os(macOS)
