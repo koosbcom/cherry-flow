@@ -1,9 +1,10 @@
-# Runs the repo's lint command (scripts/lint.sh, SwiftLint with .swiftlint.yml) on every pull request, whatever its base, and every push to main.
+# Runs the repo's lint command (scripts/lint.sh, SwiftLint with .swiftlint.yml) on pull requests targeting main or feature/** and on pushes to main.
 # The SwiftLint image pins the same version the Mac uses. Reads no secret and touches no cloud account.
 name: lint
 
 on:
   pull_request:
+    branches: [main, 'feature/**']
   push:
     branches: [main]
 
