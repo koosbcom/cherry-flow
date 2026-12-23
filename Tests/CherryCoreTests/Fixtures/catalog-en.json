@@ -1171,11 +1171,17 @@
   "Auto-merge on": {
    "-": "Auto-merge on"
   },
+  "Feature branch auto-merge": {
+   "-": "Feature branch auto-merge"
+  },
   "Lint required": {
    "-": "Lint required"
   },
   "Lint required on": {
    "-": "Lint required on"
+  },
+  "Merges PRs with green required checks when the base is outside main and the repo's default branch.": {
+   "-": "Merges PRs with green required checks when the base is outside main and the repo's default branch."
   },
   "Publish a GitHub release on every merge into the base branch, also merges made outside the app.": {
    "-": "Publish a GitHub release on every merge into the base branch, also merges made outside the app."
