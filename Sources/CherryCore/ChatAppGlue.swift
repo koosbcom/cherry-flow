@@ -78,8 +78,10 @@ public func chatMaterial(
 ) -> ChatMaterial {
     let own = tasks.filter { $0.project == project }
     let eligibleRepos = projectRepos.union(unassignedRepos)
+    let waits = CardWaits(tasks)
+    let named = { (t: TaskItem) in "\(t.reference) (\(t.list.rawValue))" }
     let cards = own.map { task in
-        ChatCard(
+        var card = ChatCard(
             id: task.id,
             title: chatCardTitle(task),
             list: task.list,
@@ -89,6 +91,11 @@ public func chatMaterial(
             comments: (comments[task.id] ?? []).map { ChatComment(at: $0.at, text: $0.text) },
             shortLink: task.shortLink.isEmpty ? nil : task.shortLink
         )
+        if let wait = waits.wait(for: task) {
+            card.waitingFor = wait.on.map(named)
+            card.blockedBy = wait.roots.map(named)
+        }
+        return card
     }
     let readableRepos = Set(projectRepos.union(cards.compactMap(\.repo)).map { $0.lowercased() })
     return ChatMaterial(
