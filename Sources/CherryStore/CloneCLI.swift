@@ -154,8 +154,10 @@ private func cleanupJSON(_ results: [CloneRemoval]) -> (code: Int32, output: Str
         case .removed(let path): return ["status": "removed", "path": path]
         case .absent(let path): return ["status": "absent", "path": path]
         case .notOurs(let path): return ["status": "notOurs", "path": path]
-        case .unsent(let path, let files, let commits, let stashes):
-            return ["status": "unsent", "path": path, "files": files, "commits": commits, "stashes": stashes]
+        case .unsent(let path, let files, let commits, let stashes, let tags):
+            var entry: [String: Any] = ["status": "unsent", "path": path, "files": files, "commits": commits, "stashes": stashes]
+            if !tags.isEmpty { entry["tags"] = tags }
+            return entry
         case .failed(let path, let error): return ["status": "failed", "path": path, "error": error]
         }
     }

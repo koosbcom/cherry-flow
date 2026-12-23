@@ -38,7 +38,7 @@ import Testing
             if branch != "main" { try fixture.git(["checkout", "-qb", branch], in: clone) }
             try fixture.commit(in: clone)
             if branch == "other-branch" { try fixture.git(["checkout", "-q", "main"], in: clone) }
-            guard case .unsent(let path, let files, let commits, let stashes) = fixture.remove(clone) else {
+            guard case .unsent(let path, let files, let commits, let stashes, _) = fixture.remove(clone) else {
                 Issue.record("Expected the local commit to keep the clone")
                 return
             }
@@ -53,7 +53,7 @@ import Testing
             let clone = try fixture.clone()
             try fixture.write("draft.txt", in: clone)
             try fixture.git(["stash", "push", "-u", "-m", "draft"], in: clone)
-            guard case .unsent(_, let files, let commits, let stashes) = fixture.remove(clone) else {
+            guard case .unsent(_, let files, let commits, let stashes, _) = fixture.remove(clone) else {
                 Issue.record("Expected the stash to keep the clone")
                 return
             }
@@ -153,7 +153,7 @@ import Testing
             try fixture.commit(in: clone)
             try fixture.git(["push", "origin", "feature"], in: clone)
             try fixture.git(["branch", "-D", "feature"], in: fixture.remote)
-            guard case .unsent(_, _, let commits, _) = fixture.remove(clone) else {
+            guard case .unsent(_, _, let commits, _, _) = fixture.remove(clone) else {
                 Issue.record("Expected the stale tracking ref to be pruned")
                 return
             }
@@ -167,7 +167,7 @@ import Testing
             let clone = try fixture.clone()
             try fixture.git(["checkout", "--detach"], in: clone)
             try fixture.commit(in: clone)
-            guard case .unsent(_, _, let commits, _) = fixture.remove(clone) else {
+            guard case .unsent(_, _, let commits, _, _) = fixture.remove(clone) else {
                 Issue.record("Expected the detached commit to keep the clone")
                 return
             }
@@ -185,7 +185,7 @@ import Testing
             try fixture.git(["checkout", "main"], in: clone)
 
             let result = fixture.remove(clone)
-            guard case .unsent(_, let files, let commits, let stashes) = result else {
+            guard case .unsent(_, let files, let commits, let stashes, _) = result else {
                 Issue.record("Expected the tag-only commit to keep the clone")
                 return
             }
@@ -195,6 +195,25 @@ import Testing
                 Issue.record("Expected a card note")
                 return
             }
+
+            try fixture.git(["push", "origin", "refs/tags/draft"], in: clone)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+            #expect(!fixture.exists(clone))
+        }
+    }
+
+    @Test("S3 an unpublished annotated tag on a pushed commit keeps the clone") func unpublishedTag() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "draft", "-m", "Local annotation"], in: clone)
+
+            let result = fixture.remove(clone)
+            #expect(fixture.exists(clone))
+            guard case .note(let note) = cloneNext(result) else {
+                Issue.record("Expected a card note for the unpublished tag")
+                return
+            }
+            #expect(note.contains("Unpushed tags (1): draft"))
 
             try fixture.git(["push", "origin", "refs/tags/draft"], in: clone)
             #expect(fixture.remove(clone) == .removed(path: clone.path))

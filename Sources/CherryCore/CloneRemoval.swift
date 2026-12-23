@@ -3,7 +3,7 @@ import Foundation
 public enum CloneRemoval: Equatable, Sendable {
     case removed(path: String)
     case absent(path: String)
-    case unsent(path: String, files: [String], commits: [String], stashes: [String])
+    case unsent(path: String, files: [String], commits: [String], stashes: [String], tags: [String] = [])
     case notOurs(path: String)
     case failed(path: String, error: String)
 }
@@ -32,12 +32,20 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
         }
 
         // Keep origin's tags separate so fetching cannot overwrite tags created by the task.
-        let originTags = "refs/cherry-flow/origin-tags/*"
+        let originTags = "refs/cherry-flow/origin-tags"
         let fetch = runGit(["fetch", "--prune", "--no-tags", "origin",
-                            "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)"])
+                            "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)/*"])
         guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
-        let log = runGit(["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)"])
+        let log = runGit(["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)/*"])
         guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
+        // Compare tag objects too. An annotation can be unpublished even when its commit is on origin.
+        let localTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/tags"])
+        guard localTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", localTagRefs) }
+        let originTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", originTags])
+        guard originTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", originTagRefs) }
+        let publishedTags = Set(originTagRefs.out.split(separator: "\n"))
+        let tags = localTagRefs.out.split(separator: "\n").filter { !publishedTags.contains($0) }
+            .map { String($0.drop(while: { $0 != " " }).dropFirst()) }
         let stash = runGit(["stash", "list"])
         guard stash.status == 0 else { return cloneGitFailure(path, "stash list", stash) }
 
@@ -55,8 +63,8 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
         }
         let commits = log.out.split(whereSeparator: \.isNewline).map(String.init)
         let stashes = stash.out.split(whereSeparator: \.isNewline).map(String.init)
-        guard files.isEmpty, commits.isEmpty, stashes.isEmpty else {
-            return .unsent(path: path, files: files, commits: commits, stashes: stashes)
+        guard files.isEmpty, commits.isEmpty, stashes.isEmpty, tags.isEmpty else {
+            return .unsent(path: path, files: files, commits: commits, stashes: stashes, tags: tags)
         }
         guard try cloneDirectoryIdentity(folder) == identity else { return .notOurs(path: path) }
         try fs.removeItem(at: folder)
@@ -73,18 +81,20 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
 public func cloneNext(_ result: CloneRemoval) -> WorktreeNext {
     switch result {
     case .removed, .absent, .notOurs: .finished
-    case .unsent(let path, let files, let commits, let stashes):
-        .note(cloneKeptNote(path: path, files: files, commits: commits, stashes: stashes))
+    case .unsent(let path, let files, let commits, let stashes, let tags):
+        .note(cloneKeptNote(path: path, files: files, commits: commits, stashes: stashes, tags: tags))
     case .failed: .retry
     }
 }
 
 /// English because the note is written to the card.
-public func cloneKeptNote(path: String, files: [String], commits: [String], stashes: [String]) -> String {
-    "Cherry Flow kept the local clone `\(path)` because it has work that has not been sent.\n"
+public func cloneKeptNote(path: String, files: [String], commits: [String], stashes: [String], tags: [String] = []) -> String {
+    let note = "Cherry Flow kept the local clone `\(path)` because it has work that has not been sent.\n"
         + "Changed files (\(files.count)): \(files.prefix(10).joined(separator: ", "))\n"
         + "Unpushed commits (\(commits.count)): \(commits.prefix(10).joined(separator: ", "))\n"
         + "Stashes (\(stashes.count)): \(stashes.prefix(10).joined(separator: ", "))"
+    guard !tags.isEmpty else { return note }
+    return note + "\nUnpushed tags (\(tags.count)): \(tags.prefix(10).joined(separator: ", "))"
 }
 
 /// An empty allow-list is a caller error and leaves every folder in place.

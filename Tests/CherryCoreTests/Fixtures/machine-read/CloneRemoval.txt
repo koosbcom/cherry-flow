@@ -3,5 +3,6 @@ Cherry Flow kept the local clone `\()` because it has work that has not been sen
 Changed files (\()): \() # card note
 Unpushed commits (\()): \() # card note
 Stashes (\()): \() # card note
+Unpushed tags (\()): \() # card note
 git not found # cleanup error
 git \() failed (exit \()) # cleanup error
