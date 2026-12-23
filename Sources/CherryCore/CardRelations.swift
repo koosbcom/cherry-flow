@@ -309,20 +309,29 @@ public struct CardDependencyContext: Equatable, Sendable {
 
     public func isSelf(_ candidate: String) -> Bool {
         let key = cardDependencyKey(canonical(candidate))
-        let selfKeys = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map(cardDependencyKey))
-        return selfKeys.contains(key)
+        return selfTargetKeys.contains(key)
     }
 
     public func isKnown(_ candidate: String) -> Bool {
         resolve(candidate) != nil
     }
 
+    private var selfTargetKeys: Set<String> {
+        var out: Set<String> = []
+        if !cardID.isEmpty { out.insert(cardDependencyKey(cardID)) }
+        if !cardShortLink.isEmpty { out.insert(cardDependencyKey(cardShortLink)) }
+        let selfRef = selfReference
+        if !selfRef.isEmpty { out.insert(cardDependencyKey(selfRef)) }
+        return out
+    }
+
     /// True when making this card depend on `candidate` would form a dependency cycle back to this card.
     public func wouldCycle(adding candidate: String) -> Bool {
         let start = canonical(candidate)
-        if isSelf(start) { return true }
-        let targets = Set([cardID, cardShortLink, selfReference].filter { !$0.isEmpty }.map(cardDependencyKey))
-        var visited: Set<String> = [cardDependencyKey(start)]
+        let targets = selfTargetKeys
+        let startKey = cardDependencyKey(start)
+        if targets.contains(startKey) { return true }
+        var visited: Set<String> = [startKey]
         var queue = [start]
         var index = 0
         while index < queue.count {
@@ -336,6 +345,32 @@ public struct CardDependencyContext: Equatable, Sendable {
             }
         }
         return false
+    }
+
+    /// Canonical keys of every card (including self) that would create a dependency cycle if added as a dependency of this card.
+    /// Computed once in O(V + E) via reverse BFS instead of running `wouldCycle` per candidate card.
+    public func cyclicCandidateKeys() -> Set<String> {
+        var reverse: [String: [String]] = [:]
+        reverse.reserveCapacity(dependenciesByCard.count)
+        for (source, deps) in dependenciesByCard {
+            let sourceKey = cardDependencyKey(canonicalIDs[source] ?? canonical(source))
+            for dep in deps {
+                let depKey = cardDependencyKey(canonicalIDs[dep] ?? canonical(dep))
+                reverse[depKey, default: []].append(sourceKey)
+            }
+        }
+        let targets = selfTargetKeys
+        var cyclic = targets
+        var queue = Array(targets)
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            for dependent in reverse[current] ?? [] where cyclic.insert(dependent).inserted {
+                queue.append(dependent)
+            }
+        }
+        return cyclic
     }
 }
 
@@ -522,6 +557,7 @@ private struct PreservedLine {
 }
 
 private func splitProjectRulesBlock(_ desc: String) -> (body: String, suffix: String) {
+    guard desc.contains("<project-rules ") else { return (desc, "") }
     let matches = desc.matches(of: #/(?:\r\n|\r|\n){2}## Project rules(?:\r\n|\r|\n){2}<project-rules /#)
     for match in matches.reversed() where desc.range(of: "</project-rules>", range: match.range.upperBound..<desc.endIndex) != nil {
         return (String(desc[..<match.range.lowerBound]), String(desc[match.range.lowerBound...]))
@@ -569,7 +605,7 @@ private struct CodeFence: Equatable {
 }
 
 /// CommonMark fenced code block opener: 0-3 leading spaces, 3+ backticks (with no backticks in info string) or 3+ tildes.
-private func openingCodeFence(in line: String) -> CodeFence? {
+private func openingCodeFence(in line: Substring) -> CodeFence? {
     var idx = line.startIndex
     var spaces = 0
     while idx < line.endIndex && line[idx] == " " && spaces < 3 {
@@ -590,7 +626,7 @@ private func openingCodeFence(in line: String) -> CodeFence? {
 }
 
 /// CommonMark fenced code block closer: 0-3 leading spaces, same fence char with length >= opening length, trailing spaces/tabs only.
-private func isClosingCodeFence(_ line: String, for fence: CodeFence) -> Bool {
+private func isClosingCodeFence(_ line: Substring, for fence: CodeFence) -> Bool {
     var idx = line.startIndex
     var spaces = 0
     while idx < line.endIndex && line[idx] == " " && spaces < 3 {
@@ -606,10 +642,57 @@ private func isClosingCodeFence(_ line: String, for fence: CodeFence) -> Bool {
     return line[idx...].allSatisfy { $0 == " " || $0 == "\t" }
 }
 
+private func isSectionHeading(_ line: Substring) -> Bool {
+    line.firstMatch(of: /^##\s/) != nil
+}
+
 /// The card header before the first markdown `## ` section heading (skipping CommonMark fenced code blocks).
-func cardMetadataHeader(_ body: String) -> String {
-    let lines = splitLinesPreservingStructure(body)
-    return headerLineIndices(in: lines).map { lines[$0].text }.joined(separator: "\n")
+/// Streams line-by-line and stops at the first section heading so large card bodies are never scanned or split.
+public func cardMetadataHeader(_ body: String) -> String {
+    guard !body.isEmpty else { return "" }
+    var out: [Substring] = []
+    var activeFence: CodeFence?
+    let scalars = body.unicodeScalars
+    var start = scalars.startIndex
+    var index = start
+
+    func processLine(_ line: Substring) -> Bool {
+        if let fence = activeFence {
+            if isClosingCodeFence(line, for: fence) {
+                activeFence = nil
+            }
+            return true
+        }
+        if let opened = openingCodeFence(in: line) {
+            activeFence = opened
+            return true
+        }
+        if isSectionHeading(line) { return false }
+        out.append(line)
+        return true
+    }
+
+    while index < scalars.endIndex {
+        let scalar = scalars[index]
+        if scalar == "\r" {
+            let line = Substring(scalars[start..<index])
+            if !processLine(line) { return out.joined(separator: "\n") }
+            let next = scalars.index(after: index)
+            index = (next < scalars.endIndex && scalars[next] == "\n") ? scalars.index(after: next) : next
+            start = index
+        } else if scalar == "\n" {
+            let line = Substring(scalars[start..<index])
+            if !processLine(line) { return out.joined(separator: "\n") }
+            index = scalars.index(after: index)
+            start = index
+        } else {
+            index = scalars.index(after: index)
+        }
+    }
+    if start < scalars.endIndex {
+        _ = processLine(Substring(scalars[start..<scalars.endIndex]))
+    }
+    return out.joined(separator: "\n")
 }
 
 /// Line indices in the header area (before the first `## ` heading and outside CommonMark fenced code blocks).
@@ -617,17 +700,18 @@ private func headerLineIndices(in lines: [PreservedLine]) -> [Int] {
     var indices: [Int] = []
     var activeFence: CodeFence?
     for (i, line) in lines.enumerated() {
+        let slice = line.text[...]
         if let fence = activeFence {
-            if isClosingCodeFence(line.text, for: fence) {
+            if isClosingCodeFence(slice, for: fence) {
                 activeFence = nil
             }
             continue
         }
-        if let opened = openingCodeFence(in: line.text) {
+        if let opened = openingCodeFence(in: slice) {
             activeFence = opened
             continue
         }
-        if line.text.firstMatch(of: /^##\s/) != nil { break }
+        if isSectionHeading(slice) { break }
         indices.append(i)
     }
     return indices
@@ -1312,6 +1396,7 @@ public func cardRelationDependencySuggestions(
     excluding current: [String],
     context: CardDependencyContext
 ) -> (project: [CardDependencyOption], other: [CardDependencyOption]) {
+    let cyclic = context.cyclicCandidateKeys()
     var seen = Set(current.map { cardDependencyKey(context.canonical($0)) })
     var projectOut: [CardDependencyOption] = []
     var otherOut: [CardDependencyOption] = []
@@ -1321,8 +1406,8 @@ public func cardRelationDependencySuggestions(
         let ref = context.canonical(id)
         let candidate = isValidCardDependencyID(ref) ? ref : context.canonical(shortLink)
         guard isValidCardDependencyID(candidate) else { return }
-        guard !context.isSelf(candidate), !context.wouldCycle(adding: candidate) else { return }
-        guard seen.insert(cardDependencyKey(candidate)).inserted else { return }
+        let candidateKey = cardDependencyKey(candidate)
+        guard !cyclic.contains(candidateKey), seen.insert(candidateKey).inserted else { return }
         let option = CardDependencyOption(id: candidate, cardID: id, title: title, project: cardProject, list: list)
         if sameName(cardProject, project) {
             projectOut.append(option)
@@ -1352,4 +1437,100 @@ public func cardRelationDependencySuggestions(
 private func cfNumber(_ id: String) -> Int? {
     guard id.hasPrefix("CF-") else { return nil }
     return Int(id.dropFirst(3))
+}
+
+/// Shares card metadata and dependency context between renders of the card panel.
+public struct CardRelationsBoardIndex: Equatable, Sendable {
+    private let dependencyContext: CardDependencyContext
+    private let titlesByKey: [String: String]
+    private let taskIDsByKey: [String: String]
+    public let descriptionsByCardID: [String: String]
+    public let shortLinksByCardID: [String: String]
+    public let boardRepos: Set<String>
+    public let taskReposSet: Set<String>
+    public let cardReposByProject: [String: Set<String>]
+
+    public init(
+        lists: [TrelloList],
+        tasks: [TaskItem] = [],
+        dispatcher: DispatcherData? = nil,
+        resolvedCards: [ResolvedCardInfo] = []
+    ) {
+        dependencyContext = CardDependencyContext(
+            cardID: "",
+            lists: lists,
+            dispatcher: dispatcher,
+            resolvedCards: resolvedCards
+        )
+
+        var titles: [String: String] = [:]
+        var descs: [String: String] = [:]
+        var shortLinks: [String: String] = [:]
+
+        func recordTitle(_ title: String, id: String, shortLink: String) {
+            let idKey = cardDependencyKey(id)
+            if !idKey.isEmpty && titles[idKey] == nil { titles[idKey] = title }
+            let shortKey = cardDependencyKey(shortLink)
+            if !shortKey.isEmpty && titles[shortKey] == nil { titles[shortKey] = title }
+        }
+
+        var taskIDs: [String: String] = [:]
+        var allBoardRepos: Set<String> = []
+        var taskRepoValues: Set<String> = []
+        var projectCardRepos: [String: Set<String>] = [:]
+
+        for list in lists {
+            for card in list.cards {
+                if descs[card.id] == nil { descs[card.id] = card.desc }
+                if shortLinks[card.id] == nil { shortLinks[card.id] = card.shortLink }
+                recordTitle(parseTitle(card.name).title, id: card.id, shortLink: card.shortLink)
+            }
+        }
+        for task in tasks {
+            recordTitle(task.title, id: task.id, shortLink: task.shortLink)
+            let idKey = cardDependencyKey(task.id)
+            if !idKey.isEmpty && taskIDs[idKey] == nil { taskIDs[idKey] = task.id }
+            let shortKey = cardDependencyKey(task.shortLink)
+            if !shortKey.isEmpty && taskIDs[shortKey] == nil { taskIDs[shortKey] = task.id }
+            for repo in task.cardRepos { allBoardRepos.insert(repo) }
+            if let repo = task.repo {
+                allBoardRepos.insert(repo)
+                taskRepoValues.insert(repo)
+                projectCardRepos[task.project, default: []].insert(repo)
+            }
+            if let cardRepo = task.cardRepo { allBoardRepos.insert(cardRepo) }
+        }
+
+        for info in resolvedCards {
+            recordTitle(info.title, id: info.id, shortLink: info.shortLink)
+        }
+
+        self.titlesByKey = titles
+        self.taskIDsByKey = taskIDs
+        self.descriptionsByCardID = descs
+        self.shortLinksByCardID = shortLinks
+        self.boardRepos = allBoardRepos
+        self.taskReposSet = taskRepoValues
+        self.cardReposByProject = projectCardRepos
+    }
+
+    public func context(for cardID: String, shortLink: String = "") -> CardDependencyContext {
+        var context = dependencyContext
+        context.cardID = cardID
+        context.cardShortLink = shortLink
+        return context
+    }
+
+    public func isKnown(_ raw: String) -> Bool {
+        dependencyContext.isKnown(raw)
+    }
+
+    public func title(for ref: String) -> String? {
+        titlesByKey[cardDependencyKey(dependencyContext.resolve(ref) ?? ref)]
+    }
+
+    public func taskID(for ref: String) -> String? {
+        guard let resolved = dependencyContext.resolve(ref) else { return nil }
+        return taskIDsByKey[cardDependencyKey(resolved)]
+    }
 }

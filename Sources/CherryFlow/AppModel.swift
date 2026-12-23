@@ -33,12 +33,16 @@ final class AppModel {
     private(set) var reviewLoad: [RepoReviews] = []
     private(set) var files: Source<DispatcherData> {
         get { dispatcherSource.state }
-        set { dispatcherSource.state = newValue }
+        set {
+            if newValue.value != dispatcherSource.state.value { invalidateCardRelationsIndex() }
+            dispatcherSource.state = newValue
+        }
     }
     private(set) var trello: Source<[TrelloList]> {
         get { boardSource.state }
         set {
             if newValue.value != boardSource.state.value {
+                invalidateCardRelationsIndex()
                 cardsByID = Dictionary(newValue.value?.lazy.flatMap(\.cards).map { ($0.id, $0) } ?? [],
                                        uniquingKeysWith: { first, _ in first })
             }
@@ -132,6 +136,8 @@ final class AppModel {
     @ObservationIgnored var chatBusyCards: Set<String> = [] // cards a chat Apply is reading or writing, from its check to its write
     @ObservationIgnored private(set) var repoBusinesses: [String: String] = [:] // config.json's repo → business, for step 12's chat
     @ObservationIgnored private(set) var configBusinesses: Set<String> = [] // config.json's businesses, for step 12's chat
+    @ObservationIgnored private(set) var configServedRepos: Set<String> = [] // config.json's own repo keys, avoiding disk reads during UI renders (CF-506)
+    private(set) var servedReposVersion: UInt64 = 0 // bumped only when config.json repos/businesses change (CF-506)
     private(set) var boardCards: [FeatureCard] = []
     var jobProblems: [String: String] = [:] // what a helper could not do, by deliverable (set by AppModel+SinglePR14.swift too)
     private(set) var starting: Set<String> = [] // deliverables whose helper is being started
@@ -173,6 +179,9 @@ final class AppModel {
     @ObservationIgnored var unresolvedCardProbes: [CardRelationsOrigin: Set<String>] = [:] // CF-504: avoids re-polling truly missing deps every board tick
     @ObservationIgnored var savedCardDescriptions: [CardRelationsDraftKey: SavedCardDescription] = [:] // CF-504: guards saved edits against stale board polls
     @ObservationIgnored var boardWriteSeq: UInt64 = 0 // CF-504: monotonic write counter for board read reconciliation
+    var cardRelationsIndexRevision: UInt64 = 0 // lets panels observe when their cached board data changes
+    @ObservationIgnored var cachedCardRelationsIndex: (revision: UInt64, origin: CardRelationsOrigin, index: CardRelationsBoardIndex)?
+    @ObservationIgnored var cachedDependencyPickerOptions: (revision: UInt64, origin: CardRelationsOrigin, cardID: String, excluding: [String], options: (project: [CardDependencyOption], other: [CardDependencyOption]))?
     private(set) var busyCards: Set<String> = [] // a move or comment is on its way
     private(set) var taskDraft = TaskDraftState()
 
@@ -446,12 +455,22 @@ final class AppModel {
         let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
         struct Served: Decodable { struct Repo: Decodable {}; var repos: [String: Repo] }
         let own = data.flatMap { try? JSONDecoder().decode(Served.self, from: $0) }.map { Set($0.repos.keys) }
+        let businesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
         // Only the added repos the dispatcher kit will take (same rules as the overrides file).
-        let added = acceptedAddedRepos(step9ByProject, configBusinesses: data.flatMap { dispatcherBusinesses(config: $0) } ?? [], configRepos: own ?? [], configTaken: configTaken(data))
-        repos = own.map { $0.union(added.keys) }
-        repoBusinesses = data.map(configRepoBusinesses) ?? [:]
-        configBusinesses = data.flatMap { dispatcherBusinesses(config: $0) } ?? []
+        let added = acceptedAddedRepos(step9ByProject, configBusinesses: businesses, configRepos: own ?? [], configTaken: configTaken(data))
+        let nextConfigServed = own ?? []
+        let nextRepos = own.map { $0.union(added.keys) }
+        let nextRepoBusinesses = data.map(configRepoBusinesses) ?? [:]
+        let changed = configServedRepos != nextConfigServed
+            || repos != nextRepos
+            || repoBusinesses != nextRepoBusinesses
+            || configBusinesses != businesses
+        configServedRepos = nextConfigServed
+        repos = nextRepos
+        repoBusinesses = nextRepoBusinesses
+        configBusinesses = businesses
         helper = data.flatMap { loadHelperSetup($0, added: added) }
+        if changed { servedReposVersion &+= 1 }
     }
 
     func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
@@ -712,6 +731,7 @@ final class AppModel {
     private func publishBoard(_ presentation: BoardPresentation) {
         let next = presentation.snapshot
         if next.tasks != snapshot.tasks {
+            invalidateCardRelationsIndex()
             var index: [String: Int] = [:]
             let before = colors
             for (project, tasks) in Dictionary(grouping: next.tasks, by: \.project) { colors.release(project: project, live: Set(tasks.compactMap(\.topic))) }
@@ -750,9 +770,12 @@ final class AppModel {
     var menuDecisions: [Decision] {
         let shown = withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger) // CF-287: an approval sent back leaves Needs you
         let ready = followsSendBacks
-            ? conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
-                                       help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)")
-            : shown // CF-494: withhold unverified/stale approvals and replace unresolved conflicts with help requests
+            ? withPendingApprovals(shown, offered:
+                questionCheckedDecisions(
+                    conflictCheckedDecisions(shown, cards: files.value?.cards ?? [:], verified: sendBack15.ledger.verifiedApprovals,
+                                             help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)"),
+                    cards: files.value?.cards ?? [:], ledger: sendBack15.ledger, now: now, board: "\(store)"))
+            : shown // CF-494: unverified/stale approvals show as being checked, unresolved conflicts as help requests
         return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
@@ -1497,15 +1520,13 @@ final class AppModel {
             return .notSent("")
         }
         let from = folder
-        let result = await send(item, from: from)
+        // The builder hears about a merge conflict whatever the answer is. What goes back into the box is only what was typed.
+        var going = item
+        going.text = answerWithConflict(item.text, ask: item.ask, check: sendBack15.ledger.questionChecks[item.id])
+        let result = await send(going, from: from)
         switch result {
         case .sent(let window):
-            if folder == from {
-                var followed = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
-                followed.followUp = overrideAfter(item.text, typed: item.typed, window: window)
-                sent[item.id] = followed
-                comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
-            }
+            if folder == from { follow(going, window) }
             vaultAnswer(card: item.id, title: item.title, text: item.text)
             say(String(localized: "Answer sent. The dispatcher reads it within a minute.", table: "AppMessages", bundle: .cherry))
             chatAnswerSettled(card: item.id, event: .sent)
@@ -1522,6 +1543,27 @@ final class AppModel {
         // Read again soon to show where it went, unless Trello asked for a pause.
         switch result { case .notSent(let why), .unsure(let why): if !why.contains(trelloBusy) { hurryTrello() }; default: break }
         return result
+    }
+
+    private func follow(_ item: PendingAnswer, _ window: AnswerWindow) {
+        var followed = FollowedAnswer(card: item.id, window: window, title: item.title, at: Date())
+        followed.followUp = overrideAfter(item.text, typed: item.typed, window: window)
+        sent[item.id] = followed
+        comments[item.id, default: []].append(TrelloComment(at: Date(), text: item.text))
+    }
+
+    /// Sends an answer the app wrote itself, such as a merge conflict for the builder: no 5 seconds, nothing in the user's box.
+    func answerWithoutUndo(card: String, title: String, text: String, ask: TrelloComment) async -> SendBackProblem? {
+        guard !answered(card) else { return SendBackProblem(message: String(localized: "An answer for this card is already on its way.", table: "AppMessages", bundle: .cherry)) }
+        let from = folder, item = PendingAnswer(id: card, title: title, text: text, typed: false, ask: ask, sendAt: Date())
+        switch await send(item, from: from) {
+        case .sent(let window):
+            if folder == from { follow(item, window) }
+            return nil
+        case .notSent(let why), .unsure(let why):
+            commentsSeen[card] = nil // read the question again
+            return SendBackProblem(message: why)
+        }
     }
 
     private func send(_ item: PendingAnswer, from folder: String) async -> SendResult {
@@ -1629,6 +1671,7 @@ final class AppModel {
     }
 
     private func resetCardDetails() {
+        invalidateCardRelationsIndex()
         detailSource = UUID()
         openTask = nil
         details = [:]

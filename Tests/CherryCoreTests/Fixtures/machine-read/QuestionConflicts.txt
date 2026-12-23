@@ -1,0 +1,12 @@
+# English sentences in QuestionConflicts.swift that stay English, because the builder, the dispatcher or the card reads them.
+# One `<string> # <reason>` per line; `\()` stands for an interpolation, as in the source.
+
+Resolve the merge conflict first: # builder answer
+\() \() (head \()) conflicts with \(). # builder answer
+Look in your worktree first: if the conflict is already resolved in commits that were not pushed, validate and push them instead of starting over. # builder answer
+Otherwise run git fetch origin \(), merge origin/\() into the PR branch and resolve every conflict, keeping what both sides intended. Run the repo's lint and tests, push to the same branch without force, and confirm that GitHub reports the pushed head as MERGEABLE. # builder answer
+Then continue the card. If a question or review finding is still open, handle it or ask again. # builder answer
+(Cherry Flow wrote this part from the state of the pull request.) # builder answer
+The builder was asked to resolve this conflict and pushed nothing new since. # structured conflict help request
+retry from where you stopped. # a reply the app sends, compared in lowercase
+retry the checks. # a reply the app sends, compared in lowercase

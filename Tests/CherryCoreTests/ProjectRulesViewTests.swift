@@ -50,22 +50,24 @@ import Testing
         #expect(asked.filter { !keys.contains($0.key) }.map { "\($0.file): \($0.key)" } == [])
     }
 
-    /// CF-469: the four switches, in order, each with its label and its line of explanation.
+    /// The switches, in order, each with its label and its line of explanation.
     static let switches: [(label: String, line: String)] = [
         ("Publish a GitHub release on every merge into the base branch, also merges made outside the app.",
          "The release is made with your gh login, so it starts every workflow of the repo that runs on release."),
         ("Auto-merge",
          "Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings."),
+        ("Feature branch auto-merge",
+         "Merges PRs with green required checks when the base is outside main and the repo's default branch."),
         ("Refactor after each delivery",
          "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed."),
         ("Lint required",
          "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."),
     ]
 
-    @Test("CF-469 Rules… shows release, auto-merge, refactor and lint switches in that order, each with its line")
-    func fourSwitches() throws {
+    @Test("AC2 Rules… shows every rule switch in order with its description")
+    func ruleSwitches() throws {
         let text = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
-        #expect(text.matches(of: /Toggle\(isOn:/).count == 4)
+        #expect(text.matches(of: /Toggle\(isOn:/).count == Self.switches.count)
         var last = text.startIndex
         for s in Self.switches {
             for key in [s.label, s.line] {

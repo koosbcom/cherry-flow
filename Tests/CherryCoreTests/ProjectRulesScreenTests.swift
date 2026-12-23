@@ -50,6 +50,44 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(again.autoMerge == true && again.refactor == false && again.lint == false)
     }
 
+    @Test("AC1 a legacy rules file keeps every existing rule and starts with feature auto-merge off")
+    func legacyFeatureAutoMerge() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+            {"Storefront":{"release":true,"releaseSince":1,"autoMerge":true,"autoMergeSince":2,
+            "refactor":true,"refactorSince":3,"lint":true,"lintSince":4,"text":"Keep PRs small"}}
+            """.utf8).write(to: url)
+        let rules = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(rules == ProjectRules(release: true, releaseSince: Date(timeIntervalSinceReferenceDate: 1),
+                                      autoMerge: true, autoMergeSince: Date(timeIntervalSinceReferenceDate: 2),
+                                      refactor: true, refactorSince: Date(timeIntervalSinceReferenceDate: 3),
+                                      lint: true, lintSince: Date(timeIntervalSinceReferenceDate: 4), text: "Keep PRs small"))
+        #expect(!rules.autoMergeFeature && rules.autoMergeFeatureSince == nil)
+    }
+
+    @Test("AC2 feature auto-merge alone can save, keeps its first date, and clears the date when turned off")
+    func featureAutoMergeStamp() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        var screen = opened("Storefront", url)
+        #expect(!screen.autoMergeFeature && !screen.canSave)
+        screen.autoMergeFeature = true
+        #expect(screen.canSave)
+        screen.save(now: ago(30))
+
+        var again = opened("Storefront", url)
+        #expect(again.autoMergeFeature && !again.autoMerge)
+        again.text = "Keep PRs small"
+        again.save(now: noon)
+        let on = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(on.autoMergeFeature && on.autoMergeFeatureSince == ago(30))
+
+        again.autoMergeFeature = false
+        again.save(now: noon)
+        let off = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(!off.autoMergeFeature && off.autoMergeFeatureSince == nil)
+    }
+
     @Test("D3 refactor and lint each enable Save and are written with their dates; turning one off clears it") func refactorAndLint() throws {
         let url = rulesFile(); defer { cleanUp(url) }
         var screen = opened("Storefront", url)

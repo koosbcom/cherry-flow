@@ -335,6 +335,10 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     /// CF-494 (F3): cards whose builder stopped without pushing while the PR still conflicts. Keeps the merge approval
     /// suspended and presents the structured conflict help request (conflicting files and both sides' intent) to the user.
     public var conflictHelp: [String: ConflictHelpState] = [:]
+    /// What the last look at the PR behind each open question found (QuestionConflicts.swift).
+    public var questionChecks: [String: QuestionCheck] = [:]
+    /// The PR and head each builder was already given a conflict for as the answer to a question, so it happens once per commit.
+    public var questionConflictSent: [String: String] = [:]
     /// CF-494 (F2, F7, F8): approvals confirmed `MERGEABLE` on a specific `(pr, head, ask, baseHead)` at `verifiedAt`,
     /// persisted in `send-backs.json` so both the Mac and the iPad gate approvals identically.
     public var verifiedApprovals: [String: ApprovalVerification] = [:]
@@ -346,6 +350,8 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         followed = try c.decodeIfPresent([String: SentBack].self, forKey: .followed) ?? [:]
+        questionChecks = try c.decodeIfPresent([String: QuestionCheck].self, forKey: .questionChecks) ?? [:]
+        questionConflictSent = try c.decodeIfPresent([String: String].self, forKey: .questionConflictSent) ?? [:]
         held = try c.decodeIfPresent([String: HeldSendBack].self, forKey: .held) ?? [:]
         owed = try c.decodeIfPresent([String: [String]].self, forKey: .owed) ?? [:]
         handled = try c.decodeIfPresent([String: TrelloComment].self, forKey: .handled) ?? [:]
@@ -429,6 +435,7 @@ private func builderText(pr: URL?, current: PRMergeState, note: String) -> Strin
     if current.conflicts {
         let base = current.baseBranch
         lines.append("The PR also conflicts with \(base): fetch and merge origin/\(base), resolve the conflicts with \(base) locally preserving both sides' intent (never discard one side's changes or force-push unless necessary), validate the resolution locally with the repo's lint and tests, push to the same branch, and confirm GitHub reports MERGEABLE on the published head SHA (not UNKNOWN, CONFLICTING, or DIRTY) before declaring the PR ready. Ask the user for help only if a product decision is needed or you cannot resolve it, listing every conflicting file and what each side intended.")
+        lines.append(unpushedWorkFirst)
     }
     lines.append(n.isEmpty ? "Sergio sent it back without a note. Read the PR again, fix what is wrong, and push to the same branch." : "Sergio's note, quoted:\n" + quoted(n))
     lines.append("Push to the same branch: the dispatcher verifies the new head again. End with the same RESULT line as before.")
@@ -445,6 +452,7 @@ private func firstLine(_ s: String) -> String {
 }
 
 extension Decision {
-    /// "Approve to ship" can also go back to the builder, with a note.
-    public var canSendBack: Bool { kind == .merge && card != nil }
+    /// "Approve to ship" can also go back to the builder, with a note. So can the conflict that stands in for one: the
+    /// dispatcher reads no comment there, so this is the only way to reach the builder.
+    public var canSendBack: Bool { (kind == .merge || conflictHelp) && card != nil }
 }

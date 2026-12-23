@@ -1,6 +1,6 @@
 import Foundation
 
-/// One project's rules: the four ready-made rules (GitHub release, auto-merge, refactor, lint), each off by default and
+/// One project's ready-made rules, each off by default and
 /// dated when turned on, and the owner's free text.
 public struct ProjectRules: Codable, Equatable, Sendable {
     public var release: Bool
@@ -8,6 +8,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     public var releaseSince: Date?
     public var autoMerge: Bool
     public var autoMergeSince: Date?
+    public var autoMergeFeature: Bool
+    public var autoMergeFeatureSince: Date?
     public var refactor: Bool
     public var refactorSince: Date?
     public var lint: Bool
@@ -15,12 +17,15 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     public var text: String
 
     public init(release: Bool = false, releaseSince: Date? = nil, autoMerge: Bool = false, autoMergeSince: Date? = nil,
+                autoMergeFeature: Bool = false, autoMergeFeatureSince: Date? = nil,
                 refactor: Bool = false, refactorSince: Date? = nil, lint: Bool = false, lintSince: Date? = nil,
                 text: String = "") {
         self.release = release
         self.releaseSince = releaseSince
         self.autoMerge = autoMerge
         self.autoMergeSince = autoMergeSince
+        self.autoMergeFeature = autoMergeFeature
+        self.autoMergeFeatureSince = autoMergeFeatureSince
         self.refactor = refactor
         self.refactorSince = refactorSince
         self.lint = lint
@@ -29,7 +34,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case release, releaseSince, autoMerge, autoMergeSince, refactor, refactorSince, lint, lintSince, text
+        case release, releaseSince, autoMerge, autoMergeSince, autoMergeFeature, autoMergeFeatureSince
+        case refactor, refactorSince, lint, lintSince, text
     }
 
     // Written by hand: synthesized Codable fails on a missing key, so an older file would load as an empty book and the
@@ -40,6 +46,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
         releaseSince = try c.decodeIfPresent(Date.self, forKey: .releaseSince)
         autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge) ?? false
         autoMergeSince = try c.decodeIfPresent(Date.self, forKey: .autoMergeSince)
+        autoMergeFeature = try c.decodeIfPresent(Bool.self, forKey: .autoMergeFeature) ?? false
+        autoMergeFeatureSince = autoMergeFeature ? try c.decodeIfPresent(Date.self, forKey: .autoMergeFeatureSince) : nil
         refactor = try c.decodeIfPresent(Bool.self, forKey: .refactor) ?? false
         refactorSince = try c.decodeIfPresent(Date.self, forKey: .refactorSince)
         lint = try c.decodeIfPresent(Bool.self, forKey: .lint) ?? false
@@ -53,6 +61,10 @@ public struct ProjectRules: Codable, Equatable, Sendable {
         try c.encodeIfPresent(releaseSince, forKey: .releaseSince)
         try c.encode(autoMerge, forKey: .autoMerge)
         try c.encodeIfPresent(autoMergeSince, forKey: .autoMergeSince)
+        if autoMergeFeature {
+            try c.encode(autoMergeFeature, forKey: .autoMergeFeature)
+            try c.encodeIfPresent(autoMergeFeatureSince, forKey: .autoMergeFeatureSince)
+        }
         try c.encode(refactor, forKey: .refactor)
         try c.encodeIfPresent(refactorSince, forKey: .refactorSince)
         try c.encode(lint, forKey: .lint)
@@ -65,6 +77,10 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     /// Same stamping as `setRelease`.
     public mutating func setAutoMerge(_ on: Bool, now: Date) { Self.set(on, now: now, &autoMerge, &autoMergeSince) }
     /// Same stamping as `setRelease`.
+    public mutating func setAutoMergeFeature(_ on: Bool, now: Date) {
+        Self.set(on, now: now, &autoMergeFeature, &autoMergeFeatureSince)
+    }
+    /// Same stamping as `setRelease`.
     public mutating func setRefactor(_ on: Bool, now: Date) { Self.set(on, now: now, &refactor, &refactorSince) }
     /// Same stamping as `setRelease`.
     public mutating func setLint(_ on: Bool, now: Date) { Self.set(on, now: now, &lint, &lintSince) }
@@ -76,7 +92,7 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     }
 
     /// No rule on and no free text: nothing worth keeping.
-    public var isEmpty: Bool { !release && !autoMerge && !refactor && !lint && ruleLines(text).isEmpty }
+    public var isEmpty: Bool { !release && !autoMerge && !autoMergeFeature && !refactor && !lint && ruleLines(text).isEmpty }
 }
 
 /// A rule judges only what happened at or after it was turned on: `at` is the moment of the fact it judges
@@ -177,7 +193,7 @@ public func withoutProjectRulesBlock(_ desc: String) -> String {
     return String(desc[..<start.lowerBound] + desc[end.upperBound...])
 }
 
-/// Short lines for the hover card: one per rule that is on (release, auto-merge, refactor, lint), then up to three lines
+/// Short lines for the hover card: one per rule that is on, then up to three lines
 /// of free text and "+N more".
 public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
     guard let rules else { return [] }
@@ -185,6 +201,7 @@ public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {
     // One line per rule that is on, before the free text; they don't count toward its three lines.
     if rules.release { out.append(coreText("GitHub release on", table: "ProjectRules")) }
     if rules.autoMerge { out.append(coreText("Auto-merge on", table: "ProjectRules")) }
+    if rules.autoMergeFeature { out.append(coreText("Feature branch auto-merge on", table: "ProjectRules")) }
     if rules.refactor { out.append(coreText("Refactor after each delivery on", table: "ProjectRules")) }
     if rules.lint { out.append(coreText("Lint required on", table: "ProjectRules")) }
     let lines = ruleLines(rules.text)
