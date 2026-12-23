@@ -648,7 +648,7 @@ private func isSectionHeading(_ line: Substring) -> Bool {
 
 /// The card header before the first markdown `## ` section heading (skipping CommonMark fenced code blocks).
 /// Streams line-by-line and stops at the first section heading so large card bodies are never scanned or split.
-func cardMetadataHeader(_ body: String) -> String {
+public func cardMetadataHeader(_ body: String) -> String {
     guard !body.isEmpty else { return "" }
     var out: [Substring] = []
     var activeFence: CodeFence?

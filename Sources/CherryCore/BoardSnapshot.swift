@@ -134,6 +134,7 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt))
         }
     }
+    snapshot.tasks = withWaits(snapshot.tasks)
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.
     let byName = Dictionary(Set(snapshot.projectOf.values).map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
     for s in dispatcher.cards.values where snapshot.projectOf[s.shortLink] == nil { snapshot.projectOf[s.shortLink] = s.business.flatMap { byName[$0.lowercased()] } }
