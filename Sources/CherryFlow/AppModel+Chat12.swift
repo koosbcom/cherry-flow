@@ -45,11 +45,7 @@ extension AppModel {
             chat.problem = String(localized: "Pick a project first, so the agent reads only that project.", table: "AppMessages", bundle: .cherry)
             return
         }
-        // One Claude session reads one project: another project starts a new conversation.
-        if let asked = chatProjectAsked, asked != project {
-            newChat()
-            say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
-        }
+        changeChatProject(to: project)
         guard let claude = chat.usingBackup ? "claude" : findClaude() else {
             chat.problem = String(localized: "Claude Code was not found. Install it, then ask again.", table: "AppMessages", bundle: .cherry)
             if !pendingAttachments.isEmpty { chatAttachments = pendingAttachments }
@@ -57,6 +53,7 @@ extension AppModel {
         }
         let context = chatContext(screen: shown.screen, project: project, openTask: shown.card, pickedDecision: shown.decision, pickedDeliverable: shown.deliverable)
         let epoch = chatEpoch
+        chatProjectAsked = project
         // The question shows at once as a pending turn and the field empties (CF-272); `ask` answers that same turn.
         let before = chat.turns.count
         chat.begin(text, context: context, attachments: pendingAttachments)
@@ -64,8 +61,12 @@ extension AppModel {
         chatAttachments = []
         chatAttachmentProblem = nil
 
-        let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard, claude: URL(fileURLWithPath: claude))
         let dispatcher = folder
+        let clonePaths = await prepareChatClones(project: project)
+        guard epoch == chatEpoch else { return }
+        chat.clonePaths = clonePaths
+        let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard,
+                                claude: URL(fileURLWithPath: claude), clonePaths: clonePaths)
         let reader = try? await trelloAccess().reader
         var material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
@@ -108,7 +109,6 @@ extension AppModel {
             catch { session.problem = String(localized: "Could not save chat proposals: \(error.localizedDescription)", table: "AppMessages", bundle: .cherry) }
         }
         chat = session
-        if chat.id != nil { chatProjectAsked = project }
         chatDraft = CherryCore.chatDraft(after: outcome, current: chatDraft)
         if case .failed = outcome, !pendingAttachments.isEmpty {
             let currentIDs = Set(chatAttachments.map(\.id))
@@ -173,13 +173,14 @@ extension AppModel {
 
     /// The model's values `chatMaterial` needs, copied on the main actor without looking at any card; the per-card work is
     /// done by `assembleChatMaterial` off it. Only the projects' added repos are read here (a few projects, not cards).
-    private func chatInputs(project: String, selected: String?, claude: URL) -> ChatInputs {
+    private func chatInputs(project: String, selected: String?, claude: URL, clonePaths: [SessionClone]) -> ChatInputs {
         let othersAdded = step9ByProject.keys.filter { !sameName($0, project) }.reduce(into: Set<String>()) { $0.formUnion(addedRepoNames($1)) }
         return ChatInputs(
             project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
             details: details.mapValues(\.comments), cached: comments,
             served: repos ?? [], businesses: repoBusinesses, configBusinesses: configBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
-            keptBusiness: step9(project).business, helperRepos: helper?.repos ?? [:], vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
+            keptBusiness: step9(project).business, configuredRepos: Set(sessionCloneRepos(step: step9(project))), clonePaths: clonePaths,
+            vaults: vaultStatus, claude: claude, support: AppModel.support, selected: selected
         )
     }
 
@@ -294,14 +295,21 @@ extension AppModel {
 
     // MARK: New chat and launch
 
+    private func changeChatProject(to project: String) {
+        guard let asked = chatProjectAsked, asked != project else { return }
+        newChat(changingTo: project)
+        say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
+    }
+
     /// Starts over: drops the conversation, its session and its proposals. A turn or write still running is dropped too.
-    func newChat() {
+    func newChat(changingTo project: String? = nil) {
+        resetChatClones(changingTo: project)
         chatEpoch += 1
         chat.owner?.revoke() // a turn of this conversation still running can no longer write proposals.json
         chat.owner = ChatOwner()
         // A first turn may have saved on its copy before `askChat` published it: give New chat the folder so it clears that file.
         if !sample, chat.store == nil { chat.store = ChatProposalStore(support: AppModel.support, owner: chat.owner) }
-        chatProjectAsked = nil
+        chatProjectAsked = project
         chatApplying.removeAll()
         chat.newChat()
         chatDraft = ""
@@ -342,7 +350,8 @@ struct ChatInputs: Sendable {
     var added: Set<String>
     var addedByOthers: Set<String>
     var keptBusiness: String?
-    var helperRepos: [String: HelperSetup.Repo]
+    var configuredRepos: Set<String>
+    var clonePaths: [SessionClone]
     var vaults: [VaultProjectStatus]
     var claude: URL
     var support: URL
@@ -365,10 +374,10 @@ private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async 
     }
     let repos = chatRepoContext(project: i.project, tasks: i.tasks, served: i.served, added: i.added, addedByOthers: i.addedByOthers,
                                 businesses: i.businesses, configBusinesses: i.configBusinesses, keptBusiness: i.keptBusiness)
-    let folders = i.helperRepos.compactMapValues { $0.folder.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    let folders = Dictionary(i.clonePaths.map { ($0.repo, $0.path) }, uniquingKeysWith: { first, _ in first })
     let vault = i.vaults.first { $0.project == i.project }?.folder
     func material(history: [String: String]) -> ChatMaterial {
-        chatMaterial(project: i.project, projectRepos: repos.project, unassignedRepos: repos.unassigned, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
+        chatMaterial(project: i.project, projectRepos: repos.project.union(i.configuredRepos), unassignedRepos: repos.unassigned, tasks: i.tasks, descs: descs, comments: comments, repoFolders: folders,
                      history: history, vault: vault, claude: i.claude, support: i.support, selected: i.selected)
     }
     // History only for the clones `chatMaterial` keeps, so no other repo is read.

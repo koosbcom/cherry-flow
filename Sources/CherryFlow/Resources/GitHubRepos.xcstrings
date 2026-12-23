@@ -1,0 +1,332 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Add a project from GitHub repositories (⇧⌘N)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionar um projeto a partir de repositórios do GitHub (⇧⌘N)"
+          }
+        }
+      }
+    },
+    "Archived": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Arquivado"
+          }
+        }
+      }
+    },
+    "Authorize your GitHub token for the organization %@ to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para a organização %@ para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Authorize your GitHub token for the organization with ID %@ to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para a organização de ID %@ para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Authorize your GitHub token for your SAML organizations to see their repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorize o token do GitHub para suas organizações com SAML para ver os repositórios."
+          }
+        }
+      }
+    },
+    "Choose a GitHub owner for the vault.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha um proprietário no GitHub para o vault."
+          }
+        }
+      }
+    },
+    "Choose at least one GitHub repository.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha pelo menos um repositório do GitHub."
+          }
+        }
+      }
+    },
+    "Choose the GitHub repositories for this project.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Escolha os repositórios do GitHub deste projeto."
+          }
+        }
+      }
+    },
+    "Create the T3 workspace": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Criar o espaço de trabalho do T3"
+          }
+        }
+      }
+    },
+    "Created the private vault repository %@/%@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositório privado do vault %@/%@ criado."
+          }
+        }
+      }
+    },
+    "Draft the project sheet (⌘↩)": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rascunhar a ficha do projeto (⌘↩)"
+          }
+        }
+      }
+    },
+    "GitHub CLI could not load repositories (exit %lld).": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O GitHub CLI não conseguiu carregar os repositórios (código %lld)."
+          }
+        }
+      }
+    },
+    "GitHub could not create the private vault repository. %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O GitHub não conseguiu criar o repositório privado do vault. %@"
+          }
+        }
+      }
+    },
+    "GitHub returned an unreadable repository list.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O GitHub retornou uma lista de repositórios que não pôde ser lida."
+          }
+        }
+      }
+    },
+    "Install the GitHub CLI, then reload repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instale o GitHub CLI e recarregue os repositórios."
+          }
+        }
+      }
+    },
+    "Loading GitHub repositories…": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Carregando repositórios do GitHub…"
+          }
+        }
+      }
+    },
+    "No GitHub repositories available.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum repositório do GitHub disponível."
+          }
+        }
+      }
+    },
+    "No repositories match your search.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum repositório corresponde à busca."
+          }
+        }
+      }
+    },
+    "Preparing the project sheet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparando a ficha do projeto"
+          }
+        }
+      }
+    },
+    "Reload repositories": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recarregar repositórios"
+          }
+        }
+      }
+    },
+    "Repositories": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios"
+          }
+        }
+      }
+    },
+    "Review the purpose, risks and rules before locking the sheet.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confira o propósito, os riscos e as regras antes de travar a ficha."
+          }
+        }
+      }
+    },
+    "Review the selected repositories and the project rules on the sheet.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confira os repositórios selecionados e as regras do projeto na ficha."
+          }
+        }
+      }
+    },
+    "Saved %@'s settings and GitHub repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurações e repositórios do GitHub de %@ salvos."
+          }
+        }
+      }
+    },
+    "Search GitHub repositories": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscar repositórios do GitHub"
+          }
+        }
+      }
+    },
+    "Selected repositories: %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios selecionados: %lld"
+          }
+        }
+      }
+    },
+    "Set up the vault and its private repository": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurar o vault e seu repositório privado"
+          }
+        }
+      }
+    },
+    "Sign in with gh auth login, then reload repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre com gh auth login e recarregue os repositórios."
+          }
+        }
+      }
+    },
+    "The interviewer is drafting the project sheet": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O entrevistador está rascunhando a ficha do projeto"
+          }
+        }
+      }
+    },
+    "Use a project name that can name a workspace.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use um nome de projeto válido para a pasta de trabalho."
+          }
+        }
+      }
+    },
+    "probe": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        }
+      }
+    },
+    "the T3 workspace": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "o espaço de trabalho do T3"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

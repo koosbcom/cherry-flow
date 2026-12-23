@@ -1,5 +1,6 @@
 import AppKit
 import CherryCore
+import OSLog
 import SwiftUI
 
 /// Starts reading without waiting for a window, and stays quiet when macOS starts the app at login.
@@ -16,7 +17,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
         MenuBarItem.shared.install(model: AppModel.shared)
         if BoardPerf.active { NSApp.activate() }
+        AppModel.shared.sweepSessionClonesAtLaunch()
         AppModel.shared.start()
+        installTaskCloneKit()
+    }
+
+    private func installTaskCloneKit() {
+        let model = AppModel.shared
+        guard !model.sample,
+              let kit = Bundle.main.url(forResource: "task-clone", withExtension: nil, subdirectory: "kits") else { return }
+        let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
+        Task {
+            let result = await Task.detached(priority: .utility) {
+                let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+                return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
+            }.value
+            let log = Logger(subsystem: "app.cherryflow.mac", category: "task-clone")
+            switch result {
+            case .notInstalled: log.info("Dispatcher not installed")
+            case .alreadyApplied: log.info("Task clone kit already applied")
+            case .applied: log.info("Task clone kit applied")
+            case .failed(let reason):
+                log.error("Task clone kit failed: \(reason)")
+                model.kitInstallWarning = reason
+            }
+        }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

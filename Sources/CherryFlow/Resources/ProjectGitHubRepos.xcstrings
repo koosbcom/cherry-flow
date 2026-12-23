@@ -1,0 +1,52 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "%@ is already listed for this project.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ já está na lista de repositórios deste projeto."
+          }
+        }
+      }
+    },
+    "%@ is not listed for this project.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ não está na lista de repositórios deste projeto."
+          }
+        }
+      }
+    },
+    "Use a GitHub owner/name for %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use o formato proprietário/nome do GitHub para %@."
+          }
+        }
+      }
+    },
+    "probe": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

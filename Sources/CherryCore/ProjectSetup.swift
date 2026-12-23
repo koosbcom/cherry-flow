@@ -293,10 +293,10 @@ func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, conf
     if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append(coreText("config.json already has %@, and keeps it", table: "AddProject", repo)) }
     if others.contains(where: { $0 != repo && $0.lowercased() == repo.lowercased() }) { out.append(coreText("another added repo is also named %@ but for case", table: "AddProject", repo)) }
     if trimmed(r.t3Project).isEmpty { out.append(coreText("%@ has no T3 project yet", table: "AddProject", repo)) }
-    if !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append(coreText("%@'s folder %@ is not an absolute path", table: "AddProject", repo, r.localPath)) }
+    if !r.localPath.isEmpty, !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append(coreText("%@'s folder %@ is not an absolute path", table: "AddProject", repo, r.localPath)) }
     if trimmed(r.baseBranch).isEmpty { out.append(coreText("%@ has no base branch", table: "AddProject", repo)) }
     if configTaken.contains(r.t3Project) { out.append(coreText("%@'s T3 project %@ is one config.json's repos use", table: "AddProject", repo, r.t3Project)) }
-    if configTaken.contains(r.localPath) { out.append(coreText("%@'s folder %@ is one config.json's repos use", table: "AddProject", repo, r.localPath)) }
+    if !r.localPath.isEmpty, configTaken.contains(r.localPath) { out.append(coreText("%@'s folder %@ is one config.json's repos use", table: "AddProject", repo, r.localPath)) }
     for p in [r.builder, r.verifier] + (r.decider.map { [$0] } ?? []) where !providers.contains(p.provider) || p.model.isEmpty {
         out.append(p.provider.isEmpty ? coreText("%@ has no usable model on any provider", table: "AddProject", repo) : coreText("%@ has no usable model on %@", table: "AddProject", repo, p.provider)); break
     }
@@ -379,7 +379,14 @@ func addedSection(projects: [String: ProjectStep9], configBusinesses: Set<String
             section.repos[repo] = entry
         }
     }
-    return section.businesses.isEmpty && section.repos.isEmpty ? nil : section
+    let removed = projects.values.reduce(into: [String: Date]()) { all, step in
+        all.merge(step.removedRepos ?? [:], uniquingKeysWith: max)
+    }
+    if !removed.isEmpty {
+        let formatter = ISO8601DateFormatter()
+        section.removedRepos = removed.mapValues { formatter.string(from: $0) }
+    }
+    return section.businesses.isEmpty && section.repos.isEmpty && removed.isEmpty ? nil : section
 }
 
 /// The added repos the dispatcher kit will take: what the app serves, so New Feature… plans only for repos that get built.

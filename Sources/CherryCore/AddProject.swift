@@ -39,6 +39,8 @@ public struct AddedSection: Codable, Equatable, Sendable {
     public var businesses: [String: Int] = [:]
     /// "owner/name" → repo.
     public var repos: [String: AddedRepo] = [:]
+    /// "owner/name" → ISO 8601 removal timestamp, for the dispatcher to stop work on the repo.
+    public var removedRepos: [String: String]?
     public init() {}
 }
 
@@ -132,6 +134,8 @@ public struct SheetRepo: Codable, Equatable, Sendable {
         self.needsRequiredCheck = needsRequiredCheck; self.t3Project = t3Project; self.worktree = worktree; self.repoRules = repoRules; self.verifierRules = verifierRules
         self.planLimited = planLimited
     }
+
+    public var rulesKey: String { folder.isEmpty ? github : folder }
 }
 
 public struct ProjectSheet: Codable, Equatable, Sendable {
@@ -145,6 +149,7 @@ public struct ProjectSheet: Codable, Equatable, Sendable {
     public var devName: String?, devURL: String?, prodName: String?, prodURL: String?
     public var vaultOwner: String?           // GitHub owner for the vault repo and new repos
     public var existing = ExistingProject()
+    public var usesGitHubWorkspace: Bool { !repos.isEmpty && repos.allSatisfy { $0.folder.isEmpty } }
     public init(name: String, business: String) { self.name = name; self.business = business }
 }
 
@@ -337,6 +342,7 @@ public enum SetupStepKind: Codable, Equatable, Hashable, Sendable {
     case vault                       // vault folder (existing kept) and its private repo offer (step 8 flow)
     case createRemote(repo: String)  // gh repo create --private (asks)
     case push(repo: String)          // add origin, push the base branch (asks; check-private first when present)
+    case t3Workspace                 // One shared T3 workspace for the GitHub repos
     case t3Project(folder: String)   // `t3 project add <folder>`, then the id from `t3ctl projects`
     case dispatcher                  // ProjectStep9.added → overrides file
     case onboardingCards             // AGENTS.md / CLAUDE.md per repo, required check where missing
@@ -364,18 +370,22 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
     } else {
         steps.append(SetupStep(kind: .vault))
     }
-    for r in sheet.repos where r.createRemote {
-        steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
-        steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
-    }
-    var folders: Set<String> = []
-    for r in sheet.repos where r.t3Project == nil {
-        let folder = t3Folder(for: r.folder, detected: detected)
-        guard folders.insert(folder).inserted else { continue }
-        if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
-            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
-        } else {
-            steps.append(SetupStep(kind: .t3Project(folder: folder)))
+    if sheet.usesGitHubWorkspace {
+        steps.append(SetupStep(kind: .t3Workspace))
+    } else {
+        for r in sheet.repos where r.createRemote {
+            steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
+            steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
+        }
+        var folders: Set<String> = []
+        for r in sheet.repos where r.t3Project == nil {
+            let folder = t3Folder(for: r.folder, detected: detected)
+            guard folders.insert(folder).inserted else { continue }
+            if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
+                steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
+            } else {
+                steps.append(SetupStep(kind: .t3Project(folder: folder)))
+            }
         }
     }
     let served = Set(e.repos)

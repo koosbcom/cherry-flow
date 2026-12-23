@@ -337,9 +337,14 @@ public final class Store {
         }
     }
 
-    public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil) throws {
+    public func comment(_ idOrAlias: String, _ text: String, by: Author, at: Date? = nil, once: Bool = false) throws {
         let c = try need(idOrAlias), when = at.map { $0.timeIntervalSince1970 } ?? stamp()
-        try db.transaction { try refuseOnDelivered(c, by: by); try applyComment(c, text, by: by, at: when) }
+        try db.transaction {
+            if once, !(try db.query("SELECT 1 FROM comments WHERE card = ? AND author = ? AND text = ? LIMIT 1",
+                                    [.int(c.seq), .text(by.raw), .text(text)])).isEmpty { return }
+            try refuseOnDelivered(c, by: by)
+            try applyComment(c, text, by: by, at: when)
+        }
     }
 
     /// CF-312: whether the user marked the card delivered and it is still in Done that way: the last move was the user's,

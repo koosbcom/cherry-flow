@@ -1141,7 +1141,22 @@
    "-": "English"
   }
  },
+ "GitHubRepos": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "MarkDelivered": {
+  "probe": {
+   "-": "English"
+  }
+ },
+ "ProjectGitHubRepos": {
+  "probe": {
+   "-": "English"
+  }
+ },
+ "ProjectRepos": {
   "probe": {
    "-": "English"
   }
@@ -1197,6 +1212,11 @@
    "plural.one": "%lld fallback",
    "plural.other": "%lld fallbacks"
   },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "SessionClones": {
   "probe": {
    "-": "English"
   }
@@ -1274,6 +1294,11 @@
   }
  },
  "SinglePRSync": {
+  "probe": {
+   "-": "English"
+  }
+ },
+ "TaskClone": {
   "probe": {
    "-": "English"
   }

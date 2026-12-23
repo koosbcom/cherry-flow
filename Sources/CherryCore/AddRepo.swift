@@ -107,6 +107,12 @@ public func addRepoRows(detected: [DetectedRepo], existing: ExistingProject, own
     draftSheet(name: "", detected: detected, existing: existing, owner: owner, ownerPlanLimited: ownerPlanLimited).repos
 }
 
+/// A GitHub repo is registered without a permanent checkout.
+public func addRepoRow(github: String, baseBranch: String) -> SheetRepo {
+    SheetRepo(folder: "", github: github, createRemote: false, baseBranch: baseBranch,
+              requireCi: false, needsRequiredCheck: false)
+}
+
 /// Standardizes a local folder path for deduplication and persistence.
 public func normalizeLinkedFolder(_ path: String) -> String {
     let p = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
@@ -242,6 +248,15 @@ public func isPushableBranch(_ b: String) -> Bool {
 /// Whether GitHub's `repo` has `branch`, asked of the folder's remote that points at it (origin, upstream or any name), else of
 /// its GitHub URL: true, false, or nil when Git could not tell. Never prompts.
 public func githubHasBranch(folder: String, repo: String, branch: String, runner: any CommandRunner) -> Bool? {
+    if folder.isEmpty {
+        guard (try? validateGitHubRepo(repo)) != nil, isPushableBranch(branch) else { return nil }
+        let ref = "refs/heads/\(branch)"
+        let encoded = branch.split(separator: "/").map { strict(String($0)) }.joined(separator: "/")
+        let answer = runner.run(["gh", "api", "--hostname", "github.com", "repos/\(repo)/git/ref/heads/\(encoded)", "--jq", ".ref"],
+                                in: FileManager.default.temporaryDirectory)
+        if answer.status == 0 { return answer.out.trimmingCharacters(in: .whitespacesAndNewlines) == ref }
+        return answer.err.contains("(HTTP 404)") ? false : nil
+    }
     let dir = URL(fileURLWithPath: folder, isDirectory: true)
     let names = runner.run(["git", "remote"], in: dir).out.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
     let named = names.first { n in
@@ -276,11 +291,14 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
         steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
         steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
     }
-    for r in repos where !r.createRemote && unpushed.contains(r.github) {
+    for r in repos where !r.folder.isEmpty && !r.createRemote && unpushed.contains(r.github) {
         steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
     }
+    if repos.contains(where: { $0.folder.isEmpty && $0.t3Project == nil }) {
+        steps.append(SetupStep(kind: .t3Workspace))
+    }
     var folders: Set<String> = []
-    for r in repos {
+    for r in repos where !r.folder.isEmpty {
         let id = r.t3Project ?? existing.t3Projects[r.folder]
         let folder = id != nil ? r.folder : t3Folder(for: r.folder, detected: detected)
         guard folders.insert(folder).inserted else { continue }
@@ -291,7 +309,7 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
         }
     }
     steps.append(SetupStep(kind: .dispatcher))
-    steps.append(SetupStep(kind: .onboardingCards))
+    if repos.contains(where: { !$0.folder.isEmpty }) { steps.append(SetupStep(kind: .onboardingCards)) }
     return steps
 }
 
@@ -333,6 +351,9 @@ public struct RepoDraft: Codable, Equatable, Sendable, Identifiable {
     public var foldersSaved: Bool = false
     /// Empty until Add: then the checklist.
     public var steps: [SetupStep] = []
+    public var choosingGitHub: Bool?
+    public var githubEditSaved: Bool?
+    public var replacingGitHubRepo: String?
     public var createdRepos: Set<String> = []
     public var t3Added: Set<String> = []
     public var created: Date

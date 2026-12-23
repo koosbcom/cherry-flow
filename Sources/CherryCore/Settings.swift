@@ -221,6 +221,11 @@ public struct ProjectStep9: Codable, Equatable, Sendable {
     public var added: AddedProject?
     /// CF-500: local non-git folders linked to this project. Nil when none.
     public var folders: [String]?
+    /// Nil until migrated. An empty list means the project has no repos.
+    public var githubRepos: [String]?
+    public var githubReposMigratedAt: Date?
+    public var removedRepos: [String: Date]?
+    public var pendingRepoRemovalNotices: [RepoRemovalNotice]?
     public init() {}
 }
 

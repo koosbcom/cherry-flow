@@ -271,6 +271,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
     public var createdAt: Date
     public var touchedAt: Date
     public var archivedAt: Date?
+    public var sessionClones: DraftSessionClones?
     /// Lines he reopened that the interviewer must ask again.
     public var reopened: Set<DeliverableField>
     /// What he added with "One more thing", until the interviewer's next reply. A lock proposal that follows it may change answered lines.
@@ -324,6 +325,7 @@ public struct FeatureDraft: Codable, Equatable, Identifiable, Sendable {
         files = try c.decodeIfPresent([FeatureFile].self, forKey: .files) ?? []
         language = try c.decodeIfPresent(OutputLanguage.self, forKey: .language)
         questionLimit = try c.decodeIfPresent(Int.self, forKey: .questionLimit)
+        sessionClones = try c.decodeIfPresent(DraftSessionClones.self, forKey: .sessionClones)
     }
 
     private enum PreviousProviderKey: String, CodingKey { case interviewerProvider }

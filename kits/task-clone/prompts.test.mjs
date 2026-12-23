@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { originals } from "./fixtures/original-prompts.mjs";
+
+const samples = {
+  card_id: "CF-100",
+  card_title: "Add a greeting",
+  card_url: "cherryflow://card/CF-100",
+  card_desc: "Repo: example/greetings",
+  repo: "example/greetings",
+  base: "feature/greetings",
+  clone_path: "/tmp/Example Workspace/greetings",
+  read_paths: ["/tmp/Example Workspace/reference"],
+  step8: "Read the project notes.",
+  pr_url: "https://github.com/example/greetings/pull/1",
+  head: "bbbbbbb",
+  decisions: "none",
+  repo_rules: "none",
+  prev_head: "aaaaaaa",
+  sergio: "none",
+  ledger: "F1: OPEN",
+  replies: "Fixed F1",
+  scope: "Review the changes since the last head.",
+  stage: "local",
+  feature: "Greetings",
+  approved_pins: "none",
+};
+
+const fill = (template, vars) => template.replace(/\{\{(\w+)\}\}/g, (_, key) =>
+  Object.hasOwn(vars, key) ? vars[key] : "{{" + key + "}}");
+
+const prompt = (name) => readFileSync(new URL("prompts/" + name, import.meta.url), "utf8");
+const installer = fileURLToPath(new URL("install-prompts.mjs", import.meta.url));
+const install = (mode, folder) => spawnSync(process.execPath, [installer, mode, folder], { encoding: "utf8" });
+const backup = (name) => name + ".before-task-clone";
+
+function fixture(t) {
+  const folder = mkdtempSync(join(tmpdir(), "task-clone prompts "));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  for (const [name, source] of Object.entries(originals)) writeFileSync(join(folder, name), source);
+  return folder;
+}
+
+function snapshot(folder) {
+  return Object.fromEntries(readdirSync(folder).sort().map((name) => {
+    const path = join(folder, name);
+    const { ino, mtimeMs } = statSync(path);
+    return [name, { text: readFileSync(path, "utf8"), ino, mtimeMs }];
+  }));
+}
+
+for (const name of Object.keys(originals)) {
+  test(name + " uses and renders the task clone", () => {
+    const source = prompt(name);
+    assert.match(source, /\{\{clone_path\}\}/);
+    assert.match(source, /\{\{read_paths\}\}/);
+    assert.doesNotMatch(source, /worktree\s+add|\{\{local_path\}\}/);
+    const existing = fill(prompt("existingPr.md"), samples);
+    const rendered = fill(source, { ...samples, existing_pr: existing });
+    assert.ok(rendered.includes(samples.clone_path));
+    assert.ok(rendered.includes(samples.read_paths[0]));
+    assert.doesNotMatch(rendered, /\{\{/);
+  });
+}
+
+test("the builder can continue a PR when D6 fills the nested template without clone variables", () => {
+  const d6Fill = (template, vars) => template.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key] ?? "");
+  const existing = d6Fill(prompt("existingPr.md"), { pr_url: samples.pr_url, card_id: samples.card_id });
+  const rendered = d6Fill(prompt("builder.md"), { ...samples, existing_pr: existing });
+  assert.ok(rendered.indexOf(samples.clone_path) < rendered.indexOf(samples.pr_url));
+  assert.match(existing, /from the task clone/);
+  assert.doesNotMatch(existing, /cd\s+`{2}|\{\{/);
+});
+
+test("check is read-only and apply backs up originals once", (t) => {
+  const folder = fixture(t);
+  const before = snapshot(folder);
+  const check = install("check", folder);
+  assert.equal(check.status, 0, check.stderr);
+  assert.deepEqual(snapshot(folder), before);
+
+  const applied = install("apply", folder);
+  assert.equal(applied.status, 0, applied.stderr);
+  const after = snapshot(folder);
+  assert.equal(Object.keys(after).length, 2 * Object.keys(originals).length);
+  for (const [name, source] of Object.entries(originals)) {
+    assert.equal(after[name].text, prompt(name));
+    assert.equal(after[backup(name)].text, source);
+  }
+
+  const repeatedCheck = install("check", folder);
+  assert.equal(repeatedCheck.status, 0, repeatedCheck.stderr);
+  const repeatedApply = install("apply", folder);
+  assert.equal(repeatedApply.status, 0, repeatedApply.stderr);
+  assert.deepEqual(snapshot(folder), after);
+});
+
+test("check and apply refuse a changed anchor before writing any file", (t) => {
+  const folder = fixture(t);
+  writeFileSync(join(folder, "stage.md"), originals["stage.md"].replace("Work in your own worktrees", "Use a different workspace"));
+  const before = snapshot(folder);
+  for (const mode of ["check", "apply"]) {
+    const result = install(mode, folder);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /stage\.md.*anchor/i);
+    assert.deepEqual(snapshot(folder), before);
+  }
+});
+
+test("apply rejects an unrelated backup before changing any prompt", (t) => {
+  const folder = fixture(t);
+  writeFileSync(join(folder, backup("stage.md")), "unrelated backup");
+  const before = snapshot(folder);
+  const result = install("apply", folder);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /stage\.md\.before-task-clone/i);
+  assert.deepEqual(snapshot(folder), before);
+});
