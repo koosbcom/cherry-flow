@@ -61,6 +61,7 @@ extension AppModel {
         chatAttachments = []
         chatAttachmentProblem = nil
 
+        let dispatcher = folder
         let clonePaths = await prepareChatClones(project: project)
         guard epoch == chatEpoch else { return }
         chat.clonePaths = clonePaths
@@ -70,6 +71,8 @@ extension AppModel {
         var material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
         material.projectRules = projectRulesText(project)
+        await addChatBuilderModels(to: &material, dispatcher: dispatcher)
+        guard epoch == chatEpoch, dispatcher == folder else { return }
 
         // `ask` runs on a copy, because an @Observable property can't stay borrowed across the await.
         var session = chat
@@ -186,8 +189,9 @@ extension AppModel {
     /// Applies one proposal as the user. The card is read again from the board first and compared with what was checked;
     /// the card stays busy from that read until its write ends, and the write goes to the board that read came from.
     /// In `--sample` nothing is read or sent.
-    func applyChat(_ id: String) {
+    func applyChat(_ id: String, confirmedModelChange: Bool = false) {
         guard let item = chat.proposal(id: id), item.state == .ready, !chatApplying.contains(id) else { return }
+        guard item.proposal.kind != .changeModel || confirmedModelChange else { return }
         let target = chatTask(item.proposal.card)
         if sample {
             guard chat.apply(id, current: chatCardSnapshot(target)) != nil else { return }
@@ -208,6 +212,7 @@ extension AppModel {
                 if let target { chatBusyCards.remove(target.id) }
             }
             var current: CardSnapshot?
+            var modelChoices: Set<String> = []
             var activity: Date?
             if let target {
                 guard case .read(let now, let readActivity) = await chatFreshCard(target, on: board) else {
@@ -217,9 +222,14 @@ extension AppModel {
                 current = now
                 activity = readActivity
             }
+            if item.proposal.kind == .changeModel, let currentCard = current?.card {
+                current?.builderModel = await readChatBuilderModel(card: currentCard, dispatcher: from)
+                await readModelIDs()
+                modelChoices = chatModelChoices(known: modelIDs)
+            }
             // The proposal belongs to the conversation and board it was checked on.
             guard epoch == chatEpoch, board == store, from == folder else { return }
-            guard let write = chat.apply(id, current: current) else { return }
+            guard let write = chat.apply(id, current: current, modelChoices: modelChoices, confirmedModelChange: confirmedModelChange) else { return }
             await sendChatWrite(write, id: id, activity: activity, board: board, epoch: epoch)
         }
     }
@@ -231,6 +241,8 @@ extension AppModel {
             let result = await requestReadyTaskStart(card: card, activity: activity)
             guard epoch == chatEpoch else { return }
             chat.finished(id, ok: result == .started, message: startTaskMessage(result))
+        case .changeModel(let card, let before, let model):
+            await applyChatBuilderModel(card: card, before: before, model: model, proposal: id, board: board, epoch: epoch)
         case .refused(let why):
             chat.finished(id, ok: false, message: why)
         case .outbox(let card, let text):
