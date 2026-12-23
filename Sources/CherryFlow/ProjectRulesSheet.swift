@@ -1,8 +1,7 @@
 import CherryCore
 import SwiftUI
 
-/// CF-413: the Rules… sheet of one project, drawn over CherryCore's `ProjectRulesScreen`: four switches (CF-469: release,
-/// auto-merge, refactor, lint; all off until turned on) and the owner's free text. What may be saved, the counter, the warnings and the write are all decided there.
+/// The Rules… sheet draws the switches and free text saved by CherryCore's `ProjectRulesScreen`.
 struct ProjectRulesSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -16,6 +15,9 @@ struct ProjectRulesSheet: View {
     }
     private var autoMerge: Binding<Bool> {
         Binding(get: { model.projectRulesScreen?.autoMerge ?? false }, set: { model.projectRulesScreen?.autoMerge = $0 })
+    }
+    private var autoMergeFeature: Binding<Bool> {
+        Binding(get: { model.projectRulesScreen?.autoMergeFeature ?? false }, set: { model.projectRulesScreen?.autoMergeFeature = $0 })
     }
     private var refactor: Binding<Bool> {
         Binding(get: { model.projectRulesScreen?.refactor ?? false }, set: { model.projectRulesScreen?.refactor = $0 })
@@ -47,6 +49,12 @@ struct ProjectRulesSheet: View {
                     Toggle(isOn: autoMerge) { Text("Auto-merge", tableName: "ProjectRules", bundle: .cherry) }
                         .toggleStyle(.switch)
                     Text("Turns on auto-merge in every repo of this project, with today's rule (two-way, small, every check green) and the owner's locks. You can still turn one repo off in Settings.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: autoMergeFeature) { Text("Feature branch auto-merge", tableName: "ProjectRules", bundle: .cherry) }
+                        .toggleStyle(.switch)
+                    Text("Merges PRs with green required checks when the base is outside main and the repo's default branch.", tableName: "ProjectRules", bundle: .cherry)
                         .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 4) {

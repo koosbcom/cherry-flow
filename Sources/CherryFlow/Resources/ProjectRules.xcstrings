@@ -150,6 +150,34 @@
         }
       }
     },
+    "Feature branch auto-merge" : {
+      "comment" : "Rules… sheet: switch for merging PRs that target feature branches.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Feature branch auto-merge"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge automático em branches de feature"
+          }
+        }
+      }
+    },
+    "Feature branch auto-merge on" : {
+      "comment" : "Hover card: the feature branch auto-merge rule is on.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge automático em branches de feature ligado"
+          }
+        }
+      }
+    },
     "Folders" : {
       "localizations" : {
         "pt-BR" : {
@@ -201,6 +229,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lint obrigatório ligado"
+          }
+        }
+      }
+    },
+    "Merges PRs with green required checks when the base is outside main and the repo's default branch." : {
+      "comment" : "Rules… sheet: description of the feature branch auto-merge rule.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merges PRs with green required checks when the base is outside main and the repo's default branch."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faz merge de PRs com os checks obrigatórios verdes quando a base é diferente de main e da branch padrão do repo."
           }
         }
       }
