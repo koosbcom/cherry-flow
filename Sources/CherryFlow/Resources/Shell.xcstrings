@@ -748,6 +748,16 @@
         }
       }
     },
+    "Blocked by %@, which is in %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloqueado por %1$@, que está em %2$@"
+          }
+        }
+      }
+    },
     "Blocked %@ times": {
       "localizations": {
         "pt-BR": {
@@ -2642,6 +2652,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Em verificação"
+          }
+        }
+      }
+    },
+    "Waiting for %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando %@"
           }
         }
       }

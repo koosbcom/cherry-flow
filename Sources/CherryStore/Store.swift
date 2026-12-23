@@ -280,13 +280,15 @@ public final class Store {
     }
 
     /// CF-473: why a move to Done must wait for lint, or nil. Only with the project's lint rule on, for a card created at or
-    /// after `lintSince`, whose `Repo:` is `configured` in the lint book; a `Lint setup:` card passes. `adding` is a comment the
+    /// after `lintSince`, whose `Repo:` is `configured` in the lint book; a `Lint setup:` card passes.
+    /// A stage card passes too: it has no PR, so no CI `Lint:` line can ever reach it, and approving it would loop. Its code was
+    /// gated on the task cards, and what merges it (a promote card, or the single PR's rollout) needs the PR's checks green. `adding` is a comment the
     /// same request writes, judged as the newest one.
     private func lintRefusal(_ c: StoredCard, listName: String, adding: String? = nil) throws -> String? {
         guard ListKind(listName: listName) == .done, let lintBook, projectRules != nil,
               let row = try db.query("SELECT name, desc, created FROM cards WHERE seq = ?", [.int(c.seq)]).first else { return nil }
         let desc = row[1].text ?? "", created = Date(timeIntervalSince1970: row[2].real ?? 0)
-        guard lintSetupRepo(desc) == nil, let repo = repoLine(desc),
+        guard lintSetupRepo(desc) == nil, stageLine(cardMetadataHeader(desc)) == nil, let repo = repoLine(desc),
               let rules = try projectRulesFor(name: row[0].text ?? "", names: try shownNames())?.rules,
               rules.lint, ruleActive(since: rules.lintSince, at: created),
               let entry = LintBook.load(url: lintBook)[repo: repo] else { return nil }
