@@ -40,14 +40,14 @@ struct Board {
         return found
     }
 
-    func wait<T>(_ endpoint: String, _ read: ([String: AXUIElement]) -> T?) throws -> T {
-        let deadline = stamp() + 30_000_000_000
+    func wait<T>(_ endpoint: String, seconds: UInt64 = 30, sleepMicros: useconds_t = 5_000, _ read: ([String: AXUIElement]) -> T?) throws -> T {
+        let deadline = stamp() + seconds * 1_000_000_000
         var listed: [String] = []
         while stamp() < deadline {
             let current = elements()
             if let value = read(current) { return value }
             listed = current.keys.sorted()
-            usleep(5_000)
+            usleep(sleepMicros)
         }
         throw Failure("Timed out at \(endpoint). Observed \(listed.prefix(55))")
     }
@@ -75,6 +75,149 @@ struct Board {
         let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
         guard status == .success else { throw Failure("AXPress failed with \(status.rawValue)") }
     }
+}
+
+struct DetailContent: Decodable {
+    let description: String
+    let comments: [String]
+    let count: Int
+}
+
+struct ExternalMove: Decodable {
+    let socket: String
+    let fromList: String
+    let toList: String
+    let fromColumn: String
+    let toColumn: String
+    let fromStatus: String
+    let toStatus: String
+    let windowSeconds: UInt64
+}
+
+struct Acceptance: Decodable {
+    let content: [String: DetailContent]
+    let alternateCard: String?
+    let move: ExternalMove?
+}
+
+func strings(_ element: AXUIElement) -> [String] {
+    [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute]
+        .compactMap { attribute(element, $0) as String? }
+}
+
+func visibleLabels(_ app: AXUIElement) -> [(String, AXUIElement)] {
+    var pending: [AXUIElement] = attribute(app, kAXWindowsAttribute) ?? []
+    var result: [(String, AXUIElement)] = []
+    while let element = pending.popLast() {
+        let names = [kAXChildrenAttribute, kAXRoleAttribute] as CFArray
+        var reply: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, [], &reply) == .success,
+              let values = reply as? [Any], values.count == 2 else { continue }
+        if let role = values[1] as? String, [kAXStaticTextRole, kAXTextAreaRole].contains(role) {
+            result += strings(element).map { ($0, element) }
+        }
+        pending.append(contentsOf: values[0] as? [AXUIElement] ?? [])
+    }
+    return result
+}
+
+func detailIdentity(_ nodes: [String: AXUIElement], project: String, card: String) -> [String]? {
+    let description = "perf-description|\(card)", prefix = "perf-comments|\(card)|"
+    guard nodes[description] != nil,
+          !nodes.keys.contains(where: { $0.hasPrefix("perf-description|") && $0 != description }),
+          let state = nodes.keys.first(where: { $0.hasPrefix(prefix) }),
+          let count = Int(state.dropFirst(prefix.count)), count >= 0 else { return nil }
+    return [project, card, String(count)]
+}
+
+func checkContent(_ board: Board, card: String, content: DetailContent) throws {
+    let wanted = [content.description] + content.comments
+    let original = visibleLabels(board.app).map(\.0)
+    let needsExpansion = !original.contains(content.description)
+    if needsExpansion { try board.press(board.button("perf-description|\(card)")) }
+    let observed = try board.wait("visible text for \(card)", seconds: 5) { _ -> [String]? in
+        let labels = visibleLabels(board.app).map(\.0)
+        let found = wanted.compactMap { text in labels.first { $0 == text } }
+        return found.count == wanted.count ? found : nil
+    }
+    try emit(["action": "content", "card": card, "description": observed[0], "comments": Array(observed.dropFirst())])
+    if needsExpansion { try board.press(board.button("perf-description|\(card)")) }
+}
+
+func rapidDetails(_ board: Board, project: String, card: String, alternate: String,
+                  content: [String: DetailContent]) throws {
+    let sequence = [card, alternate, card, alternate]
+    let tiles = board.elements()
+    for (index, target) in sequence.enumerated() {
+        guard let tile = tiles["perf-card|\(project)|\(target)"] else {
+            throw Failure("Missing rapid card target \(target)")
+        }
+        let started = stamp()
+        try board.press(tile)
+        try report("rapid-card-press", index, started, [project, target])
+    }
+    let start = stamp()
+    let identity = try board.wait("final rapid card") { detailIdentity($0, project: project, card: alternate) }
+    try report("rapid-card-final", 0, start, identity)
+    guard let expected = content[alternate] else { throw Failure("Missing detail expectation") }
+    try checkContent(board, card: alternate, content: expected)
+}
+
+func frame(_ element: AXUIElement) -> CGRect? {
+    guard let position: CFTypeRef = attribute(element, kAXPositionAttribute),
+          let size: CFTypeRef = attribute(element, kAXSizeAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+    var point = CGPoint.zero
+    var extent = CGSize.zero
+    guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &point),
+          AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &extent) else { return nil }
+    return CGRect(origin: point, size: extent)
+}
+
+func columnSnapshot(_ board: Board, nodes: [String: AXUIElement], project: String, card: String,
+                    column: String, status: String) -> [String]? {
+    guard let tile = nodes["perf-card|\(project)|\(card)"], let bounds = frame(tile),
+          strings(tile).contains(where: { $0.contains(status) }),
+          let windows: [AXUIElement] = attribute(board.app, kAXWindowsAttribute),
+          windows.compactMap(frame).contains(where: { $0.contains(CGPoint(x: bounds.midX, y: bounds.midY)) })
+    else { return nil }
+    let headings = visibleLabels(board.app)
+    let heading = headings.first { text, element in
+        guard text == column, let header = frame(element) else { return false }
+        return header.midX >= bounds.minX && header.midX <= bounds.maxX && header.maxY < bounds.minY
+    }
+    return heading == nil ? nil : [project, card, column, status]
+}
+
+func externalMove(_ board: Board, project: String, card: String, move: ExternalMove) throws {
+    try board.press(board.projectButton(project))
+    let previous = try board.wait("card in original column") {
+        columnSnapshot(board, nodes: $0, project: project, card: card, column: move.fromColumn, status: move.fromStatus)
+    }
+    let curl = Process()
+    curl.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    curl.arguments = ["-q", "--noproxy", "*", "--silent", "--show-error", "--fail", "--max-time", "3", "--unix-socket", move.socket,
+                      "-X", "PUT", "-H", "X-Cherry-Author: user",
+                      "http://localhost/1/cards/\(card)?idList=\(move.toList)&ifList=\(move.fromList)"]
+    let pipe = Pipe()
+    curl.standardOutput = pipe
+    let begun = stamp()
+    try curl.run()
+    let response = pipe.fileHandleForReading.readDataToEndOfFile()
+    curl.waitUntilExit()
+    let written = stamp()
+    guard curl.terminationStatus == 0,
+          let result = try JSONSerialization.jsonObject(with: response) as? [String: Any],
+          result["id"] as? String == card, let list = result["list"] as? [String: String],
+          list["id"] == move.toList, list["name"] == move.toColumn else {
+        throw Failure("External write did not return the expected card and list")
+    }
+    try emit(["action": "write", "start_ns": begun, "end_ns": written, "before": previous,
+              "card": card, "list": move.toList])
+    let observed = try board.wait("external status", seconds: move.windowSeconds, sleepMicros: 100_000) {
+        columnSnapshot(board, nodes: $0, project: project, card: card, column: move.toColumn, status: move.toStatus)
+    }
+    try report("status", 0, written, observed)
 }
 
 func usage(_ pid: pid_t) throws -> rusage_info_v2 {
@@ -123,8 +266,11 @@ func rapidSelection(_ board: Board, projects: [String], card: String) throws {
 func drive() throws {
     guard AXIsProcessTrusted() else { throw Failure("The terminal process needs macOS Accessibility access") }
     let args = CommandLine.arguments
-    let rapid = args.count == 11 && args[10] == "--rapid"
-    guard args.count == 10 || rapid, let pid = pid_t(args[1]),
+    let rapid = args.dropFirst(10).contains("--rapid")
+    let acceptance: Acceptance? = try args.dropFirst(10).first { $0 != "--rapid" }.map {
+        try JSONDecoder().decode(Acceptance.self, from: Data(contentsOf: URL(fileURLWithPath: $0)))
+    }
+    guard args.count >= 10, let pid = pid_t(args[1]),
           let repeats = Int(args[3]), let idleSeconds = Int(args[4]), let gap = UInt32(args[5]) else {
         throw Failure("Expected PID, executable, repetitions, idle seconds, profile gap, and two project/card pairs")
     }
@@ -147,6 +293,12 @@ func drive() throws {
     if gap > 0 { sleep(gap) }
     try board.press(board.button("perf-screen|Board"))
 
+    if let move = acceptance?.move {
+        try externalMove(board, project: projects[0], card: cards[0], move: move)
+        return
+    }
+
+    var checkedCards = Set<String>()
     for index in 0..<repeats {
         let project = projects[index % 2], card = cards[index % 2]
         let projectButton = try board.button("perf-project|\(project)")
@@ -178,6 +330,9 @@ func drive() throws {
         }
         try emit(["action": "detail", "index": index, "start_ns": opened, "end_ns": stamp(), "observed": details,
                   "description_ns": descriptionAt!, "comments_ns": commentsAt!])
+        if let content = acceptance?.content[card], checkedCards.insert(card).inserted {
+            try checkContent(board, card: card, content: content)
+        }
         if gap > 0 { sleep(gap) }
         try board.press(board.button("perf-close"))
         _ = try board.wait("closed details") { $0["perf-close"] == nil ? true : nil }
@@ -193,6 +348,9 @@ func drive() throws {
     }
     try emit(["action": "idle", "points": points])
     if rapid { try rapidSelection(board, projects: projects, card: cards[0]) }
+    if let acceptance, let alternate = acceptance.alternateCard {
+        try rapidDetails(board, project: projects[0], card: cards[0], alternate: alternate, content: acceptance.content)
+    }
 }
 
 do {
