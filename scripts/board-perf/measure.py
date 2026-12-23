@@ -134,7 +134,7 @@ def seed(agent, root, env, scenario):
 
 
 @contextmanager
-def fixture(binaries, mass, scenario=None):
+def fixture(binaries, mass, scenario=None, check_mass=None):
     with tempfile.TemporaryDirectory(prefix="cfperf-", dir="/tmp") as temp:
         root = Path(temp).resolve()
         env = {"PATH": "/usr/bin:/bin", "HOME": str(root), "CFFIXED_USER_HOME": str(root),
@@ -166,6 +166,8 @@ def fixture(binaries, mass, scenario=None):
                     raise ValueError("fixture agent did not start")
                 lists = endpoint(socket, "/1/boards/perf-board/lists?cards=open")
                 compare(sum(len(group["cards"]) for group in lists), MASSES[mass]["cards"])
+                if check_mass is not None:
+                    check_mass(lists)
                 yield env, socket
             finally:
                 stop(process)
@@ -251,10 +253,11 @@ def mach_timebase():
     return info.numer, info.denom
 
 
-def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None, rapid=False, check_selection_events=False):
+def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, template=None, scenario=None, rapid=False, check_selection_events=False, acceptance=None):
     metadata, binaries = build
     log = output.with_suffix(".log")
-    with fixture(binaries, mass, scenario) as (env, _):
+    check_mass = None if acceptance is None else acceptance.get("check_mass")
+    with fixture(binaries, mass, scenario, check_mass) as (env, socket):
         app = binaries.parent.parent
         keys = ["HOME", "CFFIXED_USER_HOME", "CHERRY_BOARD_PERF_HOME", "CHERRY_BOARD_PERF_MODE"]
         if template:
@@ -262,6 +265,15 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
             env["CHERRY_BOARD_PERF_PROFILE"] = "YES"
         options = list(itertools.chain.from_iterable(("--env", f"{k}={env[k]}") for k in keys))
         argv = ["/usr/bin/open", "-n", "-F", "-W", "--stdout", log, *options, app]
+        config = []
+        if acceptance is not None:
+            argv += ["--args", "-AppleLanguages", "(en)"]
+            settings = acceptance["driver"]
+            if settings.get("move"):
+                settings = settings | {"move": settings["move"] | {"socket": str(socket)}}
+            config_file = output.with_suffix(".driver.json")
+            write_json(config_file, settings)
+            config = [config_file]
         print(f"Collecting {output.name}", flush=True)
         with sp.Popen(argv, stdout=sp.DEVNULL) as process:
             pid = None
@@ -274,10 +286,14 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
                         app_log(log, metadata["configuration"], process)
                     targets = MASSES[mass]["targets"]
                     identities = [field for target in targets for field in target[:2]]
-                    with output.open("w") as raw:
-                        sp.run([driver, str(pid), binaries / "CherryFlow", str(repetitions), str(seconds),
-                                "3" if template else "0", *identities, *(["--rapid"] if rapid else [])],
-                               stdout=raw, check=True, timeout=seconds + 75)
+                    with output.open("w") as raw, output.with_suffix(".driver.log").open("w") as diagnostic:
+                        command = [driver, str(pid), binaries / "CherryFlow", str(repetitions), str(seconds),
+                                   "3" if template else "0", *identities, *(["--rapid"] if rapid else []), *config]
+                        result = sp.run(command, stdout=raw, stderr=diagnostic if acceptance else None,
+                                        check=False, timeout=seconds + (180 if acceptance else 75))
+                    if result.returncode:
+                        detail = output.with_suffix(".driver.log").read_text().strip()
+                        raise ValueError(detail or f"driver exited with status {result.returncode}")
             finally:
                 if pid is not None:
                     try:
@@ -291,6 +307,8 @@ def trial(build, mass, output, driver, repetitions, seconds, cpu_timebase, templ
         compare([line.split()[2:] for line in lines if " mass " in line],
                 [[str(SAMPLE["cards"]), str(SAMPLE["projects"])]])
     refreshes = [int(line.split()[0]) for line in lines if line.endswith(" board-read")]
+    if acceptance is not None:
+        return acceptance["validate"](events, lines, refreshes)
     if rapid:
         selection_ms = validate_rapid(events[-4:], mass, lines if check_selection_events else None)
         events = events[:-4]

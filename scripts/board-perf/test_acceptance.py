@@ -1,0 +1,89 @@
+import unittest
+
+from acceptance import MOVE, UPDATE_SECONDS, mass_fingerprint, paired_summary, status_metrics, status_verdict, verdict
+from measure import validate
+
+
+def measurements(sample, large):
+    def sides(value):
+        keys = ("launch/first", "select/first", "select/repeat", "detail/first", "detail/repeat")
+        return {"baseline": {key: [100] for key in keys},
+                "candidate": {key: [value] for key in keys}}
+    return {"sample": sides(sample), "large": sides(large)}
+
+
+class AcceptanceTests(unittest.TestCase):
+    def test_both_masses_must_reach_one_tenth_even_if_every_action_improves(self):
+        for sample, large, expected in ((11, 20, (False, False)), (10, 11, (True, False)),
+                                        (11, 10, (False, True)), (10, 9, (True, True)),
+                                        (10, 10, (True, True))):
+            with self.subTest(sample=sample, large=large):
+                results = verdict(measurements(sample, large), ("S1", "S2", "S3"))
+                self.assertTrue(all(rows[scenario]["pass"] for rows in results.values()
+                                    for scenario in ("S1", "S2", "S3")))
+                self.assertEqual(tuple(row["one_tenth"]["pass"] for row in results.values()), expected)
+
+    def test_rounding_cannot_make_a_failing_ratio_pass(self):
+        row = paired_summary([100], [10.001])
+        self.assertEqual(f'{row["ratio"]:.2f}', "0.10")
+        self.assertFalse(row["at_most_one_tenth"])
+        self.assertTrue(paired_summary([101], [10.1])["at_most_one_tenth"])
+
+    def test_fastest_series_is_reported(self):
+        samples = measurements(12, 13)
+        samples["sample"]["candidate"]["detail/repeat"] = [8]
+        winner = verdict(samples, ("S1", "S2", "S3"))["sample"]["one_tenth"]
+        self.assertEqual(winner, {"action": "detail/repeat", "ratio": 0.08, "pass": True})
+
+    def test_measurements_must_be_paired_and_improve(self):
+        for a, b in (([], []), ([1, 2], [1]), ([0], [1])):
+            with self.assertRaises(ValueError):
+                paired_summary(a, b)
+        self.assertFalse(paired_summary([20], [20])["pass"])
+
+    def test_wrong_card_missing_endpoint_and_incomplete_observations(self):
+        launch = {"action": "launch", "index": 0, "start_ns": 1, "end_ns": 2,
+                  "observed": ["Billing", "Mobile"]}
+        select = {"action": "select", "index": 0, "start_ns": 2, "end_ns": 3,
+                  "observed": ["Billing", "sample-92"]}
+        detail = {"action": "detail", "index": 0, "start_ns": 3, "end_ns": 4,
+                  "observed": ["Billing", "sample-92", "0"]}
+        quiet = {"action": "idle", "points": [[4, 10, 3], [1_000_000_004, 11, 3]]}
+        for events in ([launch, select, detail],
+                       [launch, select, detail | {"end_ns": None}, quiet],
+                       [launch, select, detail | {"observed": ["Billing", "sample-97", "0"]}, quiet]):
+            with self.assertRaises(ValueError):
+                validate(events, "sample", 1, 1, [], (1, 1))
+
+    def test_mass_fingerprint_changes_with_card_data(self):
+        card = {"id": "CF-1", "name": "Invented", "desc": "Example", "pos": 1}
+        group = {"id": "ready", "name": "Ready", "cards": [card]}
+        self.assertNotEqual(mass_fingerprint([group]),
+                            mass_fingerprint([group | {"cards": [card | {"desc": "Different"}]}]))
+
+    def test_missing_late_or_wrong_status_fails(self):
+        boot = {"action": "launch", "start_ns": 1, "end_ns": 2,
+                "observed": ["Perf Orchard", "Perf Harbor"]}
+        write = {"action": "write", "start_ns": 3, "end_ns": 4,
+                 "before": ["Perf Orchard", "CF-1", MOVE["fromColumn"], MOVE["fromStatus"]],
+                 "card": "CF-1", "list": MOVE["toList"]}
+        status = {"action": "status", "start_ns": 4, "end_ns": 4 + UPDATE_SECONDS * 10**9,
+                  "observed": ["Perf Orchard", "CF-1", MOVE["toColumn"], MOVE["toStatus"]]}
+        reference = status_metrics([boot, write, status | {"end_ns": status["end_ns"] + 1}])
+        accepted = status_metrics([boot, write, status])
+        self.assertEqual(accepted["delay_ms"], UPDATE_SECONDS * 1000)
+        self.assertTrue(status_verdict({"baseline": reference, "candidate": accepted})["pass"])
+        self.assertFalse(status_verdict({"baseline": reference, "candidate": reference})["pass"])
+        for events in ([boot, write], [boot, write, status | {"observed": write["before"]}]):
+            with self.assertRaises(ValueError):
+                status_metrics(events)
+
+    def test_idle_checks_both_normal_metrics_and_records_sample(self):
+        idle = {"cpu_pct": 1, "rss_median_bytes": 10, "rss_peak_bytes": 20}
+        data = {mass: {"baseline": {"idle": idle}, "candidate": {"idle": idle | {"cpu_pct": 0.5}}}
+                for mass in ("sample", "large")}
+        rows = verdict(data, ("S5",))
+        self.assertFalse(rows["large"]["S5"]["pass"])
+        self.assertFalse(rows["sample"]["S5"]["both_metrics_decreased"])
+        data["large"]["candidate"]["idle"]["rss_median_bytes"] = 9
+        self.assertTrue(verdict(data, ("S5",))["large"]["S5"]["pass"])
