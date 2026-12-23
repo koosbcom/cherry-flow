@@ -235,9 +235,13 @@ public struct ChatReadyRunner: CommandRunner {
 
 /// Each config.json repo's `business`, lower-cased; repos without one are left out.
 public func configRepoBusinesses(config: Data) -> [String: String] {
+    decodedConfigRepoBusinesses(config: config) ?? [:]
+}
+
+func decodedConfigRepoBusinesses(config: Data) -> [String: String]? {
     struct C: Decodable { struct R: Decodable { var business: String? }; var repos: [String: R]? }
-    guard let c = try? JSONDecoder().decode(C.self, from: config) else { return [:] }
-    return (c.repos ?? [:]).compactMapValues { $0.business?.trimmingCharacters(in: .whitespaces).lowercased() }
+    guard let repos = (try? JSONDecoder().decode(C.self, from: config))?.repos else { return nil }
+    return repos.compactMapValues { $0.business?.trimmingCharacters(in: .whitespaces).lowercased() }
 }
 
 /// Repos a project can name, including unassigned dispatcher options used by feature planning.

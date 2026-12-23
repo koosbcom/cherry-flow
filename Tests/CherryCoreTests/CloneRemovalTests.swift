@@ -175,6 +175,32 @@ import Testing
             #expect(fixture.exists(clone))
         }
     }
+
+    @Test("S3 a tag-only commit keeps the clone until it reaches origin") func tagOnlyCommit() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["checkout", "--detach"], in: clone)
+            try fixture.commit(in: clone)
+            try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "draft", "-m", "Draft"], in: clone)
+            try fixture.git(["checkout", "main"], in: clone)
+
+            let result = fixture.remove(clone)
+            guard case .unsent(_, let files, let commits, let stashes) = result else {
+                Issue.record("Expected the tag-only commit to keep the clone")
+                return
+            }
+            #expect(files.isEmpty && stashes.isEmpty && commits.count == 1)
+            #expect(fixture.exists(clone))
+            guard case .note = cloneNext(result) else {
+                Issue.record("Expected a card note")
+                return
+            }
+
+            try fixture.git(["push", "origin", "refs/tags/draft"], in: clone)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+            #expect(!fixture.exists(clone))
+        }
+    }
 }
 
 private func withClones(_ body: (CloneFixture) throws -> Void) throws {

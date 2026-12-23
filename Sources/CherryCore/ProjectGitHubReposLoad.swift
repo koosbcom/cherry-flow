@@ -1,5 +1,12 @@
 import Foundation
 
+/// Only persist a migration after both legacy repo sources can be read from the same snapshot.
+public func projectRepoMigrationConfig(_ data: Data?) -> (repos: [String: String], businesses: Set<String>)? {
+    guard let data, let repos = decodedConfigRepoBusinesses(config: data),
+          let businesses = dispatcherBusinesses(config: data) else { return nil }
+    return (repos, businesses)
+}
+
 /// Seed the project book from the legacy repo metadata, including entries with only stage settings.
 public func migrateAllProjects(projects: [String: ProjectSettings], added: [String: AddedProject], configRepos: [String: String],
                                businessOf: (String) -> String?, now: Date) -> (projects: [String: ProjectSettings], changed: Bool) {

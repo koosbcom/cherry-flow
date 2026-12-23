@@ -3,11 +3,12 @@ import CherryCore
 import Foundation
 
 extension AppModel {
-    func migrateLoadedProjectRepos(at file: URL) -> ProjectBook {
-        let config = configData.map(configRepoBusinesses) ?? [:]
+    func migrateLoadedProjectRepos(at file: URL) -> ProjectBook? {
+        guard projectBook.projects.values.contains(where: { $0.step9?.githubRepos == nil }),
+              let config = projectRepoMigrationConfig(configData) else { return nil }
         let result = migrateAllProjects(projects: projectBook.projects, added: step9ByProject.compactMapValues(\.added),
-                                        configRepos: config, businessOf: projectBusiness(), now: Date())
-        guard result.changed else { return projectBook }
+                                        configRepos: config.repos, businessOf: projectBusiness(config: config.businesses), now: Date())
+        guard result.changed else { return nil }
 
         var migrated = projectBook
         migrated.projects = result.projects

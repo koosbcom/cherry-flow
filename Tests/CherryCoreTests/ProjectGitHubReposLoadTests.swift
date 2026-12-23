@@ -3,6 +3,24 @@ import Testing
 @testable import CherryCore
 
 @Suite struct ProjectGitHubReposLoadTests {
+    @Test("S2 migration waits for readable dispatcher repos and businesses")
+    func waitsForDispatcherConfig() throws {
+        #expect(projectRepoMigrationConfig(nil) == nil)
+        #expect(projectRepoMigrationConfig(json("{")) == nil)
+        #expect(projectRepoMigrationConfig(json(#"{"wip":{"garden":2}}"#)) == nil)
+        #expect(projectRepoMigrationConfig(json(#"{"repos":{}}"#)) == nil)
+
+        let config = try #require(projectRepoMigrationConfig(json("""
+        {"wip":{"garden":2},"repos":{"sprout/app":{"business":"Garden"},"sprout/tools":{}}}
+        """)))
+        let projects = ["Garden": ProjectSettings(stages: [.prod])]
+        let migrated = migrateAllProjects(projects: projects, added: [:], configRepos: config.repos,
+                                          businessOf: { dispatcherBusiness(project: $0, businesses: config.businesses) }, now: noon)
+        #expect(migrated.projects["Garden"]?.step9?.githubRepos == ["sprout/app"])
+        let empty = try #require(projectRepoMigrationConfig(json(#"{"wip":{},"repos":{}}"#)))
+        #expect(empty.repos.isEmpty && empty.businesses.isEmpty)
+    }
+
     @Test("S2 loading migrates legacy projects and preserves the rest of their settings")
     func loadAndReload() throws {
         let book = try JSONDecoder().decode(ProjectBook.self, from: json("""

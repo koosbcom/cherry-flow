@@ -45,6 +45,10 @@ extension AppModel {
     /// Project → the dispatcher business that takes its cards: the one kept at a rename, else from config.json's `wip`.
     func projectBusiness() -> (String) -> String? {
         let config = (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap { dispatcherBusinesses(config: $0) } ?? []
+        return projectBusiness(config: config)
+    }
+
+    func projectBusiness(config: Set<String>) -> (String) -> String? {
         let kept = step9ByProject.compactMapValues(\.business).filter { config.contains($0.value.lowercased()) }
         // Step 10: a project still building the business Add project… added.
         let added = step9ByProject.compactMapValues { $0.added?.building == true ? addedBusinessName($0.added?.business ?? "") : nil }

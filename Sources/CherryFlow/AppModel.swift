@@ -325,6 +325,7 @@ final class AppModel {
     }
 
     private func readFiles() {
+        if let migrated = migrateLoadedProjectRepos(at: projectsFile) { projectBook = migrated }
         let base = URL(fileURLWithPath: folder)
         let state = base.appendingPathComponent("state.json"), events = base.appendingPathComponent("events.jsonl")
         let config = base.appendingPathComponent("config.json")
@@ -2945,7 +2946,7 @@ extension AppModel {
         if let data = try? Data(contentsOf: projectsFile) {
             if let saved = try? JSONDecoder().decode(ProjectBook.self, from: data) {
                 projectBook = saved
-                projectBook = migrateLoadedProjectRepos(at: projectsFile)
+                if let migrated = migrateLoadedProjectRepos(at: projectsFile) { projectBook = migrated }
             } else {
                 settingsFileProblem = keptAside(projectsFile)
             }

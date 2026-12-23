@@ -31,10 +31,12 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
             runner.run([git, "--git-dir=.git", "--work-tree=."] + args, in: folder)
         }
 
-        // Refresh origin's whole branch namespace, including deleted branches and branches outside a narrow clone's refspec.
-        let fetch = runGit(["fetch", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"])
+        // Keep origin's tags separate so fetching cannot overwrite tags created by the task.
+        let originTags = "refs/cherry-flow/origin-tags/*"
+        let fetch = runGit(["fetch", "--prune", "--no-tags", "origin",
+                            "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)"])
         guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
-        let log = runGit(["log", "--format=%H", "--branches", "HEAD", "--not", "--remotes=origin"])
+        let log = runGit(["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)"])
         guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
         let stash = runGit(["stash", "list"])
         guard stash.status == 0 else { return cloneGitFailure(path, "stash list", stash) }
