@@ -8,6 +8,7 @@ const feature = /^( +)if \(s\.base && s\.base\.startsWith\("feature\/"\)\) \{$/m
 const approval = /^( +)\{ const g = await riskHook\.gateAndMerge\(card, s, pr\); if \(g\.merged\) return finish\(card, s, g\.cardText\); \}$/m;
 const risk = /^ +const riskHook = createRiskHook\(.*\);$/m;
 const imports = /^import \{ createRiskHook \} from "\.\/riskHook\.mjs";$/m;
+const verifying = /^( +)const pr0 = await gh\.pr\(s\.pr\);$/m;
 
 function before(text, anchor, lines) {
   const hits = [...text.matchAll(new RegExp(anchor.source, "gm"))];
@@ -21,17 +22,27 @@ try {
   const engine = join(dir, "lib", "engine.mjs");
   const source = readFileSync(engine, "utf8");
   if (source.includes("createFeatureMerge")) throw new Error("Feature auto-merge already installed");
-  const gate = [
+  const merge = [
     "const featureMerge = await tryFeatureMerge(s, pr);",
-    "if (featureMerge) return finish(card, s, featureMerge);",
-    "if (featureMerge === false) return;",
+    "if (featureMerge?.text) return finish(card, s, featureMerge.text);",
   ];
-  let patched = before(source, imports, ['import { createFeatureMerge } from "./featureMerge.mjs";']);
+  const gate = [...merge,
+    "const featureWaitCount = featureMergeWaitCount(s);",
+    "if (featureMerge?.waiting && featureWaitCount < MAX_QUIET_WAITS) {",
+    "  s.featureMergeWait = { head: s.verifiedHead, verifier: s.verifier, count: featureWaitCount + 1 };",
+    '  if (s.phase !== "verifying") enter(s, "verifying");',
+    "  return;",
+    "}",
+    "delete s.featureMergeWait;",
+  ];
+  let patched = before(source, imports, ['import { createFeatureMerge, featureMergeWaitCount } from "./featureMerge.mjs";']);
+  patched = patched.replace(imports, 'import { createRiskHook, MAX_QUIET_WAITS } from "./riskHook.mjs";');
   patched = before(patched, risk, [
     "  const tryFeatureMerge = createFeatureMerge({ cfg, dir: RISK_DISPATCHER_DIR, merge: (...args) => gh.merge(...args) });",
   ]);
-  patched = before(patched, feature, gate);
-  patched = before(patched, approval, gate);
+  patched = before(patched, feature, gate).replace(feature, '$1if (!featureMerge && s.base && s.base.startsWith("feature/")) {');
+  patched = before(patched, verifying, ["if (featureMergeWaitCount(s)) return passed(card, s);"]);
+  patched = before(patched, approval, merge);
 
   if (verb === "apply") {
     const backup = engine + ".before-feature-auto-merge";

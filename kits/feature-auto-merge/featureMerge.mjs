@@ -70,8 +70,20 @@ function passed(check) {
   return check.__typename === "StatusContext" && check.state === "SUCCESS";
 }
 
+function pending(check) {
+  if (check.__typename === "CheckRun") {
+    return ["QUEUED", "IN_PROGRESS", "PENDING", "REQUESTED", "WAITING"].includes(check.status);
+  }
+  return check.__typename === "StatusContext" && ["EXPECTED", "PENDING"].includes(check.state);
+}
+
+export function featureMergeWaitCount(s) {
+  const wait = s.featureMergeWait;
+  return wait && wait.head === s.verifiedHead && wait.verifier === s.verifier ? wait.count : 0;
+}
+
 export function createFeatureMerge({ cfg, dir, merge, support = join(homedir(), "Library", "Application Support", "Cherry Flow") }) {
-  // Undefined leaves the existing dispatcher route in charge. False keeps an opted-in PR waiting.
+  // An opted-in PR that cannot merge skips the legacy feature shortcut and reaches the approval gate.
   return async function tryFeatureMerge(s, pr) {
     const base = pr.baseRefName;
     if (cfg.dryRun || !base || base === "main") return;
@@ -84,7 +96,7 @@ export function createFeatureMerge({ cfg, dir, merge, support = join(homedir(), 
     if (!project || rules[project]?.autoMergeFeature !== true) return;
 
     const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)$/i.exec(s.pr);
-    if (!match || normalize(`${match[1]}/${match[2]}`) !== normalize(repo)) return false;
+    if (!match || normalize(`${match[1]}/${match[2]}`) !== normalize(repo)) return {};
     const head = pr.headRefOid;
 
     const locked = () => {
@@ -95,32 +107,34 @@ export function createFeatureMerge({ cfg, dir, merge, support = join(homedir(), 
     try {
       const pages = await readPullRequest(match[1], match[2], match[3]);
       const defaultBranch = pages[0]?.data?.repository?.defaultBranchRef?.name;
-      if (!defaultBranch || pages[0].errors?.length) return false;
+      if (!defaultBranch || pages[0].errors?.length) return {};
       if (base === defaultBranch) return;
-      if (!head || head !== s.verifiedHead || pr.state !== "OPEN" || pr.isDraft !== false || locked()) return false;
+      if (!head || head !== s.verifiedHead || pr.state !== "OPEN" || pr.isDraft !== false || locked()) return {};
 
       const required = [];
+      let unknownMergeability = false;
       for (const [index, page] of pages.entries()) {
         const repository = page.data?.repository;
         const live = repository?.pullRequest;
         if (page.errors?.length || repository?.defaultBranchRef?.name !== defaultBranch
           || live?.baseRefName !== base || live.headRefOid !== head || live.state !== "OPEN"
-          || live.isDraft !== false || live.mergeable !== "MERGEABLE") return false;
+          || live.isDraft !== false || !["MERGEABLE", "UNKNOWN"].includes(live.mergeable)) return {};
+        unknownMergeability ||= live.mergeable === "UNKNOWN";
 
         const commit = live.commits?.nodes?.[0]?.commit;
         const contexts = commit?.statusCheckRollup?.contexts;
         if (commit?.oid !== head || !Array.isArray(contexts?.nodes)
-          || contexts.pageInfo?.hasNextPage !== (index < pages.length - 1)) return false;
+          || contexts.pageInfo?.hasNextPage !== (index < pages.length - 1)) return {};
         required.push(...contexts.nodes.filter((check) => check?.isRequired === true));
       }
 
-      if (!required.length || !required.every(passed)) return false;
-      if (readObject(join(support, "project-rules.json"))?.[project]?.autoMergeFeature !== true || locked()) return false;
+      if (readObject(join(support, "project-rules.json"))?.[project]?.autoMergeFeature !== true) return;
+      if (locked() || !required.length || required.some((check) => !passed(check) && !pending(check))) return {};
+      if (unknownMergeability || required.some(pending)) return { waiting: true };
       await merge(s.pr, head, "--merge");
-      return `Verifier PASS and required CI green. Merged ${s.pr} into ${base} at ${head.slice(0, 7)}.`;
+      return { text: `Verifier PASS and required CI green. Merged ${s.pr} into ${base} at ${head.slice(0, 7)}.` };
     } catch {
-      // A failed read or a merge GitHub refuses leaves the PR alone for the next tick.
-      return false;
+      return {};
     }
   };
 }
