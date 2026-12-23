@@ -4,28 +4,24 @@ import SwiftUI
 struct BoardView: View {
     @Environment(AppModel.self) private var model
 
-    private struct TopicKey: Hashable { var project: String, name: String }
-    private var topics: [TopicKey] {
-        let shown = model.snapshot.tasks.filter { ListKind.columns.contains($0.list) && (model.project == nil || $0.project == model.project) }
-        return Set(shown.compactMap { t in t.topic.map { TopicKey(project: t.project, name: $0) } }).sorted { ($0.project, $0.name) < ($1.project, $1.name) }
-    }
-
     var body: some View {
+        let selection = model.boardSelection
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 20) {
                 Text("Board", tableName: "Shell", bundle: .cherry).font(.system(size: 28, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
+                ScrollView(.horizontal) { HStack(spacing: 6) { ForEach(selection.topics, id: \.self) { chip($0) } } }.scrollIndicators(.never)
             }
             .padding(.horizontal, 8)
             HStack(alignment: .top, spacing: 8) {
-                ForEach(model.snapshot.columns(project: model.project, topic: model.topic), id: \.kind) { ColumnView(column: $0) }
+                ForEach(selection.columns, id: \.kind) { ColumnView(column: $0) }
             }
             .frame(maxHeight: .infinity)
         }
         .padding(.leading, 10).padding(.trailing, 16).padding(.top, 26).padding(.bottom, 14)
+        .transaction(value: selection.project) { $0.animation = nil }
     }
 
-    private func chip(_ t: TopicKey) -> some View {
+    private func chip(_ t: BoardProjection.Topic) -> some View {
         let on = model.topic == t.name
         return Button { model.topic = on ? nil : t.name } label: {
             HStack(spacing: 7) {
@@ -43,6 +39,7 @@ struct BoardView: View {
 
 private struct ColumnView: View {
     let column: Column
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -77,10 +74,10 @@ private struct CardView: View {
                 }
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
-                    if task.running { LiveDot() }
+                    if task.running { LiveDot(animated: false) }
                     Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
-                    Text(age(task.since, model.now)).monospacedDigit()
+                    BoardCardAge(since: task.since).monospacedDigit()
                 }
                 .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
                 if let loop = task.loop, loop.looping {
@@ -93,8 +90,17 @@ private struct CardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(SoftButton(radius: 13, base: 0.1))
+        .boardPerfID("perf-card|\(task.project)|\(task.id)")
         .draggable(task.id)
     }
+}
+
+// Only the timestamp needs to update when the clock changes.
+private struct BoardCardAge: View {
+    let since: Date?
+    @Environment(AppModel.self) private var model
+
+    var body: some View { Text(age(since, model.now)) }
 }
 
 /// The review loop as the Board shows it, in the app's language. `summary` and `reading` stay English: they go into the brief's prompt.
@@ -355,7 +361,8 @@ struct TaskDetail: View {
                     Text(task.project).font(.system(size: 13, weight: .semibold))
                     if let topic = task.topic { TopicTag(project: task.project, topic: topic, focusTip: true) }
                     Spacer()
-                    Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                    Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.openTask = nil }
+                        .buttonStyle(.glass).keyboardShortcut(.cancelAction).boardPerfID("perf-close")
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -393,21 +400,7 @@ struct TaskDetail: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 20))
-        .frame(width: CardPanelLayout.width)
-        .frame(maxHeight: .infinity)
-        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20)) // the board behind it would make text hard to read
-        .pane()
-        .dismissOnOutsideClick(
-            id: "task-detail",
-            isPresented: { model.task(model.openTask) != nil && !model.featureOpen && !model.addingProject },
-            kind: .overlay,
-            zOrder: PanelLayer.taskDetail,
-            canDismiss: { model.cardRelationsDraft(for: task.id)?.saving != true }
-        ) {
-            model.openTask = nil
-        }
-        .onAppear { model.loadDetails(task.id) }
-        .onChange(of: task.id) { _, id in model.loadDetails(id) }
+
     }
 
     private var progress: some View {
@@ -449,13 +442,19 @@ private struct CardExtras: View {
                     }
                 }
             }
-            if let d = model.details[task.id] {
-                if !d.desc.isEmpty {
-                    DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
-                        Text(d.desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
-                    }
+            if let desc = model.detailDescription(task.id), !desc.isEmpty {
+                DisclosureGroup(String(localized: "The card", table: "Shell", bundle: .cherry)) {
+                    Text(desc).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                 }
+                .boardPerfID("perf-description|\(task.id)")
+            }
+            if let d = model.panelComments(task.id) {
                 if let problem = d.problem { Text(problem).font(.system(size: 13)).foregroundStyle(Color.amber) }
+                if BoardPerf.active, d.hasReadComments || d.problem != nil {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityLabel(Text(verbatim: "Comments"))
+                        .accessibilityIdentifier("perf-comments|\(task.id)|\(d.problem == nil ? d.comments.count : -1)")
+                }
                 ForEach(Array(d.comments.prefix(8).enumerated()), id: \.offset) { _, c in
                     VStack(alignment: .leading, spacing: 3) {
                         Text("\(age(c.at, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)

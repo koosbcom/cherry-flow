@@ -82,7 +82,7 @@ extension AppModel {
     /// True while the single-PR prod card is in Needs you and its comments have not been read yet.
     func singlePRRolloutLoading(_ d: Deliverable) -> Bool {
         guard let card = singlePRRolloutStage(d)?.card else { return false }
-        return pendingRollout(comments: cardComments(card)) == nil && details[card] == nil && comments[card] == nil
+        return pendingRollout(comments: cardComments(card)) == nil && details[card]?.hasReadComments != true && comments[card] == nil
     }
 
     /// True while an approval or change request is currently being sent to this deliverable's prod rollout card.
@@ -140,7 +140,7 @@ extension AppModel {
             say(String(localized: "Sample board: nothing was sent", table: "SinglePRRollout", bundle: .cherry))
             return
         }
-        let from = folder
+        let from = folder, source = detailSource, store = store
         let title = d.cards[card]?.title ?? d.name
         singlePR14.rolloutSending.insert(card)
         Task {
@@ -148,7 +148,7 @@ extension AppModel {
             let result: SinglePRRolloutSendResult
             do {
                 let t = try await trelloAccess()
-                guard self.folder == from else {
+                guard self.detailSource == source else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     return
                 }
@@ -156,7 +156,7 @@ extension AppModel {
                     reader: t.reader,
                     writer: t.writer,
                     dispatcher: { try? readDispatcherState(from) },
-                    web: { await Web.load($0) },
+                    web: { await Web.load($0, store: store) },
                     pause: { try? await Task.sleep(for: .seconds($0)) }
                 )
                 result = await sender.sendApproval(card: card, title: title, expected: expected)
@@ -164,12 +164,13 @@ extension AppModel {
                 say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
                 return
             }
+            guard detailSource == source else { return }
             switch result {
             case .sent(let window):
                 recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
                 say(String(localized: "PR approval sent. Production rollout will continue now.", table: "SinglePRRollout", bundle: .cherry))
             case .changed(let why, let fresh):
-                refreshCardComments(card, comments: fresh, from: from)
+                refreshCardComments(card, comments: fresh, source: source)
                 say(why)
             case .notSent(let why), .unsure(let why):
                 say(why)
@@ -212,7 +213,7 @@ extension AppModel {
             onSent(false)
             return
         }
-        let from = folder
+        let from = folder, source = detailSource, store = store
         let title = d.cards[card]?.title ?? d.name
         singlePR14.rolloutSending.insert(card)
         Task {
@@ -220,7 +221,7 @@ extension AppModel {
             let result: SinglePRRolloutSendResult
             do {
                 let t = try await trelloAccess()
-                guard self.folder == from else {
+                guard self.detailSource == source else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     onSent(false)
                     return
@@ -229,7 +230,7 @@ extension AppModel {
                     reader: t.reader,
                     writer: t.writer,
                     dispatcher: { try? readDispatcherState(from) },
-                    web: { await Web.load($0) },
+                    web: { await Web.load($0, store: store) },
                     pause: { try? await Task.sleep(for: .seconds($0)) }
                 )
                 result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
@@ -238,13 +239,14 @@ extension AppModel {
                 onSent(false)
                 return
             }
+            guard detailSource == source else { onSent(false); return }
             switch result {
             case .sent(let window):
                 recordRolloutAnswer(card: card, title: title, text: answer, window: window, from: from)
                 finishStageRejection(id, text: clean, stage: stage)
                 onSent(true)
             case .changed(let why, let fresh):
-                refreshCardComments(card, comments: fresh, from: from)
+                refreshCardComments(card, comments: fresh, source: source)
                 say(why)
                 onSent(false)
             case .notSent(let why), .unsure(let why):
