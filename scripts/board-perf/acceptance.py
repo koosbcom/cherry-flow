@@ -162,7 +162,8 @@ def verdict(measurements, scenarios):
 def collect(args):
     scenario_path = args.scenario
     local = load_scenario(scenario_path) if scenario_path else None
-    scenarios = (("S1", "S2", "S3", "S5") if local else SCENARIOS) if args.only is None else (args.only,)
+    default_scenarios = (*LATENCIES, "S5") if local else SCENARIOS
+    scenarios = tuple(dict.fromkeys(args.only or default_scenarios))
     if local and "S4" in scenarios:
         raise ValueError("S4 requires the invented large fixture")
     masses = ["local"] if local else (["large"] if scenarios == ("S4",) else ["sample", "large"])
@@ -268,7 +269,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("baseline", "candidate", "output"):
         parser.add_argument(f"--{key}", type=lambda value: Path(value).resolve(), required=True)
-    parser.add_argument("--only", choices=SCENARIOS)
+    parser.add_argument("--only", choices=SCENARIOS, action="append", help="scenario to check (repeatable)")
     parser.add_argument("--scenario", type=Path, help="read-only local fixture")
     try:
         return collect(parser.parse_args())

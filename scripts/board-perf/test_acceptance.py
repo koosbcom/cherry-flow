@@ -1,6 +1,7 @@
 import unittest
 
-from acceptance import MOVE, UPDATE_SECONDS, mass_fingerprint, paired_summary, status_metrics, status_verdict, verdict
+from acceptance import (LATENCIES, MOVE, REPETITIONS, UPDATE_SECONDS, action_metrics, expectations,
+                        mass_fingerprint, paired_summary, status_metrics, status_verdict, verdict)
 from measure import validate
 
 
@@ -29,11 +30,34 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(row["at_most_one_tenth"])
         self.assertTrue(paired_summary([101], [10.1])["at_most_one_tenth"])
 
-    def test_fastest_series_is_reported(self):
-        samples = measurements(12, 13)
-        samples["sample"]["candidate"]["detail/repeat"] = [8]
-        winner = verdict(samples, ("S1", "S2", "S3"))["sample"]["one_tenth"]
-        self.assertEqual(winner, {"action": "detail/repeat", "ratio": 0.08, "pass": True})
+    def test_each_action_can_determine_the_verdict_on_either_side_of_the_limit(self):
+        for key in (key for series in LATENCIES.values() for key in series):
+            for value, passed in ((8, True), (11, False)):
+                with self.subTest(series=key, value=value):
+                    samples = measurements(20, 20)
+                    for mass in samples.values():
+                        mass["candidate"][key] = [value]
+                    results = verdict(samples, tuple(LATENCIES))
+                    for result in results.values():
+                        self.assertEqual(result["one_tenth"], {"action": key, "ratio": value / 100, "pass": passed})
+
+    def test_missing_description_or_comments_marker_fails(self):
+        content, alternate = expectations("sample", None)
+        events = [{"action": "launch"}]
+        for index in range(REPETITIONS):
+            events.extend(({"action": "select"},
+                           {"action": "detail", "description_ns": 3 + index, "comments_ns": 4 + index}))
+            if index < 2:
+                card = ("sample-92", "sample-93")[index]
+                events.append({"action": "content", "card": card, "description": content[card]["description"],
+                               "comments": content[card]["comments"]})
+        events.append({"action": "idle"})
+        for key in ("description_ns", "comments_ns"):
+            with self.subTest(marker=key):
+                timestamp = events[2].pop(key)
+                with self.assertRaisesRegex(ValueError, "missing description or comments marker"):
+                    action_metrics(events, "sample", 1, [], (1, 1), content, alternate, False, [])
+                events[2][key] = timestamp
 
     def test_measurements_must_be_paired_and_improve(self):
         for a, b in (([], []), ([1, 2], [1]), ([0], [1])):

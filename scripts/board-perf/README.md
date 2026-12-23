@@ -137,8 +137,10 @@ par na mesma ordem e conserva os arquivos das duas tentativas. O comando devolve
 e `2` para uma coleta impossível, incompatível ou incompleta.
 
 Acrescente `--only S1`, `--only S2`, `--only S3`, `--only S4` ou `--only S5`
-para aplicar o veredito de um cenário. Os três primeiros compartilham a
-sequência D1 e a meta de 0,10 é avaliada na execução conjunta.
+para aplicar o veredito de um cenário. Use `--only S1 --only S2 --only S3`
+para repetir só as latências e aplicar a mesma meta de 0,10 por massa, sem
+esperar as janelas de S4 e S5. Os três cenários de latência compartilham a
+sequência D1.
 
 No estágio local, passe `--scenario caminho/para/copia`. Além dos três arquivos
 de D1, inclua `acceptance.json`, com `alternateCard` (outro card visível no
