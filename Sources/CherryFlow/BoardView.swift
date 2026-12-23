@@ -74,7 +74,7 @@ private struct CardView: View {
                 }
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
-                    if task.running { LiveDot() }
+                    if task.running { LiveDot(animated: false) }
                     Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()

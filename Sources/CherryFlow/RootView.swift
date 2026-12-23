@@ -156,39 +156,29 @@ struct RootView: View {
 
 private struct SelectedCardPanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        let task = model.panelTask
-        return ZStack {
-            if let task {
-                TaskDetail(task: task)
-                    .transition(.identity)
-            }
+        if let task = model.panelTask {
+            TaskDetail(task: task)
+                .frame(width: CardPanelLayout.width)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20))
+                .pane()
+                .dismissOnOutsideClick(
+                    id: "task-detail",
+                    isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
+                    kind: .overlay,
+                    zOrder: PanelLayer.taskDetail,
+                    canDismiss: {
+                        guard let card = model.openTask else { return false }
+                        return model.cardRelationsDraft(for: card)?.saving != true
+                    }
+                ) {
+                    model.openTask = nil
+                }
+                .transition(.identity)
+                .padding(CGFloat(CardPanelLayout.inset))
         }
-        .frame(width: CardPanelLayout.width)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20))
-        .pane()
-        .dismissOnOutsideClick(
-            id: "task-detail",
-            isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
-            kind: .overlay,
-            zOrder: PanelLayer.taskDetail,
-            canDismiss: {
-                guard let card = model.openTask else { return false }
-                return model.cardRelationsDraft(for: card)?.saving != true
-            }
-        ) {
-            model.openTask = nil
-        }
-        .animation(still ? nil : .cherrySpring) { panel in
-            panel.opacity(task == nil ? 0 : 1)
-                .offset(x: task == nil && !still ? 20 : 0)
-        }
-        .accessibilityHidden(task == nil)
-        .allowsHitTesting(task != nil)
-        .padding(CGFloat(CardPanelLayout.inset))
     }
 }
 
@@ -223,7 +213,6 @@ private struct Sidebar: View {
                 projectRow(String(localized: "All projects", table: "Shell", bundle: .cherry), nil)
                 ForEach(model.sidebarProjects, id: \.self) { projectRow($0, $0) }
             }
-            .animation(still ? nil : .cherrySpring, value: model.project)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
@@ -283,7 +272,7 @@ private struct Sidebar: View {
         }
         .buttonStyle(SoftButton(radius: 10))
         .boardPerfID("perf-project|\(value ?? "")")
-        .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
+        .background { if model.project == value { pill } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
         .contextMenu { if let value { GroupEditMenu(project: value) } }
         .projectHoverCard(value) // CF-413: mouse hover only; the keyboard way in is Rules… in the context menu
